@@ -265,7 +265,7 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
   );
 }
 
-export type ThreadOutboxCommandStage = "settings-sync" | "start-turn" | "link-issue";
+export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";
 export type ThreadOutboxFailureAction = "retry" | "restore";
 
 export function resolveThreadOutboxFailureAction(input: {

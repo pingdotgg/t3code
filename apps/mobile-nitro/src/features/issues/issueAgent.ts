@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  appendIssueWorkPrompt,
+  issueWorkPrompt,
   draftLinkedIssueFromDetail,
   issueAgentThread,
+  issueThreadKey,
+  issueThreadListAtom,
 } from "@t3tools/client-runtime/issue-agent-tasks";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
@@ -10,10 +12,8 @@ import {
   type IssueDetail,
   type IssueLinkedThreadsResult,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { useState } from "react";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -27,8 +27,6 @@ import { issueTarget, type IssueParams, useIssueConnected } from "./issueAccess.
 
 type LinkedThread = IssueLinkedThreadsResult["threads"][number];
 
-const NO_THREADS = Atom.make(AsyncResult.initial<IssueLinkedThreadsResult, never>(false));
-
 /**
  * apps/mobile's useIssueAgentActions: the threads linked to the issue, and helpers that open one
  * of them or start a new draft thread with the issue prompt and automatic issue linking on send.
@@ -40,31 +38,16 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
     useAtomValue(forgeEnvironmentsAtom).find(
       (environment) => environment.environmentId === params.environmentId,
     )?.issueLinkedThreads === true;
-  const host = params.host ?? detail?.host ?? null;
-  const reference =
-    detail && listsThreads && host !== null
-      ? {
-          environmentId: params.environmentId,
-          input: {
-            tracker: target.input.tracker,
-            host,
-            scope: target.input.scope,
-            key: target.input.key,
-          },
-        }
-      : null;
-  const key = reference ? JSON.stringify(reference) : "";
-  const relations = useAtomValue(reference ? issues.linkedThreads(reference) : NO_THREADS);
-  const relationsData = AsyncResult.getOrElse(relations, () => null);
-  const [lastRelations, setLastRelations] = useState({ key, data: relationsData });
-  if (
-    relationsData !== null &&
-    (lastRelations.key !== key || relationsData !== lastRelations.data)
-  ) {
-    setLastRelations({ key, data: relationsData });
-  }
-  const hasLoadedRelations =
-    AsyncResult.isSuccess(relations) || (lastRelations.key === key && lastRelations.data !== null);
+  const relations = useAtomValue(
+    issueThreadListAtom(
+      detail && listsThreads
+        ? issues.linkedThreads({
+            environmentId: target.environmentId,
+            input: issueThreadKey(target.input, detail),
+          })
+        : null,
+    ),
+  );
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
   const loadedThreadRefs = useAtomValue(
@@ -72,7 +55,7 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
   );
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = visibleLinkedThreads(
-    (relationsData ?? (lastRelations.key === key ? lastRelations.data : null))?.threads ?? [],
+    relations.threads ?? [],
     params.environmentId,
     loadedThreadRefs,
     hiddenKeys,
@@ -83,7 +66,7 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
   // A read-only issue is read through another project's credentials; a new thread there would
   // work in that project's checkout.
   const canAsk = (!connected || canOperate) && detail?.writable !== false;
-  const loading = connected && listsThreads && relations.waiting && !hasLoadedRelations;
+  const loading = connected && relations.loading;
   const disabled = detail === null || loading;
   const hasActiveThread = threads.some((thread) => !thread.settled && thread.archivedAt === null);
 
@@ -104,14 +87,11 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
     const draft = beginNewChatFromIssue({
       environmentId: params.environmentId,
       projectId: params.projectId,
-      linkedIssue: draftLinkedIssueFromDetail(
-        { ...target.input, host: target.input.host ?? detail.host },
-        detail,
-      ),
+      linkedIssue: draftLinkedIssueFromDetail(target.input, detail),
     });
     queueComposerDraft(
       { environmentId: params.environmentId, threadId: draft.threadId },
-      appendIssueWorkPrompt("", detail),
+      issueWorkPrompt(detail),
     );
     navigation.push("NewChat");
   };

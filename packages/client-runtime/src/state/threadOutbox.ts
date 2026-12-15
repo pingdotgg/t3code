@@ -1,13 +1,24 @@
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  type EnvironmentId,
+  CommandId,
+  EnvironmentAuthorizationError,
+  EnvironmentId,
+  threadIssueKeysEqual,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import { Atom, type AtomRegistry } from "effect/reactivity";
+import { DraftLinkedIssue, draftLinkedIssueLinkInput } from "../issueAgentTasks.ts";
+import type { LinkThreadIssueInput } from "../operations/commands.ts";
+import { runAtomCommand, type AtomCommand } from "./runtime.ts";
 import * as DateTime from "effect/DateTime";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
@@ -80,6 +91,115 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
     }
   }
   return isTransportConnectionErrorMessage(errorMessage(error));
+}
+
+export const PendingIssueLink = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  commandId: CommandId,
+  linkedIssue: DraftLinkedIssue,
+});
+export type PendingIssueLink = typeof PendingIssueLink.Type;
+
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
+/** Retry only the link after a successful launch. A stalled tracker must not hold up follow-ups. */
+export function installIssueLinkDelivery(options: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly linksAtom: Atom.Atom<ReadonlyArray<PendingIssueLink>>;
+  readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly readyAtom: (id: EnvironmentId) => Atom.Atom<boolean>;
+  readonly hasAccess: (id: EnvironmentId) => boolean;
+  readonly linkIssue: AtomCommand<
+    { environmentId: EnvironmentId; input: LinkThreadIssueInput },
+    unknown,
+    unknown
+  >;
+  readonly remove: (id: CommandId) => Promise<void>;
+  readonly onLinked?: (link: PendingIssueLink) => void;
+}) {
+  const { registry, linksAtom, readyAtom } = options;
+  const delivering = new Map<CommandId, Fiber.Fiber<void>>();
+
+  const attempt = Effect.fn("ThreadOutbox.deliverIssueLink")(function* (link: PendingIssueLink) {
+    const { environmentId, threadId, linkedIssue, commandId } = link;
+    const thread = registry
+      .get(options.threadsAtom)
+      .find((candidate) => candidate.environmentId === environmentId && candidate.id === threadId);
+    if (!thread?.issues?.some((issue) => threadIssueKeysEqual(issue, linkedIssue))) {
+      const result = yield* Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          options.linkIssue,
+          {
+            environmentId,
+            input: { ...draftLinkedIssueLinkInput(linkedIssue, threadId), commandId },
+          },
+          { reportFailure: false },
+        ),
+      );
+      if (result._tag === "Success") {
+        options.onLinked?.(link);
+      } else {
+        if (!options.hasAccess(environmentId)) return;
+        const error = Cause.squash(result.cause);
+        if (
+          Cause.hasInterrupts(result.cause) ||
+          isAuthorizationError(error) ||
+          shouldRetryThreadOutboxDelivery(error)
+        )
+          return;
+        yield* Effect.logWarning("[thread-outbox] could not link issue to created thread", {
+          environmentId,
+          threadId,
+          error,
+        });
+      }
+    }
+    yield* Effect.promise(() => options.remove(commandId));
+  });
+
+  const readyLinks = Atom.make((get) =>
+    get(linksAtom).filter((link) => get(readyAtom(link.environmentId))),
+  );
+  const deliver = Effect.fn("ThreadOutbox.retryIssueLink")(function* (link: PendingIssueLink) {
+    let tries = 0;
+    while (registry.get(readyLinks).includes(link)) {
+      yield* attempt(link).pipe(
+        Effect.catchDefect((error) =>
+          Effect.logWarning("[thread-outbox] issue link delivery failed", {
+            commandId: link.commandId,
+            error,
+          }),
+        ),
+        Effect.uninterruptible,
+      );
+      if (!registry.get(linksAtom).includes(link)) return;
+      yield* Effect.sleep(threadOutboxRetryDelayMs(++tries));
+    }
+  });
+
+  function sync(links: ReadonlyArray<PendingIssueLink>) {
+    for (const [id, fiber] of delivering) {
+      if (!links.some((link) => link.commandId === id)) {
+        delivering.delete(id);
+        Effect.runFork(Fiber.interrupt(fiber));
+      }
+    }
+    for (const link of links) {
+      if (!delivering.has(link.commandId)) {
+        delivering.set(
+          link.commandId,
+          Effect.runFork(Effect.yieldNow.pipe(Effect.andThen(deliver(link)))),
+        );
+      }
+    }
+  }
+  const unsubscribe = registry.subscribe(readyLinks, sync, { immediate: true });
+  return () => {
+    unsubscribe();
+    sync([]);
+  };
 }
 
 /** A queued thread creation, as much of it as the list needs to show it before the server has it. */

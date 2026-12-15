@@ -3,7 +3,8 @@ import {
   appendIssueReferenceToComposer,
   appendIssueWorkPrompt,
   draftLinkedIssueFromDetail,
-  issueAgentThread,
+  issueThreadKey,
+  issueThreadListAtom,
   issueWorkPrompt,
 } from "@t3tools/client-runtime/issue-agent-tasks";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -514,45 +515,21 @@ export function IssueDetailPanel({
   );
   const listsThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
-  const linkedThreadsTarget =
-    composerDraftTarget === undefined && listsThreads && detail !== null
-      ? {
-          environmentId,
-          input: {
-            tracker: reference.tracker,
-            host: reference.host ?? detail.host,
-            scope: reference.scope,
-            key: reference.key,
-          },
-        }
-      : null;
-  const linkedThreadsKey = linkedThreadsTarget ? JSON.stringify(linkedThreadsTarget) : "";
-  const linkedThreadsQuery = useEnvironmentQuery(
-    linkedThreadsTarget ? issueEnvironment.linkedThreads(linkedThreadsTarget) : null,
+  const relations = useAtomValue(
+    issueThreadListAtom(
+      composerDraftTarget === undefined && listsThreads && detail !== null
+        ? issueEnvironment.linkedThreads({
+            environmentId,
+            input: issueThreadKey(reference, detail),
+          })
+        : null,
+    ),
   );
-  // Retain the last loaded list while a refresh temporarily clears query data.
-  const [lastLinkedThreads, setLastLinkedThreads] = useState({
-    key: linkedThreadsKey,
-    data: linkedThreadsQuery.data,
-  });
-  if (
-    linkedThreadsQuery.data !== null &&
-    (lastLinkedThreads.key !== linkedThreadsKey ||
-      linkedThreadsQuery.data !== lastLinkedThreads.data)
-  ) {
-    setLastLinkedThreads({ key: linkedThreadsKey, data: linkedThreadsQuery.data });
-  }
-  const hasLoadedLinkedThreads =
-    linkedThreadsQuery.isSuccess ||
-    (lastLinkedThreads.key === linkedThreadsKey && lastLinkedThreads.data !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const linkedThreads = visibleLinkedThreads(
-    (
-      linkedThreadsQuery.data ??
-      (lastLinkedThreads.key === linkedThreadsKey ? lastLinkedThreads.data : null)
-    )?.threads ?? [],
+    relations.threads ?? [],
     environmentId,
     loadedThreadRefs,
     hiddenKeys,
@@ -729,22 +706,21 @@ export function IssueDetailPanel({
       draftSession.projectId === reference.projectId;
     const currentPrompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = appendIssueReferenceToComposer(currentPrompt, detail);
+    if (
+      draftId !== null &&
+      matchesDraftProject &&
+      (nextPrompt !== currentPrompt || draftSession.linkedIssue === undefined)
+    ) {
+      store.setDraftThreadContext(draftId, {
+        linkedIssue: draftLinkedIssueFromDetail(reference, detail),
+      });
+    }
     if (nextPrompt === currentPrompt) {
-      if (draftId !== null && matchesDraftProject && draftSession.linkedIssue === undefined) {
-        store.setDraftThreadContext(draftId, {
-          linkedIssue: draftLinkedIssueFromDetail(reference, detail),
-        });
-      }
       toastManager.add({
         type: "info",
         title: messages(msg("Already in the composer")),
       });
       return;
-    }
-    if (draftId !== null && matchesDraftProject) {
-      store.setDraftThreadContext(draftId, {
-        linkedIssue: draftLinkedIssueFromDetail(reference, detail),
-      });
     }
     store.setPrompt(composerDraftTarget, nextPrompt);
     toastManager.add({
@@ -795,17 +771,13 @@ export function IssueDetailPanel({
     });
   };
 
-  const activeLinkedThread = issueAgentThread(linkedThreads);
   const activeLinkedThreads = linkedThreads.filter(
     (candidate) => !candidate.settled && candidate.archivedAt === null,
   );
   const otherLinkedThreads = linkedThreads.filter(
     (candidate) => candidate.settled || candidate.archivedAt !== null,
   );
-  const workActionLabel =
-    activeLinkedThread !== undefined || activeLinkedThreads.length > 0
-      ? gt`Continue thread`
-      : gt`Work on issue`;
+  const workActionLabel = activeLinkedThreads.length > 0 ? gt`Continue thread` : gt`Work on issue`;
 
   const threadActionControl: ReactNode = !canOperate ? null : composerDraftTarget !== undefined ? (
     <SharedTooltipTrigger
@@ -830,13 +802,7 @@ export function IssueDetailPanel({
         <Button
           size="xs"
           variant="default"
-          disabled={
-            startingThread ||
-            (environmentConnected &&
-              listsThreads &&
-              linkedThreadsQuery.isPending &&
-              !hasLoadedLinkedThreads)
-          }
+          disabled={startingThread || (environmentConnected && listsThreads && relations.loading)}
           aria-label={startingThread ? gt`Opening…` : gt`Work on issue`}
           onClick={() => void startNewIssueThread()}
         >

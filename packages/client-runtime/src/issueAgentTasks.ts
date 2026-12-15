@@ -5,6 +5,9 @@ import {
   type IssueRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
 import * as Struct from "effect/Struct";
 
 export const DraftLinkedIssue = ThreadIssueLink.mapFields(Struct.omit(["source", "linkedAt"]));
@@ -35,24 +38,28 @@ function sanitizeLinkUrl(value: string): string {
     .replace(/[()]/g, (char) => (char === "(" ? "%28" : "%29"));
 }
 
-export function draftLinkedIssuesEqual(
-  left: DraftLinkedIssue | undefined,
-  right: DraftLinkedIssue | undefined,
-): boolean {
-  return (
-    left === right ||
-    (left !== undefined &&
-      right !== undefined &&
-      left.tracker === right.tracker &&
-      left.host === right.host &&
-      left.scope === right.scope &&
-      left.key === right.key &&
-      left.projectId === right.projectId &&
-      left.url === right.url &&
-      left.displayKey === right.displayKey &&
-      left.title === right.title)
-  );
+export const draftLinkedIssuesEqual = Schema.toEquivalence(Schema.UndefinedOr(DraftLinkedIssue));
+
+export function issueThreadKey(
+  { tracker, host, scope, key }: IssueRef,
+  detail: Pick<IssueDetail, "host">,
+) {
+  return { tracker, host: host ?? detail.host, scope, key };
 }
+
+// A refresh can clear the result. Retain the last list only for this issue's query.
+export const issueThreadListAtom = Atom.family(
+  (query: Atom.Atom<AsyncResult.AsyncResult<IssueLinkedThreadsResult, unknown>> | null) =>
+    Atom.make((get) => {
+      const result = query && get(query);
+      const threads = result && AsyncResult.getOrElse(result, () => null)?.threads;
+      const previous = Option.getOrNull(
+        get.self<{ threads: IssueLinkedThreadsResult["threads"] | null }>(),
+      );
+      const rows = threads ?? previous?.threads ?? null;
+      return { threads: rows, loading: rows === null && result?.waiting === true };
+    }),
+);
 
 /** Builds the issue link metadata a draft carries until its first send creates the thread. */
 export function draftLinkedIssueFromDetail(
@@ -60,10 +67,7 @@ export function draftLinkedIssueFromDetail(
   detail: Pick<IssueDetail, "host" | "url" | "displayKey" | "title">,
 ): DraftLinkedIssue {
   return {
-    tracker: reference.tracker,
-    host: reference.host ?? detail.host,
-    scope: reference.scope,
-    key: reference.key,
+    ...issueThreadKey(reference, detail),
     projectId: reference.projectId,
     url: detail.url,
     displayKey: detail.displayKey,
@@ -74,15 +78,8 @@ export function draftLinkedIssueFromDetail(
 /** Builds the `thread.issue.link` payload once a draft's first turn creates its thread. */
 export function draftLinkedIssueLinkInput(issue: DraftLinkedIssue, threadId: ThreadId) {
   return {
+    ...issue,
     threadId,
-    tracker: issue.tracker,
-    host: issue.host,
-    scope: issue.scope,
-    key: issue.key,
-    projectId: issue.projectId,
-    url: issue.url,
-    displayKey: issue.displayKey,
-    title: issue.title,
     source: "manual" as const,
   };
 }

@@ -1,4 +1,4 @@
-import { draftLinkedIssueLinkInput } from "@t3tools/client-runtime/issue-agent-tasks";
+import { installIssueLinkDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -22,7 +22,6 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  EnvironmentAuthorizationError,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   threadIssueKeysEqual,
@@ -59,7 +58,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
-import { pendingIssueLinksManager, type PendingIssueLink } from "./pending-issue-links";
+import { pendingIssueLinksManager } from "./pending-issue-links";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -110,7 +109,6 @@ import { clearThreadComposerError, setThreadComposerError } from "./thread-compo
 import { workspaceConnections } from "./workspace";
 
 const threadOutboxDebug = createDebugLogger("thread-outbox");
-const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 function isRpcClientDecodeDefect(error: unknown): boolean {
   if (
@@ -236,7 +234,6 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
       "remove-recovered",
       "remove-restored",
       "persist-issue-link",
-      "remove-issue-link",
     ]),
     messageId: Schema.String,
     cause: Schema.Defect(),
@@ -249,7 +246,7 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
 
 const storage = <A>(
   operation: ThreadOutboxStorageError["operation"],
-  messageId: string,
+  messageId: MessageId,
   write: () => Promise<A>,
 ) =>
   Effect.tryPromise({
@@ -698,7 +695,6 @@ const deliveryInputsAtom = Atom.make((get) => {
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
-    pendingIssueLinks: get(pendingIssueLinksManager.linksAtom),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
     projects: get(environmentProjects.projectsAtom),
@@ -775,98 +771,42 @@ function reportCommandFailure(
 }
 
 const persistPendingCreationIssueLink = Effect.fn("ThreadOutbox.persistPendingIssueLink")(
-  function* (
-    queuedMessage: QueuedThreadMessage,
-    linkedIssue: NonNullable<QueuedThreadCreation["linkedIssue"]>,
-  ) {
+  function* (queuedMessage: QueuedThreadMessage) {
+    const linkedIssue = queuedMessage.creation?.linkedIssue;
+    if (!linkedIssue) return;
+    const { environmentId, threadId, messageId } = queuedMessage;
+    if (
+      !appAtomRegistry
+        .get(workspaceConnections.environmentsAtom)
+        .some((environment) => environment.environmentId === environmentId)
+    )
+      return;
     const liveThread = findThread(
       appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
       queuedMessage,
     );
     if (liveThread?.issues?.some((link) => threadIssueKeysEqual(link, linkedIssue))) {
-      return true;
+      return;
     }
-    return yield* storage("persist-issue-link", queuedMessage.messageId, () =>
+    yield* storage("persist-issue-link", messageId, () =>
       pendingIssueLinksManager.enqueue({
-        environmentId: queuedMessage.environmentId,
-        threadId: queuedMessage.threadId,
+        environmentId,
+        threadId,
         commandId: settingsCommandId(queuedMessage, "link-issue"),
         linkedIssue,
       }),
     ).pipe(
-      Effect.as(true),
       Effect.catch((error) =>
         Effect.logWarning("[thread-outbox] could not persist pending issue link", {
-          environmentId: queuedMessage.environmentId,
-          threadId: queuedMessage.threadId,
-          messageId: queuedMessage.messageId,
-          error: error.cause,
-        }).pipe(Effect.as(false)),
-      ),
-    );
-  },
-);
-
-const deliverPendingIssueLink = Effect.fn("ThreadOutbox.deliverPendingIssueLink")(function* (
-  link: PendingIssueLink,
-) {
-  const removeLink = () =>
-    storage("remove-issue-link", link.commandId, () =>
-      pendingIssueLinksManager.remove(link.commandId),
-    ).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("[thread-outbox] could not remove pending issue link", {
-          environmentId: link.environmentId,
-          threadId: link.threadId,
-          commandId: link.commandId,
+          environmentId,
+          threadId,
+          messageId,
           error: error.cause,
         }).pipe(Effect.andThen(retryDelivery)),
       ),
     );
-  const liveThread = appAtomRegistry
-    .get(environmentThreadShells.threadShellsAtom)
-    .find(
-      (candidate) =>
-        candidate.environmentId === link.environmentId && candidate.id === link.threadId,
-    );
-  if (liveThread?.issues?.some((existing) => threadIssueKeysEqual(existing, link.linkedIssue))) {
-    return yield* removeLink();
-  }
-  if (!readEnvironmentScope(link.environmentId, AuthOrchestrationOperateScope)) {
-    return;
-  }
-  const linkResult = yield* deliveryCommand(threadEnvironment.linkIssue, {
-    environmentId: link.environmentId,
-    input: {
-      ...draftLinkedIssueLinkInput(link.linkedIssue, link.threadId),
-      commandId: link.commandId,
-    },
-  });
-  if (!AsyncResult.isFailure(linkResult)) {
-    return yield* removeLink();
-  }
-  if (!readEnvironmentScope(link.environmentId, AuthOrchestrationOperateScope)) {
-    return;
-  }
-  const error = Cause.squash(linkResult.cause);
-  if (isEnvironmentAuthorizationError(error)) {
-    return yield* retryDelivery;
-  }
-  const action = logThreadOutboxDeliveryFailure({
-    stage: "link-issue",
-    error,
-    interrupted: Cause.hasInterruptsOnly(linkResult.cause),
-    context: {
-      environmentId: link.environmentId,
-      threadId: link.threadId,
-      commandId: link.commandId,
-      cause: linkResult.cause,
-    },
-  });
-  if (action === "retry") return yield* retryDelivery;
-  // Permanent server refusal cannot heal on retry, and the thread itself was already created.
-  return yield* removeLink();
-});
+  },
+);
 
 interface ThreadOutboxRetry {
   readonly attempt: number;
@@ -905,22 +845,19 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
 } {
   let disposed = false;
   const retries = new Map<MessageId, ThreadOutboxRetry>();
-  const issueLinkRetries = new Map<CommandId, ThreadOutboxRetry>();
   let readyEnvironmentIds = new Set<EnvironmentId>();
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
   const acknowledgedExistingThreadMessageIds = new Set<MessageId>();
-  // New-thread creations the server accepted whose pending issue link persistence or outbox removal
-  // still has to finish; retries never re-run startTurn or attachment upload.
-  const deliveredCreations = new Map<
-    MessageId,
-    { readonly revision: number; readonly sequence: number | undefined }
-  >();
-  // Revision and workspace each new task's launch carried. Launch replays by command id, so an
-  // unedited task whose reply was lost is resent in that workspace, not handed back.
+  // Keep the workspace for idempotent launch retries. After acknowledgement only retry local
+  // persistence, never the send or its uploads.
   const launchedCreations = new Map<
     MessageId,
-    { readonly revision: number; readonly workspace: QueuedThreadCreation }
+    {
+      readonly revision: number;
+      readonly workspace: QueuedThreadCreation;
+      readonly delivered?: { readonly sequence: number | undefined };
+    }
   >();
   // Targets the shell may have left out hold their thread family until they leave the queue, so
   // the row stays readable through dispatch.
@@ -945,22 +882,6 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
   const clearRetry = (messageId: MessageId): void => {
     if (!retries.delete(messageId)) return;
     setQueuedMessageRetrying(messageId, false);
-  };
-
-  const issueLinkRetryNotBefore = (commandId: CommandId): number =>
-    issueLinkRetries.get(commandId)?.notBefore ?? 0;
-
-  const scheduleIssueLinkRetry = (commandId: CommandId): void => {
-    if (disposed) return;
-    const attempt = (issueLinkRetries.get(commandId)?.attempt ?? 0) + 1;
-    issueLinkRetries.set(commandId, {
-      attempt,
-      notBefore: Date.now() + threadOutboxRetryDelayMs(attempt),
-    });
-  };
-
-  const clearIssueLinkRetry = (commandId: CommandId): void => {
-    issueLinkRetries.delete(commandId);
   };
 
   // An over-cap draft blocks recovery until the user changes its attachments;
@@ -1216,23 +1137,14 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
     deliveryRevision: number,
     sequence: number | undefined,
   ) {
-    const creation = queuedMessage.creation;
-    if (creation?.linkedIssue !== undefined) {
-      const persistedLink = yield* persistPendingCreationIssueLink(
-        queuedMessage,
-        creation.linkedIssue,
-      );
-      if (!persistedLink) return yield* retryDelivery;
-    }
+    yield* persistPendingCreationIssueLink(queuedMessage);
     const outcome = yield* completeQueuedMessageDelivery(queuedMessage, deliveryRevision, sequence);
     if (outcome === "edited") {
       if (isEditingQueuedMessage(queuedMessage.messageId)) return;
       yield* recoverEditedCreationAfterDelivery(queuedMessage);
-      deliveredCreations.delete(queuedMessage.messageId);
       return;
     }
     if (outcome !== "removed") return yield* retryDelivery;
-    deliveredCreations.delete(queuedMessage.messageId);
   });
 
   const sendQueuedCreation = Effect.fn("ThreadOutbox.sendQueuedCreation")(function* (
@@ -1421,9 +1333,10 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
     }
     const sequence = deliveredSequence(deliveryResult);
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
-    deliveredCreations.set(persistedMessage.messageId, {
+    launchedCreations.set(persistedMessage.messageId, {
       revision: deliveryRevision,
-      sequence,
+      workspace,
+      delivered: { sequence },
     });
     return yield* finishDeliveredCreation(persistedMessage, deliveryRevision, sequence);
   });
@@ -1464,29 +1377,6 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
         ),
       };
     }
-    const deliveredCreation = deliveredCreations.get(messageId);
-    if (nextQueuedMessage.creation !== undefined && deliveredCreation !== undefined) {
-      if (editingQueuedMessageIds[messageId]) {
-        return { _tag: "Wait" };
-      }
-      if (retryNotBefore(messageId) > Date.now()) {
-        return { _tag: "Wait", until: retryNotBefore(messageId) };
-      }
-      return {
-        _tag: "Dispatch",
-        messageId,
-        run: Effect.gen(function* () {
-          if (!(yield* confirmQueued(nextQueuedMessage)) || isEditingQueuedMessage(messageId)) {
-            return;
-          }
-          yield* finishDeliveredCreation(
-            nextQueuedMessage,
-            deliveredCreation.revision,
-            deliveredCreation.sequence,
-          );
-        }),
-      };
-    }
     if (editingQueuedMessageIds[messageId]) {
       return { _tag: "Wait" };
     }
@@ -1500,6 +1390,20 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
     }
     if (retryNotBefore(messageId) > Date.now()) {
       return { _tag: "Wait", until: retryNotBefore(messageId) };
+    }
+    const launch = launchedCreations.get(messageId);
+    const delivered = launch?.delivered;
+    if (nextQueuedMessage.creation !== undefined && launch && delivered) {
+      return {
+        _tag: "Dispatch",
+        messageId,
+        run: Effect.gen(function* () {
+          if (!(yield* confirmQueued(nextQueuedMessage)) || isEditingQueuedMessage(messageId)) {
+            return;
+          }
+          yield* finishDeliveredCreation(nextQueuedMessage, launch.revision, delivered.sequence);
+        }),
+      };
     }
     let thread = findThread(threads, nextQueuedMessage);
     if (thread && scopedThreadKey(thread.environmentId, thread.id) !== threadKey) {
@@ -1551,8 +1455,7 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
       }
     }
     const resendLaunch =
-      creation !== undefined &&
-      launchedCreations.get(messageId)?.revision === threadOutboxRevision(messageId);
+      creation !== undefined && launch?.revision === threadOutboxRevision(messageId);
     const deliveryAction = resolveThreadOutboxDeliveryAction({
       isCreation: creation !== undefined,
       // A resend goes through the same gates as the first launch.
@@ -1654,13 +1557,7 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
       }
       if (deliveryAction === "remove") {
         if (creation !== undefined) {
-          if (creation.linkedIssue !== undefined) {
-            const persistedLink = yield* persistPendingCreationIssueLink(
-              nextQueuedMessage,
-              creation.linkedIssue,
-            );
-            if (!persistedLink) return yield* retryDelivery;
-          }
+          yield* persistPendingCreationIssueLink(nextQueuedMessage);
           // Edited since launch, or launched before a restart that lost the revision: hand it back.
           return yield* recoverEditedCreationAfterDelivery(nextQueuedMessage);
         }
@@ -1690,77 +1587,6 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
   // reconsider its head; the fiber closes it before reading the inputs, so no wake is lost.
   // An entry outlives its interrupted fiber until that fiber exits, so a thread never has two.
   const threadFibers = new Map<string, ThreadFiber>();
-  // Independent per-command fibers for post-creation issue links, decoupled from the thread FIFO.
-  const issueLinkFibers = new Map<CommandId, ThreadFiber>();
-
-  const nextIssueLinkStep = (
-    commandId: CommandId,
-    inputs: Atom.Type<typeof deliveryInputsAtom>,
-  ):
-    | { readonly _tag: "Wait"; readonly until?: number }
-    | { readonly _tag: "Dispatch"; readonly link: PendingIssueLink } => {
-    const link = inputs.pendingIssueLinks.find((candidate) => candidate.commandId === commandId);
-    if (!link) return { _tag: "Wait" };
-    if (issueLinkRetryNotBefore(commandId) > Date.now()) {
-      return { _tag: "Wait", until: issueLinkRetryNotBefore(commandId) };
-    }
-    const existingThread = inputs.threads.find(
-      (candidate) =>
-        candidate.environmentId === link.environmentId && candidate.id === link.threadId,
-    );
-    if (
-      existingThread?.issues?.some((existing) => threadIssueKeysEqual(existing, link.linkedIssue))
-    ) {
-      return { _tag: "Dispatch", link };
-    }
-    const environment = inputs.connectedEnvironments.find(
-      (candidate) => candidate.environmentId === link.environmentId,
-    );
-    if (
-      environment?.connectionState !== "connected" ||
-      !inputs.operableEnvironments.has(link.environmentId)
-    ) {
-      return { _tag: "Wait" };
-    }
-    return { _tag: "Dispatch", link };
-  };
-
-  const deliverIssueLinkFiber = (commandId: CommandId, wake: Latch.Latch) =>
-    Effect.forever(
-      Effect.gen(function* () {
-        yield* wake.close;
-        const inputs = appAtomRegistry.get(deliveryInputsAtom);
-        const step = nextIssueLinkStep(commandId, inputs);
-        if (step._tag === "Wait") {
-          if (step.until === undefined) {
-            yield* wake.await;
-            return;
-          }
-          const now = yield* Clock.currentTimeMillis;
-          yield* wake.await.pipe(
-            Effect.timeoutOrElse({
-              duration: Math.max(0, step.until - now),
-              orElse: () => Effect.void,
-            }),
-          );
-          return;
-        }
-        const handled = yield* deliverPendingIssueLink(step.link).pipe(
-          Effect.as(true),
-          Effect.catchTags({ DeliveryRetry: () => Effect.succeed(false) }),
-          Effect.catchDefect((error) =>
-            Effect.logWarning("[thread-outbox] pending issue link delivery threw", {
-              commandId,
-              error,
-            }).pipe(Effect.as(false)),
-          ),
-          Effect.uninterruptible,
-        );
-        if (handled) clearIssueLinkRetry(commandId);
-        else scheduleIssueLinkRetry(commandId);
-      }),
-    );
-
   const deliverThread = (threadKey: string, wake: Latch.Latch) =>
     Effect.forever(
       Effect.gen(function* () {
@@ -1808,13 +1634,12 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
 
   function wakeThreads(): void {
     for (const { wake } of threadFibers.values()) wake.openUnsafe();
-    for (const { wake } of issueLinkFibers.values()) wake.openUnsafe();
   }
 
   /** Starts a fiber for each thread with queued messages, stops the rest, and wakes them all. */
   function onInputs(): void {
     if (disposed) return;
-    const { queuedMessagesByThreadKey, pendingIssueLinks, serverConfigs, connectedEnvironments } =
+    const { queuedMessagesByThreadKey, serverConfigs, connectedEnvironments } =
       appAtomRegistry.get(deliveryInputsAtom);
     const queued = Object.values(queuedMessagesByThreadKey).flat();
     // Failures while an environment was unreachable say nothing about it now; a backoff
@@ -1833,19 +1658,11 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
         clearRetry(message.messageId);
       }
     }
-    for (const link of pendingIssueLinks) {
-      if (ready.has(link.environmentId) && !readyEnvironmentIds.has(link.environmentId)) {
-        clearIssueLinkRetry(link.commandId);
-      }
-    }
     readyEnvironmentIds = ready;
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
-    }
-    for (const messageId of deliveredCreations.keys()) {
-      if (!queuedMessageIds.has(messageId)) deliveredCreations.delete(messageId);
     }
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
@@ -1855,33 +1672,6 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
         release();
         familyMounts.delete(messageId);
       }
-    }
-
-    const pendingIssueLinkIds = new Set(pendingIssueLinks.map((link) => link.commandId));
-    for (const commandId of issueLinkRetries.keys()) {
-      if (!pendingIssueLinkIds.has(commandId)) issueLinkRetries.delete(commandId);
-    }
-    for (const [commandId, entry] of issueLinkFibers) {
-      if (pendingIssueLinkIds.has(commandId) || entry.retiring) continue;
-      entry.retiring = true;
-      if (entry.fiber !== undefined) Effect.runFork(Fiber.interrupt(entry.fiber));
-    }
-    for (const link of pendingIssueLinks) {
-      if (issueLinkFibers.has(link.commandId)) continue;
-      const entry: ThreadFiber = {
-        wake: Latch.makeUnsafe(true),
-        fiber: undefined,
-        retiring: false,
-      };
-      issueLinkFibers.set(link.commandId, entry);
-      const fiber = Effect.runFork(deliverIssueLinkFiber(link.commandId, entry.wake));
-      entry.fiber = fiber;
-      fiber.addObserver(() => {
-        if (issueLinkFibers.get(link.commandId) !== entry) return;
-        issueLinkFibers.delete(link.commandId);
-        if (!disposed) onInputs();
-      });
-      if (entry.retiring) Effect.runFork(Fiber.interrupt(fiber));
     }
 
     for (const [threadKey, entry] of threadFibers) {
@@ -1911,6 +1701,25 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
     wakeThreads();
   }
 
+  const stopIssueLinks = installIssueLinkDelivery({
+    registry: appAtomRegistry,
+    linksAtom: pendingIssueLinksManager.linksAtom,
+    threadsAtom: environmentThreadShells.threadShellsAtom,
+    readyAtom: Atom.family((id: EnvironmentId) =>
+      Atom.make((get) => {
+        const { connectedEnvironments, operableEnvironments } = get(deliveryInputsAtom);
+        return (
+          operableEnvironments.has(id) &&
+          connectedEnvironments.some(
+            (env) => env.environmentId === id && env.connectionState === "connected",
+          )
+        );
+      }),
+    ),
+    hasAccess: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
+    linkIssue: threadEnvironment.linkIssue,
+    remove: pendingIssueLinksManager.remove,
+  });
   const stopDelivering = appAtomRegistry.subscribe(deliveryInputsAtom, onInputs, {
     immediate: true,
   });
@@ -1936,11 +1745,7 @@ export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => 
       }
       threadFibers.clear();
       retries.clear();
-      for (const { fiber } of issueLinkFibers.values()) {
-        if (fiber !== undefined) Effect.runFork(Fiber.interrupt(fiber));
-      }
-      issueLinkFibers.clear();
-      issueLinkRetries.clear();
+      stopIssueLinks();
       appAtomRegistry.set(retryingQueuedMessageIdsAtom, {});
       for (const blocked of blockedRecoveries.values()) blocked.unsubscribe();
       blockedRecoveries.clear();
@@ -1978,98 +1783,32 @@ function loadThreadOutbox(isActive: () => boolean, onRetry?: () => void): void {
   });
 }
 
-function installPendingIssueLinksLoad(isActive: () => boolean): {
-  readonly retry: () => void;
-  readonly dispose: () => void;
-} {
-  let wake: Latch.Latch | null = null;
-  let fiber: Fiber.Fiber<void, never> | null = null;
-  let stopWatchingConnections: (() => void) | null = null;
-  let retryRequested = false;
-  let disposed = false;
-
-  const isRunning = () => !disposed && isActive();
-
-  const stopRetry = () => {
-    stopWatchingConnections?.();
-    stopWatchingConnections = null;
-    const currentFiber = fiber;
-    fiber = null;
-    wake = null;
-    if (currentFiber !== null) Effect.runFork(Fiber.interrupt(currentFiber));
-  };
-
-  const startRetry = () => {
-    if (!isRunning() || fiber !== null) return;
-    const retryWake = Latch.makeUnsafe(retryRequested);
-    retryRequested = false;
-    wake = retryWake;
-    let connectedIds = new Set(
-      appAtomRegistry
-        .get(workspaceConnections.environmentsAtom)
-        .filter((environment) => environment.connectionState === "connected")
-        .map((environment) => environment.environmentId),
-    );
-    stopWatchingConnections = appAtomRegistry.subscribe(
-      workspaceConnections.environmentsAtom,
-      (environments) => {
-        const nextConnectedIds = new Set(
-          environments
-            .filter((environment) => environment.connectionState === "connected")
-            .map((environment) => environment.environmentId),
-        );
-        const reconnected = [...nextConnectedIds].some((id) => !connectedIds.has(id));
-        connectedIds = nextConnectedIds;
-        if (reconnected) retryWake.openUnsafe();
-      },
-    );
-    const retryFiber = Effect.runFork(
-      Effect.gen(function* () {
-        let attempt = 0;
-        while (isRunning()) {
-          attempt += 1;
-          if (attempt <= PENDING_ISSUE_LINKS_LOAD_BACKOFF_ATTEMPTS) {
-            yield* retryWake.await.pipe(
-              Effect.timeoutOrElse({
-                duration: threadOutboxRetryDelayMs(attempt),
-                orElse: () => Effect.void,
-              }),
-            );
-          } else {
-            yield* retryWake.await;
-          }
-          yield* retryWake.close;
-          if (!isRunning()) return;
-          const loaded = yield* Effect.promise(() => pendingIssueLinksManager.load());
-          if (loaded) return;
-        }
-      }),
-    );
-    fiber = retryFiber;
-    retryFiber.addObserver(() => {
-      if (fiber !== retryFiber) return;
-      stopWatchingConnections?.();
-      stopWatchingConnections = null;
-      fiber = null;
-      wake = null;
+function installPendingIssueLinksLoad(isActive: () => boolean) {
+  let attempts = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let loading = false;
+  let loaded = false;
+  const retry = () => {
+    if (!isActive() || loaded || loading) return;
+    clearTimeout(timer);
+    loading = true;
+    void pendingIssueLinksManager.load().then((success) => {
+      loading = false;
+      loaded = success;
+      if (!isActive()) return;
+      if (loaded) unsubscribe();
+      else if (++attempts <= PENDING_ISSUE_LINKS_LOAD_BACKOFF_ATTEMPTS) {
+        timer = setTimeout(retry, threadOutboxRetryDelayMs(attempts));
+      }
     });
   };
-
-  void pendingIssueLinksManager.load().then((loaded) => {
-    if (!loaded && isRunning()) {
-      startRetry();
-    }
-  });
-
+  const unsubscribe = appAtomRegistry.subscribe(workspaceConnections.environmentsAtom, retry);
+  retry();
   return {
-    retry: () => {
-      if (!isRunning()) return;
-      if (wake !== null) wake.openUnsafe();
-      else retryRequested = true;
-    },
+    retry,
     dispose: () => {
-      disposed = true;
-      stopRetry();
+      clearTimeout(timer);
+      unsubscribe();
     },
   };
 }

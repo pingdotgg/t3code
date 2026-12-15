@@ -1,14 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  DraftLinkedIssue,
-  draftLinkedIssueLinkInput,
-} from "@t3tools/client-runtime/issue-agent-tasks";
+import { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pendingThreadCreationShell,
+  installIssueLinkDelivery,
+  PendingIssueLink,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
@@ -16,7 +15,6 @@ import {
 import {
   AuthOrchestrationOperateScope,
   CommandId,
-  EnvironmentAuthorizationError,
   EnvironmentId,
   MessageId,
   ModelSelection,
@@ -106,14 +104,6 @@ const QueuedNewChat = Schema.Struct({
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
-const PendingIssueLink = Schema.Struct({
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  commandId: CommandId,
-  linkedIssue: DraftLinkedIssue,
-});
-type PendingIssueLink = typeof PendingIssueLink.Type;
-
 const OutboxFile = Schema.Struct({
   chats: Schema.Array(Schema.Unknown),
   pendingIssueLinks: Schema.optional(Schema.Array(Schema.Unknown)),
@@ -121,7 +111,6 @@ const OutboxFile = Schema.Struct({
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(OutboxFile));
 const isQueuedNewChat = Schema.is(QueuedNewChat);
 const isPendingIssueLink = Schema.is(PendingIssueLink);
-const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 const encodeFile = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -146,36 +135,9 @@ type MessageIdSet = Readonly<Partial<Record<MessageId, true>>>;
 const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 const heldAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 
-type PendingIssueLinkDeliveryState =
-  | { readonly phase: "queued"; readonly attempt: number }
-  | { readonly phase: "sending"; readonly attempt: number }
-  | {
-      readonly phase: "backingOff";
-      readonly attempt: number;
-      readonly timer: ReturnType<typeof setTimeout>;
-    };
-
-const pendingIssueLinkDeliveryAtom = Atom.make<
-  Readonly<Partial<Record<CommandId, PendingIssueLinkDeliveryState>>>
->({}).pipe(Atom.keepAlive, Atom.withLabel("nitro:thread-outbox:issue-link-delivery"));
-
 function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
   const { [messageId]: _current, ...rest } = appAtomRegistry.get(atom);
   appAtomRegistry.set(atom, on ? { ...rest, [messageId]: true } : rest);
-}
-
-function setIssueLinkDeliveryState(
-  commandId: CommandId,
-  next: PendingIssueLinkDeliveryState | null,
-) {
-  const current = appAtomRegistry.get(pendingIssueLinkDeliveryAtom);
-  const previous = current[commandId];
-  if (previous?.phase === "backingOff") clearTimeout(previous.timer);
-  const { [commandId]: _removed, ...rest } = current;
-  appAtomRegistry.set(
-    pendingIssueLinkDeliveryAtom,
-    next === null ? rest : { ...rest, [commandId]: next },
-  );
 }
 
 const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -261,17 +223,6 @@ export function withLaunchingThreads(
   return listed;
 }
 
-const deliverableIssueLinksAtom = Atom.make((get) => {
-  const states = get(pendingIssueLinkDeliveryAtom);
-  return get(pendingIssueLinksAtom).filter((link) => {
-    const state = states[link.commandId];
-    return (
-      (state === undefined || state.phase === "queued") &&
-      get(environmentReadyAtom(link.environmentId))
-    );
-  });
-}).pipe(Atom.withLabel("nitro:thread-outbox:deliverable-issue-links"));
-
 let writes: Promise<void> = Promise.resolve();
 
 const readPendingIssueLinks = () => appAtomRegistry.get(pendingIssueLinksAtom);
@@ -320,16 +271,6 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
     return next === null ? [] : [next];
   });
   return setOutbox(chats);
-}
-
-function removePendingIssueLink(commandId: CommandId): Promise<void> {
-  // Drop the link before its delivery state, or the drain sends it again.
-  const written = setOutbox(
-    readOutbox(),
-    readPendingIssueLinks().filter((link) => link.commandId !== commandId),
-  );
-  setIssueLinkDeliveryState(commandId, null);
-  return written;
 }
 
 const attempts = new Map<MessageId, number>();
@@ -523,98 +464,6 @@ async function deliver(chat: QueuedNewChat) {
   }
 }
 
-function scheduleIssueLinkRetry(commandId: CommandId, attempt: number) {
-  // Its environment was removed while it was sending.
-  if (!readPendingIssueLinks().some((link) => link.commandId === commandId)) {
-    setIssueLinkDeliveryState(commandId, null);
-    return;
-  }
-  const nextAttempt = attempt + 1;
-  const timer = setTimeout(() => {
-    const current = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[commandId];
-    if (current?.phase !== "backingOff" || current.timer !== timer) return;
-    setIssueLinkDeliveryState(commandId, { phase: "queued", attempt: nextAttempt });
-  }, threadOutboxRetryDelayMs(nextAttempt));
-  setIssueLinkDeliveryState(commandId, {
-    phase: "backingOff",
-    attempt: nextAttempt,
-    timer,
-  });
-}
-
-async function deliverPendingIssueLink(link: PendingIssueLink) {
-  const previous = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[link.commandId];
-  if (previous !== undefined && previous.phase !== "queued") return;
-  const attempt = previous?.attempt ?? 0;
-  setIssueLinkDeliveryState(link.commandId, { phase: "sending", attempt });
-  let settled = false;
-  try {
-    if (threadHasLinkedIssue(link.environmentId, link.threadId, link.linkedIssue)) {
-      settled = true;
-      await removePendingIssueLink(link.commandId);
-      return;
-    }
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.linkIssue,
-      {
-        environmentId: link.environmentId,
-        input: {
-          ...draftLinkedIssueLinkInput(link.linkedIssue, link.threadId),
-          commandId: link.commandId,
-        },
-      },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") {
-      appAtomRegistry.refresh(
-        issues.linkedThreads({
-          environmentId: link.environmentId,
-          input: {
-            tracker: link.linkedIssue.tracker,
-            host: link.linkedIssue.host,
-            scope: link.linkedIssue.scope,
-            key: link.linkedIssue.key,
-          },
-        }),
-      );
-      settled = true;
-      await removePendingIssueLink(link.commandId);
-      return;
-    }
-    const error = Cause.squash(result.cause);
-    const hasOperateScope = sessionHasScope(
-      appAtomRegistry.get(environmentSession.sessionStateAtom(link.environmentId)),
-      AuthOrchestrationOperateScope,
-    );
-    if (!hasOperateScope) {
-      settled = true;
-      setIssueLinkDeliveryState(link.commandId, { phase: "queued", attempt: 0 });
-      return;
-    }
-    if (
-      Cause.hasInterrupts(result.cause) ||
-      isEnvironmentAuthorizationError(error) ||
-      shouldRetryThreadOutboxDelivery(error)
-    ) {
-      settled = true;
-      scheduleIssueLinkRetry(link.commandId, attempt);
-      return;
-    }
-    console.warn("[thread-outbox] could not link issue to created thread", {
-      environmentId: link.environmentId,
-      threadId: link.threadId,
-      error,
-    });
-    settled = true;
-    await removePendingIssueLink(link.commandId);
-  } finally {
-    if (!settled) {
-      scheduleIssueLinkRetry(link.commandId, attempt);
-    }
-  }
-}
-
 function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback: string) {
   const error = Cause.squash(cause);
   if (Cause.hasInterrupts(cause) || shouldRetryThreadOutboxDelivery(error)) {
@@ -676,13 +525,6 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-function drainPendingIssueLinks(links: ReadonlyArray<PendingIssueLink>) {
-  for (const link of links) {
-    const state = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[link.commandId];
-    if (state === undefined || state.phase === "queued") void deliverPendingIssueLink(link);
-  }
-}
-
 let started: Promise<void> | undefined;
 
 /** Drops a removed environment's pending issue links and their retry timers. */
@@ -690,14 +532,8 @@ async function clearEnvironmentIssueLinks(environmentId: EnvironmentId): Promise
   // After the saved file is read, so a removed link is not restored from it later.
   await startThreadOutbox();
   const links = readPendingIssueLinks();
-  const removed = links.filter((link) => link.environmentId === environmentId);
-  if (removed.length === 0) return;
-  const written = setOutbox(
-    readOutbox(),
-    links.filter((link) => link.environmentId !== environmentId),
-  );
-  for (const link of removed) setIssueLinkDeliveryState(link.commandId, null);
-  await written;
+  const kept = links.filter((link) => link.environmentId !== environmentId);
+  if (kept.length !== links.length) await setOutbox(readOutbox(), kept);
 }
 
 /** Reads the saved outbox and sends whatever can go. Call once at app start. */
@@ -716,20 +552,29 @@ export function startThreadOutbox(): Promise<void> {
         const restored = chats.filter((chat) => !ids.has(chat.messageId));
         if (restored.length > 0) publishOutbox([...outbox, ...restored]);
       }
-      const savedLinks = Option.isSome(saved)
-        ? (saved.value.pendingIssueLinks ?? []).filter(isPendingIssueLink)
-        : [];
-      if (savedLinks.length > 0) {
-        const current = readPendingIssueLinks();
-        const ids = new Set(current.map((link) => link.commandId));
-        const restored = savedLinks.filter((link) => !ids.has(link.commandId));
-        if (restored.length > 0) {
-          appAtomRegistry.set(pendingIssueLinksAtom, [...current, ...restored]);
-        }
+      if (Option.isSome(saved) && saved.value.pendingIssueLinks) {
+        appAtomRegistry.set(
+          pendingIssueLinksAtom,
+          saved.value.pendingIssueLinks.filter(isPendingIssueLink),
+        );
       }
       appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
-      appAtomRegistry.subscribe(deliverableIssueLinksAtom, drainPendingIssueLinks, {
-        immediate: true,
+      installIssueLinkDelivery({
+        registry: appAtomRegistry,
+        linksAtom: pendingIssueLinksAtom,
+        threadsAtom: environmentThreadShells.threadShellsAtom,
+        readyAtom: environmentReadyAtom,
+        hasAccess: readEnvironmentReady,
+        linkIssue: threadEnvironment.linkIssue,
+        remove: (id) =>
+          setOutbox(
+            readOutbox(),
+            readPendingIssueLinks().filter((link) => link.commandId !== id),
+          ),
+        onLinked: ({ environmentId, linkedIssue: { tracker, host, scope, key } }) =>
+          appAtomRegistry.refresh(
+            issues.linkedThreads({ environmentId, input: { tracker, host, scope, key } }),
+          ),
       });
     });
   return started;

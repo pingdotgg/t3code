@@ -8,9 +8,11 @@ import {
 import type { MenuAction } from "@react-native-menu/menu";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  appendIssueWorkPrompt,
+  issueWorkPrompt,
   draftLinkedIssueFromDetail,
   issueAgentThread,
+  issueThreadKey,
+  issueThreadListAtom,
 } from "@t3tools/client-runtime/issue-agent-tasks";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -26,7 +28,6 @@ import { useRef, useState } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { issueEnvironment } from "../../state/issues";
-import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import {
@@ -46,42 +47,26 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
   const listsThreads =
     useEnvironmentServerConfig(target.environmentId)?.environment.capabilities
       .issueLinkedThreads === true;
-  const host = params.host ?? detail?.host ?? null;
-  const reference =
-    detail && host !== null
-      ? {
-          environmentId: target.environmentId,
-          input: {
-            tracker: target.input.tracker,
-            host,
-            scope: target.input.scope,
-            key: target.input.key,
-          },
-        }
-      : null;
-  const key = reference ? JSON.stringify(reference) : "";
   const route = useRoute();
   // The iOS synthetic workspace parent's focus differs from the visible detail's focus.
   const focused = useNavigationState((state) => state.routes[state.index]?.key === route.key);
-  const relations = useEnvironmentQuery(
-    reference && listsThreads && focused ? issueEnvironment.linkedThreads(reference) : null,
+  const relations = useAtomValue(
+    issueThreadListAtom(
+      detail && listsThreads && focused
+        ? issueEnvironment.linkedThreads({
+            environmentId: target.environmentId,
+            input: issueThreadKey(target.input, detail),
+          })
+        : null,
+    ),
   );
-  const [lastRelations, setLastRelations] = useState({ key, data: relations.data });
-  if (
-    relations.data !== null &&
-    (lastRelations.key !== key || relations.data !== lastRelations.data)
-  ) {
-    setLastRelations({ key, data: relations.data });
-  }
-  const hasLoadedRelations =
-    relations.isSuccess || (lastRelations.key === key && lastRelations.data !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
   const loadedThreadRefs = useAtomValue(
     environmentThreadShells.environmentThreadRefsAtom(target.environmentId),
   );
   const threads = visibleLinkedThreads(
-    (relations.data ?? (lastRelations.key === key ? lastRelations.data : null))?.threads ?? [],
+    relations.threads ?? [],
     target.environmentId,
     loadedThreadRefs,
     hiddenKeys,
@@ -114,12 +99,9 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
         projectId: target.input.projectId,
       });
       updateComposerDraftSettings(draftKey, {
-        linkedIssue: draftLinkedIssueFromDetail(
-          { ...target.input, host: target.input.host ?? detail.host },
-          detail,
-        ),
+        linkedIssue: draftLinkedIssueFromDetail(target.input, detail),
       });
-      setComposerDraftText(draftKey, appendIssueWorkPrompt("", detail));
+      setComposerDraftText(draftKey, issueWorkPrompt(detail));
       navigation.dispatch(
         StackActions.push("Thread", {
           draft: {
@@ -135,13 +117,14 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Couldn't open a thread`,
-        cause instanceof Error ? (errorDisplayMessage(cause, resolve) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, resolve) ?? cause.message)
+          : gt`Try again.`,
       );
     }
   };
 
-  const disabled =
-    busy || !detail || (connected && listsThreads && relations.isPending && !hasLoadedRelations);
+  const disabled = busy || !detail || (connected && relations.loading);
 
   const start = (threadId?: string) => {
     if (disabled) return;
