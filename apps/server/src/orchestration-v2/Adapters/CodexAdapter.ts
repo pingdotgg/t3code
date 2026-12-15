@@ -3064,6 +3064,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const response = yield* client.raw.request("thread/sample", {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
+              turnTrigger: "automation",
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             });
