@@ -457,7 +457,7 @@ export function buildSidebarThreadMenuItems(
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: t("Mark unread") }]
       : []),
-    ...botSupervisionItems(state, t),
+    ...botSupervisionItems(state, t).map(({ icon: _icon, ...item }) => item),
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.grouped !== undefined

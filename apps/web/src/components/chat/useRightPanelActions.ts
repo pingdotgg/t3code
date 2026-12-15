@@ -24,7 +24,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useDiffPanelStore } from "../../diffPanelStore";
+import {
+  resolveThreadWorkspaceRepository,
+  selectThreadDiffPanelSelection,
+  useDiffPanelStore,
+} from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
@@ -124,14 +128,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const workspace = useQuietThreadShell(activeThreadRef)?.workspace;
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
     const { byThreadKey, toggle } = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
+    const diffStore = useDiffPanelStore.getState();
+    const resolvedRepoId = resolveThreadWorkspaceRepository(
+      workspace,
+      diffStore.selectedRepositoryByThreadKey[scopedThreadKey(activeThreadRef)],
+    )?.id;
     // Without a Git diff, only a retained tool-call diff still has something to show.
     const retainsToolCallDiff =
       surfaces.some((surface) => surface.kind === "diff") &&
-      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
+      selectThreadDiffPanelSelection(diffStore, activeThreadRef, resolvedRepoId).kind ===
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (!diffOpen) {
@@ -168,7 +178,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
-  const workspace = useQuietThreadShell(activeThreadRef)?.workspace;
   const selectDiffRepository = (resourceId?: import("@t3tools/contracts").ExecutionResourceId) => {
     if (!activeThreadRef || !workspace) return;
     const store = useDiffPanelStore.getState();
@@ -357,6 +366,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
     if (!isServerThread || !activeThreadRef) return;
+    selectDiffRepository();
     useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();

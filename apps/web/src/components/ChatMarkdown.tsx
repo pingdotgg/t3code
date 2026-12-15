@@ -159,7 +159,7 @@ import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primar
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-import { useDiffPanelStore } from "../diffPanelStore";
+import { resolveWorkspaceRepositoryIdForPath, useDiffPanelStore } from "../diffPanelStore";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
@@ -1083,6 +1083,13 @@ function useChatMarkdownState(
       const [path] = found;
       if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
         return () => {
+          const resourceId = resolveWorkspaceRepositoryIdForPath(
+            readThreadShell(threadRef)?.workspace,
+            cwd,
+          );
+          if (resourceId) {
+            useDiffPanelStore.getState().selectRepository(threadRef, resourceId);
+          }
           useDiffPanelStore.getState().selectTurn(threadRef, summary.runId, path);
           useRightPanelStore.getState().open(threadRef, "diff");
         };

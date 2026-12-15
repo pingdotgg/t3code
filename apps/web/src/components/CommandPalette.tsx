@@ -197,6 +197,7 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
+  REQUIREMENTS_PANEL_REF,
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
@@ -584,20 +585,25 @@ function OpenCommandPaletteDialog(props: {
       ? BOT_UNAVAILABLE_PERMISSION_ATOM
       : serverEnvironment.ensureBot.permissionAtom(botTarget.environmentId),
   );
+  const isRequirementsRoute = pathname === "/requirements" || pathname === "/bot";
   const referencePanelRef =
     pathname === "/pull-requests"
       ? environments.some((environment) => environment.serverConfig !== null)
         ? PULL_REQUESTS_PANEL_REF
         : null
-      : pathname === "/issues"
+      : isRequirementsRoute
         ? issuesPanelEnvironmentId !== null
-          ? ISSUES_PANEL_REF
+          ? REQUIREMENTS_PANEL_REF
           : null
-        : activeThread
-          ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-          : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
-            ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
-            : null;
+        : pathname === "/issues"
+          ? issuesPanelEnvironmentId !== null
+            ? ISSUES_PANEL_REF
+            : null
+          : activeThread
+            ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+            : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
+              ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
+              : null;
   const activeCopyThreadOrDraft =
     activeThread ?? (paletteRouteTarget?.kind === "draft" ? activeDraftThread : null);
   const activeCopyProject = activeCopyThreadOrDraft
@@ -616,11 +622,15 @@ function OpenCommandPaletteDialog(props: {
   );
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
-    fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
+    fallbackEnvironmentId:
+      pathname === "/issues" || isRequirementsRoute ? issuesPanelEnvironmentId : null,
     workspaceRoot:
       activeCopyThreadOrDraft?.worktreePath ?? activeCopyProject?.workspaceRoot ?? null,
     thread:
-      pathname === "/pull-requests" || pathname === "/issues" || !activeThread
+      pathname === "/pull-requests" ||
+      pathname === "/issues" ||
+      isRequirementsRoute ||
+      !activeThread
         ? null
         : {
             threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),

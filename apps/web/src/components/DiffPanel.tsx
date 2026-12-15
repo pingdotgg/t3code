@@ -54,6 +54,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import {
   type DiffPanelSelection,
+  resolveThreadWorkspaceRepository,
   resolveToolCallDiffTarget,
   selectThreadBranchBaseRef,
   selectThreadGitRepositoryPath,
@@ -365,12 +366,7 @@ export default function DiffPanel({
       ? state.selectedRepositoryByThreadKey[scopedThreadKey(routeThreadRef)]
       : undefined,
   );
-  const primaryResourceId = serverThread?.workspace?.bindings.find(
-    (binding) => binding.rootId === serverThread.workspace?.primaryRootId,
-  )?.resourceId;
-  const repository =
-    serverThread?.workspace?.resources.find((resource) => resource.id === selectedResourceId) ??
-    serverThread?.workspace?.resources.find((resource) => resource.id === primaryResourceId);
+  const repository = resolveThreadWorkspaceRepository(serverThread?.workspace, selectedResourceId);
   const repositoryTarget =
     serverThread?.workspace && repository && routeThreadRef
       ? {
@@ -1732,7 +1728,12 @@ export default function DiffPanel({
               </TooltipPopup>
             </Tooltip>
             <SharedTooltipTrigger
-              render={<span aria-hidden className="hidden @max-[20rem]/diff-refs:inline" />}
+              render={
+                <span
+                  aria-hidden
+                  className="hidden shrink-0 whitespace-nowrap @max-[20rem]/diff-refs:inline"
+                />
+              }
               label={`${comparisonHeadRef} → ${comparisonBaseRef}`}
               side="top"
             >

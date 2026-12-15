@@ -41,6 +41,7 @@ import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useEffect,
@@ -1386,9 +1387,16 @@ function TerminalSessionViewport({
     terminal?.focus();
   };
   const findTotal = find.matches.length;
+  const handleFindShortcutKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (find.open && isTerminalFindShortcut(event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+      openFind();
+    }
+  };
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full" onKeyDown={handleFindShortcutKeyDown}>
       <div
         ref={attachContainer}
         tabIndex={-1}

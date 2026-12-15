@@ -1,4 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ExecutionResourceId,
+  RunId,
+  ThreadId,
+  WorkspaceRevisionId,
+  WorkspaceRootId,
+} from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
@@ -8,6 +16,7 @@ import { commands, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import "../index.css";
 
+import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -96,14 +105,21 @@ vi.mock(import("../state/filesystem"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const threadShells = vi.hoisted(() => new Map<string, unknown>());
+const threadCheckpointSummaries = vi.hoisted(() => new Map<string, unknown>());
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
     readThreadShell: ((ref: { threadId: string }) => {
+      const shell = threadShells.get(ref.threadId);
+      if (shell !== undefined) return shell;
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
     }) as never,
+    readThreadCheckpointSummaries: ((ref: { threadId: string }) =>
+      threadCheckpointSummaries.get(ref.threadId) ??
+      actual.readThreadCheckpointSummaries(ref as never)) as never,
   };
 });
 vi.mock(import("../remoteOpen"), async (original) => ({
@@ -169,6 +185,8 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  threadShells.clear();
+  threadCheckpointSummaries.clear();
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
 }
@@ -458,6 +476,94 @@ describe("ChatMarkdown workspace file opens", () => {
     environmentId: EnvironmentId.make("workspace"),
     threadId: ThreadId.make("thread"),
   };
+
+  it("selects the file's repository before opening its turn diff", async () => {
+    setup();
+    const ref = {
+      environmentId: EnvironmentId.make("workspace"),
+      threadId: ThreadId.make("thread-multi-repo"),
+    };
+    const primary = ExecutionResourceId.make("frontend");
+    const secondary = ExecutionResourceId.make("backend");
+    const primaryRoot = WorkspaceRootId.make("frontend-root");
+    const secondaryRoot = WorkspaceRootId.make("backend-root");
+    threadShells.set(ref.threadId, {
+      worktreePath: "/workspace/backend",
+      workspace: {
+        id: WorkspaceRevisionId.make("revision-1"),
+        primaryRootId: primaryRoot,
+        resources: [
+          { id: primary, checkoutRoot: "/workspace/frontend" },
+          { id: secondary, checkoutRoot: "/workspace/backend" },
+        ],
+        bindings: [
+          { rootId: primaryRoot, resourceId: primary },
+          { rootId: secondaryRoot, resourceId: secondary },
+        ],
+      },
+    });
+    threadCheckpointSummaries.set(ref.threadId, [
+      { runId: RunId.make("turn-1"), files: [{ path: "src/app.ts" }] },
+    ]);
+    useDiffPanelStore.setState({
+      selectedRepositoryByThreadKey: {},
+      byThreadKey: {},
+      defaultScope: "branch",
+      branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
+      keepSelectionOnOpenThreadKey: null,
+    });
+    useRightPanelStore.setState({ byThreadKey: {} });
+
+    await using screen = await renderText("[app](src/app.ts)", {
+      cwd: "/workspace/backend",
+      threadRef: ref,
+    });
+    const anchor = await vi.waitFor(() => {
+      const link = screen.container.querySelector("a");
+      expect(link).not.toBeNull();
+      return link!;
+    });
+    await act(async () => {
+      anchor.dispatchEvent(
+        new PointerEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: 10,
+          clientY: 10,
+        }),
+      );
+    });
+    const openDiff = await vi.waitFor(() => {
+      const item = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '[data-context-menu="true"] button[role="menuitem"]',
+        ),
+      ].find((button) => button.textContent?.includes("Open diff"));
+      expect(item).toBeDefined();
+      return item!;
+    });
+    await act(async () => {
+      openDiff.focus();
+      openDiff.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(useDiffPanelStore.getState().selectedRepositoryByThreadKey[scopedThreadKey(ref)]).toBe(
+        secondary,
+      ),
+    );
+    expect(
+      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref, secondary),
+    ).toMatchObject({ kind: "turn", turnId: RunId.make("turn-1"), filePath: "src/app.ts" });
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+    });
+  });
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();

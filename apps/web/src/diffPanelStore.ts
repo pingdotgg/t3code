@@ -7,8 +7,11 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
+  type ThreadWorkspaceRevision,
   type TurnItemId,
+  type WorkspaceExecutionResource,
 } from "@t3tools/contracts";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -375,6 +378,41 @@ export function selectThreadDiffPanelSelection(
   const fallback = DEFAULT_SELECTIONS[state.defaultScope] ?? DEFAULT_SELECTIONS.branch;
   if (!ref) return fallback;
   return state.byThreadKey[repositoryDiffKey(ref, resourceId)] ?? fallback;
+}
+
+export function resolveThreadWorkspaceRepository(
+  workspace:
+    | Pick<ThreadWorkspaceRevision, "bindings" | "primaryRootId" | "resources">
+    | null
+    | undefined,
+  selectedResourceId: ExecutionResourceId | undefined,
+): WorkspaceExecutionResource | undefined {
+  if (!workspace) return undefined;
+  const primaryResourceId = workspace.bindings.find(
+    (binding) => binding.rootId === workspace.primaryRootId,
+  )?.resourceId;
+  return (
+    workspace.resources.find((resource) => resource.id === selectedResourceId) ??
+    workspace.resources.find((resource) => resource.id === primaryResourceId)
+  );
+}
+
+export function resolveWorkspaceRepositoryIdForPath(
+  workspace:
+    | Pick<ThreadWorkspaceRevision, "bindings" | "primaryRootId" | "resources">
+    | null
+    | undefined,
+  path: string | null | undefined,
+): ExecutionResourceId | undefined {
+  if (!workspace) return undefined;
+  const matched = path
+    ? workspace.resources.find(
+        (resource) => workspaceRelativeFilePath(path, resource.checkoutRoot) !== null,
+      )
+    : undefined;
+  if (matched) return matched.id;
+  return workspace.bindings.find((binding) => binding.rootId === workspace.primaryRootId)
+    ?.resourceId;
 }
 
 function repositoryDiffKey(ref: ScopedThreadRef, resourceId?: ExecutionResourceId): string {

@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   type IssueTrackerKind,
@@ -12,7 +12,11 @@ import { useMessages } from "gt-react";
 import { useContext } from "react";
 
 import { configuredHostedAppUrl } from "../hostedPairing";
-import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
+import {
+  resolveThreadWorkspaceRepository,
+  selectThreadDiffPanelSelection,
+  useDiffPanelStore,
+} from "../diffPanelStore";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   resolveActiveReferenceCopyTarget,
@@ -26,6 +30,7 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
+  REQUIREMENTS_PANEL_REF,
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
@@ -61,15 +66,25 @@ export interface UseActiveCopyReferenceTargetInput {
 function isSentinelPanelEnvironmentId(environmentId: EnvironmentId): boolean {
   return (
     environmentId === PULL_REQUESTS_PANEL_REF.environmentId ||
-    environmentId === ISSUES_PANEL_REF.environmentId
+    environmentId === ISSUES_PANEL_REF.environmentId ||
+    environmentId === REQUIREMENTS_PANEL_REF.environmentId
   );
+}
+
+function resolveCopyReferencePanelEnvironmentId(
+  panelRef: ScopedThreadRef | null,
+  fallbackEnvironmentId: EnvironmentId | null | undefined,
+): EnvironmentId | null {
+  return panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
+    ? panelRef.environmentId
+    : (fallbackEnvironmentId ?? null);
 }
 
 /**
  * Synchronously reads the active `thread.copyReference` target on demand without subscribing
  * the caller to right-panel, preview, diff, or query updates.
  */
-function readActiveCopyReferenceTarget(
+export function readActiveCopyReferenceTarget(
   input: UseActiveCopyReferenceTargetInput,
   options?: {
     readonly registry?: AtomRegistry.AtomRegistry | undefined;
@@ -83,10 +98,10 @@ function readActiveCopyReferenceTarget(
     useRightPanelStore.getState().byThreadKey,
     panelRef,
   );
-  const panelEnvironmentId =
-    panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
-      ? panelRef.environmentId
-      : (fallbackEnvironmentId ?? null);
+  const panelEnvironmentId = resolveCopyReferencePanelEnvironmentId(
+    panelRef,
+    fallbackEnvironmentId,
+  );
 
   const browserUrl = (() => {
     if (
@@ -108,10 +123,22 @@ function readActiveCopyReferenceTarget(
       ? readOpenPanelPullRequestUrl(panelRef, registry)
       : undefined;
 
+  const diffState = useDiffPanelStore.getState();
+  const diffRepository =
+    activeSurface?.kind === "diff" && panelRef
+      ? resolveThreadWorkspaceRepository(
+          registry.get(environmentThreadShells.threadShellAtom(panelRef))?.workspace,
+          diffState.selectedRepositoryByThreadKey[scopedThreadKey(panelRef)],
+        )
+      : undefined;
   const diffSelection =
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(useDiffPanelStore.getState(), panelRef)
+      ? selectThreadDiffPanelSelection(diffState, panelRef, diffRepository?.id)
       : null;
+  const copyWorkspaceRoot =
+    activeSurface?.kind === "diff" && diffRepository?.checkoutRoot
+      ? diffRepository.checkoutRoot
+      : workspaceRoot;
 
   const sideThreadTitle =
     activeSurface?.kind === "thread" && panelEnvironmentId !== null
@@ -158,7 +185,7 @@ function readActiveCopyReferenceTarget(
       browserUrl,
       pullRequestUrl,
       issueUrl: openPanelIssueUrl,
-      workspaceRoot,
+      workspaceRoot: copyWorkspaceRoot,
       diffSelection,
       sideThreadTitle,
       panelEnvironmentId,
@@ -197,15 +224,27 @@ export function useActiveCopyReferenceTarget(
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(
     activeSurface?.kind === "pull-request" ? panelRef : null,
   );
+  const selectedRepositoryId = useDiffPanelStore((state) =>
+    panelRef ? state.selectedRepositoryByThreadKey[scopedThreadKey(panelRef)] : undefined,
+  );
+  const diffThreadShell = useQuietThreadShell(activeSurface?.kind === "diff" ? panelRef : null);
+  const diffRepository =
+    activeSurface?.kind === "diff" && panelRef
+      ? resolveThreadWorkspaceRepository(diffThreadShell?.workspace, selectedRepositoryId)
+      : undefined;
   const diffSelection = useDiffPanelStore((state) =>
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(state, panelRef)
+      ? selectThreadDiffPanelSelection(state, panelRef, diffRepository?.id)
       : null,
   );
-  const panelEnvironmentId =
-    panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
-      ? panelRef.environmentId
-      : (fallbackEnvironmentId ?? null);
+  const copyWorkspaceRoot =
+    activeSurface?.kind === "diff" && diffRepository?.checkoutRoot
+      ? diffRepository.checkoutRoot
+      : workspaceRoot;
+  const panelEnvironmentId = resolveCopyReferencePanelEnvironmentId(
+    panelRef,
+    fallbackEnvironmentId,
+  );
   const sideThreadRef =
     activeSurface?.kind === "thread" && panelEnvironmentId !== null
       ? scopeThreadRef(panelEnvironmentId, activeSurface.threadId)
@@ -256,7 +295,7 @@ export function useActiveCopyReferenceTarget(
       browserUrl,
       pullRequestUrl: openPanelPullRequestUrl,
       issueUrl: openPanelIssueUrl,
-      workspaceRoot,
+      workspaceRoot: copyWorkspaceRoot,
       diffSelection,
       sideThreadTitle: sideThreadShell?.title ?? null,
       panelEnvironmentId,

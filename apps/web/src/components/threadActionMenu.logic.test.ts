@@ -698,4 +698,18 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("keeps every sidebar thread menu entry text-only, including Bot supervision actions", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: false,
+      botSupervision: { isSupervised: true, botName: "哈基米", canManage: true },
+    });
+    const icons = items.flatMap((item) => [
+      ...(item.icon === undefined ? [] : [item.icon]),
+      ...(item.children ?? []).flatMap((child) => (child.icon === undefined ? [] : [child.icon])),
+    ]);
+    expect(items.some((item) => item.id === "bot:pause")).toBe(true);
+    expect(icons).toEqual([]);
+  });
 });

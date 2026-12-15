@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { botLaneTargetThreadId, effectiveBotName, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -12,7 +13,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { usePrivacyModeEnabled } from "../privacy/privacyMode";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { useRightPanelStore } from "../rightPanelStore";
-import { useDiffPanelStore } from "../diffPanelStore";
+import { resolveThreadWorkspaceRepository, useDiffPanelStore } from "../diffPanelStore";
 import { isBotThread } from "../lib/bot";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useQuietThreadShell, useServerConfigs } from "../state/entities";
@@ -126,7 +127,13 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     openToolDiff: (target) => {
-      useDiffPanelStore.getState().selectToolCall(threadRef, target);
+      const store = useDiffPanelStore.getState();
+      const repository = resolveThreadWorkspaceRepository(
+        shell?.workspace,
+        store.selectedRepositoryByThreadKey[scopedThreadKey(threadRef)],
+      );
+      if (repository) store.selectRepository(threadRef, repository.id);
+      store.selectToolCall(threadRef, target);
       useRightPanelStore.getState().open(threadRef, "diff");
     },
     runShellCommand: returnToMainWindow,

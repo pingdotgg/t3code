@@ -3,7 +3,6 @@ import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@t3tools/contrac
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import {
-  pullRequestReferenceHostTarget,
   readPullRequestDetailSnapshot,
   resolvePullRequestReferenceHost,
 } from "../components/pullRequest/pullRequestDetail.logic";
@@ -118,9 +117,11 @@ export function readOpenPanelPullRequestUrl(
     environmentId,
     reference,
   );
-  const fallbackUrl =
-    requestedReference.url ??
-    pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url;
+  const fallbackUrl = changeRequestFallback(
+    reference,
+    project?.repositoryIdentity,
+    requestedReference.url,
+  )?.url;
   const detail = AsyncResult.getOrElse(
     registry.get(
       pullRequestEnvironment.detail({
