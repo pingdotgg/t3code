@@ -62,6 +62,16 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
+
+  it.each(["<!-- Generated report -->\n", "<!-->", "<!--->", "<!-- x --!>"])(
+    "places the head after a doctype that follows the leading comment %j",
+    (comment) => {
+      const prefix = `${comment}<!doctype html>`;
+      const injected = injectHtmlRenderBootstrap(`${prefix}<p>Q4</p>`);
+      expect(injected.startsWith(`${prefix}<head>`)).toBe(true);
+      expect(injected.match(/<!doctype\b/gi)).toHaveLength(1);
+    },
+  );
 });
 
 describe("readHtmlRenderLinkRequest", () => {
