@@ -12,4 +12,12 @@ export const MOORAGE_RPC_AGGREGATES = {
   [WS_METHODS.moorageArtifactsRemove]: "moorage",
   [WS_METHODS.moorageArtifactsBringBack]: "moorage",
   [WS_METHODS.moorageArtifactsEmptyBin]: "moorage",
+  [WS_METHODS.moorageProductsList]: "moorage",
+  [WS_METHODS.moorageProductsSubscribe]: "moorage",
+  [WS_METHODS.moorageProductsAddProduct]: "moorage",
+  [WS_METHODS.moorageProductsChangeProduct]: "moorage",
+  [WS_METHODS.moorageProductsRemoveProduct]: "moorage",
+  [WS_METHODS.moorageProductsAddProject]: "moorage",
+  [WS_METHODS.moorageProductsChangeProject]: "moorage",
+  [WS_METHODS.moorageProductsRemoveProject]: "moorage",
 } as const;

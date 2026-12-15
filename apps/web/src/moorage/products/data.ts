@@ -2,7 +2,6 @@ export {
   ALL_SCOPE,
   findWorkScope,
   productScope,
-  PRODUCTS,
   type Goal,
   type ProductEntry,
   type ProjectEntry,

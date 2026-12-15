@@ -37,24 +37,33 @@ export function AddProjectDialog({
   const [repository, setRepository] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const product = picked ?? defaultProduct;
   const written = repository.trim();
   const taken = projectWithRepository(written) !== undefined;
   // A half-typed address is no mistake yet; one that another product has is.
-  const problem = taken || tried ? repositoryProblem(written) : null;
+  const problem = refused ?? (taken || tried ? repositoryProblem(written) : null);
   const close = () => {
     setRepository("");
     setPicked(null);
     setTried(false);
+    setRefused(null);
     onOpenChange(false);
   };
-  const add = () => {
-    if (!written) return;
+  const add = async () => {
+    if (!written || adding) return;
     if (repositoryProblem(written) !== null) {
       setTried(true);
       return;
     }
-    const added = addProject({ product, repository: written });
+    setAdding(true);
+    const added = await addProject({ product, repository: written });
+    setAdding(false);
+    if ("problem" in added) {
+      setRefused(added.problem);
+      return;
+    }
     close();
     onAdded(added.slug);
   };
@@ -82,10 +91,11 @@ export function AddProjectDialog({
                 onChange={(event) => {
                   setRepository(event.target.value);
                   setTried(false);
+                  setRefused(null);
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  if (event.key === "Enter") add();
+                  if (event.key === "Enter") void add();
                 }}
               />
               {problem === null ? null : (
@@ -100,7 +110,13 @@ export function AddProjectDialog({
             </label>
             <div className="flex min-w-0 flex-col gap-1 text-sm">
               <span className="text-muted-foreground">Product</span>
-              <Select value={product} onValueChange={setPicked}>
+              <Select
+                value={product}
+                onValueChange={(value) => {
+                  setPicked(value);
+                  setRefused(null);
+                }}
+              >
                 <SelectTrigger aria-label="Product">
                   <SelectValue />
                 </SelectTrigger>
@@ -119,7 +135,11 @@ export function AddProjectDialog({
           <Button size="sm" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button size="sm" disabled={!written || problem !== null} onClick={add}>
+          <Button
+            size="sm"
+            disabled={!written || problem !== null || adding}
+            onClick={() => void add()}
+          >
             Add project
           </Button>
         </DialogFooter>

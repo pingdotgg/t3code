@@ -3,7 +3,6 @@ import {
   ALL_SCOPE,
   findWorkScope,
   productScope,
-  PRODUCTS,
 } from "@t3tools/client-runtime/moorage-sample-work";
 import { Platform, Pressable, View } from "react-native";
 
@@ -11,13 +10,15 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText as Text } from "../components/ui/AppText";
 import { Menu } from "../components/ui/Menu";
 import { useAndroidControlSizing } from "../components/ui/useAndroidControlSizing";
+import { useProducts } from "./products";
 import { useWorkScope } from "./work";
 
 /** The Work tab's title is the Product or Project it shows, and switches it, as the web's breadcrumb does. */
 export function WorkTitle() {
   const [scope, setScope] = useWorkScope();
   const { scale } = useAndroidControlSizing();
-  const shown = findWorkScope(PRODUCTS, scope.slug);
+  const { products } = useProducts();
+  const shown = findWorkScope(products, scope.slug);
   const name = shown?.project?.name ?? shown?.product?.name ?? "All";
   const state = (slug: string) => (slug === scope.slug ? ("on" as const) : ("off" as const));
   return (
@@ -30,7 +31,7 @@ export function WorkTitle() {
           subtitle: "Every Product",
           state: state(ALL_SCOPE),
         },
-        ...PRODUCTS.flatMap((product) => [
+        ...products.flatMap((product) => [
           {
             id: productScope(product),
             title: product.name,

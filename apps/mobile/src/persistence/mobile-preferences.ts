@@ -197,6 +197,8 @@ export interface Preferences {
   readonly boringSidebarEnabled?: boolean;
   /** Set once the Labs page's unstable-features warning is accepted. */
   readonly labsWarningAccepted?: boolean;
+  /** Moorage Next: the server whose Products the phone shows, kept while it is away. */
+  readonly moorageProductsHome?: string;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -314,6 +316,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     labsWarningAccepted?: boolean;
+    moorageProductsHome?: string;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -523,6 +526,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.boringSidebarEnabled === "boolean") {
     preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;
   }
+  if (typeof parsed.moorageProductsHome === "string") {
+    preferences.moorageProductsHome = parsed.moorageProductsHome;
+  }
+
   if (typeof parsed.labsWarningAccepted === "boolean") {
     preferences.labsWarningAccepted = parsed.labsWarningAccepted;
   }

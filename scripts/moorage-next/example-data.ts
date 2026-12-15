@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console-in-effect, effecttsgo/crypto-random-uuid, effecttsgo/crypto-random-uuid-in-effect, effecttsgo/global-date-in-effect, effecttsgo/global-fetch-in-effect, effecttsgo/global-json-in-effect -- A command for one dev version on this machine.
 /**
- * Fills a dev version with example projects, threads in each state and artifacts, and throws away
- * the ones it made before. `node scripts/moorage-next/example-data.ts <data folder of the dev version>`
+ * Fills a dev version with example Products, projects, threads in each state and artifacts, and
+ * throws away the ones it made before.
+ * `node scripts/moorage-next/example-data.ts <data folder of the dev version>`
  */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -59,10 +60,27 @@ interface ExampleThread {
   readonly after?: "pin" | "snooze" | "settle";
 }
 
+// The made-up Work of a dev version joins these by repository.
+const PRODUCTS = [
+  {
+    name: "Moorage Next",
+    areas: ["projects", "work", "runs", "checks", "apps"],
+    projects: ["moorage-next"],
+  },
+  {
+    name: "Wayfarer",
+    areas: ["planning", "sharing", "photos", "operations"],
+    projects: ["wayfarer-app", "wayfarer-api"],
+  },
+  { name: "Lantern", areas: ["reader"], projects: ["lantern"] },
+] as const;
+
 const PROJECTS = {
   "wayfarer-app": {
     title: "Wayfarer App",
     repository: "https://github.com/example/wayfarer-app.git",
+    setup: "pnpm install",
+    checks: "pnpm check",
     files: {
       "README.md": "# Wayfarer App\n\nPlan a trip with friends.\n",
       "package.json": '{\n  "name": "wayfarer-app",\n  "private": true\n}\n',
@@ -82,6 +100,8 @@ const PROJECTS = {
   "wayfarer-api": {
     title: "Wayfarer API",
     repository: "https://github.com/example/wayfarer-api.git",
+    setup: "pnpm install",
+    checks: "pnpm check",
     files: {
       "README.md": "# Wayfarer API\n\nKeeps the trips and their photos.\n",
       "src/count.ts": 'export const shared = from("shared_trips");\n',
@@ -93,6 +113,8 @@ const PROJECTS = {
   "moorage-next": {
     title: "Moorage Next",
     repository: "https://github.com/herki18/moorage-next.git",
+    setup: "vp i",
+    checks: "vp run check:changed",
     files: { "README.md": "# Moorage Next\n\nAn example folder, not the real code.\n" },
     pictures: ["share-button.png"],
     changed: {},
@@ -100,6 +122,8 @@ const PROJECTS = {
   lantern: {
     title: "Lantern",
     repository: "https://github.com/example/lantern.git",
+    setup: "pnpm install",
+    checks: "pnpm test",
     files: { "README.md": "# Lantern\n\nA quiet app for reading books.\n" },
     pictures: [],
     changed: {},
@@ -269,6 +293,8 @@ function forgetArtifacts(home: string, { numbers, threadIds }: Made) {
 interface Made {
   readonly numbers: ReadonlyArray<number>;
   readonly threadIds: ReadonlyArray<string>;
+  /** Slugs of the Products, which take their Projects along. */
+  readonly products?: ReadonlyArray<string>;
 }
 
 const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
@@ -315,12 +341,22 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
     });
   }
   forgetArtifacts(home, before);
+  const { products: kept } = yield* client["moorage.products.list"]({});
+  for (const slug of before.products ?? []) {
+    const product = kept.find((entry) => entry.slug === slug);
+    if (product)
+      yield* client["moorage.products.removeProduct"]({
+        slug,
+        expectedRevision: product.revision,
+      });
+  }
   // The server may still be writing in a project that was just deleted.
   NodeFS.rmSync(examples, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   const numbers: Array<number> = [];
   const threadIds: Array<string> = [];
+  const products: Array<string> = [];
   const account = () =>
-    NodeFS.writeFileSync(madeFile, JSON.stringify({ numbers, threadIds } satisfies Made));
+    NodeFS.writeFileSync(madeFile, JSON.stringify({ numbers, threadIds, products } satisfies Made));
 
   /** Sends an example file the way the app sends one. */
   const upload = Effect.fn("moorage.exampleUpload")(function* (name: string) {
@@ -343,6 +379,34 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
     if (!sent.ok) throw new Error(`${name} was not taken: ${sent.status}`);
     return { attachmentId, name, mimeType, sizeBytes };
   });
+
+  /** A name or repository a person already has stays theirs; the example goes without it. */
+  const skipped = (what: string) => (refused: { readonly message: string }) =>
+    Effect.sync(() => {
+      console.log(`- ${what}: ${refused.message}`);
+      return null;
+    });
+  NodeFS.mkdirSync(examples, { recursive: true });
+  for (const example of PRODUCTS) {
+    const product = yield* client["moorage.products.addProduct"]({
+      name: example.name,
+      areas: example.areas,
+    }).pipe(Effect.catchTags({ MoorageProductRejectedError: skipped(example.name) }));
+    if (product === null) continue;
+    products.push(product.slug);
+    account();
+    for (const name of example.projects) {
+      const project = PROJECTS[name];
+      yield* client["moorage.products.addProject"]({
+        product: product.slug,
+        repository: project.repository,
+        name: project.title,
+        setup: project.setup,
+        checks: project.checks,
+      }).pipe(Effect.catchTags({ MoorageProductRejectedError: skipped(project.title) }));
+    }
+  }
+  console.log(`✓ ${products.length} Products`);
 
   const projectIds = new Map<string, ProjectId>();
   for (const [name, project] of Object.entries(PROJECTS)) {

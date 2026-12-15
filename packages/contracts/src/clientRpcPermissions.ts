@@ -26,6 +26,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.moorageArtifactsRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.moorageArtifactsBringBack]: AuthOrchestrationOperateScope,
   [WS_METHODS.moorageArtifactsEmptyBin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageProductsAddProduct]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageProductsChangeProduct]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageProductsRemoveProduct]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageProductsAddProject]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageProductsChangeProject]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageProductsRemoveProject]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
