@@ -1,5 +1,5 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
-import { eventDocument } from "~/lib/ownerWindow";
+import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -43,11 +43,11 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 export function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
   if (path.length === 0) {
-    return event.target instanceof Element && event.target.closest(selector) !== null;
+    return isElementOfAnyWindow(event.target) && event.target.closest(selector) !== null;
   }
   let lastElement: Element | null = null;
   for (const target of path) {
-    if (!(target instanceof Element)) continue;
+    if (!isElementOfAnyWindow(target)) continue;
     if (target.matches(selector)) return true;
     lastElement = target;
   }
@@ -92,7 +92,7 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     .composedPath()
     .some(
       (target) =>
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         (target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key) ?? false),
     );
 }

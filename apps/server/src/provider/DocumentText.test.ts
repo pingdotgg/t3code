@@ -222,6 +222,11 @@ describe("DocumentText", () => {
           String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
           "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
         ],
+        [
+          "placeholder-fields",
+          String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\field{\*\fldinst MACROBUTTON  None caf\u233\'e9 \u1048\'3f\u1084\'3f\u1103\'3f \u21517\'3f\u21069\'3f a \{b\} c\\d}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
+          "Name: fill me caf\u00e9 \u0418\u043c\u044f \u540d\u524d a {b} c\\d [shown] once",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
@@ -476,13 +481,17 @@ describe("DocumentText", () => {
           parts: {
             "content.xml":
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:ooo="http://openoffice.org/2010/draw">' +
-              "<office:body><office:presentation><draw:page>" +
+              '<office:body><office:presentation><draw:page draw:name="Q4 &amp; Results">' +
+              '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
               '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes</text:p></draw:text-box></draw:frame></presentation:notes>' +
-              "</draw:page></office:presentation></office:body></office:document-content>",
+              '</draw:page><draw:page draw:name="page2"><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:page></office:presentation></office:body></office:document-content>',
           },
-          expected: ["## Slide 1\nVisible slide text\n\nNotes:\nSpeaker notes"],
+          expected: [
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n\nNotes:\nSpeaker notes",
+            "## Slide 2\nSlide 2 / Cached title",
+          ],
           absent: ["Hidden draft"],
         },
         {
@@ -536,8 +545,9 @@ describe("DocumentText", () => {
 
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
+          if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }
 
         if (caseIndex === 0) {
