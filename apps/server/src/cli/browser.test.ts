@@ -57,11 +57,11 @@ const runSetupAsRoot = (input: {
         ? Effect.fail(notFound("readFileString", path))
         : Effect.succeed(content);
     },
-    readDirectory: (path) => {
+    readDirectoryEntries: (path) => {
       const entries = directories.get(path);
       return entries === undefined
-        ? Effect.fail(notFound("readDirectory", path))
-        : Effect.succeed(entries);
+        ? Effect.fail(notFound("readDirectoryEntries", path))
+        : Effect.succeed(entries.map((name) => ({ name, type: "Directory" as const })));
     },
     writeFileString: (path, content) => Effect.sync(() => void files.set(path, content)),
   });
