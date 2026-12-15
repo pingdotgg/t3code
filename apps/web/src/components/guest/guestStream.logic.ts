@@ -34,6 +34,8 @@ export interface GuestStreamState extends ThreadStreamState {
    * message leaves once its row arrives, so a later bounded snapshot cannot bring it back.
    */
   readonly awaitingRowIds: ReadonlySet<GuestMessageId>;
+  /** Dismissed messages the guest removed from the page; they never wait for a row again. */
+  readonly removedIds: ReadonlySet<GuestMessageId>;
 }
 
 export const initialGuestStreamState: GuestStreamState = {
@@ -41,6 +43,7 @@ export const initialGuestStreamState: GuestStreamState = {
   view: null,
   ended: false,
   awaitingRowIds: new Set(),
+  removedIds: new Set(),
 };
 
 const guestMessageIdOf = (item: OrchestrationV2TurnItem) =>
@@ -48,9 +51,12 @@ const guestMessageIdOf = (item: OrchestrationV2TurnItem) =>
 
 function withPendingFrom(
   awaiting: ReadonlySet<GuestMessageId>,
+  removed: ReadonlySet<GuestMessageId>,
   view: GuestShareView,
 ): ReadonlySet<GuestMessageId> {
-  const pending = view.messages.filter((message) => message.status === "pending");
+  const pending = view.messages.filter(
+    (message) => message.status === "pending" && !removed.has(message.id),
+  );
   if (pending.every((message) => awaiting.has(message.id))) return awaiting;
   return new Set([...awaiting, ...pending.map((message) => message.id)]);
 }
@@ -104,15 +110,27 @@ export type GuestHistoryPageLoaded = {
   readonly page: OrchestrationV2ThreadHistoryPage;
 };
 
+/** The guest removed a dismissed message from the page. */
+export type GuestMessageRemoved = {
+  readonly type: "message-removed";
+  readonly id: GuestMessageId;
+};
+
 /**
  * Applies the share's stream: its thread items go through the reducer every stream-only view of a
  * thread shares, and the share's own state is tracked beside it.
  */
 export function applyGuestStreamEvent(
   state: GuestStreamState,
-  event: GuestStreamEvent | GuestHistoryPageLoaded,
+  event: GuestStreamEvent | GuestHistoryPageLoaded | GuestMessageRemoved,
 ): GuestStreamState {
   switch (event.type) {
+    case "message-removed": {
+      if (!state.awaitingRowIds.has(event.id)) return state;
+      const awaitingRowIds = new Set(state.awaitingRowIds);
+      awaitingRowIds.delete(event.id);
+      return { ...state, awaitingRowIds, removedIds: new Set([...state.removedIds, event.id]) };
+    }
     case "history-page": {
       const next = applyThreadHistoryPage(state, event.cursor, event.page);
       if (next === state) return state;
@@ -133,7 +151,7 @@ export function applyGuestStreamEvent(
       return {
         ...state,
         view: event.view,
-        awaitingRowIds: withPendingFrom(state.awaitingRowIds, event.view),
+        awaitingRowIds: withPendingFrom(state.awaitingRowIds, state.removedIds, event.view),
       };
     case "thread": {
       const next = applyThreadStreamItem(state, event.item);

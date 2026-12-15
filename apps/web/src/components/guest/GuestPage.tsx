@@ -76,13 +76,15 @@ interface GuestEntry {
 
 let capturedEntry: GuestEntry | null = null;
 
-// A reload keeps the tab's session, so it keeps which messages still wait for a row too.
+// A reload keeps the tab's session, so it keeps which messages still wait for a row too, and which
+// dismissed ones the guest removed.
 const AWAITING_ROWS_KEY = "t3:guest-awaiting-rows";
-const AWAITING_ROWS_LIMIT = 50;
+const REMOVED_MESSAGES_KEY = "t3:guest-removed-messages";
+const STORED_IDS_LIMIT = 50;
 
-function readAwaitingRowIds(): ReadonlySet<GuestMessageId> {
+function readStoredIds(key: string): ReadonlySet<GuestMessageId> {
   try {
-    const stored: unknown = JSON.parse(sessionStorage.getItem(AWAITING_ROWS_KEY) ?? "[]");
+    const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
     return new Set(
       Array.isArray(stored)
         ? stored.filter((id) => typeof id === "string").map((id) => GuestMessageId.make(id))
@@ -93,9 +95,9 @@ function readAwaitingRowIds(): ReadonlySet<GuestMessageId> {
   }
 }
 
-function writeAwaitingRowIds(ids: ReadonlySet<GuestMessageId>) {
+function writeStoredIds(key: string, ids: ReadonlySet<GuestMessageId>) {
   try {
-    sessionStorage.setItem(AWAITING_ROWS_KEY, JSON.stringify([...ids].slice(-AWAITING_ROWS_LIMIT)));
+    sessionStorage.setItem(key, JSON.stringify([...ids].slice(-STORED_IDS_LIMIT)));
   } catch {}
 }
 
@@ -262,10 +264,19 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   const gt = useGT();
   const [stream, dispatch] = useReducer(applyGuestStreamEvent, null, () => ({
     ...initialGuestStreamState,
-    awaitingRowIds: readAwaitingRowIds(),
+    awaitingRowIds: readStoredIds(AWAITING_ROWS_KEY),
+    removedIds: readStoredIds(REMOVED_MESSAGES_KEY),
   }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the awaiting row ids to sessionStorage so a reload keeps them
-  useEffect(() => writeAwaitingRowIds(stream.awaitingRowIds), [stream.awaitingRowIds]);
+  useEffect(
+    () => writeStoredIds(AWAITING_ROWS_KEY, stream.awaitingRowIds),
+    [stream.awaitingRowIds],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the removed message ids to sessionStorage so a reload keeps them
+  useEffect(() => writeStoredIds(REMOVED_MESSAGES_KEY, stream.removedIds), [stream.removedIds]);
+  const removeMessage = useStableCallback((id: GuestMessageId) =>
+    dispatch({ type: "message-removed", id }),
+  );
   // EventSource closes for good only on a non-200 response, which the guest routes send for a
   // missing, invalid, or ended session. Network drops reconnect on their own.
   const [rejected, setRejected] = useState(false);
@@ -363,6 +374,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
         projection={stream.projection}
         awaitingRowIds={stream.awaitingRowIds}
         historyControls={historyControls}
+        onRemoveMessage={removeMessage}
       />
     );
   }
@@ -443,11 +455,13 @@ function GuestThread({
   projection,
   awaitingRowIds,
   historyControls,
+  onRemoveMessage,
 }: {
   readonly view: GuestShareView;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly awaitingRowIds: GuestStreamState["awaitingRowIds"];
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  readonly onRemoveMessage: (id: GuestMessageId) => void;
 }) {
   // Files load through the guest route.
   const [attachmentUrls] = useState(() => createGuestAttachmentUrls(shareId));
@@ -485,7 +499,11 @@ function GuestThread({
               <ol className="chat-content-lane flex flex-col gap-4 pb-4">
                 {unplaced.map((message) => (
                   <li key={message.id}>
-                    <UnplacedGuestMessage shareId={shareId} message={message} />
+                    <UnplacedGuestMessage
+                      shareId={shareId}
+                      message={message}
+                      onRemove={onRemoveMessage}
+                    />
                   </li>
                 ))}
               </ol>
@@ -528,9 +546,11 @@ const openExpandedImage = (preview: ExpandedImagePreview) => {
 function UnplacedGuestMessage({
   shareId,
   message,
+  onRemove,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly message: ThreadGuestMessage;
+  readonly onRemove: (id: GuestMessageId) => void;
 }) {
   // A dismissed message's files are deleted, so only their names remain.
   const served = message.status !== "dismissed";
@@ -555,7 +575,19 @@ function UnplacedGuestMessage({
         />
         {message.text ? <span>{message.text}</span> : null}
       </div>
-      <p className="me-1 text-2xs text-muted-foreground">{m(STATUS_LABEL[message.status])}</p>
+      <div className="flex items-center gap-1">
+        <p className="me-1 text-2xs text-muted-foreground">{m(STATUS_LABEL[message.status])}</p>
+        {message.status === "dismissed" ? (
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt({ context: "removes a message that was not sent" })`Remove`}
+            onClick={() => onRemove(message.id)}
+          >
+            <XIcon />
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
