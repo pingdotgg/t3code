@@ -134,10 +134,19 @@ function* previousRunCharacters(runs: Line, index: number, end: number): Generat
   }
 }
 
+// Redraws re-measure the same glyphs on every overwrite, and the Unicode lookups dominate replay.
+const nonAsciiWidths = new Map<number, number>();
+
 function characterWidth(character: string): number {
   const code = character.codePointAt(0)!;
   if (code < 128) return 1;
-  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(code);
+  let width = nonAsciiWidths.get(code);
+  if (width === undefined) {
+    width = ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(code);
+    if (nonAsciiWidths.size >= 4_096) nonAsciiWidths.clear();
+    nonAsciiWidths.set(code, width);
+  }
+  return width;
 }
 
 function textWidth(text: string): number {
@@ -267,6 +276,7 @@ function writeLine(line: Line, col: number, text: string, pen: string, width: nu
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
   for (const run of sliceLine(line, col + width, length, false)) pushRun(runs, run);
+  lineWidths.set(runs, Math.max(length, col + width));
   return runs;
 }
 
