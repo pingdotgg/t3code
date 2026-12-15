@@ -105,6 +105,7 @@ import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { userMessageMarkdown } from "./userMessageText.ts";
+import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -1936,6 +1937,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
       return <HtmlRenderEntry entry={entry} />;
+    case "home-widget":
+      return <HomeWidgetEntry widgetId={entry.widgetId} />;
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
@@ -1969,6 +1972,11 @@ function HtmlRenderEntry(props: {
       render={props.entry.render}
     />
   );
+}
+
+function HomeWidgetEntry(props: { readonly widgetId: string }) {
+  const { threadRef } = useActions();
+  return <HomeWidgetCard environmentId={threadRef.environmentId} widgetId={props.widgetId} />;
 }
 
 function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "mcp-app" }> }) {
