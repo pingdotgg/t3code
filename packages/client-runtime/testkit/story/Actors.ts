@@ -29,6 +29,8 @@ import type * as ConnectionWakeups from "../../src/connection/wakeups.ts";
 import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
 import {
   ClientStoryStepError,
+  dropSocketsSafe,
+  reconnectHost,
   type ClientStoryState,
   type HostRef,
   type StoryStep,
@@ -106,9 +108,7 @@ export const Host = {
   ): StoryStep {
     return doStep(
       `host ${ref.environmentId} drops sockets${options?.origin ? ` on ${options.origin}` : ""}`,
-      (state) => {
-        state.host(ref).dropSockets(options);
-      },
+      (state) => dropSocketsSafe(state.host(ref), options),
     );
   },
 
@@ -347,6 +347,13 @@ export const Client = {
     return doStep(`retryNow ${ref.environmentId}`, (state) =>
       state.registry().retryNow(ref.environmentId),
     );
+  },
+
+  reconnect(
+    ref: HostRef,
+    options?: { readonly minGeneration?: number; readonly code?: number },
+  ): StoryStep {
+    return doStep(`reconnect ${ref.environmentId}`, (state) => reconnectHost(state, ref, options));
   },
 
   restart(): StoryStep {

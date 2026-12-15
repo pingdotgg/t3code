@@ -35,12 +35,10 @@ const PEER_SUMMARY: PeerLinkSummary = {
 
 describe("Spec: Command Permissions and Scope Enforcement", () => {
   it.effect(
-    "enforces per-environment isolation, static/multi/dynamic scopes, and exact vs legacy grants",
+    "enforces per-environment isolation, memoization, and static single- and multi-scope grants",
     () => {
       const target = Commands.host("target", { label: "Target Host" });
       const other = Commands.host("other", { label: "Other Host" });
-      const threadId = ThreadId.make("thread");
-      const prepareInput = { cwd: "/repo", reference: "123", mode: "worktree", threadId };
       const staticCases = [
         { method: WS_METHODS.serverRefreshProviders, scope: AuthOrchestrationReadScope },
         { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
@@ -49,16 +47,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         { method: WS_METHODS.peerLinksAnswerRequest, scope: AuthAccessWriteScope },
       ] as const;
       const secretScopes = [AuthSettingsWriteScope, AuthProvidersManageScope] as const;
-      const stackedActions = [
-        "commit",
-        "push",
-        "commit_push",
-        "create_pr",
-        "commit_push_pr",
-      ] as const;
 
       return Story.make({
-        name: "permissions-scope-enforcement-matrix",
+        name: "permissions-static-and-multi-scope",
         hosts: [target, other],
       })(
         Commands.connect(target),
@@ -93,8 +84,27 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         ]),
         Commands.grant(target, secretScopes),
         Commands.expectAllowed(target, WS_METHODS.serverCheckSecretSource),
+      );
+    },
+  );
 
-        // Dynamic input scopes: vcsInit, gitPreparePullRequestThread, gitRunStackedAction.
+  it.effect(
+    "evaluates dynamic input scopes and distinguishes exact empty permissions from legacy fallbacks",
+    () => {
+      const target = Commands.host("target", { label: "Target Host" });
+      const threadId = ThreadId.make("thread");
+      const prepareInput = { cwd: "/repo", reference: "123", mode: "worktree", threadId };
+      const stackedActions = [
+        "commit",
+        "push",
+        "commit_push",
+        "create_pr",
+        "commit_push_pr",
+      ] as const;
+
+      return Story.make({ name: "permissions-dynamic-and-legacy-grants", hosts: [target] })(
+        Commands.connect(target),
+
         Commands.grant(target, [AuthOrchestrationOperateScope]),
         Commands.expectDenied(target, WS_METHODS.vcsInit, {
           requiredPermission: AuthSourceControlWriteScope,
@@ -138,7 +148,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
           }),
         ),
 
-        // Exact empty permissions vs legacy omitted permissions fallback.
+        // Exact empty permissions deny; legacy omitted permissions and default host scopes fall back.
         Commands.setSession(target, {
           authenticated: true,
           scopes: [AuthOrchestrationOperateScope],
@@ -155,45 +165,33 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         }),
         Commands.expectAllowed(target, WS_METHODS.vcsInit),
 
-        Commands.setHostGrantedScopes(target, [AuthOrchestrationOperateScope]),
-        Commands.setSession(target, null),
+        Commands.setSession(target, null, { defaultScopes: [AuthOrchestrationOperateScope] }),
         Commands.expectAllowed(target, WS_METHODS.vcsInit),
       );
     },
   );
 
+  it.effect("suspends authorize while initial /api/auth/session is still in flight", () => {
+    const target = Commands.host("target", { label: "Target Host" });
+
+    return Story.make({ name: "permissions-gated-initial-session", hosts: [target] })(
+      Commands.connect(target),
+      Commands.gateSession(target, [AuthOrchestrationOperateScope]),
+      Commands.authorize(target, WS_METHODS.scheduledTasksDelete, "start"),
+      Commands.releaseSessionGate(target),
+      Commands.authorize(target, WS_METHODS.scheduledTasksDelete, "await"),
+    );
+  });
+
   it.effect(
-    "handles session lifecycle states, peer-link command guarding, and unguarded RPC rejection",
+    "denies on session HTTP failure or unauthenticated state and preserves grants while refreshing",
     () => {
       const target = Commands.host("target", { label: "Target Host" });
-      const other = Commands.host("other", { label: "Other Host" });
-      const linkInput = {
-        url: PEER_SUMMARY.urls[0]!,
-        pairingCode: "test-code",
-        access: PEER_SUMMARY.access,
-      };
 
-      return Story.make({
-        name: "permissions-lifecycle-peer-links-and-unguarded-rpc",
-        hosts: [target, other],
-      })(
-        Commands.servePeerLinks(target, PEER_SUMMARY),
-        Commands.recordUnguardedWrites(target),
+      return Story.make({ name: "permissions-session-lifecycle-states", hosts: [target] })(
         Commands.connect(target),
-        Commands.connect(other),
 
-        // 1. Gated initial /api/auth/session suspends authorize until grant arrives.
-        Commands.gateSession(target, [AuthOrchestrationOperateScope]),
-        Commands.startAuthorize(target, WS_METHODS.scheduledTasksDelete),
-        Commands.awaitSessionGateStarted(target),
-        Commands.expectAuthorizePending(target),
-        Commands.releaseSessionGate(target),
-        Commands.expectAuthorizeResolved(target, WS_METHODS.scheduledTasksDelete),
-
-        // 2. HTTP 500 -> denied, authenticated:false -> denied, waiting(success) -> accepted.
-        Commands.resetClient(),
-        Commands.failSessionHttp(target, 500),
-        Commands.mountSession(target, { expectTag: "Failure" }),
+        Commands.setSession(target, { httpStatus: 500 }, { expectTag: "Failure" }),
         Commands.expectDenied(target, WS_METHODS.scheduledTasksDelete),
 
         Commands.setSession(
@@ -210,47 +208,74 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         Commands.grant(target, [AuthOrchestrationOperateScope], { expectTag: "Success" }),
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete),
 
-        Commands.gateSession(target, [AuthOrchestrationOperateScope]),
-        Commands.refreshSession(target),
-        Commands.awaitSessionGateStarted(target),
-        Commands.expectSessionState(target, { tag: "Success", waiting: true }),
+        Commands.gateSession(target, [AuthOrchestrationOperateScope], { refresh: true }),
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete),
         Commands.releaseSessionGate(target, { awaitSettled: true }),
+      );
+    },
+  );
 
-        // 3. End-to-end peerLinks guarding across target (read-only) and other (write).
-        Commands.grant(other, [AuthAccessWriteScope]),
-        Commands.grant(target, [AuthAccessReadScope]),
-        Commands.mountPeerLinksList(target, { expectLinks: [] }),
+  it.effect("guards peerLinks link and unlink commands per environment", () => {
+    const target = Commands.host("target", { label: "Target Host" });
+    const other = Commands.host("other", { label: "Other Host" });
+    const linkInput = {
+      url: PEER_SUMMARY.urls[0]!,
+      pairingCode: "test-code",
+      access: PEER_SUMMARY.access,
+    };
 
-        Commands.expectPeerLinkDenied(target, linkInput, {
-          requiredPermission: AuthAccessWriteScope,
-        }),
+    return Story.make({ name: "permissions-peer-links-guarding", hosts: [target, other] })(
+      Commands.servePeerLinks(target, PEER_SUMMARY),
+      Commands.connect(target),
+      Commands.connect(other),
+      Commands.grant(other, [AuthAccessWriteScope]),
+      Commands.grant(target, [AuthAccessReadScope]),
+      Commands.expectPeerLinks(target, []),
 
-        Commands.grant(target, [AuthAccessReadScope, AuthAccessWriteScope]),
-        Commands.linkPeer(target, linkInput, { expectLinks: [PEER_SUMMARY] }),
+      Commands.peerLink(
+        target,
+        { action: "link", input: linkInput },
+        { denied: AuthAccessWriteScope },
+      ),
 
-        Commands.grant(target, [AuthAccessReadScope]),
-        Commands.expectPeerUnlinkDenied(target, PEER_SUMMARY.environmentId, {
-          requiredPermission: AuthAccessWriteScope,
-          expectLinks: [PEER_SUMMARY],
-        }),
+      Commands.grant(target, [AuthAccessReadScope, AuthAccessWriteScope]),
+      Commands.peerLink(
+        target,
+        { action: "link", input: linkInput },
+        { expectLinks: [PEER_SUMMARY] },
+      ),
 
-        Commands.grant(target, [AuthAccessReadScope, AuthAccessWriteScope]),
-        Commands.unlinkPeer(target, PEER_SUMMARY.environmentId, { expectLinks: [] }),
+      Commands.grant(target, [AuthAccessReadScope]),
+      Commands.peerLink(
+        target,
+        { action: "unlink", environmentId: PEER_SUMMARY.environmentId },
+        { denied: AuthAccessWriteScope, expectLinks: [PEER_SUMMARY] },
+      ),
 
-        // 4. Direct requestGuarded / runStreamGuarded outside RpcPermissionGuard fail before socket.
-        Commands.expectUnguardedUnaryRejected(target, WS_METHODS.scheduledTasksDelete, {
+      Commands.grant(target, [AuthAccessReadScope, AuthAccessWriteScope]),
+      Commands.peerLink(
+        target,
+        { action: "unlink", environmentId: PEER_SUMMARY.environmentId },
+        { expectLinks: [] },
+      ),
+    );
+  });
+
+  it.effect(
+    "rejects direct requestGuarded and runStreamGuarded calls outside RpcPermissionGuard before socket",
+    () => {
+      const target = Commands.host("target", { label: "Target Host" });
+
+      return Story.make({ name: "permissions-unguarded-rpc-rejection", hosts: [target] })(
+        Commands.connect(target),
+        Commands.expectUnguardedRejected(target, "unary", WS_METHODS.scheduledTasksDelete, {
           id: ScheduledTaskId.make("task"),
         }),
-        Commands.expectUnguardedStreamRejected(target, WS_METHODS.gitRunStackedAction, {
+        Commands.expectUnguardedRejected(target, "stream", WS_METHODS.gitRunStackedAction, {
           actionId: "test-action",
           cwd: "/repo",
           action: "commit",
         }),
-        Commands.expectNoUnguardedWrites(target, [
-          WS_METHODS.scheduledTasksDelete,
-          WS_METHODS.gitRunStackedAction,
-        ]),
       );
     },
   );

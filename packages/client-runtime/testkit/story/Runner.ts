@@ -1,6 +1,8 @@
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -8,13 +10,16 @@ import { FetchHttpClient, type HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { vi } from "vite-plus/test";
 
 export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepError>()(
   "ClientStoryStepError",
@@ -48,7 +53,13 @@ import { EnvironmentQueryStore } from "../../src/state/queryPersistence.ts";
 import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
-import { makeFakeHost, type FakeHost, type FakeHostOptions } from "../FakeHost.ts";
+import {
+  FakeWebSocket,
+  makeFakeHost,
+  type FakeHost,
+  type FakeHostOptions,
+  type FakeRpcRequestFrame,
+} from "../FakeHost.ts";
 import {
   layerDeterministicRandom,
   makeFakePlatform,
@@ -583,3 +594,179 @@ export const awaitRef = <A>(
       yield* SubscriptionRef.changes(ref).pipe(Stream.filter(predicate), Stream.runHead),
     );
   });
+
+export const createStoryStore = <T>(create: () => T) => {
+  const map = new WeakMap<ClientStoryState, T>();
+  return {
+    get(state: ClientStoryState): T {
+      let existing = map.get(state);
+      if (existing === undefined) {
+        existing = create();
+        map.set(state, existing);
+      }
+      return existing;
+    },
+    peek(state: ClientStoryState): T | undefined {
+      return map.get(state);
+    },
+  };
+};
+
+export const createHostStore = <T>(label: string, create: () => Effect.Effect<T>) => {
+  const byStory = new WeakMap<ClientStoryState, Map<EnvironmentId, T>>();
+  const mapFor = (state: ClientStoryState) => {
+    let map = byStory.get(state);
+    if (map === undefined) {
+      map = new Map();
+      byStory.set(state, map);
+    }
+    return map;
+  };
+  return {
+    getOrCreate: (state: ClientStoryState, ref: HostRef): Effect.Effect<T> =>
+      Effect.gen(function* () {
+        const map = mapFor(state);
+        let existing = map.get(ref.environmentId);
+        if (existing === undefined) {
+          existing = yield* create();
+          map.set(ref.environmentId, existing);
+        }
+        return existing;
+      }),
+    require(state: ClientStoryState, ref: HostRef): T {
+      const existing = mapFor(state).get(ref.environmentId);
+      if (existing === undefined) {
+        throw new Error(`${label} was not initialized for '${ref.environmentId}'`);
+      }
+      return existing;
+    },
+  };
+};
+
+export const makeAtomRuntime = <R = never>(
+  state: ClientStoryState,
+  extraLayer?: Layer.Layer<R>,
+): Effect.Effect<Atom.AtomRuntime<StoryRuntimeServices | R, never>> =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const scheduler = yield* Scheduler.Scheduler;
+    const base = Layer.mergeAll(
+      state.runtimeLayer(),
+      Layer.succeed(Clock.Clock, clock),
+      Layer.succeed(Scheduler.Scheduler, scheduler),
+    );
+    return Atom.runtime(
+      extraLayer === undefined ? base : Layer.mergeAll(base, extraLayer),
+    ) as Atom.AtomRuntime<StoryRuntimeServices | R, never>;
+  });
+
+export const dropSocketsSafe = Effect.fn("ClientStory.dropSocketsSafe")(function* (
+  host: FakeHost,
+  options?: { readonly origin?: string; readonly code?: number; readonly reason?: string },
+) {
+  const latest = host.sockets.at(-1);
+  if (latest !== undefined) {
+    while (latest.readyState === FakeWebSocket.CONNECTING) {
+      yield* Effect.yieldNow;
+    }
+  }
+  host.dropSockets(options);
+});
+
+export const reconnectHost = Effect.fn("ClientStory.reconnectHost")(function* (
+  state: ClientStoryState,
+  ref: HostRef,
+  options?: { readonly minGeneration?: number; readonly code?: number },
+) {
+  const host = state.host(ref);
+  const current = yield* state.currentState(ref.environmentId);
+  const targetGen = options?.minGeneration ?? (current?.generation ?? 0) + 1;
+  yield* dropSocketsSafe(host, { code: options?.code ?? 1012 });
+  yield* state.awaitState(ref.environmentId, (s) => s.phase === "backoff", "backoff");
+  yield* state.registry().retryNow(ref.environmentId);
+  yield* state.awaitState(
+    ref.environmentId,
+    (s) => s.phase === "connected" && s.generation >= targetGen,
+    `connected gen >= ${targetGen}`,
+  );
+});
+
+export interface RecordedRpcSubscription<Item = unknown> {
+  readonly socket: FakeWebSocket;
+  readonly request: FakeRpcRequestFrame;
+  readonly input: Record<string, unknown>;
+  readonly interrupted: Deferred.Deferred<void>;
+  readonly closed: Deferred.Deferred<void>;
+  readonly send: (...items: ReadonlyArray<Item>) => void;
+  readonly die: (message: string) => void;
+  readonly endClean: () => void;
+}
+
+export interface RpcStreamRecorder<Item = unknown> {
+  readonly queue: Queue.Queue<RecordedRpcSubscription<Item>>;
+  readonly all: Array<RecordedRpcSubscription<Item>>;
+  readonly activeCount: () => number;
+  readonly take: () => Effect.Effect<RecordedRpcSubscription<Item>>;
+}
+
+export const recordRpcStream = <Item = unknown>(
+  host: FakeHost,
+  method: string,
+  options?: {
+    readonly encode?: (item: Item) => unknown;
+    readonly onSub?: (sub: RecordedRpcSubscription<Item>, index: number) => void;
+  },
+): Effect.Effect<RpcStreamRecorder<Item>> =>
+  Effect.gen(function* () {
+    const queue = yield* Queue.unbounded<RecordedRpcSubscription<Item>>();
+    const all: Array<RecordedRpcSubscription<Item>> = [];
+    let active = 0;
+    const encode = options?.encode ?? ((item: Item) => item);
+
+    host.setRpcHandler(method, ({ socket, request, interrupted }) =>
+      Effect.gen(function* () {
+        const closed = yield* Deferred.make<void>();
+        const sub: RecordedRpcSubscription<Item> = {
+          socket,
+          request,
+          input: (request.payload ?? {}) as Record<string, unknown>,
+          interrupted,
+          closed,
+          send: (...items) => {
+            socket.sendChunk(
+              request.id,
+              items.map((item) => encode(item)),
+            );
+          },
+          die: (message) => socket.sendExitDie(request.id, new Error(message)),
+          endClean: () => socket.sendExitSuccess(request.id, null),
+        };
+        active += 1;
+        const index = all.length;
+        all.push(sub);
+        yield* Queue.offer(queue, sub);
+        options?.onSub?.(sub, index);
+        yield* Deferred.await(interrupted).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              active -= 1;
+              yield* Deferred.succeed(closed, undefined);
+            }),
+          ),
+        );
+      }),
+    );
+
+    return {
+      queue,
+      all,
+      activeCount: () => active,
+      take: () => Queue.take(queue),
+    };
+  });
+
+export const useFakePollingTimers = (): Effect.Effect<void, never, Scope.Scope> =>
+  Effect.acquireRelease(
+    Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+    () => Effect.sync(() => vi.useRealTimers()),
+  ).pipe(Effect.asVoid);

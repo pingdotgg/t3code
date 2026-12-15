@@ -180,84 +180,53 @@ describe("Spec: Environment Shell Synchronization", () => {
           box,
           Shell.snapshot(4, { projects: [{ ...v2Project, title: "Changed at same sequence" }] }),
         ),
-        Shell.expectState(
-          box,
-          "same-sequence title edit applied",
-          (cur) => {
-            expect(Option.getOrThrow(cur.snapshot).projects[0]?.title).toBe(
-              "Changed at same sequence",
-            );
-          },
-          {
-            awaitPredicate: (s) =>
-              Option.exists(
-                s.snapshot,
-                (snap) => snap.projects[0]?.title === "Changed at same sequence",
-              ),
-          },
-        ),
+        Shell.expectSnapshot(box, { projectTitle: "Changed at same sequence", await: true }),
         Shell.close(box),
         Shell.expectSaves(box, [
           [1, v2Project.title],
           [4, v2Project.title],
           [4, "Changed at same sequence"],
         ]),
-        Shell.expectState(box, "disk cache holds final title", (_cur, { storage }) => {
-          expect(storage.shellCache.get(box.environmentId)?.projects[0]?.title).toBe(
-            "Changed at same sequence",
-          );
-        }),
+        Shell.expectDiskCache(box, { projectTitle: "Changed at same sequence" }),
       );
     },
   );
 
-  it.effect(
-    "publishes only meaningful status transitions across reconnects and keeps streams alive across credential rotation",
-    () => {
-      const statusBox = Shell.box("env-shell-status");
-      const rotateBox = Shell.box("env-cred-rotate", {
-        acceptedBearerTokens: ["token-v1", "token-v2"],
-      });
+  it.effect("publishes only meaningful status transitions across reconnects", () => {
+    const box = Shell.box("env-shell-status");
+    return Story.make({ name: "shell-status-transitions", hosts: [box] })(
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
+      Shell.watchStatuses(box, { untilCachedCount: 2 }),
 
-      return Story.make({
-        name: "shell-status-transitions-and-credential-rotation",
-        hosts: [statusBox, rotateBox],
-      })(
-        // 1. Suppresses noisy preparing/opening stages: only live -> cached -> synchronizing -> cached.
-        Shell.open(statusBox),
-        Shell.acceptSub(statusBox),
-        Shell.push(statusBox, Shell.snapshot(1), Shell.synced()),
-        Shell.expectLive(statusBox, { sequence: 1 }),
-        Shell.watchStatuses(statusBox, { untilCachedCount: 2 }),
+      Shell.holdConfig(box),
+      Shell.dropSocket(box, { awaitPhase: "backoff" }),
+      Story.advance("500 millis"),
+      Story.Client.awaitPhase(box, "connecting", (s) => s.stage === "synchronizing"),
+      Shell.dropSocket(box, { awaitPhase: "backoff" }),
+      Shell.expectWatchedStatuses(box, ["live", "cached", "synchronizing", "cached"]),
+      Shell.releaseConfig(box),
+    );
+  });
 
-        Shell.holdConfig(statusBox),
-        Shell.dropSocket(statusBox, { awaitPhase: "backoff" }),
-        Story.advance("500 millis"),
-        Story.Client.awaitPhase(statusBox, "connecting", (s) => s.stage === "synchronizing"),
-        Shell.dropSocket(statusBox, { awaitPhase: "backoff" }),
-        Shell.expectWatchedStatuses(statusBox, ["live", "cached", "synchronizing", "cached"]),
-        Shell.releaseConfig(statusBox),
+  it.effect("keeps shell stream alive across platform bearer credential rotation", () => {
+    const box = Shell.box("env-cred-rotate", {
+      acceptedBearerTokens: ["token-v1", "token-v2"],
+    });
+    return Story.make({ name: "shell-credential-rotation", hosts: [box] })(
+      Shell.open(box, { transport: "platform-bearer", bearerToken: "token-v1", http: "snapshot" }),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: HTTP_SEQUENCE }),
 
-        // 2. Rotating the platform bearer token updates prepared in-place without reloading or dropping WS.
-        Shell.open(rotateBox, {
-          transport: "platform-bearer",
-          bearerToken: "token-v1",
-          http: "snapshot",
-        }),
-        Shell.acceptSub(rotateBox),
-        Shell.push(rotateBox, Shell.synced()),
-        Shell.expectLive(rotateBox, { sequence: HTTP_SEQUENCE }),
-
-        Shell.rotateCredential(rotateBox, "token-v2"),
-        Shell.push(rotateBox, Shell.threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread")),
-        Shell.expectLive(rotateBox, { sequence: HTTP_SEQUENCE + 1 }),
-        Shell.expectState(rotateBox, "single HTTP load and single WS subscription", (_cur, ctx) => {
-          expect(ctx.httpQueries).toHaveLength(1);
-          expect(ctx.subCount).toBe(1);
-        }),
-      );
-    },
-  );
+      Shell.rotateCredential(box, "token-v2"),
+      Shell.push(box, Shell.threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread")),
+      Shell.expectLive(box, { sequence: HTTP_SEQUENCE + 1 }),
+      Shell.expectCounts(box, { http: 1, subs: 1 }),
+    );
+  });
 
   it.effect(
     "opts into shell omissions, distinguishes enrichment from authoritative resets, resumes on reconnect, and reloads on migration bump",
@@ -272,16 +241,8 @@ describe("Spec: Environment Shell Synchronization", () => {
           http: { kind: "custom", snapshot: { ...v2ShellSnapshot, snapshotSequence: 1 } },
         }),
         Shell.acceptSub(box, { match: { afterSequence: 1, ...FAMILY_FLAGS } }),
-        Shell.expectState(
-          box,
-          "initial HTTP load opts into omission flags",
-          (cur, { httpQueries }) => {
-            expect(httpQueries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
-            expect(cur.generation).toBeGreaterThan(0);
-            expect(cur.removedAt.size).toBe(0);
-          },
-          { awaitPredicate: (s) => s.generation > 0 },
-        ),
+        Shell.expectSnapshot(box, { generationPositive: true, removedAt: [], await: true }),
+        Shell.expectHttpQueries(box, [{ ...FAMILY_FLAGS, resumeFrom: undefined }]),
         Shell.remember(box, "initial"),
 
         // Enrichment does not bump generation; live removal records removedAt.
@@ -294,46 +255,25 @@ describe("Spec: Environment Shell Synchronization", () => {
           },
           Shell.threadRemoved(2, "thread-gone"),
         ),
-        Shell.expectState(
-          box,
-          "enrichment keeps generation stable while tracking removedAt",
-          (cur, { lastGeneration }) => {
-            expect(cur.generation).toBe(lastGeneration);
-            expect(cur.removedAt.get(ThreadId.make("thread-gone"))).toBe(2);
-          },
-          { awaitPredicate: (s) => s.removedAt.size > 0 },
-        ),
+        Shell.expectSnapshot(box, {
+          generationUnchanged: true,
+          removedAt: [["thread-gone", 2]],
+          await: true,
+        }),
 
         // Authoritative snapshot bumps generation and clears removedAt.
         Shell.push(box, Shell.snapshot(5)),
-        Shell.expectState(
-          box,
-          "authoritative reset clears removedAt",
-          (cur) => {
-            expect(cur.removedAt.size).toBe(0);
-          },
-          {
-            awaitPredicate: (s) => Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 5),
-          },
-        ),
+        Shell.expectSnapshot(box, { sequence: 5, removedAt: [], await: true }),
 
         // Normal reconnect resumes from seq 5 with zero extra HTTP loads.
         Shell.reconnect(box, { minGeneration: 2 }),
         Shell.acceptSub(box, { match: { afterSequence: 5, ...FAMILY_FLAGS } }),
-        Shell.expectState(box, "normal reconnect skips HTTP", (_cur, { httpQueries }) => {
-          expect(httpQueries).toHaveLength(1);
-        }),
+        Shell.expectCounts(box, { http: 1 }),
 
         // Bumping databaseMigration forces a full HTTP reload on reconnect.
         Shell.reconnect(box, { minGeneration: 3, databaseMigration: 71 }),
         Shell.acceptSub(box),
-        Shell.expectState(
-          box,
-          "migration bump triggers second HTTP load",
-          (_cur, { httpQueries }) => {
-            expect(httpQueries).toHaveLength(2);
-          },
-        ),
+        Shell.expectCounts(box, { http: 2 }),
       );
     },
   );
@@ -344,13 +284,11 @@ describe("Spec: Environment Shell Synchronization", () => {
       const box = Shell.box("env-cold-origin");
       const cases = [
         {
-          label: "recent matching origin resumes",
           origin: (now: number) => ({ ...CURRENT_ORIGIN, snapshotAt: now - HOUR }),
           resumes: true,
         },
-        { label: "missing origin reloads", origin: () => undefined, resumes: false },
+        { origin: () => undefined, resumes: false },
         {
-          label: "migration mismatch reloads",
           origin: (now: number) => ({
             ...CURRENT_ORIGIN,
             databaseMigration: 70,
@@ -359,7 +297,6 @@ describe("Spec: Environment Shell Synchronization", () => {
           resumes: false,
         },
         {
-          label: "server version mismatch reloads",
           origin: (now: number) => ({
             ...CURRENT_ORIGIN,
             serverVersion: "0.9.0",
@@ -368,7 +305,6 @@ describe("Spec: Environment Shell Synchronization", () => {
           resumes: false,
         },
         {
-          label: "12h expired origin reloads",
           origin: (now: number) => ({ ...CURRENT_ORIGIN, snapshotAt: now - 12 * HOUR }),
           resumes: false,
         },
@@ -378,7 +314,7 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.setClock(NOW),
         Shell.open(box, { http: "snapshot" }),
         Shell.close(box),
-        ...cases.flatMap(({ label, origin, resumes }, index) => {
+        ...cases.flatMap(({ origin, resumes }, index) => {
           const expectedSeq = resumes ? CACHED_SEQUENCE : HTTP_SEQUENCE;
           const expectedHttpTotal = cases.slice(0, index + 1).filter((c) => !c.resumes).length;
           return [
@@ -392,367 +328,365 @@ describe("Spec: Environment Shell Synchronization", () => {
             Shell.push(box, Shell.synced()),
             Shell.expectLive(box, { sequence: expectedSeq }),
             Story.advance("500 millis"),
-            Shell.expectState(box, label, (_cur, { httpQueries, storage }) => {
-              expect(httpQueries).toHaveLength(expectedHttpTotal);
-              if (!resumes) {
-                expect(storage.shellCache.get(box.environmentId)).toMatchObject({
-                  snapshotSequence: HTTP_SEQUENCE,
-                  origin: { ...CURRENT_ORIGIN },
-                });
-              }
-            }),
+            Shell.expectCounts(box, { http: expectedHttpTotal }),
+            !resumes &&
+              Shell.expectDiskCache(box, { sequence: HTTP_SEQUENCE, origin: CURRENT_ORIGIN }),
           ];
         }),
       );
     },
   );
 
+  it.effect("preloads early HTTP on prepared relay routes before initialConfig settles", () => {
+    const relay = Shell.familyBox("env-early-nocache");
+    return Story.make({
+      name: "shell-early-http-preload",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+      seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(relay, { transport: "relay", holdConfig: true, http: "snapshot" }),
+      Shell.expectSnapshot(relay, {
+        sequence: HTTP_SEQUENCE,
+        notStatus: "live",
+        generationPositive: true,
+        await: true,
+      }),
+      Shell.expectHttpQueries(relay, [{ ...FAMILY_FLAGS, resumeFrom: undefined }]),
+      Shell.acceptSub(relay, {
+        match: {
+          afterSequence: HTTP_SEQUENCE,
+          knownProjectIdentities: "identities-1",
+          ...FAMILY_FLAGS,
+        },
+        without: ["httpSnapshotFallback"],
+      }),
+      Shell.releaseConfig(relay, { awaitPhase: "connected" }),
+      Shell.push(relay, Shell.synced()),
+      Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+    );
+  });
+
+  it.effect("reloads over HTTP when a valid cache crosses 12h expiry mid-handshake", () => {
+    const relay = Shell.familyBox("env-early-expiring");
+    return Story.make({
+      name: "shell-early-http-mid-handshake-expiry",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+      seedStorage: (storage) =>
+        Shell.seedCache(storage, relay, CACHED_SEQUENCE, {
+          ...FAMILY_ORIGIN,
+          snapshotAt: NOW - 12 * HOUR + 1,
+        }),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(relay, {
+        transport: "relay",
+        holdWsTicket: true,
+        http: { kind: "custom", resumableOnResumeFrom: true },
+      }),
+      Shell.awaitTicketStarted(relay),
+      Story.advance("1 millis"),
+      Shell.releaseTicket(relay),
+      Shell.acceptSub(relay, {
+        match: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
+        without: ["httpSnapshotFallback"],
+      }),
+      Shell.expectHttpQueries(relay, [{ ...FAMILY_FLAGS, resumeFrom: undefined }]),
+      Shell.push(relay, Shell.synced()),
+      Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+    );
+  });
+
   it.effect(
-    "preloads early HTTP on prepared relay routes and reloads on 12h mid-handshake expiry or omission mismatch",
+    "reloads with live flags when initialConfig disables descriptor-advertised omissions",
     () => {
-      const noCacheRelay = Shell.familyBox("env-early-nocache");
-      const expiringRelay = Shell.familyBox("env-early-expiring");
-      const mismatchRelay = Shell.familyBox("env-early-mismatch", {
+      const relay = Shell.familyBox("env-early-mismatch", {
         shellThreadFamilies: false,
         shellOlderSettled: false,
       });
-
       return Story.make({
-        name: "shell-early-http-preload-and-expiry",
+        name: "shell-early-http-omission-mismatch",
         initialCloudAccount: { accountId: "account-1" },
-        hosts: [noCacheRelay, expiringRelay, mismatchRelay],
-        seedStorage: (storage) => {
-          Shell.seedCache(storage, noCacheRelay, CACHED_SEQUENCE);
-          Shell.seedCache(storage, expiringRelay, CACHED_SEQUENCE, {
-            ...FAMILY_ORIGIN,
-            snapshotAt: NOW - 12 * HOUR + 1,
-          });
-        },
+        hosts: [relay],
       })(
         Shell.setClock(NOW),
-
-        // 1. No resumable origin: early HTTP renders non-live rows before initialConfig settles.
-        Shell.open(noCacheRelay, { transport: "relay", holdConfig: true, http: "snapshot" }),
-        Shell.expectState(
-          noCacheRelay,
-          "early HTTP snapshot rendered before live",
-          (cur, { httpQueries }) => {
-            expect(cur.status).not.toBe("live");
-            expect(cur.generation).toBeGreaterThan(0);
-            expect(httpQueries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
-          },
-          {
-            awaitPredicate: (s) =>
-              Option.exists(s.snapshot, (snap) => snap.snapshotSequence === HTTP_SEQUENCE),
-          },
-        ),
-        Shell.acceptSub(noCacheRelay, {
-          match: {
-            afterSequence: HTTP_SEQUENCE,
-            knownProjectIdentities: "identities-1",
-            ...FAMILY_FLAGS,
-          },
-          without: ["httpSnapshotFallback"],
-        }),
-        Shell.releaseConfig(noCacheRelay, { awaitPhase: "connected" }),
-        Shell.push(noCacheRelay, Shell.synced()),
-        Shell.expectLive(noCacheRelay, { sequence: HTTP_SEQUENCE }),
-
-        // 2. Cache valid at handshake start expires by 1ms mid-handshake -> forces full HTTP reload.
-        Shell.open(expiringRelay, {
-          transport: "relay",
-          holdWsTicket: true,
-          http: { kind: "custom", resumableOnResumeFrom: true },
-        }),
-        Shell.awaitTicketStarted(expiringRelay),
-        Story.advance("1 millis"),
-        Shell.releaseTicket(expiringRelay),
-        Shell.acceptSub(expiringRelay, {
-          match: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
-          without: ["httpSnapshotFallback"],
-        }),
-        Shell.expectState(expiringRelay, "reloaded without resumeFrom", (_cur, { httpQueries }) => {
-          expect(httpQueries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
-        }),
-        Shell.push(expiringRelay, Shell.synced()),
-        Shell.expectLive(expiringRelay, { sequence: HTTP_SEQUENCE }),
-
-        // 3. Descriptor advertises omissions but live initialConfig disables them -> reloads with live flags.
-        Shell.open(mismatchRelay, { transport: "relay", holdConfig: true, http: "incrementing" }),
-        Shell.acceptSub(mismatchRelay, {
+        Shell.open(relay, { transport: "relay", holdConfig: true, http: "incrementing" }),
+        Shell.acceptSub(relay, {
           match: {
             afterSequence: HTTP_SEQUENCE,
             knownProjectIdentities: "identities-1",
             ...FAMILY_FLAGS,
           },
         }),
-        Shell.releaseConfig(mismatchRelay, { awaitPhase: "connected" }),
-        Shell.acceptSub(mismatchRelay, {
+        Shell.releaseConfig(relay, { awaitPhase: "connected" }),
+        Shell.acceptSub(relay, {
           match: { afterSequence: HTTP_SEQUENCE + 1, knownProjectIdentities: "identities-2" },
           without: ["omitIdleSubagents", "omitOlderSettled"],
         }),
-        Shell.push(mismatchRelay, Shell.synced()),
-        Shell.expectLive(mismatchRelay, { sequence: HTTP_SEQUENCE + 1 }),
+        Shell.push(relay, Shell.synced()),
+        Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
         Story.advance("500 millis"),
-        Shell.expectState(
-          mismatchRelay,
-          "persists corrected origin",
-          (_cur, { httpQueries, storage }) => {
-            expect(httpQueries).toEqual([
-              { ...FAMILY_FLAGS, resumeFrom: undefined },
-              { omitIdleSubagents: false, omitOlderSettled: false, resumeFrom: undefined },
-            ]);
-            expect(storage.shellCache.get(mismatchRelay.environmentId)).toMatchObject({
-              snapshotSequence: HTTP_SEQUENCE + 1,
-              origin: { ...CURRENT_ORIGIN, snapshotAt: NOW + 1 },
-            });
-          },
-        ),
+        Shell.expectHttpQueries(relay, [
+          { ...FAMILY_FLAGS, resumeFrom: undefined },
+          { omitIdleSubagents: false, omitOlderSettled: false, resumeFrom: undefined },
+        ]),
+        Shell.expectDiskCache(relay, {
+          sequence: HTTP_SEQUENCE + 1,
+          origin: { ...CURRENT_ORIGIN, snapshotAt: NOW },
+        }),
       );
     },
   );
 
-  it.effect(
-    "guards socket-confirmed rows from late deferred PR fills and bounds stalled early HTTP to 30ms",
-    () => {
-      const prRaceRelay = Shell.familyBox("env-pr-race");
-      const pendingHttpRelay = Shell.familyBox("env-pending-http");
-      const stalledEmptyRelay = Shell.familyBox("env-stalled-empty");
-
-      return Story.make({
-        name: "shell-pr-fill-race-and-stalled-http-grace",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [prRaceRelay, pendingHttpRelay, stalledEmptyRelay],
-        seedStorage: (storage) => {
-          Shell.seedCache(storage, pendingHttpRelay, CACHED_SEQUENCE, FAMILY_ORIGIN);
+  it.effect("guards socket-confirmed rows from late deferred HTTP PR link fills", () => {
+    const relay = Shell.familyBox("env-pr-race");
+    return Story.make({
+      name: "shell-pr-fill-race",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+    })(
+      Shell.setClock(NOW),
+      Shell.open(relay, {
+        transport: "relay",
+        http: {
+          kind: "custom",
+          snapshot: {
+            ...v2ShellSnapshot,
+            snapshotSequence: HTTP_SEQUENCE,
+            threads: [{ ...v2ThreadShell, pullRequests: [STALE_PR_LINK] }],
+          },
         },
+      }),
+      Shell.acceptSub(relay, { match: { afterSequence: HTTP_SEQUENCE } }),
+      Shell.push(
+        relay,
+        Shell.snapshot(HTTP_SEQUENCE + 1, { threads: [{ ...v2ThreadShell, pullRequests: [] }] }),
+        Shell.synced(),
+      ),
+      Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
+      Story.advance("1 millis"),
+      Story.advance("500 millis"),
+      Shell.expectSnapshot(relay, { threadPullRequests: [] }),
+      Shell.expectDiskCache(relay, { threadPullRequests: [] }),
+    );
+  });
+
+  it.effect(
+    "resumes immediately over WS while early HTTP is pending and ignores the late response",
+    () => {
+      const relay = Shell.familyBox("env-pending-http");
+      return Story.make({
+        name: "shell-resumable-ws-beats-pending-http",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [relay],
+        seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, FAMILY_ORIGIN),
       })(
         Shell.setClock(NOW),
-
-        // 1. Late 1ms deferred HTTP PR link decode never overwrites socket-confirmed pullRequests: [].
-        Shell.open(prRaceRelay, {
-          transport: "relay",
-          http: {
-            kind: "custom",
-            snapshot: {
-              ...v2ShellSnapshot,
-              snapshotSequence: HTTP_SEQUENCE,
-              threads: [{ ...v2ThreadShell, pullRequests: [STALE_PR_LINK] }],
-            },
-          },
-        }),
-        Shell.acceptSub(prRaceRelay, { match: { afterSequence: HTTP_SEQUENCE } }),
-        Shell.push(
-          prRaceRelay,
-          Shell.snapshot(HTTP_SEQUENCE + 1, { threads: [{ ...v2ThreadShell, pullRequests: [] }] }),
-          Shell.synced(),
-        ),
-        Shell.expectLive(prRaceRelay, { sequence: HTTP_SEQUENCE + 1 }),
-        Story.advance("1 millis"),
-        Story.advance("500 millis"),
-        Shell.expectState(
-          prRaceRelay,
-          "socket empty pullRequests preserved",
-          (cur, { storage }) => {
-            expect(Option.getOrThrow(cur.snapshot).threads[0]?.pullRequests).toEqual([]);
-            expect(
-              storage.shellCache.get(prRaceRelay.environmentId)?.threads[0]?.pullRequests,
-            ).toEqual([]);
-          },
-        ),
-
-        // 2. Resumable cache resumes immediately over WS while early HTTP is pending, ignoring late HTTP.
-        Shell.open(pendingHttpRelay, {
-          transport: "relay",
-          http: { kind: "custom", gate: true },
-        }),
-        Shell.acceptSub(pendingHttpRelay, {
+        Shell.open(relay, { transport: "relay", http: { kind: "custom", gate: true } }),
+        Shell.acceptSub(relay, {
           match: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
         }),
-        Shell.push(
-          pendingHttpRelay,
-          Shell.threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread"),
-          Shell.synced(),
-        ),
-        Shell.expectLive(pendingHttpRelay, { sequence: HTTP_SEQUENCE + 1 }),
-        Shell.releaseHttp(pendingHttpRelay),
+        Shell.push(relay, Shell.threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread"), Shell.synced()),
+        Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
+        Shell.releaseHttp(relay),
         Story.advance("1 millis"),
-        Shell.expectState(pendingHttpRelay, "late HTTP answer discarded", (cur, ctx) => {
-          expect(ctx.httpCompletedCount).toBe(0);
-          expect(Option.getOrThrow(cur.snapshot).snapshotSequence).toBe(HTTP_SEQUENCE + 1);
-        }),
-
-        // 3. Empty cache waits 30ms grace on stalled HTTP, then aborts it and takes a full WS snapshot.
-        Shell.open(stalledEmptyRelay, {
-          transport: "relay",
-          http: { kind: "custom", gate: true },
-        }),
-        Shell.awaitHttpStarted(stalledEmptyRelay),
-        Story.advance("30 millis"),
-        Shell.acceptSub(stalledEmptyRelay, {
-          exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
-        }),
-        Shell.push(stalledEmptyRelay, Shell.snapshot(HTTP_SEQUENCE + 1), Shell.synced()),
-        Shell.expectLive(stalledEmptyRelay, { sequence: HTTP_SEQUENCE + 1 }),
-        Shell.releaseHttp(stalledEmptyRelay),
-        Story.advance("1 millis"),
-        Shell.expectState(stalledEmptyRelay, "stalled HTTP was aborted", (_cur, ctx) => {
-          expect(ctx.abortedHttpCount).toBeGreaterThanOrEqual(1);
-        }),
+        Shell.expectCounts(relay, { httpCompleted: 0 }),
+        Shell.expectSnapshot(relay, { sequence: HTTP_SEQUENCE + 1 }),
       );
     },
   );
 
   it.effect(
-    "recovers from stream defects, 30s completion watchdog timeouts, premature EOF, and snapshot-required fallbacks",
+    "aborts stalled early HTTP after 30ms grace on empty cache and falls back to WS snapshot",
     () => {
-      const defectBox = Shell.box("env-shell-defect");
-      const watchdogBox = Shell.box("env-shell-watchdog");
-      const eofBox = Shell.box("env-shell-eof");
-      const fallbackBox = Shell.box("env-shell-fallback");
-
+      const relay = Shell.familyBox("env-stalled-empty");
       return Story.make({
-        name: "shell-defect-watchdog-eof-and-fallback",
-        hosts: [defectBox, watchdogBox, eofBox, fallbackBox],
-        seedStorage: (storage) => {
-          Shell.seedCache(storage, defectBox, CACHED_SEQUENCE, RECENT_ORIGIN);
-          Shell.seedCache(storage, watchdogBox, 10_000, RECENT_ORIGIN);
-          Shell.seedCache(storage, fallbackBox, CACHED_SEQUENCE, RECENT_ORIGIN);
-        },
+        name: "shell-stalled-http-30ms-grace",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [relay],
       })(
         Shell.setClock(NOW),
-
-        // 1. Stream defect surfaces error, recovers on reconnect and automatically after 250ms backoff.
-        Shell.open(defectBox),
-        Shell.acceptSub(defectBox),
-        Shell.push(
-          defectBox,
-          Shell.threadUpdated(CACHED_SEQUENCE + 1, { status: "completed" }),
-          Shell.synced(),
-        ),
-        Shell.expectLive(defectBox, { sequence: CACHED_SEQUENCE + 1 }),
-        Shell.die(defectBox, "shell invariant failed"),
-        Shell.expectState(
-          defectBox,
-          "defect sets error message",
-          (cur) => {
-            expect(cur.error).toEqual(Option.some("Could not synchronize environment data."));
-          },
-          { awaitPredicate: (s) => Option.isSome(s.error) },
-        ),
-        Shell.reconnect(defectBox, { minGeneration: 2 }),
-        Shell.acceptSub(defectBox, { match: { afterSequence: CACHED_SEQUENCE + 1 } }),
-        Shell.push(
-          defectBox,
-          Shell.threadUpdated(CACHED_SEQUENCE + 2, { status: "running" }),
-          Shell.synced(),
-        ),
-        Shell.expectLive(defectBox, {
-          sequence: CACHED_SEQUENCE + 2,
-          threadStatus: "running",
-          noError: true,
+        Shell.open(relay, { transport: "relay", http: { kind: "custom", gate: true } }),
+        Shell.awaitHttpStarted(relay),
+        Story.advance("30 millis"),
+        Shell.acceptSub(relay, {
+          exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
         }),
-        Shell.die(defectBox, "second shell defect"),
-        Shell.expectState(defectBox, "second defect recorded", () => {}, {
-          awaitPredicate: (s) => Option.isSome(s.error),
-        }),
-        Story.advance("250 millis"),
-        Shell.acceptSub(defectBox, { match: { afterSequence: CACHED_SEQUENCE + 2 } }),
-        Shell.push(defectBox, Shell.synced()),
-        Shell.expectLive(defectBox, { sequence: CACHED_SEQUENCE + 2 }),
+        Shell.push(relay, Shell.snapshot(HTTP_SEQUENCE + 1), Shell.synced()),
+        Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
+        Shell.releaseHttp(relay),
+        Story.advance("1 millis"),
+        Shell.expectCounts(relay, { minAbortedHttp: 1 }),
+      );
+    },
+  );
 
-        // 2. Hung subscribeShell trips 30s watchdog, drops late markers, retries at 250ms, and keeps post-refusal watchdog.
-        Shell.open(watchdogBox),
-        Shell.acceptSub(watchdogBox, { as: "hung", match: { afterSequence: 10_000 } }),
+  it.effect("recovers from stream defects on reconnect and after 250ms automatic backoff", () => {
+    const box = Shell.box("env-shell-defect");
+    return Story.make({
+      name: "shell-stream-defect-recovery",
+      hosts: [box],
+      seedStorage: (storage) => Shell.seedCache(storage, box, CACHED_SEQUENCE, RECENT_ORIGIN),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.push(
+        box,
+        Shell.threadUpdated(CACHED_SEQUENCE + 1, { status: "completed" }),
+        Shell.synced(),
+      ),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE + 1 }),
+
+      Shell.die(box, "shell invariant failed"),
+      Shell.expectError(box, { message: "Could not synchronize environment data." }),
+      Shell.reconnect(box, { minGeneration: 2 }),
+      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE + 1 } }),
+      Shell.push(
+        box,
+        Shell.threadUpdated(CACHED_SEQUENCE + 2, { status: "running" }),
+        Shell.synced(),
+      ),
+      Shell.expectLive(box, {
+        sequence: CACHED_SEQUENCE + 2,
+        threadStatus: "running",
+        noError: true,
+      }),
+
+      Shell.die(box, "second shell defect"),
+      Shell.expectError(box),
+      Story.advance("250 millis"),
+      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE + 2 } }),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE + 2 }),
+    );
+  });
+
+  it.effect(
+    "trips 30s completion watchdog on hung streams, drops late markers, and guards post-refusal retries",
+    () => {
+      const box = Shell.box("env-shell-watchdog");
+      return Story.make({
+        name: "shell-completion-watchdog",
+        hosts: [box],
+        seedStorage: (storage) => Shell.seedCache(storage, box, 10_000, RECENT_ORIGIN),
+      })(
+        Shell.setClock(NOW),
+        Shell.open(box),
+        Shell.acceptSub(box, { as: "hung", match: { afterSequence: 10_000 } }),
         Story.advance("30 seconds"),
-        Shell.expectState(watchdogBox, "30s watchdog flips to cached with error", (cur) => {
-          expect(cur.status).toBe("cached");
-          expect(Option.isSome(cur.error)).toBe(true);
-        }),
-        Shell.pushOn(watchdogBox, "hung", Shell.synced(10_900)),
+        Shell.expectCached(box, { hasError: true }),
+
+        Shell.pushOn(box, "hung", Shell.synced(10_900)),
         Story.advance("100 millis"),
-        Shell.expectState(watchdogBox, "late marker dropped during backoff", (cur) => {
-          expect(cur.status).toBe("cached");
-          expect(Option.getOrThrow(cur.snapshot).snapshotSequence).toBe(10_000);
-        }),
-        Story.advance("150 millis"),
-        Shell.acceptSub(watchdogBox),
-        Shell.push(watchdogBox, Shell.snapshot(10_400), Shell.synced()),
-        Shell.expectLive(watchdogBox, { sequence: 10_400, noError: true }),
-        Shell.reconnect(watchdogBox, { minGeneration: 2 }),
-        Shell.acceptSub(watchdogBox, {
-          match: { afterSequence: 10_400, httpSnapshotFallback: true },
-        }),
-        Shell.push(watchdogBox, Shell.snapshotRequired),
-        Shell.acceptSub(watchdogBox, { without: ["afterSequence"] }),
-        Story.advance("30 seconds"),
-        Shell.expectState(
-          watchdogBox,
-          "post-refusal replacement still guarded by 30s watchdog",
-          (cur) => {
-            expect(cur.status).toBe("cached");
-            expect(Option.isSome(cur.error)).toBe(true);
-          },
-        ),
+        Shell.expectCached(box, { sequence: 10_000 }),
 
-        // 3. Premature clean EOF retries at 250ms; synchronized without snapshot immediately reloads.
-        Shell.open(eofBox, {
+        Story.advance("150 millis"),
+        Shell.acceptSub(box),
+        Shell.push(box, Shell.snapshot(10_400), Shell.synced()),
+        Shell.expectLive(box, { sequence: 10_400, noError: true }),
+
+        Shell.reconnect(box, { minGeneration: 2 }),
+        Shell.acceptSub(box, { match: { afterSequence: 10_400, httpSnapshotFallback: true } }),
+        Shell.push(box, Shell.snapshotRequired),
+        Shell.acceptSub(box, { without: ["afterSequence"] }),
+        Story.advance("30 seconds"),
+        Shell.expectCached(box, { hasError: true }),
+      );
+    },
+  );
+
+  it.effect(
+    "retries premature clean EOF after 250ms and reloads after snapshotless synchronized",
+    () => {
+      const box = Shell.box("env-shell-eof");
+      return Story.make({ name: "shell-premature-eof-and-empty-sync", hosts: [box] })(
+        Shell.open(box, {
           onSub: (sub, index) => {
             if (index === 0) sub.endClean();
             else if (index === 1) sub.send(Shell.synced());
             else sub.send(Shell.snapshot(21), Shell.synced());
           },
         }),
-        Shell.acceptSub(eofBox),
+        Shell.acceptSub(box),
         Story.advance("250 millis"),
-        Shell.acceptSub(eofBox),
-        Shell.acceptSub(eofBox),
-        Shell.expectLive(eofBox, { sequence: 21 }),
-
-        // 4. Cold & warm snapshot-required fall back to HTTP without httpSnapshotFallback, ignoring same-batch synchronized.
-        Shell.open(fallbackBox, { http: "incrementing" }),
-        Shell.acceptSub(fallbackBox, {
-          match: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
-        }),
-        Shell.push(fallbackBox, Shell.snapshotRequired),
-        Shell.acceptSub(fallbackBox, {
-          match: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
-          without: ["httpSnapshotFallback"],
-        }),
-        Shell.push(fallbackBox, Shell.synced()),
-        Shell.expectLive(fallbackBox, { sequence: HTTP_SEQUENCE }),
-
-        Shell.setHttp(fallbackBox, {
-          kind: "custom",
-          gate: true,
-          snapshot: { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 },
-          projectIdentities: "identities-2",
-        }),
-        Shell.reconnect(fallbackBox, { minGeneration: 2 }),
-        Shell.acceptSub(fallbackBox, {
-          match: { afterSequence: HTTP_SEQUENCE, httpSnapshotFallback: true },
-        }),
-        Shell.push(fallbackBox, Shell.snapshotRequired, Shell.synced(10_900)),
-        Shell.awaitHttpStarted(fallbackBox),
-        Shell.expectState(fallbackBox, "same-batch synchronized did not advance cursor", (cur) => {
-          expect(cur.status).toBe("synchronizing");
-          expect(Option.getOrThrow(cur.snapshot).snapshotSequence).toBe(HTTP_SEQUENCE);
-        }),
-        Shell.releaseHttp(fallbackBox),
-        Shell.acceptSub(fallbackBox, {
-          match: { afterSequence: HTTP_SEQUENCE + 1, knownProjectIdentities: "identities-2" },
-          without: ["httpSnapshotFallback"],
-        }),
-        Shell.push(fallbackBox, Shell.synced()),
-        Shell.expectLive(fallbackBox, { sequence: HTTP_SEQUENCE + 1 }),
+        Shell.acceptSub(box),
+        Shell.acceptSub(box),
+        Shell.expectLive(box, { sequence: 21 }),
       );
     },
   );
 
   it.effect(
-    "buffers opening-session shell items until initialConfig validates environmentId and flags, and preserves promoted relay streams",
+    "falls back to HTTP on cold and warm snapshot-required while ignoring same-batch synchronized",
     () => {
-      const wrongEnvBox = Shell.familyBox("env-open-wrong");
+      const box = Shell.box("env-shell-fallback");
+      return Story.make({
+        name: "shell-snapshot-required-http-fallback",
+        hosts: [box],
+        seedStorage: (storage) => Shell.seedCache(storage, box, CACHED_SEQUENCE, RECENT_ORIGIN),
+      })(
+        Shell.setClock(NOW),
+        Shell.open(box, { http: "incrementing" }),
+        Shell.acceptSub(box, {
+          match: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
+        }),
+        Shell.push(box, Shell.snapshotRequired),
+        Shell.acceptSub(box, {
+          match: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
+          without: ["httpSnapshotFallback"],
+        }),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: HTTP_SEQUENCE }),
+
+        Shell.setHttp(box, {
+          kind: "custom",
+          gate: true,
+          snapshot: { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 },
+          projectIdentities: "identities-2",
+        }),
+        Shell.reconnect(box, { minGeneration: 2 }),
+        Shell.acceptSub(box, {
+          match: { afterSequence: HTTP_SEQUENCE, httpSnapshotFallback: true },
+        }),
+        Shell.push(box, Shell.snapshotRequired, Shell.synced(10_900)),
+        Shell.awaitHttpStarted(box),
+        Shell.expectSnapshot(box, { status: "synchronizing", sequence: HTTP_SEQUENCE }),
+        Shell.releaseHttp(box),
+        Shell.acceptSub(box, {
+          match: { afterSequence: HTTP_SEQUENCE + 1, knownProjectIdentities: "identities-2" },
+          without: ["httpSnapshotFallback"],
+        }),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: HTTP_SEQUENCE + 1 }),
+      );
+    },
+  );
+
+  it.effect(
+    "buffers opening-session items until initialConfig and discards them on environmentId mismatch",
+    () => {
+      const box = Shell.familyBox("env-open-wrong");
+      return Story.make({ name: "shell-opening-wrong-env-discarded", hosts: [box] })(
+        Shell.open(box, { wrongEnvId: "environment-other" }),
+        Shell.acceptSub(box, {
+          exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
+        }),
+        Shell.push(box, Shell.snapshot(99), Shell.synced()),
+        Story.advance("1 millis"),
+        Shell.expectNoSnapshot(box),
+        Shell.releaseConfig(box, { awaitPhase: "blocked" }),
+        Story.advance("500 millis"),
+        Shell.expectNoSnapshot(box, { notCached: true }),
+      );
+    },
+  );
+
+  it.effect(
+    "reloads with live flags on pre- and post-registration opening-session omission mismatches",
+    () => {
       const preMismatchRelay = Shell.familyBox("env-open-premismatch", {
         shellThreadFamilies: false,
         shellOlderSettled: false,
@@ -761,36 +695,12 @@ describe("Spec: Environment Shell Synchronization", () => {
         shellThreadFamilies: false,
         shellOlderSettled: false,
       });
-      const cancelledBox = Shell.familyBox("env-open-cancelled");
-      const promotedRelay = Shell.familyBox("env-open-promoted-relay");
 
       return Story.make({
-        name: "shell-opening-session-validation-and-promotion",
+        name: "shell-opening-omission-mismatches",
         initialCloudAccount: { accountId: "account-1" },
-        hosts: [wrongEnvBox, preMismatchRelay, lateMismatchBox, cancelledBox, promotedRelay],
+        hosts: [preMismatchRelay, lateMismatchBox],
       })(
-        // 1. Wrong environmentId discards buffered opening items and never caches.
-        Shell.open(wrongEnvBox, { wrongEnvId: "environment-other" }),
-        Shell.acceptSub(wrongEnvBox, {
-          exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
-        }),
-        Shell.push(wrongEnvBox, Shell.snapshot(99), Shell.synced()),
-        Story.advance("1 millis"),
-        Shell.expectState(wrongEnvBox, "buffered while unvalidated", (cur) => {
-          expect(cur.snapshot).toEqual(Option.none());
-        }),
-        Shell.releaseConfig(wrongEnvBox, { awaitPhase: "blocked" }),
-        Story.advance("500 millis"),
-        Shell.expectState(
-          wrongEnvBox,
-          "discarded on environmentId mismatch",
-          (cur, { storage }) => {
-            expect(cur.snapshot).toEqual(Option.none());
-            expect(storage.shellCache.has(wrongEnvBox.environmentId)).toBe(false);
-          },
-        ),
-
-        // 2. Pre-registration and post-registration omission mismatches reload with live flags.
         Shell.open(preMismatchRelay, {
           transport: "relay",
           holdConfig: true,
@@ -817,255 +727,258 @@ describe("Spec: Environment Shell Synchronization", () => {
         }),
         Shell.push(lateMismatchBox, Shell.snapshot(56), Shell.synced()),
         Shell.expectLive(lateMismatchBox, { sequence: 56 }),
-
-        // 3. Cancelled opening session never blocks replacement, and promotion never demotes live.
-        Shell.open(cancelledBox, { holdConfig: true }),
-        Shell.acceptSub(cancelledBox),
-        Shell.push(cancelledBox, Shell.snapshot(77), Shell.synced()),
-        Story.advance("1 millis"),
-        Shell.holdConfig(cancelledBox),
-        Shell.dropSocket(cancelledBox, { awaitPhase: "backoff" }),
-        Story.advance("3 seconds"),
-        Shell.acceptSub(cancelledBox),
-        Shell.push(cancelledBox, Shell.snapshot(78), Shell.synced()),
-        Shell.watchTimeline(cancelledBox),
-        Shell.releaseConfig(cancelledBox, { awaitPhase: "connected" }),
-        Shell.expectLive(cancelledBox, { sequence: 78 }),
-        Story.advance("1 millis"),
-        Shell.expectTimeline(cancelledBox, "never demotes once live at 78", (entries) => {
-          const at78 = entries.filter((e) => e.sequence === 78);
-          expect(at78.length).toBeGreaterThanOrEqual(1);
-          expect(at78.every((e) => e.status === "live")).toBe(true);
-        }),
-
-        // 4. Promoted relay session survives prepared descriptor object refresh without dropping WS.
-        Shell.open(promotedRelay, { transport: "relay" }),
-        Shell.acceptSub(promotedRelay),
-        Shell.refreshPreparedDescriptor(promotedRelay),
-        Story.advance("1 millis"),
-        Shell.push(promotedRelay, Shell.snapshot(33), Shell.synced()),
-        Shell.expectLive(promotedRelay, { sequence: 33 }),
-        Shell.expectState(promotedRelay, "still single subscription", (_cur, { subCount }) => {
-          expect(subCount).toBe(1);
-        }),
       );
     },
   );
 
   it.effect(
-    "enforces synchronized throughSequence cursor discipline across enrichment, replay, wakeups, and disconnects",
+    "never blocks replacement or demotes live when a buffered opening session is cancelled",
     () => {
-      const happyRelay = Shell.familyBox("env-through-happy");
-      const partialBox = Shell.box("env-through-partial");
-      const wakeupBox = Shell.familyBox("env-through-wakeup");
-      const disconnectBox = Shell.familyBox("env-through-disconnect");
+      const box = Shell.familyBox("env-open-cancelled");
+      return Story.make({ name: "shell-opening-cancelled-no-demote", hosts: [box] })(
+        Shell.open(box, { holdConfig: true }),
+        Shell.acceptSub(box),
+        Shell.push(box, Shell.snapshot(77), Shell.synced()),
+        Story.advance("1 millis"),
+        Shell.holdConfig(box),
+        Shell.dropSocket(box, { awaitPhase: "backoff" }),
+        Story.advance("3 seconds"),
+        Shell.acceptSub(box),
+        Shell.push(box, Shell.snapshot(78), Shell.synced()),
+        Shell.watchTimeline(box),
+        Shell.releaseConfig(box, { awaitPhase: "connected" }),
+        Shell.expectLive(box, { sequence: 78 }),
+        Story.advance("1 millis"),
+        Shell.expectTimeline(box, "never demotes once live at 78", (entries) => {
+          const at78 = entries.filter((e) => e.sequence === 78);
+          expect(at78.length).toBeGreaterThanOrEqual(1);
+          expect(at78.every((e) => e.status === "live")).toBe(true);
+        }),
+      );
+    },
+  );
 
+  it.effect("preserves a promoted relay stream across prepared descriptor object refreshes", () => {
+    const relay = Shell.familyBox("env-open-promoted-relay");
+    return Story.make({
+      name: "shell-promoted-relay-descriptor-refresh",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+    })(
+      Shell.open(relay, { transport: "relay" }),
+      Shell.acceptSub(relay),
+      Shell.refreshPreparedDescriptor(relay),
+      Story.advance("1 millis"),
+      Shell.push(relay, Shell.snapshot(33), Shell.synced()),
+      Shell.expectLive(relay, { sequence: 33 }),
+      Shell.expectCounts(relay, { subs: 1 }),
+    );
+  });
+
+  it.effect(
+    "advances throughSequence without reallocating or saving, refuses regression, and respects authoritative snapshots",
+    () => {
+      const relay = Shell.familyBox("env-through-happy");
       return Story.make({
-        name: "shell-through-sequence-discipline",
+        name: "shell-through-sequence-happy-path",
         initialCloudAccount: { accountId: "account-1" },
-        hosts: [happyRelay, partialBox, wakeupBox, disconnectBox],
-        seedStorage: (storage) => {
-          for (const box of [happyRelay, wakeupBox, disconnectBox]) {
-            Shell.seedCache(storage, box, 10_000, FAMILY_ORIGIN);
-          }
-          Shell.seedCache(storage, partialBox, 10_000, RECENT_ORIGIN);
-        },
+        hosts: [relay],
+        seedStorage: (storage) => Shell.seedCache(storage, relay, 10_000, FAMILY_ORIGIN),
       })(
         Shell.setClock(NOW),
-
-        // 1. Happy path: enrichment immunity, zero-allocation / zero-save cursor advance, delta+sync bundling,
-        // no regression on lower throughSequence, and authoritative snapshot precedence (cross-chunk & same-chunk).
-        Shell.open(happyRelay, { transport: "relay", http: "resumable" }),
-        Shell.acceptSub(happyRelay, {
+        Shell.open(relay, { transport: "relay", http: "resumable" }),
+        Shell.acceptSub(relay, {
           match: {
             afterSequence: 10_000,
             httpSnapshotFallback: true,
             requestCompletionMarker: true,
           },
         }),
-        Shell.remember(happyRelay, "initial"),
+        Shell.remember(relay, "initial"),
 
-        Shell.pushEnrichment(happyRelay, 10_900),
+        // Enrichment neither advances cursor nor marks live.
+        Shell.pushEnrichment(relay, 10_900),
         Story.advance("1 millis"),
-        Shell.expectState(happyRelay, "enrichment does not advance cursor or mark live", (cur) => {
-          expect(cur.status).toBe("synchronizing");
-          expect(Option.getOrThrow(cur.snapshot).snapshotSequence).toBe(10_000);
-        }),
+        Shell.expectSnapshot(relay, { status: "synchronizing", sequence: 10_000 }),
 
-        Shell.push(happyRelay, Shell.synced(10_900)),
-        Shell.expectLive(happyRelay, { sequence: 10_900 }),
+        // Cursor-only synchronized advances sequence without reallocating arrays or writing disk.
+        Shell.push(relay, Shell.synced(10_900)),
+        Shell.expectLive(relay, { sequence: 10_900 }),
         Story.advance("10 seconds"),
         Shell.expectState(
-          happyRelay,
+          relay,
           "preserves array references and skips disk write",
-          (cur, ctx) => {
-            const before = ctx.remembered("initial");
+          (cur, { remembered, lastSaveCount, storage }) => {
+            const before = remembered("initial");
             const after = Option.getOrThrow(cur.snapshot);
             expect(after.projects).toBe(before.projects);
             expect(after.threads).toBe(before.threads);
             expect(after.archivedThreads).toBe(before.archivedThreads);
-            expect(ctx.storage.counters.shellSaves).toBe(ctx.lastSaveCount);
+            expect(storage.counters.shellSaves).toBe(lastSaveCount);
           },
         ),
 
-        Shell.reconnect(happyRelay, { minGeneration: 2 }),
-        Shell.acceptSub(happyRelay, {
+        // Bundled replay delta + synchronized advances through both.
+        Shell.reconnect(relay, { minGeneration: 2 }),
+        Shell.acceptSub(relay, {
           match: { afterSequence: 10_900, httpSnapshotFallback: true },
         }),
         Shell.push(
-          happyRelay,
+          relay,
           Shell.threadUpdated(10_950, { title: "Updated during replay" }),
           Shell.synced(11_001),
         ),
-        Shell.expectLive(happyRelay, { sequence: 11_001, threadTitle: "Updated during replay" }),
-        Shell.remember(happyRelay, "bundled"),
+        Shell.expectLive(relay, { sequence: 11_001, threadTitle: "Updated during replay" }),
+        Shell.remember(relay, "bundled"),
 
-        Shell.reconnect(happyRelay, { minGeneration: 3 }),
-        Shell.acceptSub(happyRelay, { match: { afterSequence: 11_001 } }),
-        Shell.push(happyRelay, Shell.synced(10_500)),
-        Shell.expectLive(happyRelay, { sequence: 11_001 }),
+        // Lower throughSequence never regresses cursor or replaces snapshot reference.
+        Shell.reconnect(relay, { minGeneration: 3 }),
+        Shell.acceptSub(relay, { match: { afterSequence: 11_001 } }),
+        Shell.push(relay, Shell.synced(10_500)),
+        Shell.expectLive(relay, { sequence: 11_001 }),
         Shell.expectState(
-          happyRelay,
+          relay,
           "lower throughSequence preserves exact snapshot",
           (cur, { remembered }) => {
             expect(Option.getOrThrow(cur.snapshot)).toBe(remembered("bundled"));
           },
         ),
 
-        Shell.reconnect(happyRelay, { minGeneration: 4 }),
-        Shell.acceptSub(happyRelay),
+        // Authoritative snapshot takes precedence over trailing synchronized (cross-chunk & same-chunk).
+        Shell.reconnect(relay, { minGeneration: 4 }),
+        Shell.acceptSub(relay),
         Shell.push(
-          happyRelay,
+          relay,
           Shell.snapshot(11_500, { threads: [{ ...v2ThreadShell, title: "Midstream" }] }),
         ),
-        Shell.expectState(happyRelay, "midstream snapshot applied", () => {}, {
-          awaitPredicate: (s) =>
-            Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 11_500),
-        }),
-        Shell.push(happyRelay, Shell.synced(11_900)),
-        Shell.expectLive(happyRelay, { sequence: 11_500, threadTitle: "Midstream" }),
-        Shell.push(happyRelay, Shell.threadUpdated(11_501, { title: "Live after midstream" })),
-        Shell.expectLive(happyRelay, { sequence: 11_501, threadTitle: "Live after midstream" }),
+        Shell.expectSnapshot(relay, { sequence: 11_500, await: true }),
+        Shell.push(relay, Shell.synced(11_900)),
+        Shell.expectLive(relay, { sequence: 11_500, threadTitle: "Midstream" }),
+        Shell.push(relay, Shell.threadUpdated(11_501, { title: "Live after midstream" })),
+        Shell.expectLive(relay, { sequence: 11_501, threadTitle: "Live after midstream" }),
 
-        Shell.reconnect(happyRelay, { minGeneration: 5 }),
-        Shell.acceptSub(happyRelay),
+        Shell.reconnect(relay, { minGeneration: 5 }),
+        Shell.acceptSub(relay),
         Shell.push(
-          happyRelay,
+          relay,
           Shell.snapshot(11_700, {
             threads: [{ ...v2ThreadShell, title: "Authoritative rewind" }],
           }),
           Shell.synced(11_900),
         ),
-        Shell.expectLive(happyRelay, { sequence: 11_700, threadTitle: "Authoritative rewind" }),
-
-        // 2. Partial replay + defect stops at last applied delta.
-        Shell.open(partialBox),
-        Shell.acceptSub(partialBox),
-        Shell.push(partialBox, Shell.threadUpdated(10_100, { title: "Partial" })),
-        Shell.expectState(partialBox, "partial delta applied", () => {}, {
-          awaitPredicate: (s) =>
-            Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 10_100),
-        }),
-        Shell.die(partialBox, "replay failed mid-stream"),
-        Shell.expectState(partialBox, "defect captured", () => {}, {
-          awaitPredicate: (s) => Option.isSome(s.error),
-        }),
-        Story.advance("250 millis"),
-        Shell.acceptSub(partialBox, {
-          match: { afterSequence: 10_100, httpSnapshotFallback: true },
-        }),
-        Shell.push(partialBox, Shell.synced()),
-        Shell.expectLive(partialBox, { sequence: 10_100 }),
-
-        // 3. Stale buffered throughSequence on opening session is dropped when application-active replaces attempt.
-        Shell.open(wakeupBox, { holdConfig: true }),
-        Shell.acceptSub(wakeupBox, { as: "old" }),
-        Shell.push(wakeupBox, Shell.synced(12_900)),
-        Story.advance("1 millis"),
-        Shell.watchTimeline(wakeupBox, { untilLiveSequence: 10_200 }),
-        Story.Network.wakeup("application-active"),
-        Shell.acceptSub(wakeupBox, {
-          match: { afterSequence: 10_000 },
-          sameSocketAs: "old",
-          differentRequestFrom: "old",
-        }),
-        Shell.releaseConfig(wakeupBox, { awaitPhase: "connected" }),
-        Shell.push(wakeupBox, Shell.synced(10_200)),
-        Shell.expectTimeline(wakeupBox, "never observed stale 12_900", (entries) => {
-          expect(entries.some((e) => e.sequence === 12_900)).toBe(false);
-        }),
-
-        // 4. Disconnected buffered opening completion never commits after drop.
-        Shell.open(disconnectBox, { holdConfig: true }),
-        Shell.acceptSub(disconnectBox),
-        Shell.push(disconnectBox, Shell.synced(10_900)),
-        Story.advance("1 millis"),
-        Shell.watchTimeline(disconnectBox, { untilLiveSequence: 10_300 }),
-        Shell.dropSocket(disconnectBox, { awaitPhase: "cached" }),
-        Shell.releaseConfig(disconnectBox),
-        Story.advance("1 millis"),
-        Shell.expectState(disconnectBox, "cursor stayed at 10_000", (cur) => {
-          expect(Option.getOrThrow(cur.snapshot).snapshotSequence).toBe(10_000);
-        }),
-        Story.advance("3 seconds"),
-        Story.Client.awaitConnected(disconnectBox),
-        Shell.acceptSub(disconnectBox, { match: { afterSequence: 10_000 } }),
-        Shell.push(disconnectBox, Shell.synced(10_300)),
-        Shell.expectTimeline(
-          disconnectBox,
-          "never observed 10_900 or premature live",
-          (entries) => {
-            expect(entries.some((e) => e.sequence === 10_900)).toBe(false);
-            expect(entries.slice(0, -1).some((e) => e.status === "live")).toBe(false);
-          },
-        ),
+        Shell.expectLive(relay, { sequence: 11_700, threadTitle: "Authoritative rewind" }),
       );
     },
   );
 
-  it.effect(
-    "ignores stale absent patches, reloads HTTP on live missing active thread.patched, and invalidates same-chunk batches",
-    () => {
-      const livePatchBox = Shell.box("env-missing-patch-live");
-      const sameChunkRelay = Shell.familyBox("env-missing-patch-chunk");
+  it.effect("stops partial replay at the last applied delta on mid-stream defect", () => {
+    const box = Shell.box("env-through-partial");
+    return Story.make({
+      name: "shell-through-sequence-partial-defect",
+      hosts: [box],
+      seedStorage: (storage) => Shell.seedCache(storage, box, 10_000, RECENT_ORIGIN),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.threadUpdated(10_100, { title: "Partial" })),
+      Shell.expectSnapshot(box, { sequence: 10_100, await: true }),
+      Shell.die(box, "replay failed mid-stream"),
+      Shell.expectError(box),
+      Story.advance("250 millis"),
+      Shell.acceptSub(box, { match: { afterSequence: 10_100, httpSnapshotFallback: true } }),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: 10_100 }),
+    );
+  });
 
+  it.effect(
+    "drops stale buffered throughSequence when application-active wakeup replaces an opening attempt",
+    () => {
+      const box = Shell.familyBox("env-through-wakeup");
       return Story.make({
-        name: "shell-missing-patch-invalidation",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [livePatchBox, sameChunkRelay],
-        seedStorage: (storage) => {
-          Shell.seedCache(storage, livePatchBox, CACHED_SEQUENCE, RECENT_ORIGIN);
-          Shell.seedCache(storage, sameChunkRelay, 10_000, FAMILY_ORIGIN);
-        },
+        name: "shell-through-sequence-wakeup-drop",
+        hosts: [box],
+        seedStorage: (storage) => Shell.seedCache(storage, box, 10_000, FAMILY_ORIGIN),
       })(
         Shell.setClock(NOW),
+        Shell.open(box, { holdConfig: true }),
+        Shell.acceptSub(box, { as: "old" }),
+        Shell.push(box, Shell.synced(12_900)),
+        Story.advance("1 millis"),
+        Shell.watchTimeline(box, { untilLiveSequence: 10_200 }),
+        Story.Network.wakeup("application-active"),
+        Shell.acceptSub(box, {
+          match: { afterSequence: 10_000 },
+          sameSocketAs: "old",
+          differentRequestFrom: "old",
+        }),
+        Shell.releaseConfig(box, { awaitPhase: "connected" }),
+        Shell.push(box, Shell.synced(10_200)),
+        Shell.expectTimeline(box, "never observed stale 12_900", (entries) => {
+          expect(entries.some((e) => e.sequence === 12_900)).toBe(false);
+        }),
+      );
+    },
+  );
 
-        // 1. Stale absent patch is ignored; live absent patch stops cursor and forces full HTTP reload.
-        Shell.open(livePatchBox, { http: "snapshot" }),
-        Shell.acceptSub(livePatchBox),
-        Shell.push(livePatchBox, Shell.synced()),
-        Shell.expectLive(livePatchBox, { sequence: CACHED_SEQUENCE }),
+  it.effect("never commits buffered opening completion after a mid-handshake disconnect", () => {
+    const box = Shell.familyBox("env-through-disconnect");
+    return Story.make({
+      name: "shell-through-sequence-disconnect-drop",
+      hosts: [box],
+      seedStorage: (storage) => Shell.seedCache(storage, box, 10_000, FAMILY_ORIGIN),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box, { holdConfig: true }),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.synced(10_900)),
+      Story.advance("1 millis"),
+      Shell.watchTimeline(box, { untilLiveSequence: 10_300 }),
+      Shell.dropSocket(box, { awaitPhase: "cached" }),
+      Shell.releaseConfig(box),
+      Story.advance("1 millis"),
+      Shell.expectSnapshot(box, { sequence: 10_000 }),
+      Story.advance("3 seconds"),
+      Story.Client.awaitConnected(box),
+      Shell.acceptSub(box, { match: { afterSequence: 10_000 } }),
+      Shell.push(box, Shell.synced(10_300)),
+      Shell.expectTimeline(box, "never observed 10_900 or premature live", (entries) => {
+        expect(entries.some((e) => e.sequence === 10_900)).toBe(false);
+        expect(entries.slice(0, -1).some((e) => e.status === "live")).toBe(false);
+      }),
+    );
+  });
+
+  it.effect(
+    "ignores stale absent thread patches and reloads HTTP on a live missing active patch",
+    () => {
+      const box = Shell.box("env-missing-patch-live");
+      return Story.make({
+        name: "shell-missing-patch-live-reload",
+        hosts: [box],
+        seedStorage: (storage) => Shell.seedCache(storage, box, CACHED_SEQUENCE, RECENT_ORIGIN),
+      })(
+        Shell.setClock(NOW),
+        Shell.open(box, { http: "snapshot" }),
+        Shell.acceptSub(box),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
 
         Shell.push(
-          livePatchBox,
+          box,
           Shell.threadPatched(CACHED_SEQUENCE, "thread-missing", { title: "Stale ghost" }),
           Shell.threadPatched(CACHED_SEQUENCE + 1, v2ThreadShell.id, { title: "Patched title" }),
         ),
-        Shell.expectLive(livePatchBox, {
-          sequence: CACHED_SEQUENCE + 1,
-          threadTitle: "Patched title",
-        }),
-        Shell.expectState(livePatchBox, "no reload for stale absent patch", (_cur, ctx) => {
-          expect(ctx.httpQueries).toHaveLength(0);
-          expect(ctx.subCount).toBe(1);
-        }),
+        Shell.expectLive(box, { sequence: CACHED_SEQUENCE + 1, threadTitle: "Patched title" }),
+        Shell.expectCounts(box, { http: 0, subs: 1 }),
 
         Shell.push(
-          livePatchBox,
+          box,
           Shell.threadPatched(CACHED_SEQUENCE + 2, "thread-missing", { title: "Missing target" }),
           Shell.cursor(CACHED_SEQUENCE + 3),
         ),
-        Shell.acceptSub(livePatchBox, {
+        Shell.acceptSub(box, {
           exact: {
             afterSequence: HTTP_SEQUENCE,
             knownProjectIdentities: "identities-1",
@@ -1073,11 +986,24 @@ describe("Spec: Environment Shell Synchronization", () => {
             requestCompletionMarker: true,
           },
         }),
-        Shell.push(livePatchBox, Shell.synced()),
-        Shell.expectLive(livePatchBox, { sequence: HTTP_SEQUENCE, generationBumped: true }),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: HTTP_SEQUENCE, generationBumped: true }),
+      );
+    },
+  );
 
-        // 2. Same-chunk [validDelta, missingPatch, synchronized(throughSequence)] invalidates whole batch before commit.
-        Shell.open(sameChunkRelay, {
+  it.effect(
+    "invalidates the whole replay chunk when a missing thread patch precedes synchronized",
+    () => {
+      const relay = Shell.familyBox("env-missing-patch-chunk");
+      return Story.make({
+        name: "shell-missing-patch-same-chunk",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [relay],
+        seedStorage: (storage) => Shell.seedCache(storage, relay, 10_000, FAMILY_ORIGIN),
+      })(
+        Shell.setClock(NOW),
+        Shell.open(relay, {
           transport: "relay",
           http: {
             kind: "custom",
@@ -1087,27 +1013,27 @@ describe("Spec: Environment Shell Synchronization", () => {
             projectIdentities: "identities-reload",
           },
         }),
-        Shell.acceptSub(sameChunkRelay, {
+        Shell.acceptSub(relay, {
           match: { afterSequence: 10_000, httpSnapshotFallback: true, ...SHELL_WIRE_FLAGS },
         }),
         Shell.push(
-          sameChunkRelay,
+          relay,
           Shell.threadUpdated(10_050, { title: "Should not commit before missing patch" }),
           Shell.threadPatched(10_100, "thread-missing-in-replay", {
             title: "Missing during replay",
           }),
           Shell.synced(10_900),
         ),
-        Shell.awaitHttpStarted(sameChunkRelay),
-        Shell.push(sameChunkRelay, Shell.synced(11_500)),
+        Shell.awaitHttpStarted(relay),
+        Shell.push(relay, Shell.synced(11_500)),
         Story.advance("1 millis"),
-        Shell.expectState(sameChunkRelay, "batch and trailing synchronized held back", (cur) => {
-          expect(cur.status).toBe("synchronizing");
-          expect(Option.getOrThrow(cur.snapshot).snapshotSequence).toBe(10_000);
-          expect(Option.getOrThrow(cur.snapshot).threads[0]?.title).toBe(v2ThreadShell.title);
+        Shell.expectSnapshot(relay, {
+          status: "synchronizing",
+          sequence: 10_000,
+          threadTitle: v2ThreadShell.title,
         }),
-        Shell.releaseHttp(sameChunkRelay),
-        Shell.acceptSub(sameChunkRelay, {
+        Shell.releaseHttp(relay),
+        Shell.acceptSub(relay, {
           exact: {
             afterSequence: 12_000,
             knownProjectIdentities: "identities-reload",
@@ -1116,8 +1042,8 @@ describe("Spec: Environment Shell Synchronization", () => {
             requestCompletionMarker: true,
           },
         }),
-        Shell.push(sameChunkRelay, Shell.synced()),
-        Shell.expectLive(sameChunkRelay, { sequence: 12_000 }),
+        Shell.push(relay, Shell.synced()),
+        Shell.expectLive(relay, { sequence: 12_000 }),
       );
     },
   );

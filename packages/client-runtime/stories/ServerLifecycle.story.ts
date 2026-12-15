@@ -1,142 +1,431 @@
 import {
+  AgentToolsList,
   DEFAULT_SERVER_SETTINGS,
+  HostResourcesSnapshot,
+  McpGatewayServers,
+  McpServerIcons,
+  ProviderInstanceId,
+  ProviderMcpSignInCompleteResult,
+  ResourceTelemetryHistory,
+  ResourceTelemetryHistoryInput,
+  ServerProcessResourceHistoryInput,
+  ServerProcessResourceHistoryResult,
+  ServerProviderUpdatedPayload,
   ServerSelfUpdateError,
   UsageLimitSourceId,
+  WS_METHODS,
+  type ServerConfig,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerSelfUpdateOutcome,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as Story from "../testkit/story/Story.ts";
 
 const { Server } = Story;
+type HostRef = ReturnType<typeof Server.host>;
 
-describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", () => {
-  it.effect(
-    "covers accepted server update recovery matrix across methods, loss modes, track mismatch, and cancel",
-    () => {
-      const bootHost = Server.updateHost("env-update-boot", "boot-service");
-      const respawnHost = Server.updateHost("env-update-respawn", "respawn");
-      const desktopStreamHost = Server.updateHost("env-update-desktop-stream", "desktop-managed");
-      const desktopUnaryHost = Server.updateHost(
-        "env-update-desktop-unary",
-        "desktop-managed",
-        false,
-      );
-      const hosts = [bootHost, respawnHost, desktopStreamHost, desktopUnaryHost] as const;
+const TRACK_MISMATCH = new ServerSelfUpdateError({
+  reason:
+    "This Stable build can't update from the Nightly track on its own. Switch the update track back to Stable, or use Review beside Update track to retry the switch to Nightly.",
+  trackMismatch: { buildChannel: "latest", savedChannel: "nightly" },
+});
 
-      const trackMismatch = new ServerSelfUpdateError({
-        reason:
-          "This Stable build can't update from the Nightly track on its own. Switch the update track back to Stable, or use Review beside Update track to retry the switch to Nightly.",
-        trackMismatch: { buildChannel: "latest", savedChannel: "nightly" },
-      });
+const UNCOMMITTED_RESUME = {
+  status: "failed",
+  stage: "resuming",
+  fromVersion: "0.0.30",
+  targetVersion: "0.0.31",
+  message: "The service launcher resumed without committing the requested server version.",
+} as const;
 
-      const matrix = [
-        { host: bootHost, loss: "cancel", resumes: false },
-        { host: bootHost, loss: "no_progress", resumes: false },
-        { host: bootHost, loss: "server_error", resumes: false },
-        { host: bootHost, loss: "interrupt", resumes: true },
-        { host: bootHost, loss: "socket", resumes: true },
-        { host: respawnHost, loss: "socket", resumes: true },
-        { host: desktopStreamHost, loss: "track_mismatch", resumes: false },
-        { host: desktopUnaryHost, loss: "track_mismatch", unary: true, resumes: false },
-        { host: desktopStreamHost, loss: "socket", resumes: false },
-      ] as const;
+const providersFor = (claudeDigest = "d1") => [
+  Server.provider("claudeAgent", "claudeAgent", { catalogDigest: claudeDigest }),
+  Server.provider("codex", "codex", { catalogDigest: "c1" }),
+  Server.provider("cursor", "cursor", { catalogDigest: "t1" }),
+];
 
-      return Story.make({ name: "server-update-recovery-matrix", hosts })(
-        Server.connect(hosts),
-        ...matrix.flatMap((scenario) => {
-          const { host, loss, resumes } = scenario;
-          const unary = "unary" in scenario && scenario.unary;
-          return [
-            Server.configureUpdateLoss(host, {
-              fromVersion: "0.0.30",
-              loss,
-              ...(loss === "track_mismatch" ? { trackMismatch } : {}),
-            }),
-            Server.startUpdate(host, "0.0.31"),
-            !unary && loss !== "no_progress" && Server.awaitUpdateInstalling(host),
-            loss === "cancel"
-              ? Server.cancelUpdate(host)
-              : Server.releaseUpdateLoss(host, { loss, reconnect: loss === "socket" && resumes }),
-            loss !== "cancel" &&
-              !resumes &&
-              Server.expectUpdateFailed(host, {
-                assertNotObserving: true,
-                allowInterruptIdle: loss === "socket",
-                ...(loss === "track_mismatch"
-                  ? { trackMismatchMessage: trackMismatch.message }
-                  : {}),
-              }),
-            loss !== "cancel" && resumes && Server.expectUpdateResuming(host),
-            loss !== "cancel" &&
-              resumes &&
-              Server.pushUpdateReady(host, "0.0.30", { awaitOldObserved: true }),
-            loss !== "cancel" && resumes && Server.expectUpdateState(host, { status: "running" }),
-            loss !== "cancel" && resumes && Server.pushUpdateReady(host, "0.0.31"),
-            loss !== "cancel" && resumes && Server.expectUpdateSucceeded(host),
-          ];
-        }),
-      );
+const decodeRefreshProvidersInput = Schema.decodeUnknownSync(
+  Schema.Struct({
+    instanceId: Schema.optional(ProviderInstanceId),
+    cwd: Schema.optional(Schema.String),
+  }),
+);
+
+const refreshProviderSteps = (
+  host: HostRef,
+  input: { readonly instanceId: string; readonly cwd?: string },
+  returnedProvider: ServerConfig["providers"][number],
+) =>
+  [
+    Server.replyRpc(
+      host,
+      WS_METHODS.serverRefreshProviders,
+      ServerProviderUpdatedPayload,
+      () => ({ providers: [returnedProvider] }),
+      { decodeInput: decodeRefreshProvidersInput },
+    ),
+    Server.runCommand(host, "refreshProviders", {
+      instanceId: ProviderInstanceId.make(input.instanceId),
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+    }),
+  ] as const;
+
+const mcpFixture = () => {
+  const baseProvider = Server.provider("codex", "codex", {
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    workspaceSnapshots: [
+      {
+        cwd: "/repo",
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        slashCommands: [],
+        skills: [],
+      },
+    ],
+  });
+  const baseSettings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    defaultAutoPull: false,
+    disabledSkills: [],
+    mcpGatewayEnabled: false,
+    projectSettingsOverrides: {},
+    secretProviders: {},
+    mcpServers: {
+      linear: {
+        enabled: true,
+        transport: { type: "http", url: "https://mcp.linear.app/v1", headers: [] },
+      },
     },
-  );
+  };
+  return { baseProvider, baseSettings };
+};
+
+const setupMcpSteps = (host: HostRef) =>
+  [
+    Server.replyRpc(host, WS_METHODS.toolsList, AgentToolsList, () => ({
+      mcpServers: [],
+      skills: [],
+    })),
+    Server.replyRpc(host, WS_METHODS.mcpGatewayServers, McpGatewayServers, () => ({
+      enabled: true,
+      servers: [],
+    })),
+    Server.replyRpc(host, WS_METHODS.mcpServerIcons, McpServerIcons, () => ({ icons: {} })),
+    Server.replyRpc(
+      host,
+      WS_METHODS.mcpGatewaySignInComplete,
+      ProviderMcpSignInCompleteResult,
+      () => ({
+        signedInAt: "2026-09-01T00:00:00.000Z",
+      }),
+    ),
+    Server.mountAtom(host, "toolsList", undefined, { await: true }),
+    Server.mountAtom(host, "mcpServerIcons", undefined, { await: true }),
+    Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
+  ] as const;
+
+const HISTORY_BASE_ISO = "2026-06-17T12:00:00.000Z";
+const HISTORY_BASE_MS = Date.parse(HISTORY_BASE_ISO);
+const HISTORY_QUERY_INPUT = { windowMs: 60_000, bucketMs: 10_000 } as const;
+const HEALTHY_TELEMETRY_SOURCE = {
+  status: "healthy" as const,
+  lastSampleAt: Option.none<DateTime.Utc>(),
+  lastError: Option.none<string>(),
+};
+const TELEMETRY_HEALTH = {
+  native: HEALTHY_TELEMETRY_SOURCE,
+  desktop: HEALTHY_TELEMETRY_SOURCE,
+  sidecarVersion: Option.none<string>(),
+  sidecarPid: Option.none<number>(),
+  restartCount: 0,
+  collectionDurationMicros: 100,
+  scannedProcessCount: 1,
+  retainedProcessCount: 1,
+  inaccessibleProcessCount: 0,
+};
+const HISTORY_RESPONSES = [
+  {
+    readAtOffsetMs: 63_000,
+    retainedSampleCount: 7,
+    buckets: [
+      [3_000, 10_000, 99],
+      [10_000, 20_000, 10],
+      [20_000, 30_000, 20],
+      [30_000, 40_000, 30],
+      [40_000, 50_000, 40],
+      [50_000, 60_000, 50],
+      [60_000, 63_000, 60],
+    ] as const,
+  },
+  {
+    readAtOffsetMs: 68_000,
+    retainedSampleCount: 8,
+    incremental: true,
+    buckets: [
+      [8_000, 10_000, 12],
+      [60_000, 68_000, 65],
+    ] as const,
+  },
+  {
+    readAtOffsetMs: 73_000,
+    retainedSampleCount: 8,
+    incremental: true,
+    buckets: [
+      [60_000, 70_000, 66],
+      [70_000, 73_000, 70],
+    ] as const,
+  },
+  {
+    readAtOffsetMs: 73_000,
+    retainedSampleCount: 8,
+    buckets: [
+      [13_000, 20_000, 15],
+      [20_000, 30_000, 20],
+      [30_000, 40_000, 30],
+      [40_000, 50_000, 40],
+      [50_000, 60_000, 50],
+      [60_000, 70_000, 66],
+      [70_000, 73_000, 70],
+    ] as const,
+  },
+] as const;
+
+const makeHistoryBucket = (startMs: number, endMs: number, avgCpu: number) => ({
+  startedAt: DateTime.makeUnsafe(HISTORY_BASE_MS + startMs),
+  endedAt: DateTime.makeUnsafe(HISTORY_BASE_MS + endMs),
+  avgCpuPercent: avgCpu,
+  maxCpuPercent: avgCpu,
+  maxRssBytes: 1_024,
+  maxProcessCount: 1,
+});
+
+const historyBasePayload = (count: number) => {
+  const spec = HISTORY_RESPONSES[Math.min(count - 1, HISTORY_RESPONSES.length - 1)]!;
+  return {
+    spec,
+    base: {
+      readAt: DateTime.makeUnsafe(HISTORY_BASE_MS + spec.readAtOffsetMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sampleIntervalMs: 1_000,
+      retainedSampleCount: spec.retainedSampleCount,
+      topProcesses: [],
+      ...("incremental" in spec ? { incremental: spec.incremental } : {}),
+    },
+    buckets: spec.buckets.map(([s, e, cpu]) => makeHistoryBucket(s, e, cpu)),
+  };
+};
+
+describe("Spec: Server Self-Update Recovery", () => {
+  it.effect("cancels an in-flight boot-service update without entering resume observation", () => {
+    const host = Server.updateHost("env-update-boot-cancel", "boot-service");
+
+    return Story.make({ name: "update-boot-cancel", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
+      Server.cancelUpdate(host),
+    );
+  });
+
+  it.effect("fails without resuming when a boot-service update closes with no progress", () => {
+    const host = Server.updateHost("env-update-boot-no-progress", "boot-service");
+
+    return Story.make({ name: "update-boot-no-progress", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "no_progress" }),
+      Server.expectUpdateFailed(host, { assertNotObserving: true }),
+    );
+  });
+
+  it.effect("fails without resuming on a boot-service archive verification error", () => {
+    const host = Server.updateHost("env-update-boot-error", "boot-service");
+
+    return Story.make({ name: "update-boot-server-error", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", {
+        mode: "loss",
+        loss: "server_error",
+        awaitInstalling: true,
+      }),
+      Server.releaseUpdateLoss(host),
+      Server.expectUpdateFailed(host, { assertNotObserving: true }),
+    );
+  });
 
   it.effect(
-    "enforces launcher uncommitted-resume failure and waits for outcome across baseline-to-request reconnect",
+    "resumes a boot-service update after stream interrupt and ignores stale ready versions",
     () => {
-      const host = Server.updateHost("env-launcher-resume", "boot-service");
+      const host = Server.updateHost("env-update-boot-interrupt", "boot-service");
 
-      return Story.make({ name: "launcher-update-resume-semantics", hosts: [host] })(
-        Server.connect(host, { interceptLifecycleClose: true }),
-
-        // 1. Replacement server returning without matching updateOutcome fails promptly.
-        Server.configureLauncherUpdate(host, {
-          secondReadyAt: "2026-08-01T00:00:00.000Z",
+      return Story.make({ name: "update-boot-interrupt-resume", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "loss",
+          loss: "interrupt",
+          awaitInstalling: true,
         }),
-        Server.startUpdate(host, "0.0.31"),
-        Server.awaitResumeSubscribed(host),
-        Story.advance("1 second"),
-        Server.expectUpdateResuming(host),
-        Story.advance("1 minute"),
-        Server.expectUpdateFailed(host, { exactState: Server.UNCOMMITTED_RESUME }),
-
-        // 2. Real supervisor reconnect between baseline lifecycle read and update request.
-        Server.configureLauncherUpdate(host, {
-          secondReadyAt: "2026-08-01T00:01:00.000Z",
-          finalOutcome: {
-            id: "update-1",
-            fromVersion: "0.0.30",
-            targetVersion: "0.0.31",
-            status: "committed",
-          },
-          interceptBaseline: true,
-        }),
-        Server.startUpdate(host, "0.0.31"),
-        Server.awaitBaselineLifecycleClosing(),
-        Server.reconnect(host),
-        Server.releaseBaselineLifecycleClosing(),
-        Server.awaitResumeSubscribed(host, { expectedRequestSockets: [1] }),
-        Story.advance("1 second"),
-        Server.expectUpdateResuming(host),
-        Story.advance("1 minute"),
+        Server.releaseUpdateLoss(host),
+        Server.awaitUpdateObserving(host),
+        Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
+        Server.pushUpdateReady(host, "0.0.30"),
+        Server.expectUpdateState(host, { status: "running" }),
+        Server.pushUpdateReady(host, "0.0.31"),
         Server.expectUpdateSucceeded(host),
       );
     },
   );
 
-  it.effect(
-    "starts from cached config, writes only changed live projections, and caches provider machine catalogs by digest",
-    () => {
-      const slashCommands = [{ name: "compact" }];
-      const newerCommands = [{ name: "new" }];
-      const providersFor = (claudeDigest = "d1") => [
-        Server.provider("claudeAgent", "claudeAgent", { catalogDigest: claudeDigest }),
-        Server.provider("codex", "codex", { catalogDigest: "c1" }),
-        Server.provider("cursor", "cursor", { catalogDigest: "t1" }),
-      ];
+  it.effect("resumes a boot-service update across socket drop and reconnect", () => {
+    const host = Server.updateHost("env-update-boot-socket", "boot-service");
 
-      const cleanHost = Server.host("env-config-clean", {
+    return Story.make({ name: "update-boot-socket-resume", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "socket", awaitInstalling: true }),
+      Server.releaseUpdateLoss(host, { reconnect: true }),
+      Server.awaitUpdateObserving(host),
+      Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
+      Server.pushUpdateReady(host, "0.0.30"),
+      Server.expectUpdateState(host, { status: "running" }),
+      Server.pushUpdateReady(host, "0.0.31"),
+      Server.expectUpdateSucceeded(host),
+    );
+  });
+
+  it.effect("resumes a respawn update across socket drop and reconnect", () => {
+    const host = Server.updateHost("env-update-respawn-socket", "respawn");
+
+    return Story.make({ name: "update-respawn-socket-resume", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "socket", awaitInstalling: true }),
+      Server.releaseUpdateLoss(host, { reconnect: true }),
+      Server.awaitUpdateObserving(host),
+      Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
+      Server.pushUpdateReady(host, "0.0.30"),
+      Server.expectUpdateState(host, { status: "running" }),
+      Server.pushUpdateReady(host, "0.0.31"),
+      Server.expectUpdateSucceeded(host),
+    );
+  });
+
+  it.effect(
+    "reports localized track mismatch on desktop-managed streaming updates without resuming",
+    () => {
+      const host = Server.updateHost("env-update-desktop-stream-mismatch", "desktop-managed");
+
+      return Story.make({ name: "update-desktop-stream-track-mismatch", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "loss",
+          loss: "track_mismatch",
+          trackMismatch: TRACK_MISMATCH,
+          awaitInstalling: true,
+        }),
+        Server.releaseUpdateLoss(host),
+        Server.expectUpdateFailed(host, {
+          assertNotObserving: true,
+          trackMismatchMessage: TRACK_MISMATCH.message,
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "reports localized track mismatch on desktop-managed unary updates without resuming",
+    () => {
+      const host = Server.updateHost("env-update-desktop-unary-mismatch", "desktop-managed", false);
+
+      return Story.make({ name: "update-desktop-unary-track-mismatch", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "loss",
+          loss: "track_mismatch",
+          trackMismatch: TRACK_MISMATCH,
+        }),
+        Server.expectUpdateFailed(host, {
+          assertNotObserving: true,
+          trackMismatchMessage: TRACK_MISMATCH.message,
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "fails a desktop-managed update on socket drop without entering resume observation",
+    () => {
+      const host = Server.updateHost("env-update-desktop-socket", "desktop-managed");
+
+      return Story.make({ name: "update-desktop-socket-no-resume", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "socket", awaitInstalling: true }),
+        Server.releaseUpdateLoss(host),
+        Server.expectUpdateFailed(host, { assertNotObserving: true, allowInterruptIdle: true }),
+      );
+    },
+  );
+
+  it.effect(
+    "fails a launcher update promptly when the replacement server resumes without a matching outcome",
+    () => {
+      const host = Server.updateHost("env-launcher-uncommitted", "boot-service");
+
+      return Story.make({ name: "launcher-uncommitted-resume", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "launcher",
+          baselineAt: "2026-08-01T00:00:00.000Z",
+        }),
+        Server.awaitUpdateObserving(host),
+        Server.pushUpdateReady(host, "0.0.30", { at: "2026-08-01T00:00:00.000Z" }),
+        Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
+        Server.pushUpdateReady(host, "0.0.31", { at: "2026-08-01T00:05:00.000Z" }),
+        Server.expectUpdateFailed(host, { exactState: UNCOMMITTED_RESUME }),
+      );
+    },
+  );
+
+  it.effect(
+    "waits for a committed launcher outcome after a supervisor reconnect between baseline read and update request",
+    () => {
+      const host = Server.updateHost("env-launcher-reconnect", "boot-service");
+      const committedOutcome: ServerSelfUpdateOutcome = {
+        id: "update-1",
+        fromVersion: "0.0.30",
+        targetVersion: "0.0.31",
+        status: "committed",
+      };
+
+      return Story.make({ name: "launcher-baseline-reconnect", hosts: [host] })(
+        Server.connect(host, { interceptLifecycleClose: true }),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "launcher",
+          baselineAt: "2026-08-01T00:00:00.000Z",
+          interceptBaseline: true,
+        }),
+        Server.reconnectDuringBaselineClose(host),
+        Server.awaitUpdateObserving(host, { expectedRequestSockets: [1] }),
+        // Baseline timestamp was discarded across reconnect, so a different ready.at without
+        // an outcome does not abort the wait before the committed outcome arrives.
+        Server.pushUpdateReady(host, "0.0.30", { at: "2026-08-01T00:01:00.000Z" }),
+        Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
+        Server.pushUpdateReady(host, "0.0.31", {
+          at: "2026-08-01T00:05:00.000Z",
+          updateOutcome: committedOutcome,
+        }),
+        Server.expectUpdateSucceeded(host),
+      );
+    },
+  );
+});
+
+describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
+  it.effect(
+    "hydrates from cached config immediately and skips saving when live config is unchanged",
+    () => {
+      const host = Server.host("env-config-clean", {
         label: "Clean Cache Host",
         httpBaseUrl: "https://clean-cache.example.test",
         serverConfig: {
@@ -144,78 +433,100 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           providers: providersFor("d1"),
         },
       });
-      const dirtyHost = Server.host("env-config-dirty", {
-        label: "Dirty Cache Host",
-        httpBaseUrl: "https://dirty-cache.example.test",
-        serverConfig: { keybindingsConfigPath: "/live/keybindings.json" },
-      });
 
-      return Story.make({
-        name: "config-cache-persistence-and-catalog-digests",
-        hosts: [cleanHost, dirtyHost],
-      })(
-        // Seed caches and defer live config snapshots on both hosts before connecting.
-        Server.seedConfigCache(cleanHost, {
-          keybindingsConfigPath: "/cached/keybindings.json",
-          providers: providersFor("d1"),
-        }),
-        Server.seedConfigCache(dirtyHost, {
-          keybindingsConfigPath: "/cached/keybindings.json",
-        }),
-        Server.holdConfig(cleanHost),
-        Server.holdConfig(dirtyHost),
-        Story.Client.registerBearer(cleanHost),
-        Story.Client.registerBearer(dirtyHost),
-        Server.bootAtoms({
+      return Story.make({ name: "config-cache-clean-no-save", hosts: [host] })(
+        Server.connect(host, {
+          seedCache: {
+            keybindingsConfigPath: "/cached/keybindings.json",
+            providers: providersFor("d1"),
+          },
+          holdConfig: true,
           atomOptions: {
             environmentThemes: true,
             usageLimitSources: true,
             providerCatalogDigests: true,
           },
         }),
-        Server.mountConfig([cleanHost, dirtyHost]),
-
-        // Both hydrate immediately from cache with zero saves.
-        Server.expectConfigProjection(cleanHost, {
+        Server.expectConfigProjection(host, {
           source: "cache",
           keybindingsConfigPath: "/cached/keybindings.json",
         }),
-        Server.expectConfigProjection(dirtyHost, {
-          source: "cache",
-          keybindingsConfigPath: "/cached/keybindings.json",
-        }),
-        Server.expectConfigSaves(0),
-
-        // Unchanged live config does not persist.
-        Server.releaseConfig(cleanHost),
-        Server.expectConfigProjection(cleanHost, {
+        Server.expectConfigCache(host, { saves: 0 }),
+        Server.releaseConfig(host),
+        Server.expectConfigProjection(host, {
           source: "live",
           keybindingsConfigPath: "/cached/keybindings.json",
         }),
         Story.advance("10 seconds"),
-        Server.expectConfigSaves(0),
+        Server.expectConfigCache(host, { saves: 0 }),
+      );
+    },
+  );
 
-        // Changed live config persists once.
-        Server.releaseConfig(dirtyHost),
-        Server.expectConfigProjection(dirtyHost, {
-          source: "live",
-          keybindingsConfigPath: "/live/keybindings.json",
-        }),
-        Story.advance("10 seconds"),
-        Server.expectConfigSaves(1, {
-          host: dirtyHost,
-          keybindingsConfigPath: "/live/keybindings.json",
-        }),
+  it.effect("hydrates from cached config and persists once when live config differs", () => {
+    const host = Server.host("env-config-dirty", {
+      label: "Dirty Cache Host",
+      httpBaseUrl: "https://dirty-cache.example.test",
+      serverConfig: { keybindingsConfigPath: "/live/keybindings.json" },
+    });
 
-        // Provider machine-catalog digest caching on cleanHost.
-        Server.enableProviderRefresh(cleanHost),
-        Server.refreshProvider(
-          cleanHost,
+    return Story.make({ name: "config-cache-dirty-persists-once", hosts: [host] })(
+      Server.connect(host, {
+        seedCache: { keybindingsConfigPath: "/cached/keybindings.json" },
+        holdConfig: true,
+        atomOptions: {
+          environmentThemes: true,
+          usageLimitSources: true,
+          providerCatalogDigests: true,
+        },
+      }),
+      Server.expectConfigProjection(host, {
+        source: "cache",
+        keybindingsConfigPath: "/cached/keybindings.json",
+      }),
+      Server.expectConfigCache(host, { saves: 0 }),
+      Server.releaseConfig(host),
+      Server.expectConfigProjection(host, {
+        source: "live",
+        keybindingsConfigPath: "/live/keybindings.json",
+      }),
+      Story.advance("10 seconds"),
+      Server.expectConfigCache(host, {
+        saves: 1,
+        keybindingsConfigPath: "/live/keybindings.json",
+      }),
+    );
+  });
+
+  it.effect(
+    "caches provider machine catalogs by digest across reconnects and buffers newer digests until config advances",
+    () => {
+      const slashCommands = [{ name: "compact" }];
+      const newerCommands = [{ name: "new" }];
+      const host = Server.host("env-provider-digests", {
+        label: "Catalog Digest Host",
+        httpBaseUrl: "https://provider-digests.example.test",
+        serverConfig: {
+          keybindingsConfigPath: "/cached/keybindings.json",
+          providers: providersFor("d1"),
+        },
+      });
+
+      return Story.make({ name: "provider-catalog-digest-caching", hosts: [host] })(
+        Server.connect(host, {
+          atomOptions: {
+            environmentThemes: true,
+            usageLimitSources: true,
+            providerCatalogDigests: true,
+          },
+        }),
+        ...refreshProviderSteps(
+          host,
           { instanceId: "claudeAgent", cwd: "/repo" },
           Server.provider("claudeAgent", "claudeAgent", { catalogDigest: "d1", slashCommands }),
         ),
         Server.expectConfig(
-          cleanHost,
+          host,
           "claudeAgent catalog d1 loaded",
           (cfg) => {
             expect(cfg.providers[0]?.slashCommands).toEqual(slashCommands);
@@ -223,22 +534,24 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           { awaitPredicate: (cfg) => cfg.providers[0]?.loadedCatalogDigest === "d1" },
         ),
         Story.advance("10 seconds"),
-        Server.expectCachedConfig(cleanHost, "catalog d1 persisted to cache", (cached) => {
-          expect(cached?.providers[0]).toMatchObject({
-            slashCommands,
-            loadedCatalogDigest: "d1",
-          });
+        Server.expectConfigCache(host, {
+          check: (cached) => {
+            expect(cached?.providers[0]).toMatchObject({
+              slashCommands,
+              loadedCatalogDigest: "d1",
+            });
+          },
         }),
 
         // Cached digest survives reconnect.
-        Server.reconnect(cleanHost),
-        Server.pushConfigSnapshot(cleanHost, (current) => ({
+        Story.Client.reconnect(host),
+        Server.pushConfigSnapshot(host, (current) => ({
           ...current,
           keybindingsConfigPath: "/reconnected/keybindings.json",
           providers: providersFor("d1"),
         })),
         Server.expectConfig(
-          cleanHost,
+          host,
           "reconnected snapshot retains cached catalog d1",
           (cfg) => {
             expect(cfg.providers[0]).toMatchObject({
@@ -252,21 +565,21 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
         ),
 
         // Stale digest (d0) is ignored; newer digest (d2) is buffered until config advances.
-        Server.refreshProvider(
-          cleanHost,
+        ...refreshProviderSteps(
+          host,
           { instanceId: "claudeAgent", cwd: "/repo" },
           Server.provider("claudeAgent", "claudeAgent", {
             catalogDigest: "d0",
             slashCommands: [{ name: "old" }],
           }),
         ),
-        Server.refreshProvider(
-          cleanHost,
+        ...refreshProviderSteps(
+          host,
           { instanceId: "codex", cwd: "/repo" },
           Server.provider("codex", "codex", { catalogDigest: "c1" }),
         ),
         Server.expectConfig(
-          cleanHost,
+          host,
           "stale digest d0 ignored",
           (cfg) => {
             expect(cfg.providers[0]).toMatchObject({
@@ -277,21 +590,21 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           { awaitPredicate: (cfg) => cfg.providers[1]?.loadedCatalogDigest === "c1" },
         ),
 
-        Server.refreshProvider(
-          cleanHost,
+        ...refreshProviderSteps(
+          host,
           { instanceId: "claudeAgent", cwd: "/repo" },
           Server.provider("claudeAgent", "claudeAgent", {
             catalogDigest: "d2",
             slashCommands: newerCommands,
           }),
         ),
-        Server.refreshProvider(
-          cleanHost,
+        ...refreshProviderSteps(
+          host,
           { instanceId: "cursor", cwd: "/repo" },
           Server.provider("cursor", "cursor", { catalogDigest: "t1" }),
         ),
         Server.expectConfig(
-          cleanHost,
+          host,
           "newer digest d2 held until server config advances",
           (cfg) => {
             expect(cfg.providers[0]).toMatchObject({ loadedCatalogDigest: "d1" });
@@ -299,12 +612,12 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           { awaitPredicate: (cfg) => cfg.providers[2]?.loadedCatalogDigest === "t1" },
         ),
 
-        Server.pushConfigSnapshot(cleanHost, (current) => ({
+        Server.pushConfigSnapshot(host, (current) => ({
           ...current,
           providers: providersFor("d2"),
         })),
         Server.expectConfig(
-          cleanHost,
+          host,
           "buffered digest d2 applied once config advances",
           (cfg) => {
             expect(cfg.providers[0]).toMatchObject({
@@ -317,11 +630,13 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
       );
     },
   );
+});
 
+describe("Spec: Server Lifecycle Stream and Host Resources", () => {
   it.effect(
-    "shares one subscribeServerLifecycle stream, resets welcome on reconnect, and polls liveHostResources every 15s",
+    "shares one subscribeServerLifecycle stream across atoms and resets welcome on reconnect",
     () => {
-      const host = Server.host("env-lifecycle-and-resources", {
+      const host = Server.host("env-lifecycle-stream", {
         label: "Lifecycle Host",
         httpBaseUrl: "https://lifecycle.example.test",
       });
@@ -337,34 +652,29 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
         totalThreadCount: 4,
       };
 
-      return Story.make({ name: "lifecycle-stream-and-host-resources", hosts: [host] })(
+      return Story.make({ name: "lifecycle-stream-sharing-and-reconnect", hosts: [host] })(
         Server.connect(host, { mountLiveConfig: false }),
-        Server.enableQueuedLifecycle(host),
-        Server.mountLifecycleAtoms(host),
-        Server.awaitLifecycleSubscribed(host, 1),
+        Server.mountLifecycle(host),
+        Server.awaitLifecycleSub(host, 1),
 
-        // Single shared stream delivers welcome, ready(outcome), and migration without extra welcome notifies.
         Server.pushLifecycleEvent(host, 1, (environment) => ({
           version: 1,
           sequence: 1,
           type: "welcome",
           payload: { environment, cwd: "/first", projectName: "first" },
         })),
-        Server.expectWelcome(host, (environment) => ({
-          environment,
-          cwd: "/first",
-          projectName: "first",
-        })),
+        Server.expectAtom(host, "welcome", {
+          predicate: (v) => v.cwd === "/first",
+          check: (v, environment) => {
+            expect(v).toEqual({ environment, cwd: "/first", projectName: "first" });
+          },
+        }),
 
         Server.pushLifecycleEvent(host, 1, (environment) => ({
           version: 1,
           sequence: 2,
           type: "ready",
-          payload: {
-            at: "2026-08-01T00:00:00.000Z",
-            environment,
-            updateOutcome: outcome,
-          },
+          payload: { at: "2026-08-01T00:00:00.000Z", environment, updateOutcome: outcome },
         })),
         Server.pushLifecycleEvent(host, 1, () => ({
           version: 1,
@@ -372,13 +682,19 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           type: "legacyThreadMigration",
           payload: migration,
         })),
-        Server.expectUpdateOutcome(host, outcome),
-        Server.expectLegacyThreadMigration(host, migration),
-        Server.expectWelcomeQuiet(host, { subscribeCalls: 1 }),
+        Server.expectAtom(host, "updateOutcome", {
+          predicate: (v) => v.id === outcome.id,
+          check: (v) => expect(v).toEqual(outcome),
+        }),
+        Server.expectAtom(host, "legacyThreadMigration", {
+          predicate: (v) => v.totalThreadCount === migration.totalThreadCount,
+          check: (v) => expect(v).toEqual(migration),
+        }),
+        Server.expectLifecycleQuiet(host, { subscribeCalls: 1 }),
 
-        // Reconnect resets welcome to Initial, opens a fresh lifecycle stream, and ignores stale queue events.
+        // Reconnect resets welcome to Initial, opens sub #2, and ignores stale sub #1 events.
         Server.reconnect(host, { awaitWelcomeReset: true }),
-        Server.awaitLifecycleSubscribed(host, 2),
+        Server.awaitLifecycleSub(host, 2),
         Server.pushLifecycleEvent(host, 1, (environment) => ({
           version: 1,
           sequence: 4,
@@ -391,65 +707,64 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           type: "welcome",
           payload: { environment, cwd: "/second", projectName: "second" },
         })),
-        Server.expectWelcome(host, (environment) => ({
-          environment,
-          cwd: "/second",
-          projectName: "second",
-        })),
-
-        // Scoped 15s liveHostResources polling stops immediately on unmount.
-        Server.useFakePollingTimers(),
-        Server.enableHostResources(host),
-        Server.mountHostResources(host),
-        Server.expectHostResources(host, { sampledAt: 0, reads: 1 }),
-        Server.advancePollingTimers(5_000),
-        Server.expectHostResources(host, { reads: 1 }),
-        Server.advancePollingTimers(9_999),
-        Server.expectHostResources(host, { reads: 1 }),
-        Server.advancePollingTimers(1),
-        Server.expectHostResources(host, { sampledAt: 1, reads: 2 }),
-        Server.unmountHostResources(host),
-        Server.advancePollingTimers(30_000),
-        Server.expectHostResources(host, { reads: 2 }),
-        Server.restorePollingTimers(),
+        Server.expectAtom(host, "welcome", {
+          predicate: (v) => v.cwd === "/second",
+          check: (v, environment) => {
+            expect(v).toEqual({ environment, cwd: "/second", projectName: "second" });
+          },
+        }),
       );
     },
   );
 
+  it.effect("polls liveHostResources every 15 seconds while mounted and stops on unmount", () => {
+    const host = Server.host("env-host-resources", {
+      label: "Host Resources Host",
+      httpBaseUrl: "https://host-resources.example.test",
+    });
+
+    return Story.make({ name: "host-resources-15s-polling", hosts: [host] })(
+      Server.connect(host, { mountLiveConfig: false }),
+      Server.useFakePollingTimers(),
+      Server.replyRpc(
+        host,
+        WS_METHODS.serverGetHostResources,
+        HostResourcesSnapshot,
+        ({ count }) => ({
+          sampledAt: count - 1,
+          cpuUtilization: 0.25,
+          cpuCount: 8,
+          availableMemoryBytes: 8_000,
+          totalMemoryBytes: 16_000,
+        }),
+      ),
+      Server.mountAtom(host, "liveHostResources"),
+      Server.expectAtom(host, "liveHostResources", { predicate: (v) => v.sampledAt === 0 }),
+      Server.expectRpc(host, { [WS_METHODS.serverGetHostResources]: 1 }),
+      Server.advancePollingTimers(5_000),
+      Server.expectRpc(host, { [WS_METHODS.serverGetHostResources]: 1 }),
+      Server.advancePollingTimers(9_999),
+      Server.expectRpc(host, { [WS_METHODS.serverGetHostResources]: 1 }),
+      Server.advancePollingTimers(1),
+      Server.expectAtom(host, "liveHostResources", { predicate: (v) => v.sampledAt === 1 }),
+      Server.expectRpc(host, { [WS_METHODS.serverGetHostResources]: 2 }),
+      Server.unmountAtom(host, "liveHostResources"),
+      Server.advancePollingTimers(30_000),
+      Server.expectRpc(host, { [WS_METHODS.serverGetHostResources]: 2 }),
+    );
+  });
+});
+
+describe("Spec: Server MCP and Tools Selective Invalidation", () => {
   it.effect(
-    "selectively invalidates toolsList, mcpGatewayServers, and mcpServerIcons on config changes and revision bumps",
+    "selectively invalidates toolsList, mcpGatewayServers, and mcpServerIcons on targeted config changes and revision bumps",
     () => {
-      const baseProvider = Server.provider("codex", "codex", {
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        workspaceSnapshots: [
-          {
-            cwd: "/repo",
-            checkedAt: "2026-01-01T00:00:00.000Z",
-            slashCommands: [],
-            skills: [],
-          },
-        ],
-      });
-      const baseSettings: ServerSettings = {
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultAutoPull: false,
-        disabledSkills: [],
-        mcpGatewayEnabled: false,
-        projectSettingsOverrides: {},
-        secretProviders: {},
-        mcpServers: {
-          linear: {
-            enabled: true,
-            transport: { type: "http", url: "https://mcp.linear.app/v1", headers: [] },
-          },
-        },
-      };
-      const host = Server.host("env-mcp-and-tools", {
+      const { baseProvider, baseSettings } = mcpFixture();
+      const host = Server.host("env-mcp-invalidation", {
         label: "MCP & Tools Host",
         httpBaseUrl: "https://mcp.example.test",
         serverConfig: { providers: [baseProvider], settings: baseSettings },
       });
-
       const skillToggled: ServerSettings = {
         ...baseSettings,
         defaultAutoPull: true,
@@ -466,17 +781,17 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
         },
       };
 
-      return Story.make({
-        name: "mcp-icons-and-tools-selective-invalidation",
-        hosts: [host],
-      })(
+      return Story.make({ name: "mcp-and-tools-selective-invalidation", hosts: [host] })(
         Server.connect(host, {
           atomOptions: { usageLimitSources: true },
           microtaskScheduler: true,
         }),
-        Server.enableMcpAndTools(host),
-        Server.mountMcpAndTools(host),
-        Server.expectMcpCalls(host, { tools: 1, gateway: 1, icons: 1 }),
+        ...setupMcpSteps(host),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 1,
+          [WS_METHODS.mcpGatewayServers]: 1,
+          [WS_METHODS.mcpServerIcons]: 1,
+        }),
 
         // Unrelated config churn leaves all three queries untouched.
         Server.pushConfigSnapshot(host, (current) => ({
@@ -510,146 +825,198 @@ describe("Spec: Server Config, Lifecycle, Updates, Telemetry, and MCP/Tools", ()
           awaitPredicate: (cfg) => cfg.settings.defaultAutoPull === true,
         }),
         Story.settle(1),
-        Server.expectMcpCalls(host, { tools: 1, gateway: 1, icons: 1 }),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 1,
+          [WS_METHODS.mcpGatewayServers]: 1,
+          [WS_METHODS.mcpServerIcons]: 1,
+        }),
 
         // Skill toggle refetches only toolsList.
         Server.pushSettings(host, skillToggled),
-        Server.awaitMcpAtoms(host, "tools"),
-        Server.expectMcpCalls(host, { tools: 2, gateway: 1, icons: 1 }),
+        Server.expectAtom(host, "toolsList"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 2,
+          [WS_METHODS.mcpGatewayServers]: 1,
+          [WS_METHODS.mcpServerIcons]: 1,
+        }),
 
         // Toggling mcpGatewayEnabled refetches only mcpGatewayServers.
         Server.pushSettings(host, gatewayEnabled),
-        Server.awaitMcpAtoms(host, "gateway"),
-        Server.expectMcpCalls(host, { tools: 2, gateway: 2, icons: 1 }),
+        Server.expectAtom(host, "mcpGatewayServers"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 2,
+          [WS_METHODS.mcpGatewayServers]: 2,
+          [WS_METHODS.mcpServerIcons]: 1,
+        }),
 
         // Changing an MCP HTTP URL refreshes gateway servers, server icons, and toolsList.
         Server.pushSettings(host, v2Settings),
-        Server.awaitMcpAtoms(host, "gateway", "icons", "tools"),
-        Server.expectMcpCalls(host, { tools: 3, gateway: 3, icons: 2 }),
+        Server.expectAtom(host, "mcpGatewayServers"),
+        Server.expectAtom(host, "mcpServerIcons"),
+        Server.expectAtom(host, "toolsList"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 3,
+          [WS_METHODS.mcpGatewayServers]: 3,
+          [WS_METHODS.mcpServerIcons]: 2,
+        }),
 
         // Sign-in completion and manual revision bump refresh gateway + icons, leaving tools untouched.
-        Server.completeMcpSignIn(host, {
+        Server.runCommand(host, "mcpGatewaySignInComplete", {
           server: "linear",
           callbackUrl: "http://127.0.0.1:4321/callback?code=ok",
         }),
-        Server.awaitMcpAtoms(host, "gateway", "icons"),
-        Server.expectMcpCalls(host, { tools: 3, gateway: 4, icons: 3 }),
+        Server.expectAtom(host, "mcpGatewayServers"),
+        Server.expectAtom(host, "mcpServerIcons"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 3,
+          [WS_METHODS.mcpGatewayServers]: 4,
+          [WS_METHODS.mcpServerIcons]: 3,
+        }),
 
         Server.bumpMcpGatewayRevision(host),
-        Server.awaitMcpAtoms(host, "gateway", "icons"),
-        Server.expectMcpCalls(host, { tools: 3, gateway: 5, icons: 4 }),
-
-        // Remounting while fresh after trigger disposal does not refetch; change while unmounted refetches once on remount.
-        Server.unmountMcpGateway(host),
-        Server.remountMcpGateway(host),
-        Server.expectMcpCalls(host, { gateway: 5 }),
-
-        Server.unmountMcpGateway(host),
-        Server.pushSettings(host, {
-          ...v2Settings,
-          defaultAutoPull: false,
-          mcpGatewayEnabled: false,
+        Server.expectAtom(host, "mcpGatewayServers"),
+        Server.expectAtom(host, "mcpServerIcons"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 3,
+          [WS_METHODS.mcpGatewayServers]: 5,
+          [WS_METHODS.mcpServerIcons]: 4,
         }),
-        Story.settle(1),
-        Server.expectMcpCalls(host, { gateway: 5 }),
-
-        Server.remountMcpGateway(host),
-        Server.expectMcpCalls(host, { gateway: 6 }),
       );
     },
   );
 
   it.effect(
-    "merges incremental leading/trailing buckets and falls back to full reads for resourceTelemetryHistory and processResourceHistory",
+    "skips refetching mcpGatewayServers on fresh remount and refetches once if settings changed while unmounted",
     () => {
-      const host = Server.host("env-telemetry-history", {
-        label: "Telemetry Host",
-        httpBaseUrl: "https://telemetry.example.test",
+      const { baseProvider, baseSettings } = mcpFixture();
+      const host = Server.host("env-mcp-remount", {
+        label: "MCP Remount Host",
+        httpBaseUrl: "https://mcp-remount.example.test",
+        serverConfig: { providers: [baseProvider], settings: baseSettings },
       });
-      const baseIso = "2026-06-17T12:00:00.000Z";
-      const baseMs = Date.parse(baseIso);
-      const queryInput = { windowMs: 60_000, bucketMs: 10_000 } as const;
-      const responses = [
-        {
-          readAtOffsetMs: 63_000,
-          retainedSampleCount: 7,
-          buckets: [
-            [3_000, 10_000, 99],
-            [10_000, 20_000, 10],
-            [20_000, 30_000, 20],
-            [30_000, 40_000, 30],
-            [40_000, 50_000, 40],
-            [50_000, 60_000, 50],
-            [60_000, 63_000, 60],
-          ] as const,
-        },
-        {
-          readAtOffsetMs: 68_000,
-          retainedSampleCount: 8,
-          incremental: true,
-          buckets: [
-            [8_000, 10_000, 12],
-            [60_000, 68_000, 65],
-          ] as const,
-        },
-        {
-          readAtOffsetMs: 73_000,
-          retainedSampleCount: 8,
-          incremental: true,
-          buckets: [
-            [60_000, 70_000, 66],
-            [70_000, 73_000, 70],
-          ] as const,
-        },
-        {
-          readAtOffsetMs: 73_000,
-          retainedSampleCount: 8,
-          buckets: [
-            [13_000, 20_000, 15],
-            [20_000, 30_000, 20],
-            [30_000, 40_000, 30],
-            [40_000, 50_000, 40],
-            [50_000, 60_000, 50],
-            [60_000, 70_000, 66],
-            [70_000, 73_000, 70],
-          ] as const,
-        },
-      ] as const;
 
-      return Story.make({ name: "incremental-resource-telemetry-histories", hosts: [host] })(
-        Server.connect(host, { mountLiveConfig: false }),
-        Server.useFakePollingTimers(),
-        ...(["resourceTelemetryHistory", "processResourceHistory"] as const).flatMap((kind) => [
-          Server.configureHistory(host, kind, { baseIso, responses }),
-          Server.mountHistory(host, kind, queryInput),
-          Server.expectHistory(host, kind, queryInput, {
-            avgCpu: [99, 10, 20, 30, 40, 50, 60],
-            requests: [queryInput],
-          }),
-          Server.advancePollingTimers(5_000),
-          Server.expectHistory(host, kind, queryInput, {
-            awaitFirstCpu: 12,
-            incremental: false,
-            avgCpu: [12, 10, 20, 30, 40, 50, 65],
-            firstStartedAtMs: baseMs + 8_000,
-            requests: [queryInput, { ...queryInput, sinceTimestamp: baseMs + 60_000 }],
-          }),
-          Server.advancePollingTimers(5_000),
-          Server.expectHistory(host, kind, queryInput, {
-            awaitFirstCpu: 15,
-            avgCpu: [15, 20, 30, 40, 50, 66, 70],
-            firstStartedAtMs: baseMs + 13_000,
-            requests: [
-              queryInput,
-              { ...queryInput, sinceTimestamp: baseMs + 60_000 },
-              { ...queryInput, sinceTimestamp: baseMs + 60_000 },
-              queryInput,
-            ],
-          }),
-          Server.unmountHistory(host),
-        ]),
-        Server.restorePollingTimers(),
+      return Story.make({ name: "mcp-gateway-remount-freshness", hosts: [host] })(
+        Server.connect(host, {
+          atomOptions: { usageLimitSources: true },
+          microtaskScheduler: true,
+        }),
+        ...setupMcpSteps(host),
+        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
+
+        // Remounting while fresh after trigger disposal does not refetch.
+        Server.unmountAtom(host, "mcpGatewayServers"),
+        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
+        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
+
+        // Settings changing while unmounted stay quiet until remount, then refetch once.
+        Server.unmountAtom(host, "mcpGatewayServers"),
+        Server.pushSettings(host, { ...baseSettings, mcpGatewayEnabled: true }),
+        Story.settle(1),
+        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
+
+        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
+        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 2 }),
       );
     },
   );
+});
+
+describe("Spec: Server Resource Telemetry Histories", () => {
+  for (const kind of ["resourceTelemetryHistory", "processResourceHistory"] as const) {
+    it.effect(
+      `merges incremental leading/trailing buckets and falls back to full reads for ${kind}`,
+      () => {
+        const host = Server.host(`env-${kind}`, {
+          label: `Telemetry Host (${kind})`,
+          httpBaseUrl: `https://${kind.toLowerCase()}.example.test`,
+        });
+        const isTelemetry = kind === "resourceTelemetryHistory";
+        const method = isTelemetry
+          ? WS_METHODS.serverGetResourceTelemetryHistory
+          : WS_METHODS.serverGetProcessResourceHistory;
+
+        const stubRpc = isTelemetry
+          ? Server.replyRpc(
+              host,
+              method,
+              ResourceTelemetryHistory,
+              ({ count }) => {
+                const { base, buckets } = historyBasePayload(count);
+                return {
+                  ...base,
+                  buckets: buckets.map((b) => ({ ...b, ioReadBytes: 0, ioWriteBytes: 0 })),
+                  health: TELEMETRY_HEALTH,
+                };
+              },
+              { decodeInput: Schema.decodeUnknownSync(ResourceTelemetryHistoryInput) },
+            )
+          : Server.replyRpc(
+              host,
+              method,
+              ServerProcessResourceHistoryResult,
+              ({ count }) => {
+                const { base, buckets } = historyBasePayload(count);
+                return { ...base, totalCpuSecondsApprox: 1, buckets, error: Option.none() };
+              },
+              { decodeInput: Schema.decodeUnknownSync(ServerProcessResourceHistoryInput) },
+            );
+
+        return Story.make({ name: `incremental-${kind}`, hosts: [host] })(
+          Server.connect(host, { mountLiveConfig: false }),
+          Server.useFakePollingTimers(),
+          stubRpc,
+          Server.mountAtom(host, kind, HISTORY_QUERY_INPUT),
+          Server.expectAtom(host, kind, {
+            check: (value) => {
+              expect(value.buckets.map((b) => b.avgCpuPercent)).toEqual([
+                99, 10, 20, 30, 40, 50, 60,
+              ]);
+            },
+          }),
+          Server.expectRpc(host, { method, requests: [HISTORY_QUERY_INPUT] }),
+          Server.advancePollingTimers(5_000),
+          Server.expectAtom(host, kind, {
+            predicate: (v) => v.buckets[0]?.avgCpuPercent === 12,
+            check: (value) => {
+              expect(value.incremental).toBe(false);
+              expect(value.buckets.map((b) => b.avgCpuPercent)).toEqual([
+                12, 10, 20, 30, 40, 50, 65,
+              ]);
+              expect(DateTime.toEpochMillis(value.buckets[0]!.startedAt)).toBe(
+                HISTORY_BASE_MS + 8_000,
+              );
+            },
+          }),
+          Server.expectRpc(host, {
+            method,
+            requests: [
+              HISTORY_QUERY_INPUT,
+              { ...HISTORY_QUERY_INPUT, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
+            ],
+          }),
+          Server.advancePollingTimers(5_000),
+          Server.expectAtom(host, kind, {
+            predicate: (v) => v.buckets[0]?.avgCpuPercent === 15,
+            check: (value) => {
+              expect(value.buckets.map((b) => b.avgCpuPercent)).toEqual([
+                15, 20, 30, 40, 50, 66, 70,
+              ]);
+              expect(DateTime.toEpochMillis(value.buckets[0]!.startedAt)).toBe(
+                HISTORY_BASE_MS + 13_000,
+              );
+            },
+          }),
+          Server.expectRpc(host, {
+            method,
+            requests: [
+              HISTORY_QUERY_INPUT,
+              { ...HISTORY_QUERY_INPUT, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
+              { ...HISTORY_QUERY_INPUT, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
+              HISTORY_QUERY_INPUT,
+            ],
+          }),
+        );
+      },
+    );
+  }
 });

@@ -26,21 +26,15 @@ import {
 } from "@t3tools/contracts";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
-import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 
 import { createGitEnvironmentAtoms } from "../../src/state/git.ts";
 import { runAtomCommand } from "../../src/state/runtime.ts";
@@ -56,9 +50,15 @@ import type { InMemoryStorage } from "../FakePlatform.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
 import {
   ClientStoryStepError,
+  atomRegistry as makeAtomRegistry,
   awaitAtom,
+  createHostStore,
+  makeAtomRuntime,
+  recordRpcStream,
   type ClientStoryState,
   type HostRef,
+  type RecordedRpcSubscription,
+  type RpcStreamRecorder,
   type StoryStep,
 } from "./Runner.ts";
 
@@ -153,6 +153,13 @@ const vcsCacheKey = (environmentId: EnvironmentId, cwd: string) => `${environmen
 
 type StatusChannel = "local" | "full" | "fullFiles";
 
+const channelOf = (input: VcsStatusSubscriptionInputType): StatusChannel =>
+  input.includeRemote === false
+    ? "local"
+    : input.omitWorkingTreeFiles === false
+      ? "fullFiles"
+      : "full";
+
 type StackedActionOutcome =
   | "success"
   | "interrupt"
@@ -178,14 +185,19 @@ interface VcsOpenOptions {
   };
 }
 
+interface VcsCommandInputMap {
+  readonly pull: { readonly cwd: string };
+  readonly refreshStatus: { readonly cwd: string; readonly omitResult?: boolean };
+  readonly refreshPicker: { readonly cwd: string };
+  readonly preparePullRequestThread: {
+    readonly cwd: string;
+    readonly reference: string;
+    readonly mode: "local" | "worktree";
+  };
+}
+
 type VcsAtoms = ReturnType<typeof createVcsEnvironmentAtoms>;
-type GitAtoms = ReturnType<typeof createGitEnvironmentAtoms>;
-type VcsActionManager = ReturnType<typeof createVcsActionManager>;
 type RefreshStatusInput = ReturnType<typeof decodeVcsRefreshStatusInput>;
-type BranchPull = Effect.Effect<ReadonlyArray<VcsBranchStatusType>, ClientStoryStepError>;
-type RefsPull = Effect.Effect<ReadonlyArray<VcsListRefsResultType>, ClientStoryStepError>;
-type StatusAtom = ReturnType<VcsAtoms["status"]>;
-type ListRefsAtom = ReturnType<VcsAtoms["listRefs"]>;
 
 const toStepError = (cause: unknown) =>
   new ClientStoryStepError({
@@ -193,83 +205,82 @@ const toStepError = (cause: unknown) =>
     cause,
   });
 
-interface VcsBoxContext {
-  readonly vcs: VcsAtoms;
-  readonly git: GitAtoms;
-  readonly actions: VcsActionManager;
-  readonly registryMode: "default" | "microtask";
-  registry: AtomRegistry.AtomRegistry | undefined;
-  readonly registryUnmounts: Array<() => void>;
+const makeBoxContext = Effect.fn("VcsStory.makeBoxContext")(function* () {
+  return {
+    runtime: undefined as
+      | {
+          readonly vcs: VcsAtoms;
+          readonly git: ReturnType<typeof createGitEnvironmentAtoms>;
+          readonly actions: ReturnType<typeof createVcsActionManager>;
+          registry: AtomRegistry.AtomRegistry | undefined;
+        }
+      | undefined,
+    registryUnmounts: [] as Array<() => void>,
+    branchCurrentRef: "main",
+    branchMethods: [] as Array<string>,
+    branchSubs: [] as Array<{
+      readonly refName: string;
+      readonly sub: RecordedRpcSubscription<string>;
+    }>,
+    branchPulls: new Map<
+      string,
+      Effect.Effect<ReadonlyArray<VcsBranchStatusType>, ClientStoryStepError>
+    >(),
+    statusRecorder: undefined as RpcStreamRecorder<VcsStatusStreamEventType> | undefined,
+    statusSubscriptions: [] as Array<VcsStatusSubscriptionInputType>,
+    statusMaxLiveStreams: 0,
+    statusChannelSubs: new Map<StatusChannel, RecordedRpcSubscription<VcsStatusStreamEventType>>(),
+    statusPending: {
+      local: [] as Array<VcsStatusStreamEventType>,
+      full: [] as Array<VcsStatusStreamEventType>,
+      fullFiles: [] as Array<VcsStatusStreamEventType>,
+    },
+    statusAtoms: new Map<string, ReturnType<VcsAtoms["status"]>>(),
+    statusUnmounts: new Map<string, () => void>(),
+    listRequests: yield* Queue.unbounded<VcsListRefsInputType>(),
+    liveRefsGate: Deferred.makeUnsafe<void>(),
+    restartStarted: Deferred.makeUnsafe<void>(),
+    restartInterrupted: Deferred.makeUnsafe<void>(),
+    restartCalls: 0,
+    restartInterruptions: 0,
+    refsDigest: "refs-a",
+    pickerRefreshFails: false,
+    refreshInputs: [] as Array<RefreshStatusInput>,
+    cachedRefsPulls: new Map<
+      string,
+      Effect.Effect<ReadonlyArray<VcsListRefsResultType>, ClientStoryStepError>
+    >(),
+    cachedRefsHeadFibers: new Map<
+      string,
+      Fiber.Fiber<Option.Option<VcsListRefsResultType>, ClientStoryStepError>
+    >(),
+    listRefsAtoms: new Map<string, ReturnType<VcsAtoms["listRefs"]>>(),
+    stackedActionInputs: [] as Array<GitRunStackedActionInputType>,
+  };
+});
 
-  // Branch stream tracking
-  branchCurrentRef: string;
-  readonly branchMethods: Array<string>;
-  readonly branchReleased: Queue.Queue<string>;
-  readonly branchPulls: Map<string, BranchPull>;
+type VcsBoxContext = Effect.Success<ReturnType<typeof makeBoxContext>>;
 
-  // Status stream tracking
-  readonly statusSubscriptions: Array<VcsStatusSubscriptionInputType>;
-  statusLiveStreams: number;
-  statusMaxLiveStreams: number;
-  readonly statusQueues: Record<StatusChannel, Queue.Queue<VcsStatusStreamEventType>>;
-  readonly statusAtoms: Map<string, StatusAtom>;
-  readonly statusUnmounts: Map<string, () => void>;
+const boxStore = createHostStore("Vcs box", makeBoxContext);
 
-  // Refs & commands tracking
-  readonly listRequests: Queue.Queue<VcsListRefsInputType>;
-  readonly liveRefsGate: Deferred.Deferred<void>;
-  readonly restartStarted: Deferred.Deferred<void>;
-  readonly restartInterrupted: Deferred.Deferred<void>;
-  readonly restartCalls: Ref.Ref<number>;
-  readonly restartInterruptions: Ref.Ref<number>;
-  readonly refsDigest: Ref.Ref<string>;
-  pickerRefreshFails: boolean;
-  readonly refreshInputs: Array<RefreshStatusInput>;
-  readonly cachedRefsPulls: Map<string, RefsPull>;
-  readonly cachedRefsHeadFibers: Map<
-    string,
-    Fiber.Fiber<Option.Option<VcsListRefsResultType>, ClientStoryStepError>
-  >;
-  readonly listRefsAtoms: Map<string, ListRefsAtom>;
-
-  // Stacked action tracking
-  readonly stackedActionInputs: Array<GitRunStackedActionInputType>;
-}
-
-const storyVcsContexts = new WeakMap<ClientStoryState, Map<EnvironmentId, VcsBoxContext>>();
-
-const getBoxMap = (state: ClientStoryState): Map<EnvironmentId, VcsBoxContext> => {
-  let map = storyVcsContexts.get(state);
-  if (map === undefined) {
-    map = new Map();
-    storyVcsContexts.set(state, map);
-  }
-  return map;
+const requireEntry = <T>(value: T | undefined, description: string): T => {
+  if (value === undefined) throw new Error(description);
+  return value;
 };
 
-const requireBox = (state: ClientStoryState, box: HostRef): VcsBoxContext => {
-  const ctx = getBoxMap(state).get(box.environmentId);
-  if (ctx === undefined) {
-    throw new Error(`Vcs box '${box.environmentId}' has not been opened in this story yet`);
-  }
-  return ctx;
-};
+const requireRuntime = (ctx: VcsBoxContext, box: HostRef) =>
+  requireEntry(ctx.runtime, `Vcs box '${box.environmentId}' has not been opened yet`);
 
-const requireRegistry = (ctx: VcsBoxContext, box: HostRef): AtomRegistry.AtomRegistry => {
-  if (ctx.registry === undefined) {
-    throw new Error(
-      `Vcs registry for '${box.environmentId}' is disposed. Call Vcs.freshRegistry(box) first.`,
-    );
-  }
-  return ctx.registry;
-};
+const requireRegistry = (ctx: VcsBoxContext, box: HostRef) =>
+  requireEntry(
+    requireRuntime(ctx, box).registry,
+    `Vcs registry for '${box.environmentId}' is disposed`,
+  );
 
-const createAtomRegistry = Effect.fn("VcsStory.createAtomRegistry")(function* (
-  mode: "default" | "microtask",
-) {
-  const registry =
+const createAtomRegistry = (mode: "default" | "microtask") =>
+  makeAtomRegistry(
     mode === "microtask"
-      ? AtomRegistry.make({
+      ? {
           scheduleTask: (task) => {
             let cancelled = false;
             queueMicrotask(() => {
@@ -279,39 +290,15 @@ const createAtomRegistry = Effect.fn("VcsStory.createAtomRegistry")(function* (
               cancelled = true;
             };
           },
-        })
-      : AtomRegistry.make();
-  yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-  return registry;
-});
-
-const disposeBoxRegistry = (ctx: VcsBoxContext) => {
-  while (ctx.registryUnmounts.length > 0) {
-    const unmount = ctx.registryUnmounts.pop();
-    unmount?.();
-  }
-  ctx.statusUnmounts.clear();
-  ctx.listRefsAtoms.clear();
-  if (ctx.registry !== undefined) {
-    const reg = ctx.registry;
-    ctx.registry = undefined;
-    reg.dispose();
-  }
-};
+        }
+      : undefined,
+  );
 
 const flushMicrotasks = Effect.promise(() =>
   Promise.resolve()
     .then(() => Promise.resolve())
     .then(() => Promise.resolve()),
 ).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(Effect.yieldNow));
-
-const waitSocketsReady = Effect.fn("VcsStory.waitSocketsReady")(function* (host: FakeHost) {
-  for (const socket of host.sockets) {
-    while (socket.readyState === FakeWebSocket.CONNECTING) {
-      yield* Effect.yieldNow;
-    }
-  }
-});
 
 const awaitSuccess = <A, E>(
   registry: AtomRegistry.AtomRegistry,
@@ -324,13 +311,18 @@ const awaitSuccess = <A, E>(
     (result) => AsyncResult.isSuccess(result) && predicate(result.value),
   ).pipe(Effect.map(AsyncResult.getOrThrow));
 
-const runCommandExit = <W, A, E>(
+const runCommand = <W, A, E>(
   registry: AtomRegistry.AtomRegistry,
-  command: {
-    readonly run: (registry: AtomRegistry.AtomRegistry, input: W) => Effect.Effect<A, E>;
-  },
+  command: { readonly run: (registry: AtomRegistry.AtomRegistry, input: W) => Effect.Effect<A, E> },
   input: W,
-): Effect.Effect<Exit.Exit<A, E>> => Effect.exit(command.run(registry, input));
+  expected: "success" | "failure" | "any" = "success",
+) =>
+  Effect.exit(command.run(registry, input)).pipe(
+    Effect.map((exit) => {
+      if (expected === "failure") expect(Exit.isFailure(exit)).toBe(true);
+      else if (expected !== "any") expect(Exit.isSuccess(exit)).toBe(true);
+    }),
+  );
 
 const followCachedRefsStream = (state: ClientStoryState, box: HostRef, cwd: string) =>
   state
@@ -371,16 +363,13 @@ export const Vcs = {
     };
   },
 
-  remoteUpdated(remote: RemoteStatusInput): VcsStatusStreamEventType {
-    return {
-      _tag: "remoteUpdated",
-      remote: makeRemoteStatus(remote),
-    };
-  },
+  remoteUpdated: (remote: RemoteStatusInput): VcsStatusStreamEventType => ({
+    _tag: "remoteUpdated",
+    remote: makeRemoteStatus(remote),
+  }),
 
-  transportActionId(box: HostRef, cwd: string, actionId: string): string {
-    return createVcsActionTransportId({ environmentId: box.environmentId, cwd }, actionId);
-  },
+  transportActionId: (box: HostRef, cwd: string, actionId: string): string =>
+    createVcsActionTransportId({ environmentId: box.environmentId, cwd }, actionId),
 
   open(box: HostRef, options: VcsOpenOptions = {}): StoryStep {
     return doStep(`open VCS runtime on ${box.environmentId}`, (state) =>
@@ -392,127 +381,72 @@ export const Vcs = {
           "connected",
         );
 
-        const clock = yield* Clock.Clock;
-        const scheduler = yield* Scheduler.Scheduler;
-        const atomRuntime = Atom.runtime(
-          Layer.mergeAll(
-            state.runtimeLayer(),
-            Layer.succeed(Clock.Clock, clock),
-            Layer.succeed(Scheduler.Scheduler, scheduler),
-          ),
-        );
-        const registryMode = options.registry ?? "default";
-        const registry = yield* createAtomRegistry(registryMode);
-
-        const ctx: VcsBoxContext = {
+        const atomRuntime = yield* makeAtomRuntime(state);
+        const registry = yield* createAtomRegistry(options.registry ?? "default");
+        const ctx = yield* boxStore.getOrCreate(state, box);
+        ctx.runtime = {
           vcs: createVcsEnvironmentAtoms(atomRuntime),
           git: createGitEnvironmentAtoms(atomRuntime),
           actions: createVcsActionManager(atomRuntime),
-          registryMode,
           registry,
-          registryUnmounts: [],
-
-          branchCurrentRef: options.branchStream?.initialRef ?? "main",
-          branchMethods: [],
-          branchReleased: yield* Queue.unbounded<string>(),
-          branchPulls: new Map(),
-
-          statusSubscriptions: [],
-          statusLiveStreams: 0,
-          statusMaxLiveStreams: 0,
-          statusQueues: {
-            local: yield* Queue.unbounded<VcsStatusStreamEventType>(),
-            full: yield* Queue.unbounded<VcsStatusStreamEventType>(),
-            fullFiles: yield* Queue.unbounded<VcsStatusStreamEventType>(),
-          },
-          statusAtoms: new Map(),
-          statusUnmounts: new Map(),
-
-          listRequests: yield* Queue.unbounded<VcsListRefsInputType>(),
-          liveRefsGate: yield* Deferred.make<void>(),
-          restartStarted: yield* Deferred.make<void>(),
-          restartInterrupted: yield* Deferred.make<void>(),
-          restartCalls: yield* Ref.make(0),
-          restartInterruptions: yield* Ref.make(0),
-          refsDigest: yield* Ref.make(options.refsServer?.initialDigest ?? "refs-a"),
-          pickerRefreshFails: false,
-          refreshInputs: [],
-          cachedRefsPulls: new Map(),
-          cachedRefsHeadFibers: new Map(),
-          listRefsAtoms: new Map(),
-
-          stackedActionInputs: [],
         };
-
+        if (options.branchStream?.initialRef !== undefined) {
+          ctx.branchCurrentRef = options.branchStream.initialRef;
+        }
+        if (options.refsServer?.initialDigest !== undefined) {
+          ctx.refsDigest = options.refsServer.initialDigest;
+        }
         if (options.refsServer?.gateLive !== true) {
           yield* Deferred.succeed(ctx.liveRefsGate, undefined);
         }
 
-        getBoxMap(state).set(box.environmentId, ctx);
         const fakeHost = state.host(box);
 
         if (options.branchStream !== undefined) {
-          const registerBranchStream = (
+          const registerBranch = (
             method: typeof WS_METHODS.subscribeVcsBranch | typeof WS_METHODS.subscribeVcsStatus,
             encode: (refName: string) => unknown,
-          ) => {
-            fakeHost.setRpcHandler(method, ({ socket, request, interrupted }) => {
-              const refName = ctx.branchCurrentRef;
-              return Effect.sync(() => {
+          ) =>
+            recordRpcStream<string>(fakeHost, method, {
+              encode,
+              onSub: (sub) => {
+                const refName = ctx.branchCurrentRef;
                 ctx.branchMethods.push(method);
-                socket.sendChunk(request.id, [encode(refName)]);
-              }).pipe(
-                Effect.andThen(Deferred.await(interrupted)),
-                Effect.ensuring(Queue.offer(ctx.branchReleased, refName)),
-              );
+                ctx.branchSubs.push({ refName, sub });
+                sub.send(refName);
+              },
             });
-          };
-          registerBranchStream(WS_METHODS.subscribeVcsBranch, (refName) =>
+          yield* registerBranch(WS_METHODS.subscribeVcsBranch, (refName) =>
             encodeVcsBranchStatus({ refName, isRepo: true }),
           );
-          registerBranchStream(WS_METHODS.subscribeVcsStatus, (refName) =>
+          yield* registerBranch(WS_METHODS.subscribeVcsStatus, (refName) =>
             encodeVcsStatusStreamEvent(Vcs.snapshot(refName, null)),
           );
         }
 
         if (options.statusStream === true) {
-          fakeHost.setRpcHandler(
+          const recorder = yield* recordRpcStream<VcsStatusStreamEventType>(
+            fakeHost,
             WS_METHODS.subscribeVcsStatus,
-            ({ socket, request, interrupted }) =>
-              Effect.acquireUseRelease(
-                Effect.sync(() => {
-                  const input = decodeVcsStatusSubscriptionInput(request.payload);
-                  ctx.statusSubscriptions.push(input);
-                  ctx.statusLiveStreams += 1;
-                  ctx.statusMaxLiveStreams = Math.max(
-                    ctx.statusMaxLiveStreams,
-                    ctx.statusLiveStreams,
-                  );
-                  return input.includeRemote === false
-                    ? ctx.statusQueues.local
-                    : input.omitWorkingTreeFiles === false
-                      ? ctx.statusQueues.fullFiles
-                      : ctx.statusQueues.full;
-                }),
-                (queue) =>
-                  Effect.raceFirst(
-                    Deferred.await(interrupted),
-                    Effect.forever(
-                      Queue.take(queue).pipe(
-                        Effect.tap((event) =>
-                          Effect.sync(() => {
-                            socket.sendChunk(request.id, [encodeVcsStatusStreamEvent(event)]);
-                          }),
-                        ),
-                      ),
-                    ),
-                  ),
-                () =>
-                  Effect.sync(() => {
-                    ctx.statusLiveStreams -= 1;
-                  }),
-              ),
+            {
+              encode: encodeVcsStatusStreamEvent,
+              onSub: (sub) => {
+                const input = decodeVcsStatusSubscriptionInput(sub.request.payload);
+                const channel = channelOf(input);
+                ctx.statusSubscriptions.push(input);
+                ctx.statusMaxLiveStreams = Math.max(
+                  ctx.statusMaxLiveStreams,
+                  recorder.activeCount(),
+                );
+                ctx.statusChannelSubs.set(channel, sub);
+                const pending = ctx.statusPending[channel].splice(0);
+                if (pending.length > 0 && sub.socket.readyState === FakeWebSocket.OPEN) {
+                  sub.send(...pending);
+                }
+              },
+            },
           );
+          ctx.statusRecorder = recorder;
         }
 
         if (options.refsServer !== undefined) {
@@ -523,14 +457,14 @@ export const Vcs = {
               const input = decodeVcsListRefsInput(request.payload);
               yield* Queue.offer(ctx.listRequests, input);
               if (restartCwd !== undefined && input.cwd === restartCwd) {
-                const count = yield* Ref.updateAndGet(ctx.restartCalls, (n) => n + 1);
-                if (count === 1) {
+                ctx.restartCalls += 1;
+                if (ctx.restartCalls === 1) {
                   yield* Deferred.succeed(ctx.restartStarted, undefined).pipe(
                     Effect.andThen(Deferred.await(interrupted)),
                     Effect.ensuring(
-                      Ref.update(ctx.restartInterruptions, (n) => n + 1).pipe(
-                        Effect.andThen(Deferred.succeed(ctx.restartInterrupted, undefined)),
-                      ),
+                      Effect.sync(() => {
+                        ctx.restartInterruptions += 1;
+                      }).pipe(Effect.andThen(Deferred.succeed(ctx.restartInterrupted, undefined))),
                     ),
                   );
                   return;
@@ -570,7 +504,7 @@ export const Vcs = {
           }
 
           fakeHost.setRpcHandler(WS_METHODS.vcsRefreshStatus, ({ socket, request }) =>
-            Effect.gen(function* () {
+            Effect.sync(() => {
               const input = decodeVcsRefreshStatusInput(request.payload);
               ctx.refreshInputs.push(input);
               if (input.localOnly && ctx.pickerRefreshFails) {
@@ -586,13 +520,12 @@ export const Vcs = {
                 );
                 return;
               }
-              const digest = yield* Ref.get(ctx.refsDigest);
               socket.sendExitSuccess(
                 request.id,
                 encodeVcsRefreshStatusResponse(
                   input.omitResult
-                    ? { omitted: true, refsDigest: digest }
-                    : { ...statusFull(), refsDigest: digest },
+                    ? { omitted: true, refsDigest: ctx.refsDigest }
+                    : { ...statusFull(), refsDigest: ctx.refsDigest },
                 ),
               );
             }),
@@ -610,41 +543,40 @@ export const Vcs = {
 
         if (options.stackedActions !== undefined) {
           const { cwd, action, outcomes } = options.stackedActions;
-          const byTransportId = new Map<string, StackedActionOutcome>();
-          for (const [actionId, outcome] of Object.entries(outcomes)) {
-            byTransportId.set(Vcs.transportActionId(box, cwd, actionId), outcome);
-          }
+          const byTransportId = new Map<string, StackedActionOutcome>(
+            Object.entries(outcomes).map(([actionId, outcome]) => [
+              Vcs.transportActionId(box, cwd, actionId),
+              outcome,
+            ]),
+          );
           fakeHost.setRpcHandler(WS_METHODS.gitRunStackedAction, ({ socket, request }) =>
             Effect.sync(() => {
               const input = decodeGitRunStackedActionInput(request.payload);
               ctx.stackedActionInputs.push(input);
               const outcome = byTransportId.get(input.actionId);
-              if (outcome === "success") {
-                socket.sendChunk(request.id, [
-                  encodeGitActionProgressEvent({
-                    kind: "action_finished",
-                    actionId: input.actionId,
-                    cwd,
-                    action,
-                    result: STACKED_ACTION_RESULT,
-                  }),
-                ]);
-                socket.sendExitSuccess(request.id, null);
-                return;
-              }
               if (outcome === "interrupt") {
                 socket.sendExitInterrupt(request.id);
                 return;
               }
               socket.sendChunk(request.id, [
-                encodeGitActionProgressEvent({
-                  kind: "action_failed",
-                  actionId: input.actionId,
-                  cwd,
-                  action,
-                  phase: outcome?.failPhase ?? "push",
-                  message: outcome?.message ?? "stacked action failed",
-                }),
+                encodeGitActionProgressEvent(
+                  outcome === "success"
+                    ? {
+                        kind: "action_finished",
+                        actionId: input.actionId,
+                        cwd,
+                        action,
+                        result: STACKED_ACTION_RESULT,
+                      }
+                    : {
+                        kind: "action_failed",
+                        actionId: input.actionId,
+                        cwd,
+                        action,
+                        phase: outcome?.failPhase ?? "push",
+                        message: outcome?.message ?? "stacked action failed",
+                      },
+                ),
               ]);
               socket.sendExitSuccess(request.id, null);
             }),
@@ -654,155 +586,103 @@ export const Vcs = {
     );
   },
 
-  disposeRegistry(box: HostRef): StoryStep {
-    return doStep(`dispose VCS atom registry on ${box.environmentId}`, (state) => {
-      disposeBoxRegistry(requireBox(state, box));
-    });
-  },
+  disposeRegistry: (box: HostRef): StoryStep =>
+    doStep(`dispose VCS atom registry on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
+      while (ctx.registryUnmounts.length > 0) ctx.registryUnmounts.pop()?.();
+      ctx.statusUnmounts.clear();
+      ctx.listRefsAtoms.clear();
+      const runtime = requireRuntime(ctx, box);
+      runtime.registry?.dispose();
+      runtime.registry = undefined;
+    }),
 
-  freshRegistry(box: HostRef): StoryStep {
-    return doStep(`start fresh VCS atom registry on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        disposeBoxRegistry(ctx);
-        ctx.registry = yield* createAtomRegistry(ctx.registryMode);
-      }),
-    );
-  },
-
-  setCapabilities(box: HostRef, capabilities: FakeHost["descriptor"]["capabilities"]): StoryStep {
-    return doStep(`update host capabilities on ${box.environmentId}`, (state) => {
+  setCapabilities: (
+    box: HostRef,
+    capabilities: FakeHost["descriptor"]["capabilities"],
+  ): StoryStep =>
+    doStep(`update host capabilities on ${box.environmentId}`, (state) => {
       const host = state.host(box);
-      host.descriptor = {
-        ...host.descriptor,
-        capabilities,
-      };
-    });
-  },
+      host.descriptor = { ...host.descriptor, capabilities };
+    }),
 
-  dropSockets(box: HostRef, code = 1012): StoryStep {
-    return doStep(`drop sockets on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const host = state.host(box);
-        yield* waitSocketsReady(host);
-        host.dropSockets({ code });
-      }),
-    );
-  },
+  setBranchRef: (box: HostRef, refName: string): StoryStep =>
+    doStep(`host ${box.environmentId} sets branch ref to ${refName}`, (state) => {
+      boxStore.require(state, box).branchCurrentRef = refName;
+    }),
 
-  reconnect(
+  subscribeBranch: (
     box: HostRef,
-    options: { readonly minGeneration: number; readonly backoffWait?: Duration.Input },
-  ): StoryStep {
-    return doStep(`reconnect ${box.environmentId} (gen >= ${options.minGeneration})`, (state) =>
+    options: { readonly as: string; readonly cwd: string },
+  ): StoryStep =>
+    doStep(`subscribe branch '${options.as}' on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const host = state.host(box);
-        yield* waitSocketsReady(host);
-        host.dropSockets({ code: 1012 });
-        yield* state.awaitState(box.environmentId, (s) => s.phase === "backoff", "backoff");
-        yield* TestClock.adjust(options.backoffWait ?? "2 seconds");
-        yield* state.awaitState(
-          box.environmentId,
-          (s) => s.phase === "connected" && s.generation >= options.minGeneration,
-          `connected gen >= ${options.minGeneration}`,
-        );
-      }),
-    );
-  },
-
-  awaitReconnectAfterDrop(
-    box: HostRef,
-    options: { readonly minGeneration: number; readonly backoffWait?: Duration.Input },
-  ): StoryStep {
-    return doStep(
-      `await reconnect on ${box.environmentId} (gen >= ${options.minGeneration})`,
-      (state) =>
-        Effect.gen(function* () {
-          yield* state.awaitState(box.environmentId, (s) => s.phase === "backoff", "backoff");
-          yield* TestClock.adjust(options.backoffWait ?? "2 seconds");
-          yield* state.awaitState(
-            box.environmentId,
-            (s) => s.phase === "connected" && s.generation >= options.minGeneration,
-            `connected gen >= ${options.minGeneration}`,
-          );
-        }),
-    );
-  },
-
-  setBranchRef(box: HostRef, refName: string): StoryStep {
-    return doStep(`host ${box.environmentId} sets branch ref to ${refName}`, (state) => {
-      requireBox(state, box).branchCurrentRef = refName;
-    });
-  },
-
-  subscribeBranch(box: HostRef, options: { readonly as: string; readonly cwd: string }): StoryStep {
-    return doStep(`subscribe branch '${options.as}' on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const registry = requireRegistry(ctx, box);
-        const atom = ctx.vcs.branch({
+        const ctx = boxStore.require(state, box);
+        const atom = requireRuntime(ctx, box).vcs.branch({
           environmentId: box.environmentId,
           input: { cwd: options.cwd },
         });
-        const pull = yield* Stream.toPull(AtomRegistry.toStreamResult(registry, atom));
+        const pull = yield* Stream.toPull(
+          AtomRegistry.toStreamResult(requireRegistry(ctx, box), atom),
+        );
         ctx.branchPulls.set(options.as, pull.pipe(Effect.mapError(toStepError)));
       }),
-    );
-  },
+    ),
 
-  expectBranchPull(
+  expectBranchPull: (
     box: HostRef,
     name: string,
     expected: ReadonlyArray<VcsBranchStatusType>,
-  ): StoryStep {
-    return expectStep(`branch subscriber '${name}' receives expected status`, (state) =>
+  ): StoryStep =>
+    expectStep(`branch subscriber '${name}' receives expected status`, (state) =>
       Effect.gen(function* () {
-        const pull = requireBox(state, box).branchPulls.get(name);
-        if (pull === undefined) {
-          throw new Error(`No branch subscriber '${name}' on '${box.environmentId}'`);
-        }
+        const pull = requireEntry(
+          boxStore.require(state, box).branchPulls.get(name),
+          `No branch subscriber '${name}' on '${box.environmentId}'`,
+        );
         expect(yield* pull).toEqual(expected);
       }),
-    );
-  },
+    ),
 
-  expectBranchMethods(box: HostRef, expected: ReadonlyArray<string>): StoryStep {
-    return expectStep(`branch subscription methods on ${box.environmentId}`, (state) => {
-      expect(requireBox(state, box).branchMethods).toEqual(expected);
-    });
-  },
+  expectBranchMethods: (box: HostRef, expected: ReadonlyArray<string>): StoryStep =>
+    expectStep(`branch subscription methods on ${box.environmentId}`, (state) => {
+      expect(boxStore.require(state, box).branchMethods).toEqual(expected);
+    }),
 
-  expectBranchReleased(box: HostRef, expectedRef: string): StoryStep {
-    return expectStep(`branch stream '${expectedRef}' released on ${box.environmentId}`, (state) =>
+  expectBranchReleased: (box: HostRef, expectedRef: string): StoryStep =>
+    expectStep(`branch stream '${expectedRef}' released on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        expect(yield* Queue.take(requireBox(state, box).branchReleased)).toBe(expectedRef);
+        const entry = requireEntry(
+          boxStore.require(state, box).branchSubs.shift(),
+          `No recorded branch subscription to release on '${box.environmentId}'`,
+        );
+        yield* Deferred.await(entry.sub.closed);
+        expect(entry.refName).toBe(expectedRef);
       }),
-    );
-  },
+    ),
 
-  expectSameStatusAtom(
+  expectSameStatusAtom: (
     box: HostRef,
     first: VcsStatusSubscriptionInputType,
     second: VcsStatusSubscriptionInputType,
-  ): StoryStep {
-    return expectStep(`status atom identity matches on ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
-      const atomA = ctx.vcs.status({ environmentId: box.environmentId, input: first });
-      const atomB = ctx.vcs.status({ environmentId: box.environmentId, input: second });
-      expect(atomB).toBe(atomA);
-    });
-  },
+  ): StoryStep =>
+    expectStep(`status atom identity matches on ${box.environmentId}`, (state) => {
+      const { vcs } = requireRuntime(boxStore.require(state, box), box);
+      expect(vcs.status({ environmentId: box.environmentId, input: second })).toBe(
+        vcs.status({ environmentId: box.environmentId, input: first }),
+      );
+    }),
 
-  mountStatus(
+  mountStatus: (
     box: HostRef,
     name: string,
     input: VcsStatusSubscriptionInputType,
     options?: { readonly expectImmediateSuccess?: boolean },
-  ): StoryStep {
-    return doStep(`mount status atom '${name}' on ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
+  ): StoryStep =>
+    doStep(`mount status atom '${name}' on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
       const registry = requireRegistry(ctx, box);
-      const atom = ctx.vcs.status({ environmentId: box.environmentId, input });
+      const atom = requireRuntime(ctx, box).vcs.status({ environmentId: box.environmentId, input });
       const unmount = registry.mount(atom);
       ctx.statusAtoms.set(name, atom);
       ctx.statusUnmounts.set(name, unmount);
@@ -810,49 +690,66 @@ export const Vcs = {
       if (options?.expectImmediateSuccess === true) {
         expect(AsyncResult.isSuccess(registry.get(atom))).toBe(true);
       }
-    });
-  },
+    }),
 
-  unmountStatus(box: HostRef, ...names: ReadonlyArray<string>): StoryStep {
-    return doStep(`unmount status atom(s) ${names.join(", ")} on ${box.environmentId}`, (state) =>
+  unmountStatus: (box: HostRef, ...names: ReadonlyArray<string>): StoryStep =>
+    doStep(`unmount status atom(s) ${names.join(", ")} on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
+        const ctx = boxStore.require(state, box);
         for (const name of names) {
-          const unmount = ctx.statusUnmounts.get(name);
-          if (unmount === undefined) {
-            throw new Error(`Status atom '${name}' is not mounted on '${box.environmentId}'`);
-          }
+          const unmount = requireEntry(
+            ctx.statusUnmounts.get(name),
+            `Status atom '${name}' is not mounted on '${box.environmentId}'`,
+          );
           ctx.statusUnmounts.delete(name);
           unmount();
         }
         yield* flushMicrotasks;
       }),
-    );
-  },
+    ),
 
-  pushStatus(box: HostRef, channel: StatusChannel, event: VcsStatusStreamEventType): StoryStep {
-    return doStep(`push status event on '${channel}' (${box.environmentId})`, (state) =>
-      Queue.offer(requireBox(state, box).statusQueues[channel], event).pipe(Effect.asVoid),
-    );
-  },
+  pushStatus: (box: HostRef, channel: StatusChannel, event: VcsStatusStreamEventType): StoryStep =>
+    doStep(`push status event on '${channel}' (${box.environmentId})`, (state) =>
+      Effect.gen(function* () {
+        const ctx = boxStore.require(state, box);
+        const sub = ctx.statusChannelSubs.get(channel);
+        if (
+          sub !== undefined &&
+          !(yield* Deferred.isDone(sub.interrupted)) &&
+          sub.socket.readyState === FakeWebSocket.OPEN
+        ) {
+          sub.send(event);
+        } else {
+          ctx.statusPending[channel].push(event);
+        }
+      }),
+    ),
 
-  expectStatus(
+  expectStatus: (
     box: HostRef,
     name: string,
     match: Record<string, unknown>,
     options?: {
+      readonly immediate?: boolean;
       readonly awaitRefName?: string;
       readonly awaitBehindCount?: number;
       readonly awaitPredicate?: (value: VcsStatusResult) => boolean;
     },
-  ): StoryStep {
-    return expectStep(`status '${name}' matches expected state`, (state) =>
+  ): StoryStep =>
+    expectStep(`status '${name}' matches expected state`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
+        const ctx = boxStore.require(state, box);
         const registry = requireRegistry(ctx, box);
-        const atom = ctx.statusAtoms.get(name);
-        if (atom === undefined) {
-          throw new Error(`No status atom '${name}' registered on '${box.environmentId}'`);
+        const atom = requireEntry(
+          ctx.statusAtoms.get(name),
+          `No status atom '${name}' registered on '${box.environmentId}'`,
+        );
+        if (options?.immediate === true) {
+          const result = registry.get(atom);
+          expect(AsyncResult.isSuccess(result)).toBe(true);
+          if (Object.keys(match).length > 0)
+            expect(AsyncResult.getOrThrow(result)).toMatchObject(match);
+          return;
         }
         const predicate =
           options?.awaitPredicate ??
@@ -860,151 +757,143 @@ export const Vcs = {
             (options?.awaitRefName === undefined || v.refName === options.awaitRefName) &&
             (options?.awaitBehindCount === undefined ||
               v.behindCount === options.awaitBehindCount));
-        const value = yield* awaitSuccess(registry, atom, predicate);
-        expect(value).toMatchObject(match);
+        expect(yield* awaitSuccess(registry, atom, predicate)).toMatchObject(match);
       }),
-    );
-  },
+    ),
 
-  expectStatusImmediateSuccess(box: HostRef, name: string): StoryStep {
-    return expectStep(`status '${name}' already holds success value`, (state) => {
-      const ctx = requireBox(state, box);
-      const registry = requireRegistry(ctx, box);
-      const atom = ctx.statusAtoms.get(name);
-      if (atom === undefined) {
-        throw new Error(`No status atom '${name}' registered on '${box.environmentId}'`);
-      }
-      expect(AsyncResult.isSuccess(registry.get(atom))).toBe(true);
-    });
-  },
-
-  expectStatusStream(
+  expectStatusStream: (
     box: HostRef,
     expected: {
       readonly subscriptions?: ReadonlyArray<VcsStatusSubscriptionInputType>;
       readonly liveStreams?: number;
       readonly maxLiveStreams?: number;
     },
-  ): StoryStep {
-    return expectStep(`status stream counters on ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
+  ): StoryStep =>
+    expectStep(`status stream counters on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
       if (expected.subscriptions !== undefined) {
         expect(ctx.statusSubscriptions).toEqual(expected.subscriptions);
       }
       if (expected.liveStreams !== undefined) {
-        expect(ctx.statusLiveStreams).toBe(expected.liveStreams);
+        expect(ctx.statusRecorder?.activeCount() ?? 0).toBe(expected.liveStreams);
       }
       if (expected.maxLiveStreams !== undefined) {
         expect(ctx.statusMaxLiveStreams).toBe(expected.maxLiveStreams);
       }
-    });
-  },
+    }),
 
-  followCachedRefs(
+  followCachedRefs: (
     box: HostRef,
     options: { readonly as: string; readonly cwd: string },
-  ): StoryStep {
-    return doStep(`follow cached refs '${options.as}' for ${options.cwd}`, (state) =>
+  ): StoryStep =>
+    doStep(`follow cached refs '${options.as}' for ${options.cwd}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
         const pull = yield* Stream.toPull(followCachedRefsStream(state, box, options.cwd));
-        ctx.cachedRefsPulls.set(options.as, pull.pipe(Effect.mapError(toStepError)));
+        boxStore
+          .require(state, box)
+          .cachedRefsPulls.set(options.as, pull.pipe(Effect.mapError(toStepError)));
       }),
-    );
-  },
+    ),
 
-  expectCachedRefsPull(
+  expectCachedRefsPull: (
     box: HostRef,
     name: string,
     expected: ReadonlyArray<VcsListRefsResultType>,
-  ): StoryStep {
-    return expectStep(`cached refs stream '${name}' yields expected refs`, (state) =>
+  ): StoryStep =>
+    expectStep(`cached refs stream '${name}' yields expected refs`, (state) =>
       Effect.gen(function* () {
-        const pull = requireBox(state, box).cachedRefsPulls.get(name);
-        if (pull === undefined) {
-          throw new Error(`No cached refs stream '${name}' on '${box.environmentId}'`);
-        }
+        const pull = requireEntry(
+          boxStore.require(state, box).cachedRefsPulls.get(name),
+          `No cached refs stream '${name}' on '${box.environmentId}'`,
+        );
         expect(yield* pull).toEqual(expected);
       }),
-    );
-  },
+    ),
 
-  releaseLiveRefs(box: HostRef): StoryStep {
-    return doStep(`release live vcsListRefs gate on ${box.environmentId}`, (state) =>
-      Deferred.succeed(requireBox(state, box).liveRefsGate, undefined).pipe(Effect.asVoid),
-    );
-  },
+  releaseLiveRefs: (box: HostRef): StoryStep =>
+    doStep(`release live vcsListRefs gate on ${box.environmentId}`, (state) =>
+      Deferred.succeed(boxStore.require(state, box).liveRefsGate, undefined).pipe(Effect.asVoid),
+    ),
 
-  expectListRefsRequest(box: HostRef, expected: VcsListRefsInputType): StoryStep {
-    return expectStep(`host ${box.environmentId} received vcsListRefs`, (state) =>
+  expectListRefsRequest: (box: HostRef, expected: VcsListRefsInputType): StoryStep =>
+    expectStep(`host ${box.environmentId} received vcsListRefs`, (state) =>
       Effect.gen(function* () {
-        expect(yield* Queue.take(requireBox(state, box).listRequests)).toEqual(expected);
+        expect(yield* Queue.take(boxStore.require(state, box).listRequests)).toEqual(expected);
       }),
-    );
-  },
+    ),
 
-  expectRefsCacheEntry(
-    box: HostRef,
-    cwd: string,
-    expected: VcsListRefsResultType | undefined,
-  ): StoryStep {
-    return expectStep(`refs disk cache entry for ${cwd}`, (state) => {
-      expect(state.storage.vcsRefsCache.get(vcsCacheKey(box.environmentId, cwd))).toEqual(expected);
-    });
-  },
-
-  writeRefsCache(box: HostRef, cwd: string, refs: VcsListRefsResultType = CACHED_REFS): StoryStep {
-    return doStep(`seed refs disk cache for ${cwd}`, (state) => {
-      state.storage.vcsRefsCache.set(vcsCacheKey(box.environmentId, cwd), refs);
-    });
-  },
-
-  mountListRefs(box: HostRef, name: string, input: VcsListRefsInputType): StoryStep {
-    return doStep(`mount listRefs '${name}' on ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
-      const registry = requireRegistry(ctx, box);
-      const atom = ctx.vcs.listRefs({ environmentId: box.environmentId, input });
-      const unmount = registry.mount(atom);
+  mountListRefs: (box: HostRef, name: string, input: VcsListRefsInputType): StoryStep =>
+    doStep(`mount listRefs '${name}' on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
+      const atom = requireRuntime(ctx, box).vcs.listRefs({
+        environmentId: box.environmentId,
+        input,
+      });
       ctx.listRefsAtoms.set(name, atom);
-      ctx.registryUnmounts.push(unmount);
-    });
-  },
+      ctx.registryUnmounts.push(requireRegistry(ctx, box).mount(atom));
+    }),
 
-  awaitListRefsSuccess(box: HostRef, name: string): StoryStep {
-    return doStep(`await listRefs '${name}' success`, (state) =>
+  awaitListRefsSuccess: (box: HostRef, name: string): StoryStep =>
+    doStep(`await listRefs '${name}' success`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const registry = requireRegistry(ctx, box);
-        const atom = ctx.listRefsAtoms.get(name);
-        if (atom === undefined) {
-          throw new Error(`No listRefs atom '${name}' mounted on '${box.environmentId}'`);
-        }
-        yield* awaitSuccess(registry, atom);
+        const ctx = boxStore.require(state, box);
+        const atom = requireEntry(
+          ctx.listRefsAtoms.get(name),
+          `No listRefs atom '${name}' mounted on '${box.environmentId}'`,
+        );
+        yield* awaitSuccess(requireRegistry(ctx, box), atom);
       }),
-    );
-  },
+    ),
 
-  invalidateRefs(box: HostRef): StoryStep {
-    return doStep(`invalidate VCS refs cache on ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
-      invalidateVcsRefs(requireRegistry(ctx, box), { environmentId: box.environmentId });
-    });
-  },
+  invalidateRefs: (box: HostRef): StoryStep =>
+    doStep(`invalidate VCS refs cache on ${box.environmentId}`, (state) => {
+      invalidateVcsRefs(requireRegistry(boxStore.require(state, box), box), {
+        environmentId: box.environmentId,
+      });
+    }),
 
-  expectRefsInvalidation(
+  configureRefs: (
+    box: HostRef,
+    update: {
+      readonly digest?: string;
+      readonly pickerRefreshFails?: boolean;
+      readonly cache?: { readonly cwd: string; readonly refs?: VcsListRefsResultType };
+    },
+  ): StoryStep =>
+    doStep(`configure refs state on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
+      if (update.digest !== undefined) ctx.refsDigest = update.digest;
+      if (update.pickerRefreshFails !== undefined) {
+        ctx.pickerRefreshFails = update.pickerRefreshFails;
+      }
+      if (update.cache !== undefined) {
+        state.storage.vcsRefsCache.set(
+          vcsCacheKey(box.environmentId, update.cache.cwd),
+          update.cache.refs ?? CACHED_REFS,
+        );
+      }
+    }),
+
+  expectRefs: (
     box: HostRef,
     expected: {
       readonly revision?: number;
       readonly clears?: number;
       readonly cacheSize?: number;
+      readonly cacheEntry?: {
+        readonly cwd: string;
+        readonly refs: VcsListRefsResultType | undefined;
+      };
+      readonly refreshInputs?: ReadonlyArray<RefreshStatusInput>;
     },
-  ): StoryStep {
-    return expectStep(`VCS refs invalidation state on ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
-      const registry = requireRegistry(ctx, box);
-      const refsStateAtom = vcsRefsCacheStateAtom({ environmentId: box.environmentId });
+  ): StoryStep =>
+    expectStep(`VCS refs state on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
       if (expected.revision !== undefined) {
-        expect(registry.get(refsStateAtom).revision).toBe(expected.revision);
+        expect(
+          requireRegistry(ctx, box).get(vcsRefsCacheStateAtom({ environmentId: box.environmentId }))
+            .revision,
+        ).toBe(expected.revision);
       }
       if (expected.clears !== undefined) {
         expect(state.storage.counters.vcsRefsClears).toBe(expected.clears);
@@ -1012,188 +901,118 @@ export const Vcs = {
       if (expected.cacheSize !== undefined) {
         expect(state.storage.vcsRefsCache.size).toBe(expected.cacheSize);
       }
-    });
-  },
+      if (expected.cacheEntry !== undefined) {
+        expect(
+          state.storage.vcsRefsCache.get(vcsCacheKey(box.environmentId, expected.cacheEntry.cwd)),
+        ).toEqual(expected.cacheEntry.refs);
+      }
+      if (expected.refreshInputs !== undefined) {
+        expect(ctx.refreshInputs).toEqual(expected.refreshInputs);
+      }
+    }),
 
-  startCachedRefsHead(
+  startCachedRefsHead: (
     box: HostRef,
     options: { readonly as: string; readonly cwd: string },
-  ): StoryStep {
-    return doStep(`start cached refs head '${options.as}' for ${options.cwd}`, (state) =>
+  ): StoryStep =>
+    doStep(`start cached refs head '${options.as}' for ${options.cwd}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
         const fiber = yield* followCachedRefsStream(state, box, options.cwd).pipe(
           Stream.runHead,
           Effect.mapError(toStepError),
           Effect.forkScoped({ startImmediately: true }),
         );
-        ctx.cachedRefsHeadFibers.set(options.as, fiber);
+        boxStore.require(state, box).cachedRefsHeadFibers.set(options.as, fiber);
       }),
-    );
-  },
+    ),
 
-  awaitRestartFetchStarted(box: HostRef): StoryStep {
-    return doStep(`await restart vcsListRefs started on ${box.environmentId}`, (state) =>
-      Deferred.await(requireBox(state, box).restartStarted),
-    );
-  },
-
-  awaitRestartFetchInterrupted(
+  awaitRestartFetch: (
     box: HostRef,
+    phase: "started" | "interrupted",
     options?: { readonly expectedInterruptions?: number },
-  ): StoryStep {
-    return expectStep(`restart vcsListRefs interrupted on ${box.environmentId}`, (state) =>
+  ): StoryStep =>
+    doStep(`await restart vcsListRefs ${phase} on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        yield* Deferred.await(ctx.restartInterrupted);
+        const ctx = boxStore.require(state, box);
+        yield* Deferred.await(phase === "started" ? ctx.restartStarted : ctx.restartInterrupted);
         if (options?.expectedInterruptions !== undefined) {
-          expect(yield* Ref.get(ctx.restartInterruptions)).toBe(options.expectedInterruptions);
+          expect(ctx.restartInterruptions).toBe(options.expectedInterruptions);
         }
       }),
-    );
-  },
+    ),
 
-  expectCachedRefsHead(
+  expectCachedRefsHead: (
     box: HostRef,
     name: string,
     expected: VcsListRefsResultType,
     options?: { readonly expectedCalls?: number },
-  ): StoryStep {
-    return expectStep(`cached refs head '${name}' resolves after reconnect`, (state) =>
+  ): StoryStep =>
+    expectStep(`cached refs head '${name}' resolves after reconnect`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const fiber = ctx.cachedRefsHeadFibers.get(name);
-        if (fiber === undefined) {
-          throw new Error(`No cached refs head fiber '${name}' on '${box.environmentId}'`);
-        }
-        const value = Option.getOrThrow(yield* Fiber.join(fiber));
-        expect(value).toEqual(expected);
-        if (options?.expectedCalls !== undefined) {
-          expect(yield* Ref.get(ctx.restartCalls)).toBe(options.expectedCalls);
-        }
+        const ctx = boxStore.require(state, box);
+        const fiber = requireEntry(
+          ctx.cachedRefsHeadFibers.get(name),
+          `No cached refs head fiber '${name}' on '${box.environmentId}'`,
+        );
+        expect(Option.getOrThrow(yield* Fiber.join(fiber))).toEqual(expected);
+        if (options?.expectedCalls !== undefined)
+          expect(ctx.restartCalls).toBe(options.expectedCalls);
       }),
-    );
-  },
+    ),
 
-  setRefsDigest(box: HostRef, digest: string): StoryStep {
-    return doStep(`set host refsDigest to '${digest}' on ${box.environmentId}`, (state) =>
-      Ref.set(requireBox(state, box).refsDigest, digest),
-    );
-  },
-
-  setPickerRefreshFails(box: HostRef, fails: boolean): StoryStep {
-    return doStep(
-      `set picker refresh ${fails ? "failing" : "succeeding"} on ${box.environmentId}`,
-      (state) => {
-        requireBox(state, box).pickerRefreshFails = fails;
-      },
-    );
-  },
-
-  runPull(
+  run<K extends keyof VcsCommandInputMap>(
     box: HostRef,
-    cwd: string,
+    command: K,
+    input: VcsCommandInputMap[K],
     options?: { readonly expect?: "success" | "failure" | "any" },
   ): StoryStep {
-    return doStep(`run vcs.pull for ${cwd}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const registry = requireRegistry(ctx, box);
-        const exit = yield* runCommandExit(registry, ctx.vcs.pull, {
-          environmentId: box.environmentId,
-          input: { cwd },
-        });
-        if (options?.expect === "failure") {
-          expect(Exit.isFailure(exit)).toBe(true);
-        } else if (options?.expect === "success" || options?.expect === undefined) {
-          expect(Exit.isSuccess(exit)).toBe(true);
+    return doStep(`run vcs.${command} for ${input.cwd}`, (state) => {
+      const ctx = boxStore.require(state, box);
+      const registry = requireRegistry(ctx, box);
+      const { vcs, git } = requireRuntime(ctx, box);
+      const environmentId = box.environmentId;
+      const expected = options?.expect ?? "success";
+      switch (command) {
+        case "pull":
+          return runCommand(
+            registry,
+            vcs.pull,
+            { environmentId, input: input as VcsCommandInputMap["pull"] },
+            expected,
+          );
+        case "refreshStatus": {
+          const refreshInput = input as VcsCommandInputMap["refreshStatus"];
+          return runCommand(
+            registry,
+            vcs.refreshStatus,
+            {
+              environmentId,
+              input: refreshInput.omitResult
+                ? { cwd: refreshInput.cwd, omitResult: true }
+                : { cwd: refreshInput.cwd },
+            },
+            expected,
+          );
         }
-      }),
-    );
-  },
-
-  runRefreshStatus(
-    box: HostRef,
-    input: { readonly cwd: string; readonly omitResult?: boolean },
-    options?: { readonly expect?: "success" | "failure" },
-  ): StoryStep {
-    return doStep(
-      `run vcs.refreshStatus for ${input.cwd}${input.omitResult ? " (omitResult)" : ""}`,
-      (state) =>
-        Effect.gen(function* () {
-          const ctx = requireBox(state, box);
-          const registry = requireRegistry(ctx, box);
-          const payload = input.omitResult
-            ? { cwd: input.cwd, omitResult: true }
-            : { cwd: input.cwd };
-          const exit = yield* runCommandExit(registry, ctx.vcs.refreshStatus, {
-            environmentId: box.environmentId,
-            input: payload,
-          });
-          if (options?.expect === "failure") {
-            expect(Exit.isFailure(exit)).toBe(true);
-          } else {
-            expect(Exit.isSuccess(exit)).toBe(true);
-          }
-        }),
-    );
-  },
-
-  runRefreshPicker(
-    box: HostRef,
-    cwd: string,
-    options?: { readonly expect?: "success" | "failure" },
-  ): StoryStep {
-    return doStep(`run vcs.refreshLocalStatusForPicker for ${cwd}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const registry = requireRegistry(ctx, box);
-        const exit = yield* runCommandExit(registry, ctx.vcs.refreshLocalStatusForPicker, {
-          environmentId: box.environmentId,
-          input: { cwd },
-        });
-        if (options?.expect === "failure") {
-          expect(Exit.isFailure(exit)).toBe(true);
-        } else {
-          expect(Exit.isSuccess(exit)).toBe(true);
-        }
-      }),
-    );
-  },
-
-  runPreparePullRequestThread(
-    box: HostRef,
-    input: {
-      readonly cwd: string;
-      readonly reference: string;
-      readonly mode: "local" | "worktree";
-    },
-    options?: { readonly expect?: "success" | "failure" },
-  ): StoryStep {
-    return doStep(`run git.preparePullRequestThread for ${input.cwd}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const registry = requireRegistry(ctx, box);
-        const exit = yield* runCommandExit(registry, ctx.git.preparePullRequestThread, {
-          environmentId: box.environmentId,
-          input,
-        });
-        if (options?.expect === "failure") {
-          expect(Exit.isFailure(exit)).toBe(true);
-        } else {
-          expect(Exit.isSuccess(exit)).toBe(true);
-        }
-      }),
-    );
-  },
-
-  expectRefreshInputs(box: HostRef, expected: ReadonlyArray<RefreshStatusInput>): StoryStep {
-    return expectStep(`recorded vcsRefreshStatus inputs on ${box.environmentId}`, (state) => {
-      expect(requireBox(state, box).refreshInputs).toEqual(expected);
+        case "refreshPicker":
+          return runCommand(
+            registry,
+            vcs.refreshLocalStatusForPicker,
+            { environmentId, input: input as VcsCommandInputMap["refreshPicker"] },
+            expected,
+          );
+        case "preparePullRequestThread":
+          return runCommand(
+            registry,
+            git.preparePullRequestThread,
+            { environmentId, input: input as VcsCommandInputMap["preparePullRequestThread"] },
+            expected,
+          );
+      }
     });
   },
 
-  runStackedAction(
+  runStackedAction: (
     box: HostRef,
     options: {
       readonly cwd: string;
@@ -1204,16 +1023,17 @@ export const Vcs = {
       readonly expectResult: "success" | "failure" | "interrupt";
       readonly expectActionState?: "empty" | Record<string, unknown>;
     },
-  ): StoryStep {
-    return doStep(`run stacked action '${options.actionId}' on ${options.cwd}`, (state) =>
+  ): StoryStep =>
+    doStep(`run stacked action '${options.actionId}' on ${options.cwd}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
+        const ctx = boxStore.require(state, box);
         const registry = requireRegistry(ctx, box);
+        const { actions } = requireRuntime(ctx, box);
         const targetKey = { environmentId: box.environmentId, cwd: options.cwd };
         const result = yield* Effect.promise(() =>
           runAtomCommand(
             registry,
-            ctx.actions.runStackedAction(targetKey),
+            actions.runStackedAction(targetKey),
             {
               actionId: options.actionId,
               action: options.action,
@@ -1232,22 +1052,20 @@ export const Vcs = {
           }
         }
         if (options.expectActionState === "empty") {
-          expect(registry.get(ctx.actions.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
+          expect(registry.get(actions.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
         } else if (options.expectActionState !== undefined) {
-          expect(registry.get(ctx.actions.stateAtom(targetKey))).toMatchObject(
+          expect(registry.get(actions.stateAtom(targetKey))).toMatchObject(
             options.expectActionState,
           );
         }
       }),
-    );
-  },
+    ),
 
-  expectStackedActionInputs(
+  expectStackedActionInputs: (
     box: HostRef,
     expected: ReadonlyArray<GitRunStackedActionInputType>,
-  ): StoryStep {
-    return expectStep(`recorded gitRunStackedAction inputs on ${box.environmentId}`, (state) => {
-      expect(requireBox(state, box).stackedActionInputs).toEqual(expected);
-    });
-  },
+  ): StoryStep =>
+    expectStep(`recorded gitRunStackedAction inputs on ${box.environmentId}`, (state) => {
+      expect(boxStore.require(state, box).stackedActionInputs).toEqual(expected);
+    }),
 };

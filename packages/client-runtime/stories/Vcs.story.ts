@@ -3,7 +3,7 @@ import { describe, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Vcs } = Story;
+const { Client, Host, Vcs } = Story;
 
 describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
   it.effect(
@@ -24,7 +24,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
         // Drop vcsBranchStatus capability across reconnect -> falls back to subscribeVcsStatus.
         Vcs.setBranchRef(box, "fallback"),
         Vcs.setCapabilities(box, { repositoryIdentity: true, connectionProbe: true }),
-        Vcs.reconnect(box, { minGeneration: 2, backoffWait: "2 seconds" }),
+        Client.reconnect(box, { minGeneration: 2 }),
         Vcs.expectBranchReleased(box, "main"),
         Vcs.expectBranchPull(box, "first", [{ refName: "fallback", isRepo: true }]),
         Vcs.expectBranchPull(box, "second", [{ refName: "fallback", isRepo: true }]),
@@ -33,14 +33,14 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           WS_METHODS.subscribeVcsStatus,
         ]),
 
-        // Second immediate disconnect runs before the 30s stability window resets exponential backoff.
+        // Restore vcsBranchStatus capability across reconnect -> switches back to subscribeVcsBranch.
         Vcs.setBranchRef(box, "restored"),
         Vcs.setCapabilities(box, {
           repositoryIdentity: true,
           connectionProbe: true,
           vcsBranchStatus: true,
         }),
-        Vcs.reconnect(box, { minGeneration: 3, backoffWait: "5 seconds" }),
+        Client.reconnect(box, { minGeneration: 3 }),
         Vcs.expectBranchReleased(box, "fallback"),
         Vcs.expectBranchPull(box, "first", [{ refName: "restored", isRepo: true }]),
         Vcs.expectBranchPull(box, "second", [{ refName: "restored", isRepo: true }]),
@@ -109,7 +109,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           { refName: "feature/full", aheadCount: 3 },
           { awaitRefName: "feature/full" },
         ),
-        Vcs.expectRefsInvalidation(box, { revision: 0, clears: 0 }),
+        Vcs.expectRefs(box, { revision: 0, clears: 0 }),
 
         // Distinct remote refsRevision values invalidate the refs cache exactly once per revision.
         Vcs.pushStatus(
@@ -118,7 +118,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           Vcs.remoteUpdated({ aheadCount: 3, behindCount: 1, refsRevision: 1 }),
         ),
         Vcs.expectStatus(box, "full", { behindCount: 1 }, { awaitBehindCount: 1 }),
-        Vcs.expectRefsInvalidation(box, { revision: 1, clears: 1, cacheSize: 0 }),
+        Vcs.expectRefs(box, { revision: 1, clears: 1, cacheSize: 0 }),
 
         Vcs.pushStatus(
           box,
@@ -126,7 +126,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           Vcs.remoteUpdated({ aheadCount: 3, behindCount: 2, refsRevision: 1 }),
         ),
         Vcs.expectStatus(box, "full", { behindCount: 2 }, { awaitBehindCount: 2 }),
-        Vcs.expectRefsInvalidation(box, { revision: 1, clears: 1 }),
+        Vcs.expectRefs(box, { revision: 1, clears: 1 }),
 
         Vcs.pushStatus(
           box,
@@ -134,7 +134,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           Vcs.remoteUpdated({ aheadCount: 3, behindCount: 3, refsRevision: 2 }),
         ),
         Vcs.expectStatus(box, "full", { behindCount: 3 }, { awaitBehindCount: 3 }),
-        Vcs.expectRefsInvalidation(box, { revision: 2, clears: 2 }),
+        Vcs.expectRefs(box, { revision: 2, clears: 2 }),
         Vcs.expectStatusStream(box, {
           subscriptions: [localSlim, fullSlim],
           liveStreams: 1,
@@ -190,7 +190,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
 
         // Unmounting full downgrades back to localSlim while preserving local's cached success.
         Vcs.unmountStatus(box, "full"),
-        Vcs.expectStatusImmediateSuccess(box, "local"),
+        Vcs.expectStatus(box, "local", {}, { immediate: true }),
         Vcs.pushStatus(box, "local", Vcs.snapshot("feature/local-only", null)),
         Vcs.expectStatus(
           box,
@@ -225,35 +225,35 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
   );
 
   it.effect(
-    "emits cached refs first, refreshes on invalidation/reconnect, and invalidates across VCS commands",
+    "emits cached refs immediately while live fetch is gated and persists the live result",
     () => {
-      const box = Vcs.box("vcs-refs-cache-restart-and-commands");
+      const box = Vcs.box("vcs-refs-cached-first");
 
       return Story.make({
-        name: "vcs-refs-cache-restart-and-commands",
+        name: "vcs-refs-cached-first",
         hosts: [box],
         seedStorage: (storage) => {
           Vcs.seedRefsCache(storage, box, "/repo");
         },
       })(
-        Vcs.open(box, {
-          refsServer: {
-            gateLive: true,
-            restartCwd: "/restart-repo",
-            initialDigest: "refs-a",
-            pullFails: true,
-          },
-        }),
-
-        // 1. Cached refs emit immediately while live fetch is gated; live response updates disk cache.
+        Vcs.open(box, { refsServer: { gateLive: true } }),
         Vcs.followCachedRefs(box, { as: "repo-refs", cwd: "/repo" }),
         Vcs.expectCachedRefsPull(box, "repo-refs", [Vcs.CACHED_REFS]),
         Vcs.expectListRefsRequest(box, { cwd: "/repo", limit: 100 }),
         Vcs.releaseLiveRefs(box),
         Vcs.expectCachedRefsPull(box, "repo-refs", [Vcs.LIVE_REFS]),
-        Vcs.expectRefsCacheEntry(box, "/repo", Vcs.LIVE_REFS),
+        Vcs.expectRefs(box, { cacheEntry: { cwd: "/repo", refs: Vcs.LIVE_REFS } }),
+      );
+    },
+  );
 
-        // 2. Invalidation adds refresh:true for unfiltered loads until serverRefsRevision commits.
+  it.effect(
+    "marks unfiltered listRefs loads with refresh:true after invalidation until a refresh commits",
+    () => {
+      const box = Vcs.box("vcs-refs-invalidation-refresh");
+
+      return Story.make({ name: "vcs-refs-invalidation-refresh", hosts: [box] })(
+        Vcs.open(box, { refsServer: {} }),
         Vcs.mountListRefs(box, "repo", { cwd: "/repo", limit: 100 }),
         Vcs.expectListRefsRequest(box, { cwd: "/repo", limit: 100 }),
         Vcs.awaitListRefsSuccess(box, "repo"),
@@ -272,68 +272,90 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           limit: 100,
         }),
         Vcs.expectListRefsRequest(box, { cwd: "/other-repo", query: "release", limit: 100 }),
-        Vcs.disposeRegistry(box),
+      );
+    },
+  );
 
-        // 3. Disconnect interrupts an in-flight refs fetch and retries it cleanly after reconnect.
+  it.effect(
+    "interrupts an in-flight cached refs fetch on disconnect and retries cleanly after reconnect",
+    () => {
+      const box = Vcs.box("vcs-refs-disconnect-restart");
+
+      return Story.make({ name: "vcs-refs-disconnect-restart", hosts: [box] })(
+        Vcs.open(box, { refsServer: { restartCwd: "/restart-repo" } }),
         Vcs.startCachedRefsHead(box, { as: "restart-head", cwd: "/restart-repo" }),
-        Vcs.awaitRestartFetchStarted(box),
-        Vcs.dropSockets(box),
-        Vcs.awaitRestartFetchInterrupted(box, { expectedInterruptions: 1 }),
-        Vcs.awaitReconnectAfterDrop(box, { minGeneration: 2 }),
+        Vcs.awaitRestartFetch(box, "started"),
+        Host.dropSockets(box, { code: 1012 }),
+        Vcs.awaitRestartFetch(box, "interrupted", { expectedInterruptions: 1 }),
+        Client.awaitPhase(box, "backoff"),
+        Client.retryNow(box),
+        Client.awaitConnected(box, { minGeneration: 2 }),
         Vcs.expectCachedRefsHead(box, "restart-head", Vcs.LIVE_REFS, { expectedCalls: 2 }),
+      );
+    },
+  );
 
-        // 4. Commands invalidate refs on failure, digest change, PR preparation, and worktree pull.
-        Vcs.freshRegistry(box),
-        Vcs.writeRefsCache(box, "/repo", Vcs.CACHED_REFS),
-        Vcs.runPull(box, "/repo", { expect: "failure" }),
-        Vcs.expectRefsInvalidation(box, { revision: 1, clears: 1, cacheSize: 0 }),
+  it.effect(
+    "invalidates refs cache across VCS commands on pull failure, digest changes, PR prep, and worktree pull",
+    () => {
+      const box = Vcs.box("vcs-refs-command-invalidation");
 
-        Vcs.runRefreshStatus(box, { cwd: "/repo" }, { expect: "success" }),
-        Vcs.expectRefsInvalidation(box, { revision: 2, clears: 2 }),
-        Vcs.runRefreshStatus(box, { cwd: "/repo" }),
-        Vcs.runRefreshStatus(box, { cwd: "/repo", omitResult: true }),
-        Vcs.expectRefsInvalidation(box, { revision: 2, clears: 2 }),
+      return Story.make({ name: "vcs-refs-command-invalidation", hosts: [box] })(
+        Vcs.open(box, { refsServer: { initialDigest: "refs-a", pullFails: true } }),
+        Vcs.configureRefs(box, { cache: { cwd: "/repo", refs: Vcs.CACHED_REFS } }),
 
-        Vcs.setRefsDigest(box, "refs-b"),
-        Vcs.runRefreshStatus(box, { cwd: "/repo", omitResult: true }),
-        Vcs.expectRefsInvalidation(box, { revision: 3, clears: 3 }),
+        Vcs.run(box, "pull", { cwd: "/repo" }, { expect: "failure" }),
+        Vcs.expectRefs(box, { revision: 1, clears: 1, cacheSize: 0 }),
 
-        Vcs.runRefreshPicker(box, "/repo"),
-        Vcs.expectRefsInvalidation(box, { revision: 3, clears: 3 }),
+        Vcs.run(box, "refreshStatus", { cwd: "/repo" }),
+        Vcs.expectRefs(box, { revision: 2, clears: 2 }),
+        Vcs.run(box, "refreshStatus", { cwd: "/repo" }),
+        Vcs.run(box, "refreshStatus", { cwd: "/repo", omitResult: true }),
+        Vcs.expectRefs(box, { revision: 2, clears: 2 }),
 
-        Vcs.setPickerRefreshFails(box, true),
-        Vcs.runRefreshPicker(box, "/repo", { expect: "failure" }),
-        Vcs.setPickerRefreshFails(box, false),
-        Vcs.expectRefsInvalidation(box, { revision: 3, clears: 3 }),
+        Vcs.configureRefs(box, { digest: "refs-b" }),
+        Vcs.run(box, "refreshStatus", { cwd: "/repo", omitResult: true }),
+        Vcs.expectRefs(box, { revision: 3, clears: 3 }),
 
-        Vcs.setRefsDigest(box, "refs-c"),
-        Vcs.runRefreshPicker(box, "/repo"),
-        Vcs.expectRefsInvalidation(box, { revision: 4, clears: 4 }),
-        Vcs.expectRefreshInputs(box, [
-          { cwd: "/repo" },
-          { cwd: "/repo" },
-          { cwd: "/repo", omitResult: true },
-          { cwd: "/repo", omitResult: true },
-          { cwd: "/repo", localOnly: true, omitResult: true },
-          { cwd: "/repo", localOnly: true, omitResult: true },
-          { cwd: "/repo", localOnly: true, omitResult: true },
-        ]),
+        Vcs.run(box, "refreshPicker", { cwd: "/repo" }),
+        Vcs.expectRefs(box, { revision: 3, clears: 3 }),
 
-        Vcs.runPreparePullRequestThread(
-          box,
-          { cwd: "/repo", reference: "42", mode: "local" },
-          { expect: "success" },
-        ),
-        Vcs.expectRefsInvalidation(box, { revision: 5, clears: 5 }),
+        Vcs.configureRefs(box, { pickerRefreshFails: true }),
+        Vcs.run(box, "refreshPicker", { cwd: "/repo" }, { expect: "failure" }),
+        Vcs.configureRefs(box, { pickerRefreshFails: false }),
+        Vcs.expectRefs(box, { revision: 3, clears: 3 }),
 
-        Vcs.runRefreshStatus(box, { cwd: "/repo" }),
-        Vcs.expectRefsInvalidation(box, { revision: 6, clears: 6 }),
-        Vcs.runRefreshStatus(box, { cwd: "/repo" }),
-        Vcs.expectRefsInvalidation(box, { revision: 6, clears: 6 }),
+        Vcs.configureRefs(box, { digest: "refs-c" }),
+        Vcs.run(box, "refreshPicker", { cwd: "/repo" }),
+        Vcs.expectRefs(box, {
+          revision: 4,
+          clears: 4,
+          refreshInputs: [
+            { cwd: "/repo" },
+            { cwd: "/repo" },
+            { cwd: "/repo", omitResult: true },
+            { cwd: "/repo", omitResult: true },
+            { cwd: "/repo", localOnly: true, omitResult: true },
+            { cwd: "/repo", localOnly: true, omitResult: true },
+            { cwd: "/repo", localOnly: true, omitResult: true },
+          ],
+        }),
 
-        Vcs.runPull(box, "/repo-worktree", { expect: "any" }),
-        Vcs.runRefreshStatus(box, { cwd: "/repo" }),
-        Vcs.expectRefsInvalidation(box, { revision: 8, clears: 8 }),
+        Vcs.run(box, "preparePullRequestThread", {
+          cwd: "/repo",
+          reference: "42",
+          mode: "local",
+        }),
+        Vcs.expectRefs(box, { revision: 5, clears: 5 }),
+
+        Vcs.run(box, "refreshStatus", { cwd: "/repo" }),
+        Vcs.expectRefs(box, { revision: 6, clears: 6 }),
+        Vcs.run(box, "refreshStatus", { cwd: "/repo" }),
+        Vcs.expectRefs(box, { revision: 6, clears: 6 }),
+
+        Vcs.run(box, "pull", { cwd: "/repo-worktree" }, { expect: "any" }),
+        Vcs.run(box, "refreshStatus", { cwd: "/repo" }),
+        Vcs.expectRefs(box, { revision: 8, clears: 8 }),
       );
     },
   );
@@ -362,10 +384,10 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
             },
           },
         }),
-        Vcs.expectRefsInvalidation(box, { revision: 0 }),
+        Vcs.expectRefs(box, { revision: 0 }),
 
         // 1. Success resets action state, invalidates refs, and forwards thread/project metadata.
-        Vcs.writeRefsCache(box, cwd, Vcs.CACHED_REFS),
+        Vcs.configureRefs(box, { cache: { cwd, refs: Vcs.CACHED_REFS } }),
         Vcs.runStackedAction(box, {
           cwd,
           action,
@@ -375,7 +397,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           expectResult: "success",
           expectActionState: "empty",
         }),
-        Vcs.expectRefsInvalidation(box, { revision: 1, clears: 1, cacheSize: 0 }),
+        Vcs.expectRefs(box, { revision: 1, clears: 1, cacheSize: 0 }),
         Vcs.expectStackedActionInputs(box, [
           {
             actionId: Vcs.transportActionId(box, cwd, "invalidate-success"),
@@ -387,7 +409,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
         ]),
 
         // 2. Failure records the error in action state and still invalidates refs.
-        Vcs.writeRefsCache(box, cwd, Vcs.CACHED_REFS),
+        Vcs.configureRefs(box, { cache: { cwd, refs: Vcs.CACHED_REFS } }),
         Vcs.runStackedAction(box, {
           cwd,
           action,
@@ -400,10 +422,10 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
             error: "Source control action 'commit_push' failed during push.",
           },
         }),
-        Vcs.expectRefsInvalidation(box, { revision: 2, clears: 2, cacheSize: 0 }),
+        Vcs.expectRefs(box, { revision: 2, clears: 2, cacheSize: 0 }),
 
         // 3. Interruption yields an interrupt-only failure, clears action state, and invalidates refs.
-        Vcs.writeRefsCache(box, cwd, Vcs.CACHED_REFS),
+        Vcs.configureRefs(box, { cache: { cwd, refs: Vcs.CACHED_REFS } }),
         Vcs.runStackedAction(box, {
           cwd,
           action,
@@ -411,7 +433,7 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
           expectResult: "interrupt",
           expectActionState: "empty",
         }),
-        Vcs.expectRefsInvalidation(box, { revision: 3, clears: 3, cacheSize: 0 }),
+        Vcs.expectRefs(box, { revision: 3, clears: 3, cacheSize: 0 }),
       );
     },
   );

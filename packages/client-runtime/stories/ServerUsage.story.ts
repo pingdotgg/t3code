@@ -10,21 +10,21 @@ import * as Story from "../testkit/story/Story.ts";
 
 const { Server } = Story;
 
+const FRESH_PRICING: UsagePricing = {
+  status: "fresh",
+  source: "litellm",
+  fetchedAt: "2026-08-01T09:00:00.000Z",
+  knownModels: 1,
+};
+
 describe("Spec: Server Usage Summary", () => {
   it.effect(
-    "handles usage summary ifRevision dedup, price-override RPC interruption, failed awaitRefresh fallback, daily persistence across restart, hourly opt-out, and forced refresh",
+    "deduplicates usage summary reads with ifRevision across provisional, warm, and forced refreshes",
     () => {
-      const host = Server.host("env-usage-lifecycle", {
-        label: "Usage Host",
-        httpBaseUrl: "https://usage.example.test",
+      const host = Server.host("env-usage-if-revision", {
+        label: "Usage Revision Host",
+        httpBaseUrl: "https://usage-rev.example.test",
       });
-      const usageInput = Server.usageInput();
-      const pricing: UsagePricing = {
-        status: "fresh",
-        source: "litellm",
-        fetchedAt: "2026-08-01T09:00:00.000Z",
-        knownModels: 1,
-      };
       const revInput: UsageSummaryInput = {
         timeZone: "UTC",
         sinceDay: UsageDay.make("2026-08-01"),
@@ -34,20 +34,15 @@ describe("Spec: Server Usage Summary", () => {
       const baseSummary = Server.usageSummary(revInput, 0.01, {
         readAt: "2026-08-01T10:00:00.000Z",
         sources: [Server.cursorSource(true)],
-        pricing,
+        pricing: FRESH_PRICING,
         scanDurationMs: 12,
         revision: "rev-1",
       });
       const baseBucket = baseSummary.buckets[0]!;
 
-      return Story.make({ name: "usage-summary-full-lifecycle", hosts: [host] })(
-        // Session 1: connect and install usage rates RPC.
+      return Story.make({ name: "usage-if-revision-dedup", hosts: [host] })(
         Server.connect(host),
-        Server.enableRefreshUsageRates(host, pricing),
-
-        // 1. ifRevision + notModified hydration across provisional, plain, awaitRefresh, warm, and forced reads.
-        Server.configureUsageSummary(host, {
-          kind: "scripted",
+        Server.mountUsageSummary(host, revInput, {
           respond: (input, requestIndex) => {
             if (input.provisional === true) return baseSummary;
             if (input.awaitRefresh === true) {
@@ -86,7 +81,6 @@ describe("Spec: Server Usage Summary", () => {
             };
           },
         }),
-        Server.mountUsageSummary(host, revInput),
         Server.expectUsageSummary(
           host,
           "hydrates provisional -> notModified -> awaitRefresh cleanly",
@@ -119,8 +113,7 @@ describe("Spec: Server Usage Summary", () => {
           { awaitMinRequests: 4 },
         ),
 
-        Server.refreshUsageRates(host),
-        Server.refreshUsageSummary(host),
+        Server.refreshUsageSummary(host, { refreshRates: FRESH_PRICING }),
         Server.expectUsageSummary(
           host,
           "forced refresh omits maxStaleMs and hydrates notModified rev-2",
@@ -132,32 +125,55 @@ describe("Spec: Server Usage Summary", () => {
           },
           { awaitMinRequests: 5 },
         ),
-        Server.unmountUsageSummary(host),
+      );
+    },
+  );
 
-        // 2. Price-override settingsUpdated interrupts pending usage RPC over the wire.
-        Server.configureUsageSummary(host, { kind: "interruptFirst" }),
-        Server.mountUsageSummary(host, { ...usageInput, untilDay: UsageDay.make("2026-09-02") }),
-        Server.awaitUsageRequestStarted(host),
-        Server.pushSettings(host, {
-          ...DEFAULT_SERVER_SETTINGS,
-          usagePriceOverrides: {
-            "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
-          },
-        }),
-        Server.expectUsageSummary(
+  it.effect("interrupts an in-flight usage summary RPC when price overrides change", () => {
+    const host = Server.host("env-usage-interrupt", {
+      label: "Usage Interrupt Host",
+      httpBaseUrl: "https://usage-interrupt.example.test",
+    });
+
+    return Story.make({ name: "usage-price-override-interrupts-rpc", hosts: [host] })(
+      Server.connect(host),
+      Server.mountUsageSummary(host, Server.usageInput({ untilDay: UsageDay.make("2026-09-02") }), {
+        interruptFirst: true,
+      }),
+      Server.awaitUsageRequestStarted(host),
+      Server.pushSettings(host, {
+        ...DEFAULT_SERVER_SETTINGS,
+        usagePriceOverrides: {
+          "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+        },
+      }),
+      Server.expectUsageSummary(
+        host,
+        "re-reads with updated price override",
+        (summary) => {
+          expect(summary.buckets[0]?.costUsd).toBe(5);
+        },
+        { awaitPredicate: (v) => v.buckets[0]?.costUsd === 5 },
+      ),
+      Server.awaitUsageInterrupted(host, { expectedRequests: 2 }),
+    );
+  });
+
+  it.effect(
+    "preserves the prior usage summary after an awaitRefresh UsageReadError and skips provisional on price refresh",
+    () => {
+      const host = Server.host("env-usage-fail-refresh", {
+        label: "Usage Fail Refresh Host",
+        httpBaseUrl: "https://usage-fail-refresh.example.test",
+      });
+
+      return Story.make({ name: "usage-failed-await-refresh-fallback", hosts: [host] })(
+        Server.connect(host),
+        Server.mountUsageSummary(
           host,
-          "re-reads with updated price override",
-          (summary) => {
-            expect(summary.buckets[0]?.costUsd).toBe(5);
-          },
-          { awaitPredicate: (v) => v.buckets[0]?.costUsd === 5 },
+          Server.usageInput({ untilDay: UsageDay.make("2026-09-03") }),
+          { failAwaitRefresh: true, refreshingSource: "always" },
         ),
-        Server.awaitUsageInterrupted(host, { expectedRequests: 2 }),
-        Server.unmountUsageSummary(host),
-
-        // 3. Failed awaitRefresh (UsageReadError) preserves cached summary and skips provisional on price refresh.
-        Server.configureUsageSummary(host, { kind: "failAwaitRefresh" }),
-        Server.mountUsageSummary(host, { ...usageInput, untilDay: UsageDay.make("2026-09-03") }),
         Server.expectUsageSummary(
           host,
           "preserves prior summary after awaitRefresh UsageReadError",
@@ -187,11 +203,21 @@ describe("Spec: Server Usage Summary", () => {
           },
           { awaitPredicate: (v) => v.buckets[0]?.costUsd === 8 },
         ),
-        Server.unmountUsageSummary(host),
+      );
+    },
+  );
 
-        // 4a. Persist settled daily summary for usageInput before restarting client.
-        Server.rememberUsageCounters(host),
-        Server.configureUsageSummary(host, { kind: "staticPrice", price: 0 }),
+  it.effect(
+    "persists daily usage summaries across restart, hydrates immediately from cache, and skips provisional reads",
+    () => {
+      const host = Server.host("env-usage-daily-cache", {
+        label: "Usage Daily Cache Host",
+        httpBaseUrl: "https://usage-cache.example.test",
+      });
+      const usageInput = Server.usageInput();
+
+      return Story.make({ name: "usage-daily-persistence-across-restart", hosts: [host] })(
+        Server.connect(host),
         Server.mountUsageSummary(host, usageInput),
         Server.expectUsageSummary(
           host,
@@ -201,15 +227,10 @@ describe("Spec: Server Usage Summary", () => {
           },
           { yieldAfter: true },
         ),
-        Server.unmountUsageSummary(host),
 
-        // Session 2: restart against persisted storage, hydrate daily cache, skip provisional, verify hourly opt-out & forced refresh.
+        // Restart against persisted storage: hydrates daily cache immediately and skips provisional.
         Server.restart(host),
-        Server.configureUsageSummary(host, { kind: "gatedFirst" }),
-        Server.bootAtoms(),
-        Server.awaitLiveConfig(host),
-
-        Server.mountUsageSummary(host, usageInput),
+        Server.mountUsageSummary(host, usageInput, { gateFirst: true }),
         Server.expectUsageSummary(
           host,
           "hydrates persisted daily summary immediately from cache",
@@ -218,45 +239,59 @@ describe("Spec: Server Usage Summary", () => {
           },
           { awaitCached: true },
         ),
-        Server.awaitUsageRequestStarted(host),
-        Server.expectUsageRequests(
-          host,
-          "skips provisional read on warm persisted cache",
-          (reqs) => {
-            expect(
-              reqs.map(({ provisional, maxStaleMs }) => ({ provisional, maxStaleMs })),
-            ).toEqual([{ provisional: undefined, maxStaleMs: 60_000 }]);
-          },
-        ),
+        Server.awaitUsageRequestStarted(host, (reqs) => {
+          expect(reqs.map(({ provisional, maxStaleMs }) => ({ provisional, maxStaleMs }))).toEqual([
+            { provisional: undefined, maxStaleMs: 60_000 },
+          ]);
+        }),
         Server.releaseUsageRequest(host),
         Server.expectUsageSummary(host, "live refresh settles", () => {}),
-        Server.unmountUsageSummary(host),
+      );
+    },
+  );
 
-        // Hourly windows are not persisted to EnvironmentQueryStore.
-        Server.rememberUsageCounters(host),
-        Server.mountUsageSummary(host, {
-          ...usageInput,
+  it.effect("does not persist hourly usage summary windows to query cache", () => {
+    const host = Server.host("env-usage-hourly", {
+      label: "Usage Hourly Host",
+      httpBaseUrl: "https://usage-hourly.example.test",
+    });
+
+    return Story.make({ name: "usage-hourly-not-persisted", hosts: [host] })(
+      Server.connect(host),
+      Server.mountUsageSummary(
+        host,
+        Server.usageInput({
           resolution: "hour",
           sinceTime: "2026-09-03T12:00:00.000Z",
           untilTime: "2026-09-04T12:00:00.000Z",
         }),
-        Server.expectUsageSummary(
-          host,
-          "hourly window does not write to queryCache",
-          (_summary, { queryCacheDelta }) => {
-            expect(queryCacheDelta).toBe(0);
-          },
-          { yieldAfter: true },
-        ),
-        Server.unmountUsageSummary(host),
+      ),
+      Server.expectUsageSummary(
+        host,
+        "hourly window does not write to queryCache",
+        (_summary, { queryCacheDelta }) => {
+          expect(queryCacheDelta).toBe(0);
+        },
+        { yieldAfter: true },
+      ),
+    );
+  });
 
-        // Forced refresh clears maxStaleMs on both the initial read and awaitRefresh follow-up.
-        Server.setUsageRefreshingSource(host, true),
-        Server.mountUsageSummary(host, { ...usageInput, maxStaleMs: 30_000 }),
+  it.effect(
+    "clears maxStaleMs on both initial and awaitRefresh reads during a forced refresh",
+    () => {
+      const host = Server.host("env-usage-forced-refresh", {
+        label: "Usage Forced Refresh Host",
+        httpBaseUrl: "https://usage-forced.example.test",
+      });
+
+      return Story.make({ name: "usage-forced-refresh-clears-max-stale", hosts: [host] })(
+        Server.connect(host),
+        Server.mountUsageSummary(host, Server.usageInput({ maxStaleMs: 30_000 }), {
+          refreshingSource: true,
+        }),
         Server.expectUsageSummary(host, "initial refreshing summary settles", () => {}),
-        Server.rememberUsageCounters(host),
-        Server.refreshUsageRates(host),
-        Server.refreshUsageSummary(host),
+        Server.refreshUsageSummary(host, { refreshRates: FRESH_PRICING }),
         Server.expectUsageSummary(
           host,
           "forced refresh clears maxStaleMs on both read and awaitRefresh",
@@ -270,7 +305,6 @@ describe("Spec: Server Usage Summary", () => {
           },
           { awaitAdditionalRequests: 2 },
         ),
-        Server.unmountUsageSummary(host),
       );
     },
   );

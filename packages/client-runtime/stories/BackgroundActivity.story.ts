@@ -3,29 +3,17 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Rpc } = Story;
-
 const { Activity } = Rpc;
 
 describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", () => {
   it.effect(
-    "drives mobile background activity over real EnvironmentRegistry and RpcSession: VCS scopes, lazy clientId, cadence, zero-timer backgrounding, and reconnect re-report",
-    () => {
-      const hostA = Rpc.box("activity-env-a", {
-        label: "Activity A",
-        httpBaseUrl: "https://activity-a.example.test",
-      });
-      const hostB = Rpc.box("activity-env-b", {
-        label: "Activity B",
-        httpBaseUrl: "https://activity-b.example.test",
-      });
-
-      return Story.make({ name: "background-activity-real-runtime", hosts: [hostA, hostB] })(
+    "ref-counts retained VCS scopes with delimiter safety and throwing-listener resilience",
+    () =>
+      Story.make({ name: "background-activity-scopes" })(
         Activity.mount({ clientKind: "mobile", clientId: "counting" }),
-
-        // 1. Scope ref-counting, delimiter safety, and throwing listener resilience.
         Activity.observeVcs("a", { as: "passive", cwd: "/ws", includeRemote: false }),
         Activity.expectRetainedScopes("a", []),
-        Activity.addThrowingListener("thrower"),
+        Activity.addThrowingListener(),
         Activity.observeVcs("a", { as: "r1", cwd: "b:vcs-status:c" }),
         Activity.observeVcs("a:vcs-status:b", { as: "r2", cwd: "c" }),
         Activity.expectRetainedScopes("a", [{ type: "vcs-status", cwd: "b:vcs-status:c" }]),
@@ -35,11 +23,20 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
         Activity.releaseVcs("r1", "r2"),
         Activity.expectRetainedScopes("a", []),
         Activity.expectRetainedScopes("a:vcs-status:b", []),
-        Activity.removeListener("thrower"),
+      ),
+  );
 
-        // 2. Lazy clientId: 0 calls with no envs or disabled-only env; cached at 1 once connected.
+  it.effect(
+    "resolves clientId lazily, reports per-environment VCS edits, and renews on a 75s cadence",
+    () => {
+      const hostA = Rpc.box("activity-env-a");
+      const hostB = Rpc.box("activity-env-b");
+
+      return Story.make({ name: "background-activity-cadence", hosts: [hostA, hostB] })(
+        Activity.mount({ clientKind: "mobile", clientId: "counting" }),
         Story.advance("1 second"),
         Activity.expectClientIdCalls(0),
+
         Story.Client.registerBearer(hostB, { bearerToken: "tok-b" }),
         Story.Client.setEnabled(hostB, false),
         Story.advance("1 second"),
@@ -70,7 +67,6 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
           expect(reports).toHaveLength(1);
         }),
 
-        // 3. Per-env VCS scope edit reports only to hostA (skips unchanged hostB).
         Activity.markReports(hostA),
         Activity.markReports(hostB),
         Activity.observeVcs(hostA, { as: "repo-a", cwd: "/repo-a" }),
@@ -88,7 +84,6 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
         Activity.releaseVcs("repo-a"),
         Story.advance("1 second"),
 
-        // 4. Steady-state 75s cadence stays under 120s TTL (4 reports in 300s).
         Activity.markReports(hostB),
         Story.advance("300 seconds"),
         Activity.expectReports(
@@ -101,8 +96,22 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
             }
           },
         ),
+        Activity.close(),
+      );
+    },
+  );
 
-        // 5. inactive reports on 75s cadence; inactive -> active is no-op; background sends with 0 timer.
+  it.effect(
+    "reports inactive on cadence, backgrounds immediately without a timer, stays silent in unknown, and re-reports on reconnect",
+    () => {
+      const hostA = Rpc.box("activity-state-a");
+
+      return Story.make({ name: "background-activity-app-states", hosts: [hostA] })(
+        Activity.mount({ clientKind: "mobile", clientId: "mobile-state" }),
+        Story.Client.registerBearer(hostA, { bearerToken: "tok-state" }),
+        Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+        Story.advance("1 second"),
+
         Activity.setAppState("inactive"),
         Story.advance("75 seconds"),
         Activity.expectReports(hostA, "inactive reported on 75s cadence", (reports) => {
@@ -120,10 +129,16 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
           expect(reports).toHaveLength(mark);
         }),
 
-        Activity.expectImmediateBackgroundReport(hostA, {
-          appState: "background",
-          visible: false,
-          focused: false,
+        Activity.markReports(hostA),
+        Activity.setAppState("background"),
+        Activity.awaitReport(hostA, "zero-timer immediate background report", {
+          check: (report) => {
+            expect(report).toMatchObject({
+              appState: "background",
+              visible: false,
+              focused: false,
+            });
+          },
         }),
         Activity.markReports(hostA),
         Story.advance("150 seconds"),
@@ -136,22 +151,26 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
           expect(reports).toHaveLength(mark);
         }),
 
-        // 6. Reconnect re-reports immediately inside the 15s unchanged-skip window.
         Activity.setAppState("active"),
         Story.advance("1 second"),
         Activity.markReports(hostA),
-        Activity.dropAndReconnect(hostA, {
-          minGeneration: 2,
-          whileDisconnected: [
-            Activity.setAppState("background"),
-            Story.advance("1 second"),
-            Activity.setAppState("active"),
-            Story.advance("2 seconds"),
-            Activity.expectReports(hostA, "no reports while disconnected", (reports, { mark }) => {
-              expect(reports).toHaveLength(mark);
-            }),
-          ],
+        Story.Host.configure(hostA, "hold sockets closed during disconnect", (h) => {
+          h.endpointBehavior(h.httpBaseUrl).failSocketOpen = true;
         }),
+        Story.Host.dropSockets(hostA),
+        Story.Client.awaitPhase(hostA, "backoff"),
+        Activity.setAppState("background"),
+        Story.advance("1 second"),
+        Activity.setAppState("active"),
+        Story.advance("2 seconds"),
+        Activity.expectReports(hostA, "no reports while disconnected", (reports, { mark }) => {
+          expect(reports).toHaveLength(mark);
+        }),
+        Story.Host.configure(hostA, "allow sockets open", (h) => {
+          h.endpointBehavior(h.httpBaseUrl).failSocketOpen = false;
+        }),
+        Story.Client.retryNow(hostA),
+        Story.Client.awaitConnected(hostA, { minGeneration: 2 }),
         Story.advance("1 second"),
         Activity.expectReports(
           hostA,
@@ -166,168 +185,179 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
   );
 
   it.effect(
-    "handles slow background RPC races, late-ack re-assertion, bounded +2s renewal retry, and clean shutdown over real RpcSession",
+    "re-asserts foreground once after late background acks without ping-ponging on slow links",
     () => {
-      const hostA = Rpc.box("race-env-a", {
-        label: "Race A",
-        httpBaseUrl: "https://race-a.example.test",
-      });
-      const hostB = Rpc.box("race-env-b", {
-        label: "Race B",
-        httpBaseUrl: "https://race-b.example.test",
-      });
+      const hostA = Rpc.box("race-env-a");
+      const hostB = Rpc.box("race-env-b");
 
-      return Story.make({
-        name: "background-activity-races-and-retries",
-        hosts: [hostA, hostB],
-      })(
+      return Story.make({ name: "background-activity-late-ack", hosts: [hostA, hostB] })(
         Story.Client.registerBearer(hostA, { bearerToken: "tok-race-a" }),
         Story.Client.registerBearer(hostB, { bearerToken: "tok-race-b" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
         Story.Client.awaitConnected(hostB, { minGeneration: 1 }),
-
-        Activity.recordDeliveries(hostA, "delay-bg-2s"),
-        Activity.recordDeliveries(hostB, "normal"),
+        Activity.setDeliveryMode(hostA, "delay-bg-2s"),
+        Activity.setDeliveryMode(hostB, "normal"),
         Activity.mount({ clientKind: "mobile", clientId: "mobile-race" }),
         Story.advance("1 second"),
-        Activity.expectDeliveries(hostA, "initial foreground report", (_ev, { allVisible }) => {
+        Activity.expectReports(hostA, "initial foreground report", (_r, { allVisible }) => {
           expect(allVisible).toEqual([true]);
         }),
 
-        // 1. Slow 2s background RPC on hostA while quickly resuming foreground re-asserts once for hostA only.
         Activity.setAppState("background"),
         Story.advance("500 millis"),
         Activity.setAppState("active"),
         Story.advance("500 millis"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "foreground resume delivered while bg RPC still in flight",
-          (_ev, { allVisible }) => {
+          (_r, { allVisible }) => {
             expect(allVisible).toEqual([true, true]);
           },
         ),
 
         Story.advance("1000 millis"),
         Story.advance("500 millis"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "late bg ack triggers single foreground re-assertion",
-          (_ev, { allVisible }) => {
+          (_r, { allVisible }) => {
             expect(allVisible).toEqual([true, true, false, true]);
           },
         ),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostB,
           "fast hostB had no extra re-assertion",
-          (_ev, { allVisible }) => {
+          (_r, { allVisible }) => {
             expect(allVisible).toEqual([true, false, true]);
           },
         ),
 
-        // Scope edit on hostB skips hostA (proves late bg ack didn't clobber hostA).
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
         Activity.observeVcs(hostB, { as: "ws-b", cwd: "/ws-b" }),
         Story.advance("1 second"),
-        Activity.expectDeliveries(hostA, "hostB scope edit skips hostA", (events, { mark }) => {
-          expect(events).toHaveLength(mark);
+        Activity.expectReports(hostA, "hostB scope edit skips hostA", (reports, { mark }) => {
+          expect(reports).toHaveLength(mark);
         }),
         Activity.releaseVcs("ws-b"),
 
-        // 2. Slow-link (500ms): rapid background -> active re-asserts once without ping-pong.
         Activity.setDeliveryMode(hostA, "slow-500ms"),
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
         Activity.setAppState("background"),
         Story.advance("100 millis"),
         Activity.setAppState("active"),
         Story.advance("10 seconds"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "single re-assertion without ping-pong",
-          (_ev, { visibleSinceMark }) => {
+          (_r, { visibleSinceMark }) => {
             expect(visibleSinceMark).toEqual([false, true, true]);
           },
         ),
+        Activity.close(),
+      );
+    },
+  );
 
-        // 3. Stalled reconnect-while-backgrounded RPC does not block foreground resume or oscillation.
-        Activity.setDeliveryMode(hostA, "normal"),
+  it.effect(
+    "keeps foreground resume and oscillation unblocked when a reconnect-while-backgrounded RPC stalls",
+    () => {
+      const hostA = Rpc.box("stall-env-a");
+
+      return Story.make({ name: "background-activity-stalled-reconnect", hosts: [hostA] })(
+        Story.Client.registerBearer(hostA, { bearerToken: "tok-stall" }),
+        Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+        Activity.mount({ clientKind: "mobile", clientId: "mobile-stall" }),
+        Story.advance("1 second"),
+
         Activity.setAppState("background"),
         Story.advance("500 millis"),
-        Activity.dropAndReconnect(hostA, {
-          minGeneration: 2,
-          whileDisconnected: [Activity.setDeliveryMode(hostA, "hang-once")],
+        Activity.markReports(hostA),
+        Activity.setDeliveryMode(hostA, "hang-once"),
+        Story.Client.reconnect(hostA, { minGeneration: 2 }),
+        Activity.awaitReport(hostA, "stalled reconnect RPC consumes hang-once", {
+          check: (report, info) => {
+            expect(report.visible).toBe(false);
+            expect(info.modeAfter).toBe("normal");
+          },
         }),
-        Activity.awaitWireActivityRequest(hostA, { index: 1, expectModeAfter: "normal" }),
 
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
         Activity.setAppState("active"),
         Story.advance("500 millis"),
-        Activity.expectDeliveries(
-          hostA,
-          "foreground resume unblocked",
-          (_ev, { visibleSinceMark }) => {
-            expect(visibleSinceMark).toEqual([true]);
-          },
-        ),
+        Activity.expectReports(hostA, "foreground resume unblocked", (_r, { visibleSinceMark }) => {
+          expect(visibleSinceMark).toEqual([true]);
+        }),
         Activity.setAppState("background"),
         Story.advance("100 millis"),
-        Activity.expectDeliveries(hostA, "re-background unblocked", (_ev, { visibleSinceMark }) => {
+        Activity.expectReports(hostA, "re-background unblocked", (_r, { visibleSinceMark }) => {
           expect(visibleSinceMark).toEqual([true, false]);
         }),
-        // Resume foreground and let the stalled reconnect RPC time out (15s), triggering a single re-assertion.
         Activity.setAppState("active"),
         Story.advance("500 millis"),
-        Activity.expectDeliveries(hostA, "second resume delivered", (_ev, { visibleSinceMark }) => {
+        Activity.expectReports(hostA, "second resume delivered", (_r, { visibleSinceMark }) => {
           expect(visibleSinceMark).toEqual([true, false, true]);
         }),
         Story.advance("15 seconds"),
         Story.advance("500 millis"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "15s stalled reconnect timeout triggers single re-assertion",
-          (_ev, { visibleSinceMark }) => {
+          (_r, { visibleSinceMark }) => {
             expect(visibleSinceMark).toEqual([true, false, true, true]);
           },
         ),
+        Activity.close(),
+      );
+    },
+  );
 
-        // 4. Bounded +2s retry on failed renewal, capped at 1 retry, cancelled on background, 15s timeout fits TTL.
-        Activity.setDeliveryMode(hostA, "normal"),
+  it.effect(
+    "retries failed or hung renewals once after 2s, cancels retries on background, and stops cleanly on close",
+    () => {
+      const hostA = Rpc.box("retry-env-a");
+
+      return Story.make({ name: "background-activity-renewal-retries", hosts: [hostA] })(
+        Story.Client.registerBearer(hostA, { bearerToken: "tok-retry" }),
+        Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+        Activity.mount({ clientKind: "mobile", clientId: "mobile-retry" }),
         Story.advance("1 second"),
+
         Activity.observeVcs(hostA, { as: "ws-retry", cwd: "/ws-retry" }),
         Story.advance("1 second"),
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
 
         Activity.setDeliveryMode(hostA, "fail-once"),
         Story.advance("80 seconds"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "failed renewal retries after 2s within 120s TTL",
-          (_ev, { sinceMark, lastGoodAtMs }) => {
-            expect(sinceMark).toHaveLength(2);
-            expect(sinceMark[1]!.atMs - sinceMark[0]!.atMs).toBe(2_000);
-            expect(sinceMark[1]!.atMs - lastGoodAtMs!).toBeLessThan(120_000);
+          (_r, { entriesSinceMark, lastAtMs }) => {
+            expect(entriesSinceMark).toHaveLength(2);
+            expect(entriesSinceMark[1]!.atMs - entriesSinceMark[0]!.atMs).toBe(2_000);
+            expect(entriesSinceMark[1]!.atMs - lastAtMs!).toBeLessThan(120_000);
           },
         ),
 
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
         Activity.setDeliveryMode(hostA, "fail-always"),
         Story.advance("74 seconds"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "renewal retry capped at 1 attempt",
-          (_ev, { sinceMark }) => {
-            expect(sinceMark).toHaveLength(2);
+          (_r, { entriesSinceMark }) => {
+            expect(entriesSinceMark).toHaveLength(2);
           },
         ),
 
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
         Activity.setDeliveryMode(hostA, "fail-once"),
-        Activity.advanceUntilNextDelivery(hostA, { maxSeconds: 80 }),
+        Activity.awaitReport(hostA, "next renewal fails", { maxAdvanceSeconds: 80 }),
         Activity.setAppState("background"),
         Story.advance("5 seconds"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "pending retry cancelled when backgrounded",
-          (_ev, { visibleSinceMark }) => {
+          (_r, { visibleSinceMark }) => {
             expect(visibleSinceMark).toEqual([true, false]);
           },
         ),
@@ -335,25 +365,30 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
         Activity.setDeliveryMode(hostA, "normal"),
         Activity.setAppState("active"),
         Story.advance("1 second"),
-        Activity.markDeliveries(hostA),
+        Activity.markReports(hostA),
         Activity.setDeliveryMode(hostA, "hang-once"),
         Story.advance("95 seconds"),
-        Activity.expectDeliveries(
+        Activity.expectReports(
           hostA,
           "15s hung renewal retries after +2s (17s gap) within 120s TTL",
-          (_ev, { sinceMark, lastGoodAtMs }) => {
-            expect(sinceMark).toHaveLength(2);
-            expect(sinceMark[1]!.atMs - sinceMark[0]!.atMs).toBe(17_000);
-            expect(sinceMark[1]!.atMs - lastGoodAtMs!).toBeLessThan(120_000);
+          (_r, { entriesSinceMark, lastAtMs }) => {
+            expect(entriesSinceMark).toHaveLength(2);
+            expect(entriesSinceMark[1]!.atMs - entriesSinceMark[0]!.atMs).toBe(17_000);
+            expect(entriesSinceMark[1]!.atMs - lastAtMs!).toBeLessThan(120_000);
           },
         ),
 
-        // 5. Clean shutdown emits zero further reports over 300s.
         Activity.releaseVcs("ws-retry"),
-        Activity.markDeliveries(),
+        Activity.markReports(),
         Activity.close(),
         Story.advance("300 seconds"),
-        Activity.expectTotalDeliveriesUnchanged(),
+        Activity.expectReports(
+          undefined,
+          "zero further reports emitted after clean shutdown",
+          (reports, { mark }) => {
+            expect(reports).toHaveLength(mark);
+          },
+        ),
       );
     },
   );

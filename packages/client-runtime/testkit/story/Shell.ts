@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ShellStreamItem as OrchestrationV2ShellStreamItemType,
   type OrchestrationV2ThreadShell,
   type ServerConfig as ServerConfigType,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -19,7 +20,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -36,10 +36,21 @@ import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import type * as Persistence from "../../src/platform/persistence.ts";
 import { type EnvironmentShellState, makeEnvironmentShellState } from "../../src/state/shell.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "../../src/state/orchestrationV2TestFixtures.ts";
-import { FakeWebSocket, type FakeHostOptions, type FakeRpcRequestFrame } from "../FakeHost.ts";
+import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
 import type { InMemoryStorage } from "../FakePlatform.ts";
 import { Client, Host, Relay, doStep, expectStep } from "./Actors.ts";
-import { awaitRef, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
+import {
+  awaitRef,
+  createHostStore,
+  dropSocketsSafe,
+  reconnectHost,
+  recordRpcStream,
+  type ClientStoryState,
+  type HostRef,
+  type RecordedRpcSubscription,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60 * 1000;
@@ -53,27 +64,14 @@ const CURRENT_ORIGIN = {
   omitOlderSettled: false,
 } as const;
 
-const RECENT_ORIGIN: Persistence.ShellCacheOrigin = {
-  ...CURRENT_ORIGIN,
-  snapshotAt: NOW - HOUR,
-};
-
-const FAMILY_FLAGS = {
-  omitIdleSubagents: true,
-  omitOlderSettled: true,
-} as const;
-
-const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = {
-  ...RECENT_ORIGIN,
-  ...FAMILY_FLAGS,
-};
-
+const RECENT_ORIGIN: Persistence.ShellCacheOrigin = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
+const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true } as const;
+const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = { ...RECENT_ORIGIN, ...FAMILY_FLAGS };
 const FAMILY_CAPABILITIES = {
   repositoryIdentity: true,
   shellThreadFamilies: true,
   shellOlderSettled: true,
 } as const;
-
 const SHELL_WIRE_FLAGS = {
   compactShell: true,
   compactIds: true,
@@ -86,15 +84,7 @@ const encodeHttpShellSnapshot = Schema.encodeSync(
 const encodeShellStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 
-interface RecordedShellSub {
-  readonly socket: FakeWebSocket;
-  readonly request: FakeRpcRequestFrame;
-  readonly input: Record<string, unknown>;
-  readonly interrupted: Deferred.Deferred<void>;
-  readonly send: (...items: ReadonlyArray<OrchestrationV2ShellStreamItemType>) => void;
-  readonly die: (message: string) => void;
-  readonly endClean: () => void;
-}
+type RecordedShellSub = RecordedRpcSubscription<OrchestrationV2ShellStreamItemType>;
 
 interface RecordedHttpShellQuery {
   readonly omitIdleSubagents: boolean;
@@ -103,7 +93,6 @@ interface RecordedHttpShellQuery {
 }
 
 type HttpShellMode =
-  | "none"
   | "snapshot"
   | "incrementing"
   | "resumable"
@@ -124,7 +113,6 @@ interface ShellOpenOptions {
   readonly wrongEnvId?: string;
   readonly holdWsTicket?: boolean;
   readonly databaseMigration?: number;
-  readonly waitConnected?: boolean;
   readonly onSub?: (sub: RecordedShellSub, index: number) => void;
 }
 
@@ -133,96 +121,89 @@ interface TimelineEntry {
   readonly sequence: number | undefined;
 }
 
-interface ShellBoxContext {
-  readonly subs: Queue.Queue<RecordedShellSub>;
-  readonly allSubs: Array<RecordedShellSub>;
-  readonly namedSubs: Map<string, RecordedShellSub>;
-  readonly httpQueries: Array<RecordedHttpShellQuery>;
-  readonly savedSnapshots: Map<string, OrchestrationV2ShellSnapshot>;
-  readonly savedDiskEntries: Array<readonly [number, string | undefined]>;
-  currentSub: RecordedShellSub | undefined;
-  shellState: SubscriptionRef.SubscriptionRef<EnvironmentShellState> | undefined;
-  shellScope: Scope.Closeable | undefined;
-  configGate: Deferred.Deferred<void> | undefined;
-  httpStarted: Deferred.Deferred<void> | undefined;
-  httpGate: Deferred.Deferred<void> | undefined;
-  httpCompletedCount: number;
-  ticketStarted: Deferred.Deferred<void> | undefined;
-  ticketGate: Deferred.Deferred<void> | undefined;
-  lastGeneration: number;
-  lastSaveCount: number;
-  statusWatchFiber: Fiber.Fiber<ReadonlyArray<EnvironmentShellState["status"]>, never> | undefined;
-  sequenceWatchFiber: Fiber.Fiber<ReadonlyArray<number>, never> | undefined;
-  timelineWatchFiber: Fiber.Fiber<ReadonlyArray<TimelineEntry>, never> | undefined;
-  timelineOpenFiber: Fiber.Fiber<void, never> | undefined;
-  timelineOpenEntries: Array<TimelineEntry>;
+interface Gate {
+  readonly started: Deferred.Deferred<void>;
+  readonly release: Deferred.Deferred<void>;
 }
 
-const storyShellContexts = new WeakMap<ClientStoryState, Map<EnvironmentId, ShellBoxContext>>();
+interface ShellStateExpectation {
+  readonly await?: boolean;
+  readonly recordGeneration?: boolean;
+  readonly status?: EnvironmentShellState["status"];
+  readonly notStatus?: EnvironmentShellState["status"];
+  readonly sequence?: number;
+  readonly projectTitle?: string;
+  readonly threadTitle?: string;
+  readonly threadStatus?: OrchestrationV2ThreadShell["status"];
+  readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
+  readonly generationPositive?: boolean;
+  readonly generationBumped?: boolean;
+  readonly generationUnchanged?: boolean;
+  readonly removedAt?: ReadonlyArray<readonly [string, number]>;
+  readonly hasError?: boolean;
+  readonly errorMessage?: string;
+  readonly noError?: boolean;
+}
 
-const getBoxMap = (state: ClientStoryState): Map<EnvironmentId, ShellBoxContext> => {
-  let map = storyShellContexts.get(state);
-  if (map === undefined) {
-    map = new Map();
-    storyShellContexts.set(state, map);
-  }
-  return map;
-};
-
-const getOrCreateBox = Effect.fn("ShellStory.getOrCreateBox")(function* (
-  state: ClientStoryState,
-  box: HostRef,
-) {
-  const map = getBoxMap(state);
-  let ctx = map.get(box.environmentId);
-  if (ctx === undefined) {
-    ctx = {
-      subs: yield* Queue.unbounded<RecordedShellSub>(),
-      allSubs: [],
-      namedSubs: new Map(),
-      httpQueries: [],
-      savedSnapshots: new Map(),
-      savedDiskEntries: [],
-      currentSub: undefined,
-      shellState: undefined,
-      shellScope: undefined,
-      configGate: undefined,
-      httpStarted: undefined,
-      httpGate: undefined,
-      httpCompletedCount: 0,
-      ticketStarted: undefined,
-      ticketGate: undefined,
-      lastGeneration: 0,
-      lastSaveCount: 0,
-      statusWatchFiber: undefined,
-      sequenceWatchFiber: undefined,
-      timelineWatchFiber: undefined,
-      timelineOpenFiber: undefined,
-      timelineOpenEntries: [],
-    };
-    map.set(box.environmentId, ctx);
-  }
-  return ctx;
+const makeBoxContext = () => ({
+  stream: undefined as RpcStreamRecorder<OrchestrationV2ShellStreamItemType> | undefined,
+  namedSubs: new Map<string, RecordedShellSub>(),
+  httpQueries: [] as Array<RecordedHttpShellQuery>,
+  savedSnapshots: new Map<string, OrchestrationV2ShellSnapshot>(),
+  savedDiskEntries: [] as Array<readonly [number, string | undefined]>,
+  currentSub: undefined as RecordedShellSub | undefined,
+  shellState: undefined as SubscriptionRef.SubscriptionRef<EnvironmentShellState> | undefined,
+  shellScope: undefined as Scope.Closeable | undefined,
+  configGate: undefined as Deferred.Deferred<void> | undefined,
+  httpGate: undefined as Gate | undefined,
+  ticketGate: undefined as Gate | undefined,
+  httpCompletedCount: 0,
+  lastGeneration: 0,
+  lastSaveCount: 0,
+  statusWatch: undefined as
+    | Fiber.Fiber<ReadonlyArray<EnvironmentShellState["status"]>, never>
+    | undefined,
+  sequenceWatch: undefined as Fiber.Fiber<ReadonlyArray<number>, never> | undefined,
+  timelineWatch: undefined as Effect.Effect<ReadonlyArray<TimelineEntry>> | undefined,
 });
 
-const requireBox = (state: ClientStoryState, box: HostRef): ShellBoxContext => {
-  const ctx = getBoxMap(state).get(box.environmentId);
-  if (ctx === undefined) {
-    throw new Error(`Shell box '${box.environmentId}' has not been opened in this story yet`);
-  }
-  return ctx;
+type ShellBoxContext = ReturnType<typeof makeBoxContext>;
+
+const boxStore = createHostStore<ShellBoxContext>("Shell box", () => Effect.sync(makeBoxContext));
+
+const makeGate = Effect.fn("ShellStory.makeGate")(function* (): Effect.fn.Return<Gate> {
+  return {
+    started: yield* Deferred.make<void>(),
+    release: yield* Deferred.make<void>(),
+  };
+});
+
+const awaitGateStarted = (gate: Gate | undefined, label: string) => {
+  if (gate === undefined) return Effect.die(new Error(`${label} is not gated`));
+  return Deferred.await(gate.started);
 };
 
+const releaseGate = (gate: Gate | undefined) =>
+  gate === undefined ? Effect.void : Deferred.succeed(gate.release, undefined).pipe(Effect.asVoid);
+
 const requireShellState = (state: ClientStoryState, box: HostRef) => {
-  const ctx = requireBox(state, box);
+  const ctx = boxStore.require(state, box);
   if (ctx.shellState === undefined) {
     throw new Error(`Shell state for '${box.environmentId}' is not running`);
   }
   return ctx.shellState;
 };
 
+const requireStream = (state: ClientStoryState, box: HostRef) => {
+  const ctx = boxStore.require(state, box);
+  if (ctx.stream === undefined) {
+    throw new Error(`Shell stream for '${box.environmentId}' has not been opened`);
+  }
+  return ctx.stream;
+};
+
 const requireSub = (state: ClientStoryState, box: HostRef, name?: string): RecordedShellSub => {
-  const ctx = requireBox(state, box);
+  const ctx = boxStore.require(state, box);
   const sub = name === undefined ? ctx.currentSub : ctx.namedSubs.get(name);
   if (sub === undefined) {
     throw new Error(
@@ -250,29 +231,158 @@ const httpShellJson = (snapshot: OrchestrationV2ShellSnapshot, projectIdentities
     }),
   );
 
-const makePlatformRegistration = (
-  hostRef: HostRef,
-  token: string,
-  httpBaseUrl: string,
-  wsBaseUrl: string,
-) => {
-  const connectionId = `bearer:${hostRef.environmentId}`;
+const setDatabaseMigration = (host: FakeHost, databaseMigration: number) => {
+  host.serverConfig = {
+    ...host.serverConfig,
+    environment: { ...host.descriptor, databaseMigration },
+  };
+};
+
+const makeEnrichment = (
+  snapshot: OrchestrationV2ShellSnapshot,
+  snapshotSequence = snapshot.snapshotSequence,
+): OrchestrationV2ShellStreamItemType => ({
+  kind: "snapshot",
+  snapshot: {
+    ...snapshot,
+    snapshotSequence,
+    projects: snapshot.projects.map((project) => ({ ...project })),
+    threads: [],
+    archivedThreads: [],
+  },
+  resolvedRepositoryIdentityRoots: snapshot.projects.map((project) => project.workspaceRoot),
+});
+
+const makePlatformRegistration = (host: FakeHost, token: string) => {
+  const connectionId = `bearer:${host.environmentId}`;
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
-      environmentId: hostRef.environmentId,
-      label: hostRef.options.label ?? hostRef.environmentId,
+      environmentId: host.environmentId,
+      label: host.descriptor.label,
       connectionId,
     }),
     profile: new BearerConnectionProfile({
       connectionId,
-      environmentId: hostRef.environmentId,
-      label: hostRef.options.label ?? hostRef.environmentId,
-      httpBaseUrl,
-      wsBaseUrl,
+      environmentId: host.environmentId,
+      label: host.descriptor.label,
+      httpBaseUrl: host.httpBaseUrl,
+      wsBaseUrl: host.wsBaseUrl,
     }),
     credential: new BearerConnectionCredential({ token }),
   });
 };
+
+const closeShellScope = Effect.fn("ShellStory.closeShellScope")(function* (ctx: ShellBoxContext) {
+  if (ctx.shellScope !== undefined) {
+    const scope = ctx.shellScope;
+    ctx.shellScope = undefined;
+    yield* Scope.close(scope, Exit.void);
+  }
+});
+
+const mountShellScope = Effect.fn("ShellStory.mountShellScope")(function* (
+  state: ClientStoryState,
+  box: HostRef,
+  ctx: ShellBoxContext,
+) {
+  const scope = yield* Scope.make();
+  ctx.shellScope = scope;
+  yield* Effect.addFinalizer(() =>
+    Effect.suspend(() => (ctx.shellScope === scope ? closeShellScope(ctx) : Effect.void)),
+  );
+  ctx.shellState = yield* state
+    .registry()
+    .run(box.environmentId, makeEnvironmentShellState())
+    .pipe(Effect.provide(state.runtimeContext()), Scope.provide(scope));
+});
+
+const forkWatch = <A>(
+  ref: SubscriptionRef.SubscriptionRef<EnvironmentShellState>,
+  transform: (changes: Stream.Stream<EnvironmentShellState>) => Stream.Stream<A>,
+) =>
+  transform(SubscriptionRef.changes(ref)).pipe(
+    Stream.runCollect,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
+const assertShellState = Effect.fn("ShellStory.assertShellState")(function* (
+  state: ClientStoryState,
+  box: HostRef,
+  options: ShellStateExpectation,
+) {
+  const ctx = boxStore.require(state, box);
+  const ref = requireShellState(state, box);
+  const current =
+    options.await === true
+      ? yield* awaitRef(ref, (s) => {
+          if (options.status !== undefined && s.status !== options.status) return false;
+          if (options.generationPositive === true && s.generation <= 0) return false;
+          if (
+            (options.hasError === true || options.errorMessage !== undefined) &&
+            Option.isNone(s.error)
+          ) {
+            return false;
+          }
+          if (
+            options.sequence !== undefined &&
+            !Option.exists(s.snapshot, (snap) => snap.snapshotSequence === options.sequence)
+          ) {
+            return false;
+          }
+          if (
+            options.projectTitle !== undefined &&
+            !Option.exists(s.snapshot, (snap) => snap.projects[0]?.title === options.projectTitle)
+          ) {
+            return false;
+          }
+          if (
+            options.removedAt !== undefined &&
+            options.removedAt.length > 0 &&
+            s.removedAt.size < options.removedAt.length
+          ) {
+            return false;
+          }
+          return true;
+        })
+      : yield* SubscriptionRef.get(ref);
+
+  if (options.status !== undefined) expect(current.status).toBe(options.status);
+  if (options.notStatus !== undefined) expect(current.status).not.toBe(options.notStatus);
+  if (options.generationPositive === true) expect(current.generation).toBeGreaterThan(0);
+  if (options.generationBumped === true)
+    expect(current.generation).toBeGreaterThan(ctx.lastGeneration);
+  if (options.generationUnchanged === true) expect(current.generation).toBe(ctx.lastGeneration);
+  if (options.removedAt !== undefined) {
+    expect([...current.removedAt]).toEqual(
+      options.removedAt.map(([id, seq]) => [ThreadId.make(id), seq]),
+    );
+  }
+  if (options.hasError !== undefined) expect(Option.isSome(current.error)).toBe(options.hasError);
+  if (options.errorMessage !== undefined) {
+    expect(current.error).toEqual(Option.some(options.errorMessage));
+  }
+  if (options.noError === true) expect(current.error).toEqual(Option.none());
+
+  const needsSnap =
+    options.sequence !== undefined ||
+    options.projectTitle !== undefined ||
+    options.threadTitle !== undefined ||
+    options.threadStatus !== undefined ||
+    options.threadPullRequests !== undefined;
+  if (needsSnap) {
+    const snap = Option.getOrThrow(current.snapshot);
+    if (options.sequence !== undefined) expect(snap.snapshotSequence).toBe(options.sequence);
+    if (options.projectTitle !== undefined)
+      expect(snap.projects[0]?.title).toBe(options.projectTitle);
+    if (options.threadTitle !== undefined) expect(snap.threads[0]?.title).toBe(options.threadTitle);
+    if (options.threadStatus !== undefined)
+      expect(snap.threads[0]?.status).toBe(options.threadStatus);
+    if (options.threadPullRequests !== undefined) {
+      expect(snap.threads[0]?.pullRequests).toEqual(options.threadPullRequests);
+    }
+  }
+  if (options.recordGeneration === true) ctx.lastGeneration = current.generation;
+});
 
 const installHttpMode = Effect.fn("ShellStory.installHttpMode")(function* (
   state: ClientStoryState,
@@ -280,59 +390,32 @@ const installHttpMode = Effect.fn("ShellStory.installHttpMode")(function* (
   ctx: ShellBoxContext,
   mode: HttpShellMode,
 ) {
-  const host = state.host(box);
-  if (mode === "none") {
-    host.setHttpHandler("/api/orchestration/shell", undefined);
-    return;
-  }
-  if (typeof mode === "object" && mode.gate === true) {
-    ctx.httpStarted = yield* Deferred.make<void>();
-    ctx.httpGate = yield* Deferred.make<void>();
-  } else {
-    ctx.httpStarted = undefined;
-    ctx.httpGate = undefined;
-  }
-  host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
+  ctx.httpGate = typeof mode === "object" && mode.gate === true ? yield* makeGate() : undefined;
+  state.host(box).setHttpHandler("/api/orchestration/shell", ({ url }) =>
     Effect.gen(function* () {
       const query = parseHttpShellQuery(url);
       ctx.httpQueries.push(query);
       const count = ctx.httpQueries.length;
+      const custom = typeof mode === "object" ? mode : undefined;
 
-      if (mode === "resumable") {
+      if (
+        mode === "resumable" ||
+        (custom?.resumableOnResumeFrom === true && query.resumeFrom !== undefined)
+      ) {
         ctx.httpCompletedCount += 1;
         return Response.json({ resumable: true });
-      }
-      if (mode === "snapshot") {
-        ctx.httpCompletedCount += 1;
-        return httpShellJson(
-          { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
-          `identities-${count}`,
-        );
-      }
-      if (mode === "incrementing") {
-        ctx.httpCompletedCount += 1;
-        return httpShellJson(
-          { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + count - 1 },
-          `identities-${count}`,
-        );
-      }
-
-      if (mode.resumableOnResumeFrom === true && query.resumeFrom !== undefined) {
-        ctx.httpCompletedCount += 1;
-        return Response.json({ resumable: true });
-      }
-      if (ctx.httpStarted !== undefined) {
-        yield* Deferred.succeed(ctx.httpStarted, undefined);
       }
       if (ctx.httpGate !== undefined) {
-        yield* Deferred.await(ctx.httpGate);
+        yield* Deferred.succeed(ctx.httpGate.started, undefined);
+        yield* Deferred.await(ctx.httpGate.release);
       }
       ctx.httpCompletedCount += 1;
-      if (mode.status !== undefined) {
-        return new Response("unavailable", { status: mode.status });
+      if (custom?.status !== undefined) {
+        return new Response("unavailable", { status: custom.status });
       }
-      const snap = mode.snapshot ?? { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE };
-      return httpShellJson(snap, mode.projectIdentities ?? `identities-${count}`);
+      const seq = mode === "incrementing" ? HTTP_SEQUENCE + count - 1 : HTTP_SEQUENCE;
+      const snap = custom?.snapshot ?? { ...v2ShellSnapshot, snapshotSequence: seq };
+      return httpShellJson(snap, custom?.projectIdentities ?? `identities-${count}`);
     }),
   );
 });
@@ -387,23 +470,6 @@ export const Shell = {
     return {
       kind: "snapshot",
       snapshot: { ...v2ShellSnapshot, snapshotSequence, ...overrides },
-    };
-  },
-
-  enrichment(
-    snapshot: OrchestrationV2ShellSnapshot,
-    snapshotSequence = snapshot.snapshotSequence,
-  ): OrchestrationV2ShellStreamItemType {
-    return {
-      kind: "snapshot",
-      snapshot: {
-        ...snapshot,
-        snapshotSequence,
-        projects: snapshot.projects.map((project) => ({ ...project })),
-        threads: [],
-        archivedThreads: [],
-      },
-      resolvedRepositoryIdentityRoots: snapshot.projects.map((project) => project.workspaceRoot),
     };
   },
 
@@ -465,52 +531,47 @@ export const Shell = {
     return doStep(`open shell sync on ${box.environmentId} (${transport})`, (state) =>
       Effect.gen(function* () {
         const host = state.host(box);
-        const ctx = yield* getOrCreateBox(state, box);
+        const ctx = yield* boxStore.getOrCreate(state, box);
 
         if (options.databaseMigration !== undefined) {
-          host.serverConfig = {
-            ...host.serverConfig,
-            environment: { ...host.descriptor, databaseMigration: options.databaseMigration },
-          };
+          setDatabaseMigration(host, options.databaseMigration);
         }
 
-        if (options.wrongEnvId !== undefined) {
+        if (options.wrongEnvId !== undefined || options.holdConfig === true) {
           const configGate = yield* Deferred.make<void>();
           ctx.configGate = configGate;
-          const wrongConfig: ServerConfigType = {
-            ...host.serverConfig,
-            environment: {
-              ...host.descriptor,
-              environmentId: EnvironmentId.make(options.wrongEnvId),
-            },
-          };
-          host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-            Deferred.await(configGate).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  socket.sendChunk(request.id, [
-                    { version: 1, type: "snapshot", config: encodeServerConfig(wrongConfig) },
-                  ]);
-                }),
+          if (options.wrongEnvId !== undefined) {
+            const wrongConfig: ServerConfigType = {
+              ...host.serverConfig,
+              environment: {
+                ...host.descriptor,
+                environmentId: EnvironmentId.make(options.wrongEnvId),
+              },
+            };
+            host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
+              Deferred.await(configGate).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    socket.sendChunk(request.id, [
+                      { version: 1, type: "snapshot", config: encodeServerConfig(wrongConfig) },
+                    ]);
+                  }),
+                ),
               ),
-            ),
-          );
-        } else if (options.holdConfig === true) {
-          const configGate = yield* Deferred.make<void>();
-          ctx.configGate = configGate;
-          host.setDeferInitialConfig(configGate);
+            );
+          } else {
+            host.setDeferInitialConfig(configGate);
+          }
         }
 
         if (options.holdWsTicket === true) {
-          const ticketStarted = yield* Deferred.make<void>();
-          const ticketGate = yield* Deferred.make<void>();
-          ctx.ticketStarted = ticketStarted;
+          const ticketGate = yield* makeGate();
           ctx.ticketGate = ticketGate;
           host.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
-              yield* Deferred.succeed(ticketStarted, undefined);
-              yield* Deferred.await(ticketGate);
+              yield* Deferred.succeed(ticketGate.started, undefined);
+              yield* Deferred.await(ticketGate.release);
               return Response.json({
                 ticket: `ws-ticket-${box.environmentId}`,
                 expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 60_000)),
@@ -523,124 +584,61 @@ export const Shell = {
           yield* installHttpMode(state, box, ctx, options.http);
         }
 
-        host.setRpcHandler(
+        ctx.stream = yield* recordRpcStream<OrchestrationV2ShellStreamItemType>(
+          host,
           ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-          ({ socket, request, interrupted }) =>
-            Effect.gen(function* () {
-              const sub: RecordedShellSub = {
-                socket,
-                request,
-                input: (request.payload ?? {}) as Record<string, unknown>,
-                interrupted,
-                send: (...items) => {
-                  socket.sendChunk(
-                    request.id,
-                    items.map((item) => encodeShellStreamItem(item)),
-                  );
-                },
-                die: (message) => socket.sendExitDie(request.id, new Error(message)),
-                endClean: () => socket.sendExitSuccess(request.id, null),
-              };
-              const index = ctx.allSubs.length;
-              ctx.allSubs.push(sub);
-              yield* Queue.offer(ctx.subs, sub);
-              options.onSub?.(sub, index);
-              yield* Deferred.await(interrupted);
-            }),
+          {
+            encode: encodeShellStreamItem,
+            ...(options.onSub === undefined ? {} : { onSub: options.onSub }),
+          },
         );
 
         const waitConnected =
-          options.waitConnected ??
-          (options.holdConfig !== true &&
-            options.wrongEnvId === undefined &&
-            options.holdWsTicket !== true);
-
-        const startScopedShell = Effect.gen(function* () {
-          const scope = yield* Scope.make();
-          ctx.shellScope = scope;
-          yield* Effect.addFinalizer(() =>
-            Effect.suspend(() =>
-              ctx.shellScope === scope
-                ? Scope.close(scope, Exit.void).pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        ctx.shellScope = undefined;
-                      }),
-                    ),
-                  )
-                : Effect.void,
-            ),
-          );
-          ctx.shellState = yield* state
-            .registry()
-            .run(box.environmentId, makeEnvironmentShellState())
-            .pipe(Effect.provide(state.runtimeContext()), Scope.provide(scope));
-        });
+          options.holdConfig !== true &&
+          options.wrongEnvId === undefined &&
+          options.holdWsTicket !== true;
 
         if (transport === "relay") {
           yield* Relay.linkHost(box).run(state);
           yield* Client.registerRelay(box).run(state);
-          if (waitConnected && options.http !== undefined && options.http !== "none") {
-            // Attach shell state before enabling so early HTTP preload runs against prepared.
-            yield* state.registry().setEnabled(box.environmentId, false);
-            yield* startScopedShell;
-            yield* state.registry().setEnabled(box.environmentId, true);
+          const preloadOnEnable = waitConnected && options.http !== undefined;
+          // Attach shell state before enabling so early HTTP preload runs against prepared.
+          if (preloadOnEnable) yield* state.registry().setEnabled(box.environmentId, false);
+          yield* mountShellScope(state, box, ctx);
+          if (preloadOnEnable) yield* state.registry().setEnabled(box.environmentId, true);
+          if (waitConnected) {
             yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-          } else {
-            yield* startScopedShell;
-            if (waitConnected) {
-              yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-            }
           }
           return;
         }
 
         if (transport === "platform-bearer") {
           yield* state.platform.setPlatformRegistrations([
-            makePlatformRegistration(
-              box,
-              options.bearerToken ?? "token-v1",
-              host.httpBaseUrl,
-              host.wsBaseUrl,
-            ),
+            makePlatformRegistration(host, options.bearerToken ?? "token-v1"),
           ]);
-          if (waitConnected) {
-            yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-          }
-          yield* startScopedShell;
-          return;
+        } else {
+          yield* Client.registerBearer(box, {
+            bearerToken: options.bearerToken ?? `${box.environmentId}-token`,
+          }).run(state);
         }
 
-        yield* Client.registerBearer(box, {
-          bearerToken: options.bearerToken ?? `${box.environmentId}-token`,
-        }).run(state);
         if (waitConnected) {
           yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
         }
-        yield* startScopedShell;
+        yield* mountShellScope(state, box, ctx);
       }),
     );
   },
 
   setHttp(box: HostRef, mode: HttpShellMode): StoryStep {
     return doStep(`configure HTTP shell response on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        yield* installHttpMode(state, box, ctx, mode);
-      }),
+      installHttpMode(state, box, boxStore.require(state, box), mode),
     );
   },
 
   close(box: HostRef): StoryStep {
     return doStep(`close shell sync scope on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.shellScope !== undefined) {
-          const scope = ctx.shellScope;
-          ctx.shellScope = undefined;
-          yield* Scope.close(scope, Exit.void);
-        }
-      }),
+      closeShellScope(boxStore.require(state, box)),
     );
   },
 
@@ -653,27 +651,13 @@ export const Shell = {
   ): StoryStep {
     return doStep(`restart shell sync scope on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.shellScope !== undefined) {
-          const oldScope = ctx.shellScope;
-          ctx.shellScope = undefined;
-          yield* Scope.close(oldScope, Exit.void);
-        }
+        const ctx = boxStore.require(state, box);
+        yield* closeShellScope(ctx);
         if (seed !== undefined) {
           const now = yield* Clock.currentTimeMillis;
           Shell.seedCache(state.storage, box, seed.sequence, seed.origin?.(now));
         }
-        const scope = yield* Scope.make();
-        ctx.shellScope = scope;
-        yield* Effect.addFinalizer(() =>
-          Effect.suspend(() =>
-            ctx.shellScope === scope ? Scope.close(scope, Exit.void) : Effect.void,
-          ),
-        );
-        ctx.shellState = yield* state
-          .registry()
-          .run(box.environmentId, makeEnvironmentShellState())
-          .pipe(Effect.provide(state.runtimeContext()), Scope.provide(scope));
+        yield* mountShellScope(state, box, ctx);
       }),
     );
   },
@@ -693,18 +677,12 @@ export const Shell = {
       `host ${box.environmentId} receives subscribeShell${options?.as ? ` (${options.as})` : ""}`,
       (state) =>
         Effect.gen(function* () {
-          const ctx = requireBox(state, box);
-          const sub = yield* Queue.take(ctx.subs);
+          const ctx = boxStore.require(state, box);
+          const sub = yield* requireStream(state, box).take();
           ctx.currentSub = sub;
-          if (options?.as !== undefined) {
-            ctx.namedSubs.set(options.as, sub);
-          }
-          if (options?.match !== undefined) {
-            expect(sub.input).toMatchObject(options.match);
-          }
-          if (options?.exact !== undefined) {
-            expect(sub.input).toEqual(options.exact);
-          }
+          if (options?.as !== undefined) ctx.namedSubs.set(options.as, sub);
+          if (options?.match !== undefined) expect(sub.input).toMatchObject(options.match);
+          if (options?.exact !== undefined) expect(sub.input).toEqual(options.exact);
           for (const forbidden of options?.without ?? []) {
             expect(sub.input).not.toHaveProperty(forbidden);
           }
@@ -742,7 +720,7 @@ export const Shell = {
         const snap = Option.getOrThrow(
           (yield* SubscriptionRef.get(requireShellState(state, box))).snapshot,
         );
-        requireSub(state, box).send(Shell.enrichment(snap, sequence));
+        requireSub(state, box).send(makeEnrichment(snap, sequence));
       }),
     );
   },
@@ -753,18 +731,11 @@ export const Shell = {
     });
   },
 
-  endClean(box: HostRef): StoryStep {
-    return doStep(`host ${box.environmentId} ends shell stream cleanly`, (state) => {
-      requireSub(state, box).endClean();
-    });
-  },
-
   holdConfig(box: HostRef): StoryStep {
     return doStep(`hold initialConfig on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
         const gate = yield* Deferred.make<void>();
-        ctx.configGate = gate;
+        boxStore.require(state, box).configGate = gate;
         state.host(box).setDeferInitialConfig(gate);
       }),
     );
@@ -776,7 +747,7 @@ export const Shell = {
   ): StoryStep {
     return doStep(`release initialConfig on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
+        const ctx = boxStore.require(state, box);
         state.host(box).setDeferInitialConfig(null);
         if (ctx.configGate !== undefined) {
           yield* Deferred.succeed(ctx.configGate, undefined);
@@ -791,48 +762,34 @@ export const Shell = {
 
   awaitHttpStarted(box: HostRef): StoryStep {
     return doStep(`await HTTP shell request started on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.httpStarted === undefined) {
-          throw new Error(`HTTP shell on '${box.environmentId}' is not gated`);
-        }
-        yield* Deferred.await(ctx.httpStarted);
-      }),
+      awaitGateStarted(
+        boxStore.require(state, box).httpGate,
+        `HTTP shell on '${box.environmentId}'`,
+      ),
     );
   },
 
   releaseHttp(box: HostRef): StoryStep {
     return doStep(`release gated HTTP shell response on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.httpGate !== undefined) {
-          yield* Deferred.succeed(ctx.httpGate, undefined);
-        }
-      }),
+      releaseGate(boxStore.require(state, box).httpGate),
     );
   },
 
   awaitTicketStarted(box: HostRef): StoryStep {
     return doStep(`await WS ticket request started on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.ticketStarted === undefined) {
-          throw new Error(`WS ticket on '${box.environmentId}' is not gated`);
-        }
-        yield* Deferred.await(ctx.ticketStarted);
-      }),
+      awaitGateStarted(
+        boxStore.require(state, box).ticketGate,
+        `WS ticket on '${box.environmentId}'`,
+      ),
     );
   },
 
   releaseTicket(box: HostRef): StoryStep {
     return doStep(`release WS ticket on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.ticketGate !== undefined) {
-          yield* Deferred.succeed(ctx.ticketGate, undefined);
-        }
-        yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-      }),
+      releaseGate(boxStore.require(state, box).ticketGate).pipe(
+        Effect.andThen(state.awaitState(box.environmentId, (s) => s.phase === "connected")),
+        Effect.asVoid,
+      ),
     );
   },
 
@@ -842,20 +799,10 @@ export const Shell = {
   ): StoryStep {
     return doStep(`reconnect ${box.environmentId} (gen >= ${options.minGeneration})`, (state) =>
       Effect.gen(function* () {
-        const host = state.host(box);
         if (options.databaseMigration !== undefined) {
-          host.serverConfig = {
-            ...host.serverConfig,
-            environment: { ...host.descriptor, databaseMigration: options.databaseMigration },
-          };
+          setDatabaseMigration(state.host(box), options.databaseMigration);
         }
-        host.dropSockets({ code: 1012 });
-        yield* state.awaitState(box.environmentId, (s) => s.phase === "backoff");
-        yield* state.registry().retryNow(box.environmentId);
-        yield* state.awaitState(
-          box.environmentId,
-          (s) => s.phase === "connected" && s.generation >= options.minGeneration,
-        );
+        yield* reconnectHost(state, box, { minGeneration: options.minGeneration });
       }),
     );
   },
@@ -863,14 +810,7 @@ export const Shell = {
   dropSocket(box: HostRef, options?: { readonly awaitPhase?: "backoff" | "cached" }): StoryStep {
     return doStep(`drop socket on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const host = state.host(box);
-        const latest = host.sockets.at(-1);
-        if (latest !== undefined) {
-          while (latest.readyState === FakeWebSocket.CONNECTING) {
-            yield* Effect.yieldNow;
-          }
-        }
-        host.dropSockets({ code: 1012 });
+        yield* dropSocketsSafe(state.host(box), { code: 1012 });
         if (options?.awaitPhase === "backoff") {
           yield* state.awaitState(box.environmentId, (s) => s.phase === "backoff");
         } else if (options?.awaitPhase === "cached") {
@@ -883,9 +823,8 @@ export const Shell = {
   rotateCredential(box: HostRef, nextToken: string): StoryStep {
     return doStep(`rotate platform bearer token on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const host = state.host(box);
         yield* state.platform.setPlatformRegistrations([
-          makePlatformRegistration(box, nextToken, host.httpBaseUrl, host.wsBaseUrl),
+          makePlatformRegistration(state.host(box), nextToken),
         ]);
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
@@ -921,7 +860,7 @@ export const Shell = {
   remember(box: HostRef, key: string): StoryStep {
     return doStep(`remember snapshot '${key}' on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
+        const ctx = boxStore.require(state, box);
         const current = yield* SubscriptionRef.get(requireShellState(state, box));
         ctx.savedSnapshots.set(key, Option.getOrThrow(current.snapshot));
         ctx.lastGeneration = current.generation;
@@ -932,7 +871,7 @@ export const Shell = {
 
   recordSaves(box: HostRef): StoryStep {
     return doStep(`record disk saves for ${box.environmentId}`, (state) => {
-      const ctx = requireBox(state, box);
+      const ctx = boxStore.require(state, box);
       ctx.savedDiskEntries.length = 0;
       const prev = state.storage.beforeSaveShell;
       state.storage.beforeSaveShell = (envId, snapshot, origin) =>
@@ -948,15 +887,16 @@ export const Shell = {
   watchStatuses(box: HostRef, options: { readonly untilCachedCount: number }): StoryStep {
     return doStep(`watch shell statuses on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
         let cachedCount = 0;
-        ctx.statusWatchFiber = yield* SubscriptionRef.changes(requireShellState(state, box)).pipe(
-          Stream.map((s) => s.status),
-          Stream.takeUntil(
-            (status) => status === "cached" && ++cachedCount === options.untilCachedCount,
-          ),
-          Stream.runCollect,
-          Effect.forkScoped({ startImmediately: true }),
+        boxStore.require(state, box).statusWatch = yield* forkWatch(
+          requireShellState(state, box),
+          (changes) =>
+            changes.pipe(
+              Stream.map((s) => s.status),
+              Stream.takeUntil(
+                (status) => status === "cached" && ++cachedCount === options.untilCachedCount,
+              ),
+            ),
         );
       }),
     );
@@ -965,15 +905,19 @@ export const Shell = {
   watchSequences(box: HostRef, options: { readonly untilSequence: number }): StoryStep {
     return doStep(`watch snapshot sequences on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        ctx.sequenceWatchFiber = yield* SubscriptionRef.changes(requireShellState(state, box)).pipe(
-          Stream.drop(1),
-          Stream.takeUntil((s) =>
-            Option.exists(s.snapshot, (snap) => snap.snapshotSequence === options.untilSequence),
-          ),
-          Stream.map((s) => Option.getOrThrow(s.snapshot).snapshotSequence),
-          Stream.runCollect,
-          Effect.forkScoped({ startImmediately: true }),
+        boxStore.require(state, box).sequenceWatch = yield* forkWatch(
+          requireShellState(state, box),
+          (changes) =>
+            changes.pipe(
+              Stream.drop(1),
+              Stream.takeUntil((s) =>
+                Option.exists(
+                  s.snapshot,
+                  (snap) => snap.snapshotSequence === options.untilSequence,
+                ),
+              ),
+              Stream.map((s) => Option.getOrThrow(s.snapshot).snapshotSequence),
+            ),
         );
       }),
     );
@@ -982,87 +926,146 @@ export const Shell = {
   watchTimeline(box: HostRef, options?: { readonly untilLiveSequence?: number }): StoryStep {
     return doStep(`watch status/sequence timeline on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
+        const ctx = boxStore.require(state, box);
+        const ref = requireShellState(state, box);
+        const toEntry = (s: EnvironmentShellState): TimelineEntry => ({
+          status: s.status,
+          sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
+        });
         const untilLiveSequence = options?.untilLiveSequence;
         if (untilLiveSequence !== undefined) {
-          ctx.timelineOpenFiber = undefined;
-          ctx.timelineWatchFiber = yield* SubscriptionRef.changes(
-            requireShellState(state, box),
-          ).pipe(
-            Stream.map((s) => ({
-              status: s.status,
-              sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
-            })),
-            Stream.takeUntil(
-              (entry) => entry.status === "live" && entry.sequence === untilLiveSequence,
+          const fiber = yield* forkWatch(ref, (changes) =>
+            changes.pipe(
+              Stream.map(toEntry),
+              Stream.takeUntil(
+                (entry) => entry.status === "live" && entry.sequence === untilLiveSequence,
+              ),
             ),
-            Stream.runCollect,
-            Effect.forkScoped({ startImmediately: true }),
           );
+          ctx.timelineWatch = Fiber.join(fiber);
           return;
         }
-        ctx.timelineWatchFiber = undefined;
-        ctx.timelineOpenEntries = [];
-        ctx.timelineOpenFiber = yield* SubscriptionRef.changes(requireShellState(state, box)).pipe(
-          Stream.runForEach((s) =>
-            Effect.sync(() => {
-              ctx.timelineOpenEntries.push({
-                status: s.status,
-                sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
-              });
-            }),
-          ),
+        const entries: Array<TimelineEntry> = [];
+        const fiber = yield* SubscriptionRef.changes(ref).pipe(
+          Stream.runForEach((s) => Effect.sync(() => void entries.push(toEntry(s)))),
           Effect.forkScoped({ startImmediately: true }),
         );
+        ctx.timelineWatch = Fiber.interrupt(fiber).pipe(Effect.as(entries));
       }),
     );
   },
 
   expectLive(
     box: HostRef,
-    options: {
-      readonly sequence: number;
-      readonly threadTitle?: string;
-      readonly threadStatus?: OrchestrationV2ThreadShell["status"];
-      readonly generationBumped?: boolean;
-      readonly generationUnchanged?: boolean;
-      readonly removedAt?: ReadonlyArray<readonly [string, number]>;
-      readonly noError?: boolean;
-    },
+    options: Omit<
+      ShellStateExpectation,
+      "await" | "recordGeneration" | "status" | "notStatus" | "hasError" | "errorMessage"
+    > & { readonly sequence: number },
   ): StoryStep {
     return expectStep(`${box.environmentId} live at seq ${options.sequence}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const live = yield* awaitRef(
-          requireShellState(state, box),
-          (s) =>
-            s.status === "live" &&
-            Option.exists(s.snapshot, (snap) => snap.snapshotSequence === options.sequence),
-        );
-        if (options.generationBumped === true) {
-          expect(live.generation).toBeGreaterThan(ctx.lastGeneration);
-        }
-        if (options.generationUnchanged === true) {
-          expect(live.generation).toBe(ctx.lastGeneration);
-        }
-        if (options.removedAt !== undefined) {
-          expect([...live.removedAt]).toEqual(
-            options.removedAt.map(([id, seq]) => [ThreadId.make(id), seq]),
-          );
-        }
-        if (options.noError === true) {
-          expect(live.error).toEqual(Option.none());
-        }
-        const snap = Option.getOrThrow(live.snapshot);
-        if (options.threadTitle !== undefined) {
-          expect(snap.threads[0]?.title).toBe(options.threadTitle);
-        }
-        if (options.threadStatus !== undefined) {
-          expect(snap.threads[0]?.status).toBe(options.threadStatus);
-        }
-        ctx.lastGeneration = live.generation;
+      assertShellState(state, box, {
+        ...options,
+        status: "live",
+        await: true,
+        recordGeneration: true,
       }),
     );
+  },
+
+  expectSnapshot(
+    box: HostRef,
+    options: Omit<ShellStateExpectation, "recordGeneration">,
+  ): StoryStep {
+    return expectStep(`${box.environmentId} snapshot state`, (state) =>
+      assertShellState(state, box, options),
+    );
+  },
+
+  expectCached(
+    box: HostRef,
+    options?: Pick<ShellStateExpectation, "hasError" | "sequence">,
+  ): StoryStep {
+    return expectStep(`${box.environmentId} cached`, (state) =>
+      assertShellState(state, box, { ...options, status: "cached" }),
+    );
+  },
+
+  expectError(box: HostRef, options?: { readonly message?: string }): StoryStep {
+    return expectStep(`${box.environmentId} surfaces error`, (state) =>
+      assertShellState(state, box, {
+        await: true,
+        hasError: true,
+        ...(options?.message === undefined ? {} : { errorMessage: options.message }),
+      }),
+    );
+  },
+
+  expectNoSnapshot(box: HostRef, options?: { readonly notCached?: boolean }): StoryStep {
+    return expectStep(`${box.environmentId} has no snapshot`, (state) =>
+      Effect.gen(function* () {
+        const current = yield* SubscriptionRef.get(requireShellState(state, box));
+        expect(current.snapshot).toEqual(Option.none());
+        if (options?.notCached === true) {
+          expect(state.storage.shellCache.has(box.environmentId)).toBe(false);
+        }
+      }),
+    );
+  },
+
+  expectCounts(
+    box: HostRef,
+    options: {
+      readonly http?: number;
+      readonly subs?: number;
+      readonly httpCompleted?: number;
+      readonly minAbortedHttp?: number;
+    },
+  ): StoryStep {
+    return expectStep(`${box.environmentId} transport counts`, (state) => {
+      const ctx = boxStore.require(state, box);
+      if (options.http !== undefined) expect(ctx.httpQueries).toHaveLength(options.http);
+      if (options.subs !== undefined) expect(ctx.stream?.all.length ?? 0).toBe(options.subs);
+      if (options.httpCompleted !== undefined) {
+        expect(ctx.httpCompletedCount).toBe(options.httpCompleted);
+      }
+      if (options.minAbortedHttp !== undefined) {
+        expect(state.host(box).endpointBehavior().abortedHttpCount).toBeGreaterThanOrEqual(
+          options.minAbortedHttp,
+        );
+      }
+    });
+  },
+
+  expectHttpQueries(box: HostRef, expected: ReadonlyArray<RecordedHttpShellQuery>): StoryStep {
+    return expectStep(`${box.environmentId} HTTP queries`, (state) => {
+      expect(boxStore.require(state, box).httpQueries).toEqual(expected);
+    });
+  },
+
+  expectDiskCache(
+    box: HostRef,
+    options: {
+      readonly sequence?: number;
+      readonly origin?: Partial<Persistence.ShellCacheOrigin>;
+      readonly projectTitle?: string;
+      readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
+    },
+  ): StoryStep {
+    return expectStep(`${box.environmentId} disk cache`, (state) => {
+      const cached = state.storage.shellCache.get(box.environmentId);
+      if (options.sequence !== undefined || options.origin !== undefined) {
+        expect(cached).toMatchObject({
+          ...(options.sequence === undefined ? {} : { snapshotSequence: options.sequence }),
+          ...(options.origin === undefined ? {} : { origin: options.origin }),
+        });
+      }
+      if (options.projectTitle !== undefined) {
+        expect(cached?.projects[0]?.title).toBe(options.projectTitle);
+      }
+      if (options.threadPullRequests !== undefined) {
+        expect(cached?.threads[0]?.pullRequests).toEqual(options.threadPullRequests);
+      }
+    });
   },
 
   expectState(
@@ -1072,37 +1075,22 @@ export const Shell = {
       current: EnvironmentShellState,
       helpers: {
         readonly remembered: (key: string) => OrchestrationV2ShellSnapshot;
-        readonly lastGeneration: number;
         readonly lastSaveCount: number;
-        readonly httpQueries: ReadonlyArray<RecordedHttpShellQuery>;
-        readonly httpCompletedCount: number;
-        readonly abortedHttpCount: number;
-        readonly subCount: number;
         readonly storage: InMemoryStorage;
       },
     ) => void,
-    options?: { readonly awaitPredicate?: (s: EnvironmentShellState) => boolean },
   ): StoryStep {
     return expectStep(`${box.environmentId}: ${label}`, (state) =>
       Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const ref = requireShellState(state, box);
-        const current =
-          options?.awaitPredicate === undefined
-            ? yield* SubscriptionRef.get(ref)
-            : yield* awaitRef(ref, options.awaitPredicate);
+        const ctx = boxStore.require(state, box);
+        const current = yield* SubscriptionRef.get(requireShellState(state, box));
         check(current, {
           remembered: (key) => {
             const found = ctx.savedSnapshots.get(key);
             if (found === undefined) throw new Error(`No remembered snapshot '${key}'`);
             return found;
           },
-          lastGeneration: ctx.lastGeneration,
           lastSaveCount: ctx.lastSaveCount,
-          httpQueries: ctx.httpQueries,
-          httpCompletedCount: ctx.httpCompletedCount,
-          abortedHttpCount: state.host(box).endpointBehavior().abortedHttpCount,
-          subCount: ctx.allSubs.length,
           storage: state.storage,
         });
       }),
@@ -1114,7 +1102,7 @@ export const Shell = {
     expected: ReadonlyArray<readonly [number, string | undefined]>,
   ): StoryStep {
     return expectStep(`${box.environmentId} disk saves`, (state) => {
-      expect(requireBox(state, box).savedDiskEntries).toEqual(expected);
+      expect(boxStore.require(state, box).savedDiskEntries).toEqual(expected);
     });
   },
 
@@ -1123,21 +1111,17 @@ export const Shell = {
     expected: ReadonlyArray<EnvironmentShellState["status"]>,
   ): StoryStep {
     return expectStep(`${box.environmentId} status transitions`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const observed = Array.from(yield* Fiber.join(ctx.statusWatchFiber!));
-        expect(observed).toEqual(expected);
-      }),
+      Fiber.join(boxStore.require(state, box).statusWatch!).pipe(
+        Effect.map((observed) => expect(Array.from(observed)).toEqual(expected)),
+      ),
     );
   },
 
   expectWatchedSequences(box: HostRef, expected: ReadonlyArray<number>): StoryStep {
     return expectStep(`${box.environmentId} batched sequence updates`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        const observed = Array.from(yield* Fiber.join(ctx.sequenceWatchFiber!));
-        expect(observed).toEqual(expected);
-      }),
+      Fiber.join(boxStore.require(state, box).sequenceWatch!).pipe(
+        Effect.map((observed) => expect(Array.from(observed)).toEqual(expected)),
+      ),
     );
   },
 
@@ -1147,18 +1131,7 @@ export const Shell = {
     check: (entries: ReadonlyArray<TimelineEntry>) => void,
   ): StoryStep {
     return expectStep(`${box.environmentId}: ${label}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = requireBox(state, box);
-        if (ctx.timelineOpenFiber !== undefined) {
-          const fiber = ctx.timelineOpenFiber;
-          ctx.timelineOpenFiber = undefined;
-          yield* Fiber.interrupt(fiber);
-          check(ctx.timelineOpenEntries);
-          return;
-        }
-        const entries = Array.from(yield* Fiber.join(ctx.timelineWatchFiber!));
-        check(entries);
-      }),
+      boxStore.require(state, box).timelineWatch!.pipe(Effect.map(check)),
     );
   },
 };

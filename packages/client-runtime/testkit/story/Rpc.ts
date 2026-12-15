@@ -2,8 +2,6 @@ import {
   ClientActivityReportInput,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ServerConfig,
   ServerConfigStreamEvent,
   WS_METHODS,
@@ -44,9 +42,22 @@ import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
 import { makeEnvironmentServerConfigState } from "../../src/state/server.ts";
-import { FakeWebSocket, type FakeHostOptions } from "../FakeHost.ts";
+import {
+  FakeWebSocket,
+  type FakeHost,
+  type FakeHostOptions,
+  type FakeRpcRequestFrame,
+} from "../FakeHost.ts";
 import { Host, doStep, expectStep } from "./Actors.ts";
-import { awaitRef, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
+import {
+  awaitRef,
+  createStoryStore,
+  recordRpcStream,
+  type ClientStoryState,
+  type HostRef,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 const encodeServerConfigStreamEvent = Schema.encodeSync(ServerConfigStreamEvent);
@@ -56,68 +67,32 @@ const decodeActivityReport = Schema.decodeUnknownSync(
   Schema.toCodecJson(ClientActivityReportInput),
 );
 
-const COMPACT_CONFIG_OPTS = {
-  keybindingsOverridesOnly: true,
-  modelCapabilityProfiles: true,
-  sparseSettings: true,
-  providerStatusDeltas: true,
-  usageLimitSources: true,
-  environmentThemes: true,
-} as const;
-
-const KEYBINDINGS_EMPTY_EVENT = {
-  version: 1,
-  type: "keybindingsUpdated",
-  payload: { keybindings: [], issues: [] },
-} as const;
-
-const T0 = "2026-04-10T00:00:00.000Z";
-const T1 = "2026-04-10T00:05:00.000Z";
-
-const TEST_PROVIDER: ServerConfigType["providers"][number] = {
-  instanceId: ProviderInstanceId.make("codex"),
-  driver: ProviderDriverKind.make("codex"),
-  enabled: true,
-  installed: true,
-  version: "1.0.0",
-  status: "ready",
-  auth: { status: "authenticated" },
-  checkedAt: T0,
-  models: [{ slug: "gpt-a", name: "GPT A", isCustom: false, capabilities: null }],
-  slashCommands: [],
-  skills: [],
-};
-
-const snapshotChunk = (config: ServerConfigType) => ({
+const snapshot = (config: ServerConfigType) => ({
   version: 1 as const,
   type: "snapshot" as const,
   config: encodeServerConfig(config),
 });
 
-const compactSnapshotChunk = (
+const compactSnapshot = (
   baseConfig: ServerConfigType,
-  overrides: {
-    readonly providers: ReturnType<
-      typeof compactProviderModelCapabilities<ServerConfigType["providers"][number]>
-    >["providers"];
-    readonly modelCapabilityProfiles?: ReturnType<
-      typeof compactProviderModelCapabilities<ServerConfigType["providers"][number]>
-    >["modelCapabilityProfiles"];
-    readonly settings: ServerConfigType["settings"];
+  options: {
+    readonly providers: ServerConfigType["providers"];
+    readonly settings?: ServerConfigType["settings"];
   },
 ) => {
   const { settings: _omitted, ...base } = baseConfig;
+  const compacted = compactProviderModelCapabilities(options.providers);
   return encodeServerConfigStreamEvent({
     version: 1,
     type: "compactSnapshot",
     config: {
       ...base,
       keybindingsOverridesOnly: true,
-      providers: overrides.providers,
-      ...(overrides.modelCapabilityProfiles === undefined
+      providers: compacted.providers,
+      ...(compacted.modelCapabilityProfiles === undefined
         ? {}
-        : { modelCapabilityProfiles: overrides.modelCapabilityProfiles }),
-      sparseSettings: encodeSparseServerSettings(overrides.settings),
+        : { modelCapabilityProfiles: compacted.modelCapabilityProfiles }),
+      sparseSettings: encodeSparseServerSettings(options.settings ?? DEFAULT_SERVER_SETTINGS),
     },
   });
 };
@@ -144,43 +119,6 @@ const awaitSocketRequest = Effect.fn("RpcStory.awaitSocketRequest")(function* (
   }
 });
 
-const awaitSocketInterrupt = Effect.fn("RpcStory.awaitSocketInterrupt")(function* (
-  socket: FakeWebSocket,
-  requestId: string | number,
-) {
-  for (;;) {
-    if (socket.sentInterrupts(requestId) > 0) return;
-    yield* Queue.take(socket.sentChanges);
-  }
-});
-
-const exerciseStreamAcks = Effect.fn("RpcStory.exerciseStreamAcks")(function* <A, E>(
-  socket: FakeWebSocket,
-  stream: Stream.Stream<A, E>,
-  chunks: ReadonlyArray<unknown>,
-  onChunkAcked?: (index: number, ackCount: number) => void,
-) {
-  const received = yield* Queue.unbounded<A>();
-  const nextIdx = socket.sentRequests().length;
-  const fiber = yield* stream.pipe(
-    Stream.runForEach((ev) => Queue.offer(received, ev)),
-    Effect.forkChild,
-  );
-  const req = yield* awaitSocketRequest(socket, nextIdx);
-  for (const [idx, chunk] of chunks.entries()) {
-    socket.sendChunk(req.id, [chunk]);
-    yield* Queue.take(received);
-    if (onChunkAcked !== undefined) {
-      yield* TestClock.adjust(0);
-      onChunkAcked(idx, socket.sentAcks(req.id).length);
-    }
-  }
-  yield* TestClock.adjust(0);
-  const totalAcks = socket.sentAcks(req.id).length;
-  yield* Fiber.interrupt(fiber);
-  return totalAcks;
-});
-
 type ActivityDeliveryMode =
   | "normal"
   | "delay-bg-2s"
@@ -189,8 +127,9 @@ type ActivityDeliveryMode =
   | "fail-always"
   | "hang-once";
 
-interface ActivityDeliveryRecord {
+export interface ActivityDeliveryRecord {
   readonly envId: EnvironmentId;
+  readonly report: ClientActivityReportInput;
   readonly visible: boolean;
   readonly atMs: number;
 }
@@ -199,92 +138,104 @@ type SubscribeServerConfigOptions = Parameters<RpcSession.RpcSession["subscribeS
 type ServerConfigStreamError = Stream.Error<
   ReturnType<RpcSession.RpcSession["subscribeServerConfig"]>
 >;
-type DrainingStreamExit = Exit.Exit<
-  void,
-  Stream.Error<ReturnType<RpcSession.RpcSession["client"][typeof WS_METHODS.subscribeServerConfig]>>
->;
 type DurableConfigRef = Effect.Success<ReturnType<typeof makeEnvironmentServerConfigState>>;
+type ProbeError = Effect.Error<RpcSession.RpcSession["probe"]>;
+
+type RawStreamRequest =
+  | {
+      readonly method: typeof WS_METHODS.subscribeServerConfig;
+      readonly input?: Parameters<
+        RpcSession.RpcSession["client"][typeof WS_METHODS.subscribeServerConfig]
+      >[0];
+    }
+  | {
+      readonly method: typeof WS_METHODS.terminalAttach;
+      readonly input: Parameters<
+        RpcSession.RpcSession["client"][typeof WS_METHODS.terminalAttach]
+      >[0];
+    }
+  | {
+      readonly method: typeof WS_METHODS.terminalObserve;
+      readonly input: Parameters<
+        RpcSession.RpcSession["client"][typeof WS_METHODS.terminalObserve]
+      >[0];
+    };
+
+type ConfigFrameAction =
+  | { readonly chunks: ReadonlyArray<ServerConfigStreamEventType> }
+  | {
+      readonly rawChunks:
+        | ReadonlyArray<unknown>
+        | ((config: ServerConfigType) => ReadonlyArray<unknown>);
+    }
+  | { readonly exit: "success" | "interrupt" }
+  | { readonly authError: string }
+  | { readonly defect: string };
+
+interface ActiveStreamHandle {
+  readonly socket: FakeWebSocket;
+  readonly requestId: string | number;
+  readonly received: Queue.Queue<unknown>;
+  readonly firstConsumed: Deferred.Deferred<void>;
+  readonly fiber: Fiber.Fiber<boolean, never>;
+}
 
 interface RpcBoxContext {
   splitPartCount: number;
-  pingsBefore: number;
   extraSleepDelayMs: number;
-  directScope: Scope.Closeable | undefined;
-  directSession: RpcSession.RpcSession | undefined;
-  directSocket: FakeWebSocket | undefined;
-  directClosedFiber: Fiber.Fiber<ConnectionAttemptError, never> | undefined;
-  drainingStreamFiber: Fiber.Fiber<DrainingStreamExit, never> | undefined;
-  configCollectFiber:
+  directScope?: Scope.Closeable | undefined;
+  directSession?: RpcSession.RpcSession | undefined;
+  directSocket?: FakeWebSocket | undefined;
+  directClosedFiber?: Fiber.Fiber<ConnectionAttemptError, never> | undefined;
+  probeFiber?: Fiber.Fiber<void, ProbeError> | undefined;
+  configRecorder?: RpcStreamRecorder<unknown> | undefined;
+  configCollectFiber?:
     | Fiber.Fiber<ReadonlyArray<ServerConfigStreamEventType>, ServerConfigStreamError>
     | undefined;
-  fallbackPayloads: Array<unknown>;
-  durableConfigState: DurableConfigRef | undefined;
+  durableConfigState?: DurableConfigRef | undefined;
+  readonly streams: Map<string, ActiveStreamHandle>;
 }
 
 interface ActivityStoryContext {
-  activity: ReturnType<typeof makeBackgroundActivity> | undefined;
-  reporterScope: Scope.Closeable | undefined;
+  activity?: ReturnType<typeof makeBackgroundActivity> | undefined;
+  reporterScope?: Scope.Closeable | undefined;
   clientIdCalls: number;
+  deliveryNotify?: Queue.Queue<void> | undefined;
+  readonly installedHosts: Set<EnvironmentId>;
   readonly vcsReleases: Map<string, Effect.Effect<void>>;
-  readonly listeners: Map<string, () => void>;
-  readonly reportMarks: Map<EnvironmentId, number>;
   readonly deliveryModes: Map<EnvironmentId, ActivityDeliveryMode>;
   readonly deliveries: Array<ActivityDeliveryRecord>;
-  readonly deliveryMarks: Map<
+  readonly marks: Map<
     EnvironmentId,
     { readonly count: number; readonly lastAtMs: number | undefined }
   >;
-  totalDeliveriesMark: number;
+  totalMark: number;
 }
 
-interface RpcStoryContext {
-  readonly boxes: Map<EnvironmentId, RpcBoxContext>;
-  readonly activity: ActivityStoryContext;
-}
+const storyStore = createStoryStore(
+  (): {
+    readonly boxes: Map<EnvironmentId, RpcBoxContext>;
+    readonly activity: ActivityStoryContext;
+  } => ({
+    boxes: new Map(),
+    activity: {
+      clientIdCalls: 0,
+      installedHosts: new Set(),
+      vcsReleases: new Map(),
+      deliveryModes: new Map(),
+      deliveries: [],
+      marks: new Map(),
+      totalMark: 0,
+    },
+  }),
+);
 
-const storyRpcContexts = new WeakMap<ClientStoryState, RpcStoryContext>();
-
-const getStoryContext = (state: ClientStoryState): RpcStoryContext => {
-  let ctx = storyRpcContexts.get(state);
+const getBox = (state: ClientStoryState, box: HostRef): RpcBoxContext => {
+  const { boxes } = storyStore.get(state);
+  let ctx = boxes.get(box.environmentId);
   if (ctx === undefined) {
-    ctx = {
-      boxes: new Map(),
-      activity: {
-        activity: undefined,
-        reporterScope: undefined,
-        clientIdCalls: 0,
-        vcsReleases: new Map(),
-        listeners: new Map(),
-        reportMarks: new Map(),
-        deliveryModes: new Map(),
-        deliveries: [],
-        deliveryMarks: new Map(),
-        totalDeliveriesMark: 0,
-      },
-    };
-    storyRpcContexts.set(state, ctx);
-  }
-  return ctx;
-};
-
-const getOrCreateBox = (state: ClientStoryState, box: HostRef): RpcBoxContext => {
-  const storyCtx = getStoryContext(state);
-  let ctx = storyCtx.boxes.get(box.environmentId);
-  if (ctx === undefined) {
-    ctx = {
-      splitPartCount: 0,
-      pingsBefore: 0,
-      extraSleepDelayMs: 0,
-      directScope: undefined,
-      directSession: undefined,
-      directSocket: undefined,
-      directClosedFiber: undefined,
-      drainingStreamFiber: undefined,
-      configCollectFiber: undefined,
-      fallbackPayloads: [],
-      durableConfigState: undefined,
-    };
-    storyCtx.boxes.set(box.environmentId, ctx);
+    ctx = { splitPartCount: 0, extraSleepDelayMs: 0, streams: new Map() };
+    boxes.set(box.environmentId, ctx);
   }
   return ctx;
 };
@@ -292,30 +243,26 @@ const getOrCreateBox = (state: ClientStoryState, box: HostRef): RpcBoxContext =>
 const resolveEnvId = (target: HostRef | string): EnvironmentId =>
   typeof target === "string" ? EnvironmentId.make(target) : target.environmentId;
 
-const resolveActiveSessionAndSocket = Effect.fn("RpcStory.resolveActiveSessionAndSocket")(
-  function* (state: ClientStoryState, box: HostRef) {
-    const ctx = getOrCreateBox(state, box);
-    if (ctx.directSession !== undefined) {
-      const socket = ctx.directSocket ?? state.host(box).sockets.at(-1);
-      if (socket === undefined) {
-        throw new Error(`No socket open for direct session on '${box.environmentId}'`);
-      }
-      return { session: ctx.directSession, socket };
-    }
-    const session = yield* state.registry().run(
-      box.environmentId,
-      Effect.gen(function* () {
-        const sup = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        return Option.getOrThrow(yield* SubscriptionRef.get(sup.session));
-      }),
-    );
-    const socket = state.host(box).sockets.at(-1);
-    if (socket === undefined) {
-      throw new Error(`No socket open for supervised session on '${box.environmentId}'`);
-    }
-    return { session, socket };
-  },
-);
+const resolveSocket = (state: ClientStoryState, box: HostRef): FakeWebSocket => {
+  const socket = getBox(state, box).directSocket ?? state.host(box).sockets.at(-1);
+  if (socket === undefined) throw new Error(`No socket open on '${box.environmentId}'`);
+  return socket;
+};
+
+const resolveSession = Effect.fn("RpcStory.resolveSession")(function* (
+  state: ClientStoryState,
+  box: HostRef,
+) {
+  const ctx = getBox(state, box);
+  if (ctx.directSession !== undefined) return ctx.directSession;
+  return yield* state.registry().run(
+    box.environmentId,
+    Effect.gen(function* () {
+      const sup = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      return Option.getOrThrow(yield* SubscriptionRef.get(sup.session));
+    }),
+  );
+});
 
 const closeDirectSession = Effect.fn("RpcStory.closeDirectSession")(function* (ctx: RpcBoxContext) {
   if (ctx.directScope !== undefined) {
@@ -323,243 +270,131 @@ const closeDirectSession = Effect.fn("RpcStory.closeDirectSession")(function* (c
     ctx.directScope = undefined;
     ctx.directSession = undefined;
     ctx.directClosedFiber = undefined;
-    ctx.drainingStreamFiber = undefined;
+    ctx.probeFiber = undefined;
+    ctx.streams.clear();
     yield* Scope.close(scope, Exit.void);
   }
 });
 
-const requireActivity = (state: ClientStoryState) => {
-  const act = getStoryContext(state).activity.activity;
-  if (act === undefined) {
-    throw new Error("Background activity reporter has not been mounted yet");
-  }
-  return act;
-};
-
-const waitSocketNotConnecting = Effect.fn("RpcStory.waitSocketNotConnecting")(function* (
-  socket: FakeWebSocket | undefined,
+const closeActivityReporter = Effect.fn("RpcStory.closeActivityReporter")(function* (
+  actCtx: ActivityStoryContext,
+  expectedScope?: Scope.Closeable,
 ) {
-  if (socket === undefined) return;
-  while (socket.readyState === FakeWebSocket.CONNECTING) {
-    yield* Effect.yieldNow;
+  const scope = actCtx.reporterScope;
+  if (scope !== undefined && (expectedScope === undefined || scope === expectedScope)) {
+    actCtx.reporterScope = undefined;
+    yield* Scope.close(scope, Exit.void);
   }
 });
 
+const requireStream = (state: ClientStoryState, box: HostRef, name: string): ActiveStreamHandle => {
+  const handle = getBox(state, box).streams.get(name);
+  if (handle === undefined) throw new Error(`No active stream '${name}' on '${box.environmentId}'`);
+  return handle;
+};
+
+const requireActivity = (state: ClientStoryState) => {
+  const act = storyStore.get(state).activity.activity;
+  if (act === undefined) throw new Error("Background activity reporter has not been mounted yet");
+  return act;
+};
+
+const activityEntriesFor = (actCtx: ActivityStoryContext, box?: HostRef) =>
+  box === undefined
+    ? actCtx.deliveries
+    : actCtx.deliveries.filter((d) => d.envId === box.environmentId);
+
+const installActivityHandler = Effect.fn("RpcStory.installActivityHandler")(function* (
+  state: ClientStoryState,
+  host: FakeHost,
+) {
+  const actCtx = storyStore.get(state).activity;
+  if (actCtx.deliveryNotify === undefined) {
+    actCtx.deliveryNotify = yield* Queue.unbounded<void>();
+  }
+  if (actCtx.installedHosts.has(host.environmentId)) return;
+  actCtx.installedHosts.add(host.environmentId);
+  const envId = host.environmentId;
+  const notify = actCtx.deliveryNotify;
+
+  const record = (report: ClientActivityReportInput) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.andThen((atMs) => {
+        host.activityReports.push(report);
+        actCtx.deliveries.push({ envId, report, visible: report.visible, atMs });
+        return Queue.offer(notify, undefined);
+      }),
+    );
+
+  host.setRpcHandler(WS_METHODS.serverReportClientActivity, ({ socket, request, interrupted }) =>
+    Effect.gen(function* () {
+      const report = decodeActivityReport(request.payload);
+      const mode = actCtx.deliveryModes.get(envId) ?? "normal";
+      if (mode === "delay-bg-2s" && !report.visible) {
+        yield* Effect.sleep("2 seconds");
+      } else if (mode === "slow-500ms") {
+        yield* Effect.sleep("500 millis");
+      } else if (mode === "fail-once" || mode === "fail-always") {
+        if (mode === "fail-once") actCtx.deliveryModes.set(envId, "normal");
+        yield* record(report);
+        socket.sendExitFailure(
+          request.id,
+          authErrorExit(mode === "fail-once" ? "transient" : "offline"),
+        );
+        return;
+      } else if (mode === "hang-once") {
+        actCtx.deliveryModes.set(envId, "normal");
+        yield* record(report);
+        return yield* Deferred.await(interrupted);
+      }
+      yield* record(report);
+      socket.sendExitSuccess(request.id, null);
+    }),
+  );
+});
+
+const runClientStream = <A, E>(
+  stream: Stream.Stream<A, E>,
+  sink: {
+    readonly received: Queue.Queue<unknown>;
+    readonly firstConsumed: Deferred.Deferred<void>;
+    readonly stallOnFirst: boolean;
+  },
+): Effect.Effect<boolean> =>
+  stream.pipe(
+    Stream.runForEach((ev) =>
+      sink.stallOnFirst
+        ? Deferred.succeed(sink.firstConsumed, undefined).pipe(Effect.andThen(Effect.never))
+        : Queue.offer(sink.received, ev).pipe(Effect.asVoid),
+    ),
+    Effect.exit,
+    Effect.map(Exit.isFailure),
+  );
+
+const assertConnError = (
+  err: ConnectionAttemptError,
+  expected: {
+    readonly tag?: "ConnectionTransientError" | "ConnectionBlockedError";
+    readonly reason?: string;
+    readonly hop?: string;
+  },
+) => {
+  if (expected.tag === "ConnectionTransientError") {
+    expect(err).toBeInstanceOf(ConnectionTransientError);
+  } else if (expected.tag === "ConnectionBlockedError") {
+    expect(err).toBeInstanceOf(ConnectionBlockedError);
+  }
+  if (expected.reason !== undefined) expect(err.reason).toBe(expected.reason);
+  if (expected.hop !== undefined) expect(err.hop).toBe(expected.hop);
+};
+
 export const Rpc = {
-  COMPACT_CONFIG_OPTS,
-  T0,
-  T1,
-  TEST_PROVIDER,
+  snapshot,
+  compactSnapshot,
+  encodeConfig: encodeServerConfig,
 
   box(id: string, extra?: Partial<Omit<FakeHostOptions, "environmentId">>): HostRef {
-    return Host.define(id, {
-      label: id,
-      httpBaseUrl: `https://${id}.example.test`,
-      ...extra,
-    });
-  },
-
-  serveSplitConfig(
-    box: HostRef,
-    options: {
-      readonly cwd: string;
-      readonly partBytes: number;
-      readonly interval: Duration.Input;
-    },
-  ): StoryStep {
-    return doStep(`serve split-frame initial config on ${box.environmentId}`, (state) => {
-      const host = state.host(box);
-      const ctx = getOrCreateBox(state, box);
-      const largeConfig = { ...host.serverConfig, cwd: options.cwd };
-      host.serverConfig = largeConfig;
-      host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-        Effect.gen(function* () {
-          const payload = encodeJson({
-            _tag: "Chunk",
-            requestId: request.id,
-            values: [snapshotChunk(largeConfig)],
-          });
-          const parts = splitSocketFrame(payload, options.partBytes);
-          ctx.splitPartCount = parts.length;
-          for (const part of parts) {
-            yield* Effect.sleep(options.interval);
-            socket.serverMessage(part);
-          }
-        }),
-      );
-    });
-  },
-
-  awaitSplitHandshake(
-    box: HostRef,
-    options: {
-      readonly maxSeconds: number;
-      readonly expectQueryParams?: ReadonlyArray<string>;
-      readonly minParts?: number;
-      readonly expectCwdContains?: string;
-    },
-  ): StoryStep {
-    return doStep(`complete split-frame handshake on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const socket = yield* state.host(box).awaitSocket(0);
-        for (const param of options.expectQueryParams ?? []) {
-          expect(socket.url).toContain(param);
-        }
-        for (let i = 0; i < options.maxSeconds; i += 1) {
-          yield* TestClock.adjust("1 second");
-          if ((yield* state.currentState(box.environmentId))?.phase === "connected") break;
-        }
-        if (options.minParts !== undefined) {
-          expect(ctx.splitPartCount).toBeGreaterThan(options.minParts);
-        }
-        expect((yield* state.currentState(box.environmentId))?.phase).toBe("connected");
-        if (options.expectCwdContains !== undefined) {
-          expect((yield* state.currentServerConfig(box.environmentId))?.cwd).toContain(
-            options.expectCwdContains,
-          );
-        }
-      }),
-    );
-  },
-
-  expectInitialConfigNoAcks(box: HostRef): StoryStep {
-    return expectStep(`initial subscribeServerConfig on ${box.environmentId} sends 0 Acks`, (s) => {
-      const socket = s.host(box).sockets[0]!;
-      const configReq = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
-      expect(socket.sentAcks(configReq.id)).toHaveLength(0);
-    });
-  },
-
-  verifyInboundFrameCounter(box: HostRef): StoryStep {
-    return expectStep(`inboundFrames increments on Pong for ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const { session, socket } = yield* resolveActiveSessionAndSocket(state, box);
-        const framesBefore = yield* session.inboundFrames;
-        socket.sendPong();
-        yield* Effect.yieldNow;
-        expect(yield* session.inboundFrames).toBe(framesBefore + 1);
-      }),
-    );
-  },
-
-  verifyTracedProbe(
-    box: HostRef,
-    options: {
-      readonly delay: Duration.Input;
-      readonly advance: Duration.Input;
-      readonly spanName: string;
-    },
-  ): StoryStep {
-    return expectStep(`traced probe tracks awaitingReply on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const host = state.host(box);
-        const { session, socket } = yield* resolveActiveSessionAndSocket(state, box);
-        host.setProbeBehavior({ mode: "ok", delay: options.delay });
-        expect(yield* session.awaitingReply).toBe(false);
-        const probeFiber = yield* session.probe.pipe(
-          Effect.withSpan(options.spanName),
-          Effect.forkChild,
-        );
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(yield* session.awaitingReply).toBe(true);
-        const probeReq = socket.sentRequests(WS_METHODS.serverProbe).at(-1)!;
-        expect(typeof probeReq.traceId).toBe("string");
-        expect(typeof probeReq.spanId).toBe("string");
-        expect(typeof probeReq.sampled).toBe("boolean");
-        yield* TestClock.adjust(options.advance);
-        yield* Fiber.join(probeFiber);
-        expect(yield* session.awaitingReply).toBe(false);
-        host.setProbeBehavior({ mode: "ok" });
-      }),
-    );
-  },
-
-  verifyAckWindowBatching(
-    box: HostRef,
-    options: { readonly chunks: number; readonly expectedAcks: number },
-  ): StoryStep {
-    return expectStep(
-      `${options.chunks} stream chunks batch into ${options.expectedAcks} Acks on ${box.environmentId}`,
-      (state) =>
-        Effect.gen(function* () {
-          const host = state.host(box);
-          const { session, socket } = yield* resolveActiveSessionAndSocket(state, box);
-          host.setRpcHandler(WS_METHODS.subscribeServerConfig, () => Effect.void);
-          const totalAcks = yield* exerciseStreamAcks(
-            socket,
-            session.client[WS_METHODS.subscribeServerConfig]({ omitKeybindings: true }),
-            Array.from({ length: options.chunks }, () => KEYBINDINGS_EMPTY_EVENT),
-          );
-          expect(totalAcks).toBe(options.expectedAcks);
-        }),
-    );
-  },
-
-  verifyTerminalOneToOneAcks(
-    box: HostRef,
-    options: {
-      readonly threadId: string;
-      readonly terminalId: string;
-      readonly payloads: ReadonlyArray<string>;
-    },
-  ): StoryStep {
-    return expectStep(`terminalAttach and terminalObserve send 1 Ack per chunk`, (state) =>
-      Effect.gen(function* () {
-        const { session, socket } = yield* resolveActiveSessionAndSocket(state, box);
-        const chunks = options.payloads.map((data) => ({
-          type: "output",
-          threadId: options.threadId,
-          terminalId: options.terminalId,
-          data,
-        }));
-        for (const terminalStream of [
-          session.client[WS_METHODS.terminalAttach]({
-            threadId: options.threadId,
-            terminalId: options.terminalId,
-          }),
-          session.client[WS_METHODS.terminalObserve]({
-            threadId: options.threadId,
-            terminalId: options.terminalId,
-          }),
-        ]) {
-          yield* exerciseStreamAcks(socket, terminalStream, chunks, (idx, ackCount) => {
-            expect(ackCount).toBe(idx + 1);
-          });
-        }
-      }),
-    );
-  },
-
-  verifyBurstInterruptDoesNotWedgeProbe(
-    box: HostRef,
-    options: { readonly chunks: number },
-  ): StoryStep {
-    return expectStep(
-      `interrupting a ${options.chunks}-chunk burst does not wedge probe on ${box.environmentId}`,
-      (state) =>
-        Effect.gen(function* () {
-          const { session, socket } = yield* resolveActiveSessionAndSocket(state, box);
-          const consuming = yield* Deferred.make<void>();
-          const burstIdx = socket.sentRequests().length;
-          const burstFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({
-            omitKeybindings: true,
-          }).pipe(
-            Stream.runForEach(() =>
-              Deferred.succeed(consuming, undefined).pipe(Effect.andThen(Effect.never)),
-            ),
-            Effect.forkChild,
-          );
-          const burstReq = yield* awaitSocketRequest(socket, burstIdx);
-          for (let i = 0; i < options.chunks; i += 1) {
-            socket.sendChunk(burstReq.id, [KEYBINDINGS_EMPTY_EVENT]);
-          }
-          yield* Deferred.await(consuming);
-          yield* Fiber.interrupt(burstFiber);
-          yield* session.probe;
-        }),
-    );
+    return Host.define(id, { label: id, httpBaseUrl: `https://${id}.example.test`, ...extra });
   },
 
   openDirect(
@@ -574,7 +409,7 @@ export const Rpc = {
     return doStep(`open direct RPC session to ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
         const host = state.host(box);
-        const ctx = getOrCreateBox(state, box);
+        const ctx = getBox(state, box);
         yield* closeDirectSession(ctx);
 
         const scope = yield* Scope.make();
@@ -591,24 +426,22 @@ export const Rpc = {
           Scope.provide(scope),
         );
 
-        const target =
-          options.target === "primary"
-            ? new PrimaryConnectionTarget({
-                environmentId: host.environmentId,
-                label: host.descriptor.label,
-                httpBaseUrl: host.httpBaseUrl,
-                wsBaseUrl: host.wsBaseUrl,
-              })
-            : new BearerConnectionTarget({
-                environmentId: host.environmentId,
-                label: host.descriptor.label,
-                connectionId: `conn-${host.environmentId}`,
-              });
-
         const prepared: PreparedConnection = {
           environmentId: host.environmentId,
           label: host.descriptor.label,
-          target,
+          target:
+            options.target === "primary"
+              ? new PrimaryConnectionTarget({
+                  environmentId: host.environmentId,
+                  label: host.descriptor.label,
+                  httpBaseUrl: host.httpBaseUrl,
+                  wsBaseUrl: host.wsBaseUrl,
+                })
+              : new BearerConnectionTarget({
+                  environmentId: host.environmentId,
+                  label: host.descriptor.label,
+                  connectionId: `conn-${host.environmentId}`,
+                }),
           descriptor: host.descriptor,
           httpBaseUrl: host.httpBaseUrl,
           socketUrl: `${host.wsBaseUrl}/ws`,
@@ -619,19 +452,20 @@ export const Rpc = {
         if (options.throttledClock === true) {
           ctx.extraSleepDelayMs = 0;
           const baseClock = yield* Clock.Clock;
-          const throttledClock: Clock.Clock = {
-            ...baseClock,
-            sleep: (duration) => {
-              const millis = Duration.toMillis(duration);
-              if (ctx.extraSleepDelayMs > 0 && Number.isFinite(millis)) {
-                const extra = ctx.extraSleepDelayMs;
-                ctx.extraSleepDelayMs = 0;
-                return baseClock.sleep(Duration.millis(millis + extra));
-              }
-              return baseClock.sleep(duration);
-            },
-          };
-          connectEffect = connectEffect.pipe(Effect.provideService(Clock.Clock, throttledClock));
+          connectEffect = connectEffect.pipe(
+            Effect.provideService(Clock.Clock, {
+              ...baseClock,
+              sleep: (duration) => {
+                const millis = Duration.toMillis(duration);
+                if (ctx.extraSleepDelayMs > 0 && Number.isFinite(millis)) {
+                  const extra = ctx.extraSleepDelayMs;
+                  ctx.extraSleepDelayMs = 0;
+                  return baseClock.sleep(Duration.millis(millis + extra));
+                }
+                return baseClock.sleep(duration);
+              },
+            }),
+          );
         }
 
         const session = yield* connectEffect;
@@ -640,123 +474,30 @@ export const Rpc = {
           Effect.forkScoped({ startImmediately: true }),
           Scope.provide(scope),
         );
-
         if (options.awaitReady !== false) {
           yield* session.ready;
-          ctx.directSocket = host.sockets.at(-1);
           yield* TestClock.adjust(0);
-        } else {
-          ctx.directSocket = host.sockets.at(-1);
         }
+        ctx.directSocket = host.sockets.at(-1);
       }),
     );
   },
 
   closeDirect(box: HostRef): StoryStep {
     return doStep(`close direct RPC session to ${box.environmentId}`, (state) =>
-      closeDirectSession(getOrCreateBox(state, box)),
-    );
-  },
-
-  expectDirectSocketState(box: HostRef, expected: "open" | "closed"): StoryStep {
-    return expectStep(`direct socket on ${box.environmentId} is ${expected}`, (state) => {
-      const socket = getOrCreateBox(state, box).directSocket;
-      expect(socket?.readyState).toBe(
-        expected === "open" ? FakeWebSocket.OPEN : FakeWebSocket.CLOSED,
-      );
-    });
-  },
-
-  setSuppressPong(box: HostRef, suppress: boolean): StoryStep {
-    return doStep(
-      `${suppress ? "suppress" : "allow"} Pong frames on ${box.environmentId}`,
-      (state) => {
-        const host = state.host(box);
-        host.endpointBehavior(host.httpBaseUrl).suppressPong = suppress;
-      },
-    );
-  },
-
-  rememberPings(box: HostRef): StoryStep {
-    return doStep(`remember sent ping count on ${box.environmentId}`, (state) => {
-      const ctx = getOrCreateBox(state, box);
-      const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-      ctx.pingsBefore = socket.sentPings();
-    });
-  },
-
-  sendPong(box: HostRef): StoryStep {
-    return doStep(`host ${box.environmentId} sends Pong`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-        socket.sendPong();
-        yield* TestClock.adjust(0);
-      }),
-    );
-  },
-
-  sendPeriodicPongs(
-    box: HostRef,
-    options: { readonly count: number; readonly interval: Duration.Input },
-  ): StoryStep {
-    return doStep(
-      `host ${box.environmentId} sends ${options.count} Pongs every ${String(options.interval)}`,
-      (state) =>
-        Effect.gen(function* () {
-          const ctx = getOrCreateBox(state, box);
-          const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-          for (let tick = 0; tick < options.count; tick += 1) {
-            yield* TestClock.adjust(options.interval);
-            socket.sendPong();
-            yield* TestClock.adjust(0);
-          }
-        }),
-    );
-  },
-
-  expectPings(
-    box: HostRef,
-    expected: { readonly delta?: number; readonly exact?: number },
-  ): StoryStep {
-    return expectStep(`ping count on ${box.environmentId}`, (state) => {
-      const ctx = getOrCreateBox(state, box);
-      const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-      if (expected.exact !== undefined) {
-        expect(socket.sentPings()).toBe(expected.exact);
-      }
-      if (expected.delta !== undefined) {
-        expect(socket.sentPings()).toBe(ctx.pingsBefore + expected.delta);
-      }
-    });
-  },
-
-  expectDirectOpen(box: HostRef): StoryStep {
-    return expectStep(`direct session on ${box.environmentId} remains open`, (state) => {
-      const ctx = getOrCreateBox(state, box);
-      expect(ctx.directClosedFiber?.pollUnsafe()).toBeUndefined();
-    });
-  },
-
-  startDrainingConfigStream(box: HostRef): StoryStep {
-    return doStep(`start background config stream on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const session = ctx.directSession;
-        const scope = ctx.directScope;
-        if (session === undefined || scope === undefined) {
-          throw new Error(`No direct session open for '${box.environmentId}'`);
-        }
-        ctx.drainingStreamFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({
-          omitKeybindings: true,
-        }).pipe(Stream.runDrain, Effect.exit, Effect.forkScoped, Scope.provide(scope));
-      }),
+      closeDirectSession(getBox(state, box)),
     );
   },
 
   injectClockThrottle(box: HostRef, extraDelayMs: number): StoryStep {
     return doStep(`inject +${extraDelayMs}ms clock throttle on ${box.environmentId}`, (state) => {
-      getOrCreateBox(state, box).extraSleepDelayMs = extraDelayMs;
+      getBox(state, box).extraSleepDelayMs = extraDelayMs;
+    });
+  },
+
+  expectDirectOpen(box: HostRef): StoryStep {
+    return expectStep(`direct session on ${box.environmentId} remains open`, (state) => {
+      expect(getBox(state, box).directClosedFiber?.pollUnsafe()).toBeUndefined();
     });
   },
 
@@ -766,203 +507,373 @@ export const Rpc = {
       readonly tag?: "ConnectionTransientError" | "ConnectionBlockedError";
       readonly reason?: string;
       readonly hop?: string;
-      readonly expectSocketCount?: number;
-      readonly expectProbeFails?: boolean;
-      readonly expectDrainingStreamFails?: boolean;
     },
   ): StoryStep {
     return expectStep(`direct session on ${box.environmentId} closed`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const closedErr = yield* Fiber.join(ctx.directClosedFiber!);
-        if (expected.tag === "ConnectionTransientError") {
-          expect(closedErr).toBeInstanceOf(ConnectionTransientError);
-        } else if (expected.tag === "ConnectionBlockedError") {
-          expect(closedErr).toBeInstanceOf(ConnectionBlockedError);
-        }
-        if (expected.reason !== undefined) {
-          expect(closedErr.reason).toBe(expected.reason);
-        }
-        if (expected.hop !== undefined) {
-          expect(closedErr.hop).toBe(expected.hop);
-        }
-        if (expected.expectSocketCount !== undefined) {
-          expect(state.host(box).sockets).toHaveLength(expected.expectSocketCount);
-        }
-        if (expected.expectProbeFails === true) {
-          expect(Exit.isFailure(yield* Effect.exit(ctx.directSession!.probe))).toBe(true);
-        }
-        if (expected.expectDrainingStreamFails === true) {
-          expect(Exit.isFailure(yield* Fiber.join(ctx.drainingStreamFiber!))).toBe(true);
-        }
-      }),
+      Fiber.join(getBox(state, box).directClosedFiber!).pipe(
+        Effect.map((err) => assertConnError(err, expected)),
+      ),
     );
   },
 
   expectDirectReadyFailure(
     box: HostRef,
-    expected: {
-      readonly tag: "ConnectionBlockedError";
-      readonly closedReason?: string;
-      readonly closedHop?: string;
-    },
+    expected: { readonly tag: "ConnectionBlockedError" },
   ): StoryStep {
     return expectStep(`direct session ready fails on ${box.environmentId}`, (state) =>
+      Effect.flip(getBox(state, box).directSession!.ready).pipe(
+        Effect.map((err) => assertConnError(err, expected)),
+      ),
+    );
+  },
+
+  expectSession(
+    box: HostRef,
+    label: string,
+    check: (info: {
+      readonly inboundFrames: number;
+      readonly awaitingReply: boolean;
+      readonly initialConfig: ServerConfigType;
+    }) => void,
+  ): StoryStep {
+    return expectStep(`${box.environmentId} session: ${label}`, (state) =>
       Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const session = ctx.directSession!;
-        if (expected.closedReason !== undefined || expected.closedHop !== undefined) {
-          expect(Exit.isFailure(yield* Effect.exit(session.ready))).toBe(true);
-          const closedErr = yield* Fiber.join(ctx.directClosedFiber!);
-          expect(closedErr).toMatchObject({
-            _tag: expected.tag,
-            ...(expected.closedReason === undefined ? {} : { reason: expected.closedReason }),
-            ...(expected.closedHop === undefined ? {} : { hop: expected.closedHop }),
-          });
-          return;
-        }
-        expect(yield* Effect.flip(session.ready)).toBeInstanceOf(ConnectionBlockedError);
+        const session = yield* resolveSession(state, box);
+        check({
+          inboundFrames: yield* session.inboundFrames,
+          awaitingReply: yield* session.awaitingReply,
+          initialConfig: yield* session.initialConfig,
+        });
       }),
     );
   },
 
-  serveCompactThenFullConfig(
+  probe(
     box: HostRef,
-    options: {
-      readonly fullProviders: ServerConfigType["providers"];
-      readonly initialSettings: ServerConfigType["settings"];
+    options?: {
+      readonly spanName?: string;
+      readonly background?: boolean;
+      readonly expectFailure?: boolean;
     },
   ): StoryStep {
-    return doStep(`serve compactSnapshot then full snapshot on ${box.environmentId}`, (state) => {
-      const host = state.host(box);
-      const compacted = compactProviderModelCapabilities(options.fullProviders);
-      let servedFirst = false;
-      host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-        Effect.sync(() => {
-          if (!servedFirst) {
-            servedFirst = true;
-            socket.sendChunk(request.id, [
-              compactSnapshotChunk(host.serverConfig, {
-                providers: compacted.providers,
-                modelCapabilityProfiles: compacted.modelCapabilityProfiles,
-                settings: options.initialSettings,
-              }),
-            ]);
-            return;
+    return doStep(
+      `${options?.background ? "start" : "run"} probe on ${box.environmentId}`,
+      (state) =>
+        Effect.gen(function* () {
+          const session = yield* resolveSession(state, box);
+          const effect =
+            options?.spanName === undefined
+              ? session.probe
+              : session.probe.pipe(Effect.withSpan(options.spanName));
+          if (options?.background === true) {
+            getBox(state, box).probeFiber = yield* Effect.forkScoped(effect);
+          } else if (options?.expectFailure === true) {
+            expect(Exit.isFailure(yield* Effect.exit(effect))).toBe(true);
+          } else {
+            yield* effect;
           }
-          socket.sendChunk(request.id, [
-            snapshotChunk({ ...host.serverConfig, providers: options.fullProviders }),
-          ]);
+        }),
+    );
+  },
+
+  awaitProbe(box: HostRef): StoryStep {
+    return doStep(`await probe completion on ${box.environmentId}`, (state) =>
+      Effect.gen(function* () {
+        const ctx = getBox(state, box);
+        const fiber = ctx.probeFiber;
+        if (fiber === undefined) throw new Error(`No in-flight probe on '${box.environmentId}'`);
+        ctx.probeFiber = undefined;
+        yield* Fiber.join(fiber);
+      }),
+    );
+  },
+
+  sendPong(
+    box: HostRef,
+    options?: { readonly count: number; readonly interval: Duration.Input },
+  ): StoryStep {
+    return doStep(`host ${box.environmentId} sends ${options?.count ?? 1} Pong(s)`, (state) =>
+      Effect.gen(function* () {
+        const socket = resolveSocket(state, box);
+        for (let i = 0; i < (options?.count ?? 1); i += 1) {
+          if (options !== undefined) yield* TestClock.adjust(options.interval);
+          socket.sendPong();
+          yield* TestClock.adjust(0);
+        }
+      }),
+    );
+  },
+
+  expectPings(box: HostRef, expected: number): StoryStep {
+    return expectStep(`sent pings on ${box.environmentId} === ${expected}`, (state) => {
+      expect(resolveSocket(state, box).sentPings()).toBe(expected);
+    });
+  },
+
+  expectSocket(
+    box: HostRef,
+    label: string,
+    check: (
+      socket: FakeWebSocket,
+      info: {
+        readonly open: boolean;
+        readonly socketCount: number;
+        readonly splitPartCount: number;
+      },
+    ) => void,
+  ): StoryStep {
+    return expectStep(`${box.environmentId} socket: ${label}`, (state) => {
+      const socket = resolveSocket(state, box);
+      check(socket, {
+        open: socket.readyState === FakeWebSocket.OPEN,
+        socketCount: state.host(box).sockets.length,
+        splitPartCount: getBox(state, box).splitPartCount,
+      });
+    });
+  },
+
+  expectRequests(
+    box: HostRef,
+    method: string,
+    label: string,
+    check: (requests: ReadonlyArray<FakeRpcRequestFrame>, socket: FakeWebSocket) => void,
+  ): StoryStep {
+    return expectStep(`${box.environmentId} ${method} requests: ${label}`, (state) => {
+      const socket = resolveSocket(state, box);
+      check(socket.sentRequests(method), socket);
+    });
+  },
+
+  recordStream(box: HostRef, method: string): StoryStep {
+    return doStep(`record ${method} stream on ${box.environmentId}`, (state) =>
+      recordRpcStream(state.host(box), method).pipe(Effect.asVoid),
+    );
+  },
+
+  subscribeStream(
+    box: HostRef,
+    name: string,
+    options: RawStreamRequest & { readonly stallOnFirst?: boolean },
+  ): StoryStep {
+    return doStep(`subscribe stream '${name}' (${options.method}) on ${box.environmentId}`, (s) =>
+      Effect.gen(function* () {
+        const ctx = getBox(s, box);
+        const session = yield* resolveSession(s, box);
+        const socket = resolveSocket(s, box);
+        const received = yield* Queue.unbounded<unknown>();
+        const firstConsumed = yield* Deferred.make<void>();
+        const nextIdx = socket.sentRequests().length;
+        const sink = { received, firstConsumed, stallOnFirst: options.stallOnFirst === true };
+        const runEffect =
+          options.method === WS_METHODS.subscribeServerConfig
+            ? runClientStream(
+                session.client[WS_METHODS.subscribeServerConfig](options.input ?? {}),
+                sink,
+              )
+            : options.method === WS_METHODS.terminalAttach
+              ? runClientStream(session.client[WS_METHODS.terminalAttach](options.input), sink)
+              : runClientStream(session.client[WS_METHODS.terminalObserve](options.input), sink);
+        const fiber =
+          ctx.directScope !== undefined
+            ? yield* runEffect.pipe(Effect.forkScoped, Scope.provide(ctx.directScope))
+            : yield* Effect.forkScoped(runEffect);
+        const req = yield* awaitSocketRequest(socket, nextIdx);
+        ctx.streams.set(name, { socket, requestId: req.id, received, firstConsumed, fiber });
+      }),
+    );
+  },
+
+  sendStreamChunks(
+    box: HostRef,
+    name: string,
+    chunks: ReadonlyArray<unknown>,
+    options?: { readonly awaitConsumed?: "each" | "first" | "none" },
+  ): StoryStep {
+    return doStep(`send ${chunks.length} chunk(s) on stream '${name}'`, (state) =>
+      Effect.gen(function* () {
+        const handle = requireStream(state, box, name);
+        const mode = options?.awaitConsumed ?? "each";
+        for (const chunk of chunks) {
+          handle.socket.sendChunk(handle.requestId, [chunk]);
+          if (mode === "each") yield* Queue.take(handle.received);
+        }
+        if (mode === "first") yield* Deferred.await(handle.firstConsumed);
+        yield* TestClock.adjust(0);
+      }),
+    );
+  },
+
+  expectStreamAcks(box: HostRef, name: string, expected: number): StoryStep {
+    return expectStep(`stream '${name}' sent ${expected} Ack(s)`, (state) => {
+      const handle = requireStream(state, box, name);
+      expect(handle.socket.sentAcks(handle.requestId)).toHaveLength(expected);
+    });
+  },
+
+  interruptStream(box: HostRef, name: string): StoryStep {
+    return doStep(`interrupt stream '${name}' on ${box.environmentId}`, (state) => {
+      const handle = requireStream(state, box, name);
+      getBox(state, box).streams.delete(name);
+      return Fiber.interrupt(handle.fiber);
+    });
+  },
+
+  expectStreamFailed(box: HostRef, name: string): StoryStep {
+    return expectStep(`stream '${name}' failed on ${box.environmentId}`, (state) => {
+      const handle = requireStream(state, box, name);
+      getBox(state, box).streams.delete(name);
+      return Fiber.join(handle.fiber).pipe(Effect.map((failed) => expect(failed).toBe(true)));
+    });
+  },
+
+  serveConfig(
+    box: HostRef,
+    respond: (ctx: {
+      readonly config: ServerConfigType;
+      readonly index: number;
+      readonly input: Record<string, unknown>;
+    }) => unknown,
+  ): StoryStep {
+    return doStep(`serve custom config on ${box.environmentId}`, (state) => {
+      const host = state.host(box);
+      return recordRpcStream(host, WS_METHODS.subscribeServerConfig, {
+        onSub: (sub, index) => {
+          sub.send(respond({ config: host.serverConfig, index, input: sub.input }));
+        },
+      }).pipe(
+        Effect.map((recorder) => {
+          getBox(state, box).configRecorder = recorder;
         }),
       );
     });
   },
 
-  expectConfigRequestPayload(
+  serveSplitConfig(
     box: HostRef,
     options: {
-      readonly index?: number;
-      readonly match?: Record<string, unknown>;
-      readonly without?: ReadonlyArray<string>;
+      readonly cwd: string;
+      readonly partBytes: number;
+      readonly interval: Duration.Input;
     },
   ): StoryStep {
-    return expectStep(`subscribeServerConfig request payload on ${box.environmentId}`, (state) => {
-      const ctx = getOrCreateBox(state, box);
-      const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-      const req = socket.sentRequests(WS_METHODS.subscribeServerConfig)[options.index ?? 0]!;
-      if (options.match !== undefined) {
-        expect(req.payload).toMatchObject(options.match);
+    return doStep(`serve split-frame initial config on ${box.environmentId}`, (state) => {
+      const host = state.host(box);
+      const ctx = getBox(state, box);
+      const largeConfig = { ...host.serverConfig, cwd: options.cwd };
+      host.serverConfig = largeConfig;
+      host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
+        Effect.gen(function* () {
+          const payload = encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [snapshot(largeConfig)],
+          });
+          const parts = splitSocketFrame(payload, options.partBytes);
+          ctx.splitPartCount = parts.length;
+          for (const part of parts) {
+            yield* Effect.sleep(options.interval);
+            socket.serverMessage(part);
+          }
+        }),
+      );
+    });
+  },
+
+  advanceUntilConnected(box: HostRef, options: { readonly maxSeconds: number }): StoryStep {
+    return doStep(`advance clock until ${box.environmentId} connects`, (state) =>
+      Effect.gen(function* () {
+        yield* state.host(box).awaitSocket(0);
+        for (let i = 0; i < options.maxSeconds; i += 1) {
+          yield* TestClock.adjust("1 second");
+          if ((yield* state.currentState(box.environmentId))?.phase === "connected") break;
+        }
+        expect((yield* state.currentState(box.environmentId))?.phase).toBe("connected");
+      }),
+    );
+  },
+
+  sendConfig(box: HostRef, action: ConfigFrameAction, requestIndex = 0): StoryStep {
+    return doStep(`send config frame on ${box.environmentId}`, (state) => {
+      const host = state.host(box);
+      const socket = resolveSocket(state, box);
+      if ("defect" in action) {
+        socket.sendJson({ _tag: "Defect", defect: encodeDefect(new Error(action.defect)) });
+        return;
       }
-      for (const forbidden of options.without ?? []) {
-        expect(req.payload).not.toHaveProperty(forbidden);
+      const req = socket.sentRequests(WS_METHODS.subscribeServerConfig)[requestIndex]!;
+      if ("chunks" in action) {
+        socket.sendChunk(
+          req.id,
+          action.chunks.map((ev) => encodeServerConfigStreamEvent(ev)),
+        );
+      } else if ("rawChunks" in action) {
+        const raw =
+          typeof action.rawChunks === "function"
+            ? action.rawChunks(host.serverConfig)
+            : action.rawChunks;
+        socket.sendChunk(req.id, raw);
+      } else if ("authError" in action) {
+        socket.sendExitFailure(req.id, authErrorExit(action.authError));
+      } else if (action.exit === "interrupt") {
+        socket.sendExitInterrupt(req.id);
+      } else {
+        socket.sendExitSuccess(req.id, null);
       }
     });
   },
 
-  expectConfigWireRequestCount(box: HostRef, expectedCount: number): StoryStep {
-    return expectStep(
-      `${box.environmentId} has ${expectedCount} subscribeServerConfig wire request(s)`,
-      (state) => {
-        const ctx = getOrCreateBox(state, box);
-        const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-        expect(socket.sentRequests(WS_METHODS.subscribeServerConfig)).toHaveLength(expectedCount);
-      },
-    );
+  awaitConfigInterrupted(box: HostRef, index = 0): StoryStep {
+    return doStep(`await config stream #${index} interrupted on ${box.environmentId}`, (state) => {
+      const sub = getBox(state, box).configRecorder?.all[index];
+      if (sub === undefined) {
+        throw new Error(`No recorded config subscription #${index} on '${box.environmentId}'`);
+      }
+      return Deferred.await(sub.interrupted);
+    });
   },
 
-  expectInitialConfig(
-    box: HostRef,
-    label: string,
-    check: (config: ServerConfigType) => void,
-  ): StoryStep {
-    return expectStep(`${box.environmentId} initialConfig: ${label}`, (state) =>
-      Effect.gen(function* () {
-        const { session } = yield* resolveActiveSessionAndSocket(state, box);
-        check(yield* session.initialConfig);
-      }),
-    );
-  },
-
-  collectConfigEvents(
+  startConfigSub(
     box: HostRef,
     options: {
-      readonly count: number;
+      readonly count?: number;
+      readonly until?: (event: ServerConfigStreamEventType) => boolean;
       readonly subscribeOptions?: SubscribeServerConfigOptions;
-      readonly expectWireRequests?: number;
     },
   ): StoryStep {
-    return doStep(`collect ${options.count} config events on ${box.environmentId}`, (state) =>
+    return doStep(`start collecting config events on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const { session, socket } = yield* resolveActiveSessionAndSocket(state, box);
+        const session = yield* resolveSession(state, box);
         const subscribed = yield* Deferred.make<void>();
-        ctx.configCollectFiber = yield* session
+        const base = session
           .subscribeServerConfig(options.subscribeOptions)
-          .pipe(
-            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
-            Stream.take(options.count),
-            Stream.runCollect,
-            Effect.map((items) => Array.from(items)),
-            Effect.forkScoped({ startImmediately: true }),
-          );
+          .pipe(Stream.tap(() => Deferred.succeed(subscribed, undefined)));
+        const bounded =
+          options.count !== undefined
+            ? base.pipe(Stream.take(options.count))
+            : options.until !== undefined
+              ? base.pipe(Stream.takeUntil(options.until))
+              : base;
+        getBox(state, box).configCollectFiber = yield* bounded.pipe(
+          Stream.runCollect,
+          Effect.map((items) => Array.from(items)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
         yield* Deferred.await(subscribed);
-        if (options.expectWireRequests !== undefined) {
-          expect(socket.sentRequests(WS_METHODS.subscribeServerConfig)).toHaveLength(
-            options.expectWireRequests,
-          );
-        }
       }),
     );
   },
 
-  pushConfigChunks(box: HostRef, events: ReadonlyArray<ServerConfigStreamEventType>): StoryStep {
-    return doStep(
-      `push ${events.length} server config event(s) on ${box.environmentId}`,
-      (state) => {
-        const ctx = getOrCreateBox(state, box);
-        const socket = ctx.directSocket ?? state.host(box).sockets.at(-1)!;
-        const firstReq = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
-        socket.sendChunk(
-          firstReq.id,
-          events.map((event) => encodeServerConfigStreamEvent(event)),
-        );
-      },
-    );
-  },
-
-  expectCollectedConfigEvents(
+  expectConfigSub(
     box: HostRef,
     label: string,
     check: (events: ReadonlyArray<ServerConfigStreamEventType>) => void,
   ): StoryStep {
-    return expectStep(`${box.environmentId} collected config events: ${label}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        const events = yield* Fiber.join(ctx.configCollectFiber!);
-        ctx.configCollectFiber = undefined;
-        check(events);
-      }),
-    );
+    return expectStep(`${box.environmentId} config events: ${label}`, (state) => {
+      const ctx = getBox(state, box);
+      const fiber = ctx.configCollectFiber!;
+      ctx.configCollectFiber = undefined;
+      return Fiber.join(fiber).pipe(Effect.map(check));
+    });
   },
 
   expectConfigReplay(
@@ -975,229 +886,33 @@ export const Rpc = {
     check: (events: ReadonlyArray<ServerConfigStreamEventType>) => void,
   ): StoryStep {
     return expectStep(`${box.environmentId} config replay: ${label}`, (state) =>
-      Effect.gen(function* () {
-        const { session } = yield* resolveActiveSessionAndSocket(state, box);
-        const replayed = Array.from(
-          yield* session
+      resolveSession(state, box).pipe(
+        Effect.andThen((session) =>
+          session
             .subscribeServerConfig(options.subscribeOptions)
             .pipe(Stream.take(options.count), Stream.runCollect),
-        );
-        check(replayed);
-      }),
+        ),
+        Effect.map((items) => check(Array.from(items))),
+      ),
     );
   },
 
-  expectConfigOptOutRequests(
-    box: HostRef,
-    optOuts: ReadonlyArray<{
-      readonly subscribe: SubscribeServerConfigOptions;
-      readonly expectPayload: Record<string, unknown>;
-    }>,
-  ): StoryStep {
-    return expectStep(`opt-out subscriptions open dedicated streams on ${box.environmentId}`, (s) =>
-      Effect.gen(function* () {
-        const { session, socket } = yield* resolveActiveSessionAndSocket(s, box);
-        const reqCountBefore = socket.sentRequests(WS_METHODS.subscribeServerConfig).length;
-        for (const optOut of optOuts) {
-          const sub = Array.from(
-            yield* session
-              .subscribeServerConfig(optOut.subscribe)
-              .pipe(Stream.take(1), Stream.runCollect),
-          );
-          expect(sub).toHaveLength(1);
-        }
-        expect(
-          socket
-            .sentRequests(WS_METHODS.subscribeServerConfig)
-            .slice(reqCountBefore)
-            .map((r) => r.payload),
-        ).toEqual(optOuts.map((o) => expect.objectContaining(o.expectPayload)));
-      }),
-    );
-  },
-
-  serveForwardCompatSnapshot(
-    box: HostRef,
-    options: {
-      readonly settings: ServerConfigType["settings"];
-      readonly keybindings: ReadonlyArray<unknown>;
-      readonly issues: ReadonlyArray<unknown>;
-      readonly availableEditors: ReadonlyArray<string>;
-    },
-  ): StoryStep {
-    return doStep(`serve forward-compat snapshot on ${box.environmentId}`, (state) => {
-      const host = state.host(box);
-      host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-        Effect.sync(() => {
-          socket.sendChunk(request.id, [
-            {
-              version: 1,
-              type: "snapshot",
-              config: {
-                ...encodeServerConfig({ ...host.serverConfig, settings: options.settings }),
-                keybindings: options.keybindings,
-                issues: options.issues,
-                availableEditors: options.availableEditors,
-              },
-            },
-          ]);
-        }),
-      );
-    });
-  },
-
-  serveCompactThenFallback(
-    box: HostRef,
-    options: { readonly provider: ServerConfigType["providers"][number] },
-  ): StoryStep {
-    return doStep(
-      `serve empty compactSnapshot then fallback snapshot on ${box.environmentId}`,
-      (s) => {
-        const host = s.host(box);
-        const ctx = getOrCreateBox(s, box);
-        ctx.fallbackPayloads = [];
-        let reqSeen = 0;
-        host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-          Effect.sync(() => {
-            reqSeen += 1;
-            if (reqSeen === 1) {
-              socket.sendChunk(request.id, [
-                compactSnapshotChunk(host.serverConfig, {
-                  providers: [],
-                  settings: DEFAULT_SERVER_SETTINGS,
-                }),
-              ]);
-            } else {
-              ctx.fallbackPayloads.push(request.payload);
-              socket.sendChunk(request.id, [
-                snapshotChunk({ ...host.serverConfig, providers: [options.provider] }),
-              ]);
-            }
-          }),
-        );
-      },
-    );
-  },
-
-  verifyMissingBaselineFallback(
-    box: HostRef,
-    options: {
-      readonly deltaOpts: SubscribeServerConfigOptions;
-      readonly deltaEvent: unknown;
-      readonly expectProviderIds: ReadonlyArray<ProviderInstanceId>;
-    },
-  ): StoryStep {
-    return expectStep(
-      `missing-baseline delta triggers single fallback on ${box.environmentId}`,
-      (s) =>
-        Effect.gen(function* () {
-          const ctx = getOrCreateBox(s, box);
-          const { session, socket } = yield* resolveActiveSessionAndSocket(s, box);
-          const firstReq = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
-          const recovered = yield* Deferred.make<ServerConfigType["providers"]>();
-          const subFiber = yield* session.subscribeServerConfig(options.deltaOpts).pipe(
-            Stream.runForEach((ev) =>
-              ev.type === "snapshot" &&
-              ev.config.providers.length === options.expectProviderIds.length
-                ? Deferred.succeed(recovered, ev.config.providers).pipe(Effect.asVoid)
-                : Effect.void,
-            ),
-            Effect.forkChild,
-          );
-          yield* Effect.yieldNow;
-          socket.sendChunk(firstReq.id, [options.deltaEvent]);
-          yield* awaitSocketInterrupt(socket, firstReq.id);
-          socket.sendExitSuccess(firstReq.id, null);
-          expect((yield* Deferred.await(recovered)).map((p) => p.instanceId)).toEqual(
-            options.expectProviderIds,
-          );
-          expect(ctx.fallbackPayloads).toHaveLength(1);
-          expect(ctx.fallbackPayloads[0]).toMatchObject({ modelCapabilityProfiles: true });
-          expect(ctx.fallbackPayloads[0]).not.toHaveProperty("providerStatusDeltas");
-          expect(ctx.fallbackPayloads[0]).not.toHaveProperty("checkStampDeltas");
-          yield* Fiber.interrupt(subFiber);
-        }),
-    );
-  },
-
-  serveWrongEnvironmentSnapshot(box: HostRef, wrongEnvironmentId: string): StoryStep {
-    return doStep(
-      `serve mismatched environmentId '${wrongEnvironmentId}' on ${box.environmentId}`,
-      (s) => {
-        const host = s.host(box);
-        host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-          Effect.sync(() => {
-            socket.sendChunk(request.id, [
-              snapshotChunk({
-                ...host.serverConfig,
-                environment: {
-                  ...host.descriptor,
-                  environmentId: EnvironmentId.make(wrongEnvironmentId),
-                },
-              }),
-            ]);
-          }),
-        );
-      },
-    );
-  },
-
-  serveMalformedConfigSnapshot(box: HostRef): StoryStep {
-    return doStep(`serve malformed initial config on ${box.environmentId}`, (state) => {
-      state.host(box).setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-        Effect.sync(() => {
-          socket.sendChunk(request.id, [{ version: 1, type: "snapshot", config: "bad" }]);
-        }),
-      );
-    });
-  },
-
-  resetConfigHandler(box: HostRef): StoryStep {
-    return doStep(`reset subscribeServerConfig handler on ${box.environmentId}`, (state) => {
-      state.host(box).setRpcHandler(WS_METHODS.subscribeServerConfig, undefined);
-    });
-  },
-
-  sendMalformedConfigUpdate(box: HostRef): StoryStep {
-    return doStep(`send malformed post-ready config snapshot on ${box.environmentId}`, (state) => {
-      const host = state.host(box);
-      const socket = getOrCreateBox(state, box).directSocket ?? host.sockets.at(-1)!;
-      const req = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
-      socket.sendChunk(req.id, [
-        {
-          version: 1,
-          type: "snapshot",
-          config: { ...encodeServerConfig(host.serverConfig), cwd: 42 },
-        },
-      ]);
-    });
-  },
-
-  sendConfigServerInterrupt(box: HostRef): StoryStep {
-    return doStep(`send server Interrupt on config stream for ${box.environmentId}`, (state) => {
-      const host = state.host(box);
-      const socket = getOrCreateBox(state, box).directSocket ?? host.sockets.at(-1)!;
-      const req = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
-      socket.sendExitFailure(req.id, [{ _tag: "Interrupt", fiberId: 1 }]);
-    });
-  },
-
-  openConfigState(
+  openDurableConfig(
     box: HostRef,
     options: Parameters<typeof makeEnvironmentServerConfigState>[0],
   ): StoryStep {
     return doStep(`open durable server config state on ${box.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getOrCreateBox(state, box);
-        ctx.durableConfigState = yield* state
-          .registry()
-          .run(
-            box.environmentId,
-            makeEnvironmentServerConfigState(options).pipe(
-              Effect.provide(state.storage.makeLayer()),
-            ),
-          );
-      }),
+      state
+        .registry()
+        .run(
+          box.environmentId,
+          makeEnvironmentServerConfigState(options).pipe(Effect.provide(state.storage.makeLayer())),
+        )
+        .pipe(
+          Effect.map((ref) => {
+            getBox(state, box).durableConfigState = ref;
+          }),
+        ),
     );
   },
 
@@ -1207,59 +922,15 @@ export const Rpc = {
     predicate: (config: ServerConfigType) => boolean,
     check: (config: ServerConfigType) => void,
   ): StoryStep {
-    return expectStep(`${box.environmentId} durable config: ${label}`, (state) =>
-      Effect.gen(function* () {
-        const ref = getOrCreateBox(state, box).durableConfigState;
-        if (ref === undefined) {
-          throw new Error(`Durable config state not opened for '${box.environmentId}'`);
-        }
-        const matched = yield* awaitRef(ref, (p) => Option.isSome(p) && predicate(p.value.config));
-        check(Option.getOrThrow(matched).config);
-      }),
-    );
-  },
-
-  setHostLabel(box: HostRef, label: string): StoryStep {
-    return doStep(`set host ${box.environmentId} label to "${label}"`, (state) => {
-      const host = state.host(box);
-      host.serverConfig = {
-        ...host.serverConfig,
-        environment: { ...host.descriptor, label },
-      };
+    return expectStep(`${box.environmentId} durable config: ${label}`, (state) => {
+      const ref = getBox(state, box).durableConfigState;
+      if (ref === undefined) {
+        throw new Error(`Durable config state not opened for '${box.environmentId}'`);
+      }
+      return awaitRef(ref, (p) => Option.isSome(p) && predicate(p.value.config)).pipe(
+        Effect.map((matched) => check(Option.getOrThrow(matched).config)),
+      );
     });
-  },
-
-  sendRawDefect(box: HostRef, message: string): StoryStep {
-    return doStep(`send raw Defect frame on ${box.environmentId}`, (state) => {
-      state
-        .host(box)
-        .sockets.at(-1)!
-        .sendJson({
-          _tag: "Defect",
-          defect: encodeDefect(new Error(message)),
-        });
-    });
-  },
-
-  sendConfigAuthError(box: HostRef, message: string): StoryStep {
-    return doStep(`send EnvironmentAuthorizationError on ${box.environmentId}`, (state) => {
-      const socket = state.host(box).sockets.at(-1)!;
-      const req = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
-      socket.sendExitFailure(req.id, authErrorExit(message));
-    });
-  },
-
-  expectBlockedPermission(box: HostRef): StoryStep {
-    return expectStep(`${box.environmentId} blocked with permission error`, (state) =>
-      Effect.gen(function* () {
-        const blocked = yield* state.awaitState(
-          box.environmentId,
-          (s) => s.phase === "blocked" && s.lastFailure?.reason === "permission",
-          "blocked permission",
-        );
-        expect(blocked.lastFailure?._tag).toBe("ConnectionBlockedError");
-      }),
-    );
   },
 
   Activity: {
@@ -1267,37 +938,24 @@ export const Rpc = {
       readonly clientKind?: "mobile" | "web" | "desktop-renderer" | "unknown";
       readonly clientId: "counting" | string;
     }): StoryStep {
-      return doStep(`mount background activity reporter`, (state) =>
+      return doStep("mount background activity reporter", (state) =>
         Effect.gen(function* () {
-          const actCtx = getStoryContext(state).activity;
-          const clientIdEffect =
-            options.clientId === "counting"
-              ? Effect.sync(() => {
-                  actCtx.clientIdCalls += 1;
-                  return `mobile-device-${actCtx.clientIdCalls}`;
-                })
-              : Effect.succeed(options.clientId);
+          const actCtx = storyStore.get(state).activity;
+          for (const host of state.hosts.values()) {
+            yield* installActivityHandler(state, host);
+          }
           const activity = makeBackgroundActivity({
             clientKind: options.clientKind ?? "mobile",
-            clientId: clientIdEffect,
+            clientId:
+              options.clientId === "counting"
+                ? Effect.sync(() => `mobile-device-${(actCtx.clientIdCalls += 1)}`)
+                : Effect.succeed(options.clientId),
             appState: state.platform.appState,
           });
           const reporterScope = yield* Scope.make();
           actCtx.activity = activity;
           actCtx.reporterScope = reporterScope;
-          yield* Effect.addFinalizer(() =>
-            Effect.suspend(() =>
-              actCtx.reporterScope === reporterScope
-                ? Scope.close(reporterScope, Exit.void).pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        actCtx.reporterScope = undefined;
-                      }),
-                    ),
-                  )
-                : Effect.void,
-            ),
-          );
+          yield* Effect.addFinalizer(() => closeActivityReporter(actCtx, reporterScope));
           yield* Layer.buildWithScope(
             activity.layerReporter.pipe(
               Layer.provide(
@@ -1312,14 +970,7 @@ export const Rpc = {
 
     close(): StoryStep {
       return doStep("close background activity reporter", (state) =>
-        Effect.gen(function* () {
-          const actCtx = getStoryContext(state).activity;
-          if (actCtx.reporterScope !== undefined) {
-            const scope = actCtx.reporterScope;
-            actCtx.reporterScope = undefined;
-            yield* Scope.close(scope, Exit.void);
-          }
-        }),
+        closeActivityReporter(storyStore.get(state).activity),
       );
     },
 
@@ -1330,8 +981,7 @@ export const Rpc = {
       const envId = resolveEnvId(target);
       return doStep(`observe VCS status '${options.as}' on ${envId}`, (state) =>
         Effect.gen(function* () {
-          const activity = requireActivity(state);
-          const release = yield* activity.observeSubscription({
+          const release = yield* requireActivity(state).observeSubscription({
             environmentId: envId,
             method: WS_METHODS.subscribeVcsStatus,
             input: {
@@ -1341,46 +991,33 @@ export const Rpc = {
                 : { includeRemote: options.includeRemote }),
             },
           });
-          getStoryContext(state).activity.vcsReleases.set(options.as, release);
+          storyStore.get(state).activity.vcsReleases.set(options.as, release);
         }),
       );
     },
 
     releaseVcs(...names: ReadonlyArray<string>): StoryStep {
-      return doStep(`release VCS observation(s): ${names.join(", ")}`, (state) =>
-        Effect.gen(function* () {
-          const releases = getStoryContext(state).activity.vcsReleases;
-          const toRun: Array<Effect.Effect<void>> = [];
-          for (const name of names) {
+      return doStep(`release VCS observation(s): ${names.join(", ")}`, (state) => {
+        const releases = storyStore.get(state).activity.vcsReleases;
+        return Effect.forEach(
+          names,
+          (name) => {
             const release = releases.get(name);
-            if (release === undefined) {
-              throw new Error(`No VCS observation named '${name}'`);
-            }
+            if (release === undefined) throw new Error(`No VCS observation named '${name}'`);
             releases.delete(name);
-            toRun.push(release);
-          }
-          yield* Effect.all(toRun);
-        }),
-      );
-    },
-
-    addThrowingListener(name: string): StoryStep {
-      return doStep(`attach throwing retained-scopes listener '${name}'`, (state) => {
-        const remove = requireActivity(state).onRetainedScopesChange(() => {
-          throw new Error("listener failed");
-        });
-        getStoryContext(state).activity.listeners.set(name, remove);
+            return release;
+          },
+          { discard: true },
+        );
       });
     },
 
-    removeListener(name: string): StoryStep {
-      return doStep(`remove retained-scopes listener '${name}'`, (state) => {
-        const listeners = getStoryContext(state).activity.listeners;
-        const remove = listeners.get(name);
-        if (remove !== undefined) {
-          listeners.delete(name);
-          remove();
-        }
+    addThrowingListener(): StoryStep {
+      return doStep("attach throwing retained-scopes listener", (state) => {
+        const remove = requireActivity(state).onRetainedScopesChange(() => {
+          throw new Error("listener failed");
+        });
+        return Effect.addFinalizer(() => Effect.sync(remove));
       });
     },
 
@@ -1396,36 +1033,92 @@ export const Rpc = {
 
     expectClientIdCalls(expected: number): StoryStep {
       return expectStep(`clientId resolved ${expected} time(s)`, (state) => {
-        expect(getStoryContext(state).activity.clientIdCalls).toBe(expected);
+        expect(storyStore.get(state).activity.clientIdCalls).toBe(expected);
       });
     },
 
     setAppState(appState: "active" | "inactive" | "background" | "unknown"): StoryStep {
       return doStep(`appState -> ${appState}`, (state) =>
+        Effect.sync(() => state.platform.appState.set(appState)).pipe(
+          Effect.andThen(Effect.yieldNow),
+        ),
+      );
+    },
+
+    setDeliveryMode(box: HostRef, mode: ActivityDeliveryMode): StoryStep {
+      return doStep(`set ${box.environmentId} activity mode -> ${mode}`, (state) =>
+        installActivityHandler(state, state.host(box)).pipe(
+          Effect.map(() => {
+            storyStore.get(state).activity.deliveryModes.set(box.environmentId, mode);
+          }),
+        ),
+      );
+    },
+
+    markReports(box?: HostRef): StoryStep {
+      return doStep(
+        box === undefined
+          ? "mark total activity reports"
+          : `mark activity reports on ${box.environmentId}`,
+        (state) => {
+          const actCtx = storyStore.get(state).activity;
+          actCtx.totalMark = actCtx.deliveries.length;
+          if (box !== undefined) {
+            const entries = activityEntriesFor(actCtx, box);
+            actCtx.marks.set(box.environmentId, {
+              count: entries.length,
+              lastAtMs: entries.at(-1)?.atMs,
+            });
+          }
+        },
+      );
+    },
+
+    awaitReport(
+      box: HostRef,
+      label: string,
+      options?: {
+        readonly maxAdvanceSeconds?: number;
+        readonly check?: (
+          report: ClientActivityReportInput,
+          info: { readonly modeAfter: ActivityDeliveryMode },
+        ) => void;
+      },
+    ): StoryStep {
+      return expectStep(`await activity report on ${box.environmentId}: ${label}`, (state) =>
         Effect.gen(function* () {
-          state.platform.appState.set(appState);
-          yield* Effect.yieldNow;
+          const actCtx = storyStore.get(state).activity;
+          const mark = actCtx.marks.get(box.environmentId)?.count ?? 0;
+          if (options?.maxAdvanceSeconds !== undefined) {
+            for (let s = 0; s < options.maxAdvanceSeconds; s += 1) {
+              yield* TestClock.adjust("1 second");
+              if (activityEntriesFor(actCtx, box).length > mark) break;
+            }
+            expect(activityEntriesFor(actCtx, box)).toHaveLength(mark + 1);
+          } else {
+            while (activityEntriesFor(actCtx, box).length <= mark) {
+              yield* Queue.take(actCtx.deliveryNotify!);
+            }
+          }
+          options?.check?.(activityEntriesFor(actCtx, box)[mark]!.report, {
+            modeAfter: actCtx.deliveryModes.get(box.environmentId) ?? "normal",
+          });
         }),
       );
     },
 
-    markReports(box: HostRef): StoryStep {
-      return doStep(`mark activity report count on ${box.environmentId}`, (state) => {
-        getStoryContext(state).activity.reportMarks.set(
-          box.environmentId,
-          state.host(box).activityReports.length,
-        );
-      });
-    },
-
     expectReports(
-      box: HostRef,
+      box: HostRef | undefined,
       label: string,
       check: (
         reports: ReadonlyArray<ClientActivityReportInput>,
         helpers: {
           readonly mark: number;
+          readonly lastAtMs: number | undefined;
           readonly sinceMark: ReadonlyArray<ClientActivityReportInput>;
+          readonly entriesSinceMark: ReadonlyArray<ActivityDeliveryRecord>;
+          readonly allVisible: ReadonlyArray<boolean>;
+          readonly visibleSinceMark: ReadonlyArray<boolean>;
           readonly gapsMsSinceMark: ReadonlyArray<{
             readonly gapMs: number;
             readonly prevTtlMs: number;
@@ -1433,216 +1126,35 @@ export const Rpc = {
         },
       ) => void,
     ): StoryStep {
-      return expectStep(`${box.environmentId} activity reports: ${label}`, (state) => {
-        const reports = state.host(box).activityReports;
-        const mark = getStoryContext(state).activity.reportMarks.get(box.environmentId) ?? 0;
-        const sinceMark = reports.slice(mark);
-        const gapsMsSinceMark: Array<{ readonly gapMs: number; readonly prevTtlMs: number }> = [];
-        for (let i = 1; i < sinceMark.length; i += 1) {
-          gapsMsSinceMark.push({
-            gapMs:
-              DateTime.toEpochMillis(sinceMark[i]!.observedAt) -
-              DateTime.toEpochMillis(sinceMark[i - 1]!.observedAt),
-            prevTtlMs: sinceMark[i - 1]!.ttlMs!,
-          });
-        }
-        check(reports, { mark, sinceMark, gapsMsSinceMark });
-      });
-    },
-
-    expectImmediateBackgroundReport(box: HostRef, expected: Record<string, unknown>): StoryStep {
-      return expectStep(`background transition reports immediately with zero timer`, (state) =>
-        Effect.gen(function* () {
-          const host = state.host(box);
-          const bgSent = yield* Queue.unbounded<ClientActivityReportInput>();
-          host.setRpcHandler(WS_METHODS.serverReportClientActivity, ({ socket, request }) =>
-            Effect.gen(function* () {
-              const decoded = decodeActivityReport(request.payload);
-              host.activityReports.push(decoded);
-              yield* Queue.offer(bgSent, decoded);
-              socket.sendExitSuccess(request.id, null);
-            }),
-          );
-          yield* Effect.gen(function* () {
-            state.platform.appState.set("background");
-            expect(yield* Queue.take(bgSent)).toMatchObject(expected);
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                host.setRpcHandler(WS_METHODS.serverReportClientActivity, undefined);
-              }),
-            ),
-          );
-        }),
-      );
-    },
-
-    dropAndReconnect(
-      box: HostRef,
-      options: {
-        readonly minGeneration: number;
-        readonly whileDisconnected?: ReadonlyArray<StoryStep>;
-      },
-    ): StoryStep {
-      return doStep(
-        `drop and reconnect ${box.environmentId} (gen >= ${options.minGeneration})`,
-        (state) =>
-          Effect.gen(function* () {
-            const host = state.host(box);
-            yield* waitSocketNotConnecting(host.sockets.at(-1));
-            host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;
-            host.dropSockets();
-            yield* state.awaitState(box.environmentId, (s) => s.phase === "backoff", "backoff");
-            for (const step of options.whileDisconnected ?? []) {
-              yield* step.run(state);
-            }
-            host.endpointBehavior(host.httpBaseUrl).failSocketOpen = false;
-            yield* state.registry().retryNow(box.environmentId);
-            yield* state.awaitState(
-              box.environmentId,
-              (s) => s.phase === "connected" && s.generation >= options.minGeneration,
-              `reconnected gen ${options.minGeneration}`,
-            );
-          }),
-      );
-    },
-
-    recordDeliveries(box: HostRef, initialMode: ActivityDeliveryMode = "normal"): StoryStep {
-      return doStep(
-        `record activity RPC deliveries on ${box.environmentId} (${initialMode})`,
-        (s) => {
-          const actCtx = getStoryContext(s).activity;
-          const envId = box.environmentId;
-          actCtx.deliveryModes.set(envId, initialMode);
-          const recordDelivery = (visible: boolean) =>
-            Clock.currentTimeMillis.pipe(
-              Effect.map((atMs) => {
-                actCtx.deliveries.push({ envId, visible, atMs });
-              }),
-            );
-          s.host(box).setRpcHandler(
-            WS_METHODS.serverReportClientActivity,
-            ({ socket, request, interrupted }) =>
-              Effect.gen(function* () {
-                const { visible } = decodeActivityReport(request.payload);
-                const mode = actCtx.deliveryModes.get(envId) ?? "normal";
-                if (mode === "delay-bg-2s" && !visible) {
-                  yield* Effect.sleep("2 seconds");
-                } else if (mode === "slow-500ms") {
-                  yield* Effect.sleep("500 millis");
-                } else if (mode === "fail-once" || mode === "fail-always") {
-                  const message = mode === "fail-once" ? "transient" : "offline";
-                  if (mode === "fail-once") actCtx.deliveryModes.set(envId, "normal");
-                  yield* recordDelivery(visible);
-                  socket.sendExitFailure(request.id, authErrorExit(message));
-                  return;
-                } else if (mode === "hang-once") {
-                  actCtx.deliveryModes.set(envId, "normal");
-                  yield* recordDelivery(visible);
-                  return yield* Deferred.await(interrupted);
-                }
-                yield* recordDelivery(visible);
-                socket.sendExitSuccess(request.id, null);
-              }),
-          );
-        },
-      );
-    },
-
-    setDeliveryMode(box: HostRef, mode: ActivityDeliveryMode): StoryStep {
-      return doStep(`set ${box.environmentId} activity mode -> ${mode}`, (state) => {
-        getStoryContext(state).activity.deliveryModes.set(box.environmentId, mode);
-      });
-    },
-
-    awaitWireActivityRequest(
-      box: HostRef,
-      options: { readonly index: number; readonly expectModeAfter?: ActivityDeliveryMode },
-    ): StoryStep {
-      return expectStep(`await wire activity RPC #${options.index} on ${box.environmentId}`, (s) =>
-        Effect.gen(function* () {
-          const req = yield* awaitSocketRequest(s.host(box).sockets.at(-1)!, options.index);
-          expect(req.tag).toBe(WS_METHODS.serverReportClientActivity);
-          yield* Effect.yieldNow;
-          if (options.expectModeAfter !== undefined) {
-            expect(getStoryContext(s).activity.deliveryModes.get(box.environmentId)).toBe(
-              options.expectModeAfter,
-            );
-          }
-        }),
-      );
-    },
-
-    markDeliveries(box?: HostRef): StoryStep {
-      return doStep(
-        box === undefined
-          ? "mark total activity deliveries"
-          : `mark activity deliveries on ${box.environmentId}`,
+      return expectStep(
+        `${box === undefined ? "all hosts" : box.environmentId} activity reports: ${label}`,
         (state) => {
-          const actCtx = getStoryContext(state).activity;
-          actCtx.totalDeliveriesMark = actCtx.deliveries.length;
-          if (box !== undefined) {
-            const envEvents = actCtx.deliveries.filter((d) => d.envId === box.environmentId);
-            actCtx.deliveryMarks.set(box.environmentId, {
-              count: envEvents.length,
-              lastAtMs: envEvents.at(-1)?.atMs,
-            });
-          }
+          const actCtx = storyStore.get(state).activity;
+          const entries = activityEntriesFor(actCtx, box);
+          const markEntry = box === undefined ? undefined : actCtx.marks.get(box.environmentId);
+          const mark = box === undefined ? actCtx.totalMark : (markEntry?.count ?? 0);
+          const entriesSinceMark = entries.slice(mark);
+          const sinceMark = entriesSinceMark.map((d) => d.report);
+          const gapsMsSinceMark = sinceMark.slice(1).map((report, i) => ({
+            gapMs:
+              DateTime.toEpochMillis(report.observedAt) -
+              DateTime.toEpochMillis(sinceMark[i]!.observedAt),
+            prevTtlMs: sinceMark[i]!.ttlMs!,
+          }));
+          check(
+            entries.map((d) => d.report),
+            {
+              mark,
+              lastAtMs: markEntry?.lastAtMs,
+              sinceMark,
+              entriesSinceMark,
+              allVisible: entries.map((d) => d.visible),
+              visibleSinceMark: entriesSinceMark.map((d) => d.visible),
+              gapsMsSinceMark,
+            },
+          );
         },
       );
-    },
-
-    advanceUntilNextDelivery(box: HostRef, options: { readonly maxSeconds: number }): StoryStep {
-      return doStep(`advance until next delivery on ${box.environmentId}`, (state) =>
-        Effect.gen(function* () {
-          const actCtx = getStoryContext(state).activity;
-          const before = actCtx.deliveryMarks.get(box.environmentId)?.count ?? 0;
-          const countForBox = () =>
-            actCtx.deliveries.filter((d) => d.envId === box.environmentId).length;
-          for (let s = 0; s < options.maxSeconds; s += 1) {
-            yield* TestClock.adjust("1 second");
-            if (countForBox() > before) break;
-          }
-          expect(countForBox()).toBe(before + 1);
-        }),
-      );
-    },
-
-    expectDeliveries(
-      box: HostRef,
-      label: string,
-      check: (
-        events: ReadonlyArray<ActivityDeliveryRecord>,
-        helpers: {
-          readonly mark: number;
-          readonly lastGoodAtMs: number | undefined;
-          readonly sinceMark: ReadonlyArray<ActivityDeliveryRecord>;
-          readonly visibleSinceMark: ReadonlyArray<boolean>;
-          readonly allVisible: ReadonlyArray<boolean>;
-        },
-      ) => void,
-    ): StoryStep {
-      return expectStep(`${box.environmentId} activity deliveries: ${label}`, (state) => {
-        const actCtx = getStoryContext(state).activity;
-        const events = actCtx.deliveries.filter((d) => d.envId === box.environmentId);
-        const markEntry = actCtx.deliveryMarks.get(box.environmentId);
-        const mark = markEntry?.count ?? 0;
-        const sinceMark = events.slice(mark);
-        check(events, {
-          mark,
-          lastGoodAtMs: markEntry?.lastAtMs,
-          sinceMark,
-          visibleSinceMark: sinceMark.map((d) => d.visible),
-          allVisible: events.map((d) => d.visible),
-        });
-      });
-    },
-
-    expectTotalDeliveriesUnchanged(): StoryStep {
-      return expectStep("zero further activity deliveries emitted", (state) => {
-        const actCtx = getStoryContext(state).activity;
-        expect(actCtx.deliveries).toHaveLength(actCtx.totalDeliveriesMark);
-      });
     },
   },
 };

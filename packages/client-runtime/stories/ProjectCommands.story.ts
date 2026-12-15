@@ -22,65 +22,85 @@ const SCRATCH_PROJECT: EnvironmentProject = {
 };
 
 describe("Spec: Project Commands and Optimistic File Overlays", () => {
+  it.effect("reopens cached files with SWR while revalidating from the host", () => {
+    const target = Commands.host(ENV_ID, { label: "Target Host" });
+    const foo = { cwd: "/repo", relativePath: "foo" } as const;
+
+    return Story.make({ name: "project-read-file-swr", hosts: [target] })(
+      Commands.serveProjectFiles(target, {
+        files: { foo: "old" },
+        scratchProjectId: SCRATCH_PROJECT_ID,
+        scopes: [AuthFilesystemWriteScope],
+      }),
+      Commands.connect(target),
+
+      Commands.file(target, foo, "open"),
+      Commands.expectFile(target, foo, { contents: "old", readCount: 1 }),
+      Commands.file(target, foo, "close"),
+
+      Commands.setHostFiles(target, { files: { foo: "saved elsewhere" } }),
+      Commands.file(target, foo, { open: { expectWarmContents: "old" } }),
+      Commands.expectFile(target, foo, { contents: "saved elsewhere", readCount: 2 }),
+      Commands.file(target, foo, "close"),
+    );
+  });
+
   it.effect(
-    "reopens files with SWR, manages optimistic file overlays, and waits for openScratch store arrival",
+    "retains saved overlays on read failure, clears them on confirming refresh, and keeps newer drafts",
     () => {
       const target = Commands.host(ENV_ID, { label: "Target Host" });
-      const foo = { cwd: "/repo", relativePath: "foo" } as const;
       const bar = { cwd: "/repo", relativePath: "bar" } as const;
 
-      return Story.make({ name: "project-read-overlay-and-scratch", hosts: [target] })(
+      return Story.make({ name: "project-optimistic-file-overlay", hosts: [target] })(
         Commands.serveProjectFiles(target, {
-          files: { foo: "old", bar: "old" },
+          files: { bar: "old" },
           scratchProjectId: SCRATCH_PROJECT_ID,
           scopes: [AuthFilesystemWriteScope],
         }),
         Commands.connect(target),
 
-        // 1. readFile SWR reopen: warm cache serves previous contents while revalidating.
-        Commands.openFile(target, foo),
-        Commands.expectFileContents(target, foo, "old", { readCount: 1 }),
-        Commands.closeFile(target, foo),
+        Commands.file(target, bar, "open"),
+        Commands.expectFile(target, bar, { contents: "old", rememberAs: "bar-original" }),
 
-        Commands.writeHostFile(target, "foo", "saved elsewhere"),
-        Commands.openFile(target, foo, { expectWarmContents: "old" }),
-        Commands.expectFileContents(target, foo, "saved elsewhere", { readCount: 2 }),
-        Commands.closeFile(target, foo),
-
-        // 2. optimisticFile overlay lifecycle with ProjectReadFileError and newer drafts.
-        Commands.openFile(target, bar),
-        Commands.expectFileContents(target, bar, "old", { rememberAs: "bar-original" }),
-
-        Commands.setSavedOverlay(target, bar, {
+        Commands.setFileOverlay(target, bar, {
           fromRemembered: "bar-original",
           contents: "saved",
+          saved: true,
         }),
-        Commands.setHostFileReadsFail(target, true),
-        Commands.refreshFile(target, bar),
-        Commands.expectFileReadFailed(target, bar),
+        Commands.setHostFiles(target, { failReads: true }),
+        Commands.file(target, bar, "refresh"),
+        Commands.expectFile(target, bar, { failed: true }),
         Commands.expectOverlay(target, bar, "saved"),
 
-        Commands.setHostFileReadsFail(target, false),
-        Commands.refreshFile(target, bar),
-        Commands.expectFileContents(target, bar, "old", { sameAs: "bar-original" }),
+        Commands.setHostFiles(target, { failReads: false }),
+        Commands.file(target, bar, "refresh"),
+        Commands.expectFile(target, bar, { contents: "old", sameAs: "bar-original" }),
         Commands.expectOverlay(target, bar, null),
 
-        Commands.setDraftOverlay(target, bar, {
+        Commands.setFileOverlay(target, bar, {
           fromRemembered: "bar-original",
           contents: "newer draft",
+          saved: false,
         }),
-        Commands.refreshFile(target, bar),
-        Commands.expectFileContents(target, bar, "old"),
+        Commands.file(target, bar, "refresh"),
+        Commands.expectFile(target, bar, { contents: "old" }),
         Commands.expectOverlay(target, bar, "newer draft"),
-
-        // 3. openScratch suspends until the created project reaches the client store.
-        Commands.startOpenScratch(target),
-        Commands.awaitEnsureScratchCalled(target),
-        Commands.expectOpenScratchPending(),
-
-        Commands.deliverProjectToStore(target, SCRATCH_PROJECT),
-        Commands.expectOpenScratchResolved(SCRATCH_PROJECT),
       );
     },
   );
+
+  it.effect("suspends openScratch until the created project arrives in the client store", () => {
+    const target = Commands.host(ENV_ID, { label: "Target Host" });
+
+    return Story.make({ name: "project-open-scratch-arrival", hosts: [target] })(
+      Commands.serveProjectFiles(target, {
+        scratchProjectId: SCRATCH_PROJECT_ID,
+        scopes: [AuthFilesystemWriteScope],
+      }),
+      Commands.connect(target),
+
+      Commands.openScratch(target, "start"),
+      Commands.openScratch(target, { deliver: SCRATCH_PROJECT }),
+    );
+  });
 });

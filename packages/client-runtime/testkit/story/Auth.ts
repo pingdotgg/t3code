@@ -6,10 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { AuthorizedRemoteHttpEnvironment } from "../../src/authorization/service.ts";
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
 import type {
@@ -22,7 +20,7 @@ import { fetchEnvironmentSessionState } from "../../src/state/session.ts";
 import type { FakeHost } from "../FakeHost.ts";
 import type { LinkedRelayEnvironment } from "../FakeRelay.ts";
 import { doStep, expectStep } from "./Actors.ts";
-import type { ClientStoryState, HostRef, StoryStep } from "./Runner.ts";
+import { createStoryStore, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
 
 interface CountSnapshot {
   readonly descriptorFetches: number;
@@ -40,50 +38,51 @@ interface FailureExpectation {
   readonly traceId?: string;
 }
 
-interface AuthStoryContext {
-  readonly attempts: Map<string, Fiber.Fiber<Exit.Exit<unknown, ConnectionAttemptError>>>;
-  readonly concurrentBatches: Map<
-    string,
-    Array<Fiber.Fiber<AuthorizedRemoteHttpEnvironment, ConnectionAttemptError>>
-  >;
-  readonly relayConnectGates: Map<EnvironmentId, Deferred.Deferred<void>>;
-  readonly renewalScopes: Map<string, Scope.Closeable>;
-  readonly savedTokens: Map<string, string>;
-  readonly countBaselines: Map<EnvironmentId, CountSnapshot>;
-  readonly originWsTicketBaselines: Map<string, number>;
-}
+type AuthorizeOptions = (
+  | {
+      readonly mode: "bearer";
+      readonly bearerToken?: string;
+      readonly connectionMethod?: ClientConnectionMethod;
+    }
+  | {
+      readonly mode: "direct-dpop";
+      readonly connectionId?: string;
+      readonly expectHttpAuthTag?: "Dpop" | "Bearer";
+      readonly expectRenewedFrom?: string;
+    }
+  | {
+      readonly mode: "dpop";
+      readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      readonly expectHttpBaseUrl?: string;
+    }
+  | {
+      readonly mode: "dpop-http";
+      readonly rejectedAccessToken?: string;
+      readonly saveTokenAs?: string;
+      readonly expectSameTokenAs?: string;
+      readonly expectDifferentTokenFrom?: string;
+      readonly expectTruthyToken?: boolean;
+    }
+) & { readonly expectFailure?: FailureExpectation };
 
-const storyAuthContexts = new WeakMap<ClientStoryState, AuthStoryContext>();
-
-const getAuthContext = (state: ClientStoryState): AuthStoryContext => {
-  let ctx = storyAuthContexts.get(state);
-  if (ctx === undefined) {
-    ctx = {
-      attempts: new Map(),
-      concurrentBatches: new Map(),
-      relayConnectGates: new Map(),
-      renewalScopes: new Map(),
-      savedTokens: new Map(),
-      countBaselines: new Map(),
-      originWsTicketBaselines: new Map(),
-    };
-    storyAuthContexts.set(state, ctx);
-  }
-  return ctx;
-};
+const authStore = createStoryStore(() => ({
+  attempts: new Map<string, Array<Fiber.Fiber<Exit.Exit<unknown, ConnectionAttemptError>>>>(),
+  relayConnectGates: new Map<EnvironmentId, Deferred.Deferred<void>>(),
+  savedTokens: new Map<string, string>(),
+  countBaselines: new Map<EnvironmentId, CountSnapshot>(),
+  originWsTicketBaselines: new Map<string, number>(),
+}));
 
 const defaultConnectionId = (ref: HostRef): string =>
   `bearer:${ref.environmentId}:${ref.options.httpBaseUrl}`;
 
 const takeCountSnapshot = (state: ClientStoryState, ref: HostRef): CountSnapshot => {
   const host = state.host(ref);
+  const byPath = (path: string) => host.httpRequests.filter((r) => r.pathname === path).length;
   return {
-    descriptorFetches: host.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment")
-      .length,
-    wsTicketFetches: host.httpRequests.filter(
-      (r) => r.pathname === "/api/auth/websocket-ticket/rpc",
-    ).length,
-    tokenExchanges: host.httpRequests.filter((r) => r.pathname === "/oauth/token").length,
+    descriptorFetches: byPath("/.well-known/t3/environment"),
+    wsTicketFetches: byPath("/api/auth/websocket-ticket/rpc"),
+    tokenExchanges: byPath("/oauth/token"),
     hostHttpRequests: host.httpRequests.length,
     relayConnects: state.relay.connectCalls.length,
     sockets: host.sockets.length,
@@ -97,6 +96,12 @@ const originWsTicketCount = (state: ClientStoryState, ref: HostRef, origin: stri
       (r) => r.url.startsWith(origin) && r.pathname === "/api/auth/websocket-ticket/rpc",
     ).length;
 
+const requireKey = <K, V>(map: Map<K, V>, key: K, label: string): V => {
+  const value = map.get(key);
+  if (value === undefined) throw new Error(`${label} '${String(key)}' not found`);
+  return value;
+};
+
 const assertFailureExit = (
   exit: Exit.Exit<unknown, ConnectionAttemptError>,
   expected?: FailureExpectation,
@@ -106,172 +111,120 @@ const assertFailureExit = (
   const reason = exit.cause.reasons[0];
   expect(reason?._tag).toBe("Fail");
   if (reason?._tag !== "Fail") return;
-  const err = reason.error;
-  if (expected.tag !== undefined) {
-    expect(err._tag).toBe(expected.tag);
-  }
-  if (expected.reason !== undefined) {
-    expect(err.reason).toBe(expected.reason);
-  }
-  if (expected.failureCause !== undefined) {
-    expect(err._tag).toBe("ConnectionBlockedError");
-    if (err._tag === "ConnectionBlockedError") {
-      expect(err.failureCause).toBe(expected.failureCause);
-    }
-  }
-  if (expected.traceId !== undefined) {
-    expect(err._tag).toBe("ConnectionBlockedError");
-    if (err._tag === "ConnectionBlockedError") {
-      expect(err.traceId).toBe(expected.traceId);
-    }
-  }
+  const { tag, ...rest } = expected;
+  const match: Record<string, unknown> = { ...rest };
+  if (tag !== undefined) match._tag = tag;
+  if (Object.keys(match).length > 0) expect(reason.error).toMatchObject(match);
 };
 
-const requireLinkedRelayEnv = (state: ClientStoryState, ref: HostRef): LinkedRelayEnvironment => {
-  const linked = state.relay.environments.get(ref.environmentId);
-  if (linked === undefined) {
-    throw new Error(`Relay has no linked host '${ref.environmentId}'`);
-  }
-  return linked;
+const assertDirectDpopRenewed = (
+  state: ClientStoryState,
+  connectionId: string,
+  previousToken: string,
+): void => {
+  const cred = state.storage.credentials.get(connectionId);
+  expect(cred?._tag).toBe("DpopConnectionCredential");
+  if (cred?._tag === "DpopConnectionCredential") expect(cred.accessToken).not.toBe(previousToken);
 };
 
-const requireAttemptFiber = (state: ClientStoryState, name: string) => {
-  const fiber = getAuthContext(state).attempts.get(name);
-  if (fiber === undefined) {
-    throw new Error(`No auth attempt fiber named '${name}'`);
-  }
-  return fiber;
-};
+const runAuthCall = <A>(
+  effect: Effect.Effect<A, ConnectionAttemptError>,
+  expectFailure?: FailureExpectation,
+  onSuccess?: (value: A) => void,
+): Effect.Effect<void, ConnectionAttemptError> =>
+  expectFailure !== undefined
+    ? Effect.exit(effect).pipe(Effect.map((exit) => assertFailureExit(exit, expectFailure)))
+    : effect.pipe(Effect.map((value) => onSuccess?.(value)));
 
-const requireSavedToken = (state: ClientStoryState, key: string): string => {
-  const token = getAuthContext(state).savedTokens.get(key);
-  if (token === undefined) {
-    throw new Error(`No saved auth token named '${key}'`);
-  }
-  return token;
-};
-
-const createTrackedRenewalScope = Effect.fn("AuthStory.createTrackedRenewalScope")(function* (
-  ctx: AuthStoryContext,
-  name: string,
-) {
-  const existing = ctx.renewalScopes.get(name);
-  if (existing !== undefined) {
-    ctx.renewalScopes.delete(name);
-    yield* Scope.close(existing, Exit.void);
-  }
-  const scope = yield* Scope.make();
-  ctx.renewalScopes.set(name, scope);
-  yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => {
-      if (ctx.renewalScopes.get(name) !== scope) return Effect.void;
-      ctx.renewalScopes.delete(name);
-      return Scope.close(scope, Exit.void);
-    }),
-  );
-  return scope;
-});
+const COUNT_KEYS = [
+  ["descriptorFetches", "descriptorFetchesDelta"],
+  ["tokenExchanges", "tokenExchangesDelta"],
+  ["hostHttpRequests", "hostHttpRequestsDelta"],
+  ["relayConnects", "relayConnectsDelta"],
+  ["sockets", "socketsDelta"],
+] as const;
 
 export const Auth = {
-  startBearerAttempt(
+  setIdentity(
     ref: HostRef,
-    options: {
-      readonly as: string;
-      readonly bearerToken?: string;
-      readonly connectionMethod?: ClientConnectionMethod;
+    environmentId: EnvironmentId | string | null,
+    options?: { readonly origin?: string },
+  ): StoryStep {
+    return doStep(
+      `set identity for ${options?.origin ?? ref.environmentId} -> ${environmentId ?? "original"}`,
+      (state) => {
+        const host = state.host(ref);
+        const nextId =
+          environmentId === null
+            ? ref.environmentId
+            : typeof environmentId === "string"
+              ? EnvironmentId.make(environmentId)
+              : environmentId;
+        if (options?.origin !== undefined) {
+          host.endpointBehavior(options.origin).descriptorOverride =
+            environmentId === null ? null : { ...host.descriptor, environmentId: nextId };
+        } else {
+          host.descriptor = { ...host.descriptor, environmentId: nextId };
+        }
+      },
+    );
+  },
+
+  setHostFault(
+    ref: HostRef,
+    patch: {
+      readonly wsTicket?: Parameters<FakeHost["setWebSocketTicketFault"]>[0];
+      readonly tokenExchange?: Parameters<FakeHost["setTokenExchangeBehavior"]>[0];
     },
   ): StoryStep {
-    return doStep(`start bearer auth '${options.as}' against ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const host = state.host(ref);
-        const fiber = yield* state
-          .auth()
-          .authorizeBearer({
-            expectedEnvironmentId: ref.environmentId,
-            httpBaseUrl: host.httpBaseUrl,
-            wsBaseUrl: host.wsBaseUrl,
-            bearerToken: options.bearerToken ?? "tok",
-            connectionMethod: options.connectionMethod ?? "direct",
-          })
-          .pipe(Effect.exit, Effect.forkScoped);
-        getAuthContext(state).attempts.set(options.as, fiber);
-      }),
-    );
-  },
-
-  startDpopHttpAttempt(ref: HostRef, options: { readonly as: string }): StoryStep {
-    return doStep(`start DPoP HTTP auth '${options.as}' against ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const fiber = yield* state
-          .auth()
-          .authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId })
-          .pipe(Effect.exit, Effect.forkScoped);
-        getAuthContext(state).attempts.set(options.as, fiber);
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-      }),
-    );
-  },
-
-  expectAttemptPending(name: string): StoryStep {
-    return expectStep(`auth attempt '${name}' is still pending`, (state) => {
-      expect(requireAttemptFiber(state, name).pollUnsafe()).toBeUndefined();
+    return doStep(`configure host auth fault on ${ref.environmentId}`, (state) => {
+      const host = state.host(ref);
+      if (patch.wsTicket !== undefined) host.setWebSocketTicketFault(patch.wsTicket);
+      if (patch.tokenExchange !== undefined) host.setTokenExchangeBehavior(patch.tokenExchange);
     });
   },
 
-  expectAttemptFailed(name: string, expected?: FailureExpectation): StoryStep {
-    return expectStep(`auth attempt '${name}' failed`, (state) =>
+  setRelay(
+    ref: HostRef,
+    patch: {
+      readonly connectFault?: Exclude<LinkedRelayEnvironment["connectFault"], undefined>;
+      readonly endpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      readonly environmentIdOverride?: string | null;
+      readonly gate?: "hold" | "release";
+    },
+  ): StoryStep {
+    return doStep(`configure relay state for ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const exit = yield* Fiber.join(requireAttemptFiber(state, name));
-        assertFailureExit(exit, expected);
+        const linked = requireKey(state.relay.environments, ref.environmentId, "Relay host");
+        if (patch.connectFault !== undefined) linked.connectFault = patch.connectFault;
+        if (patch.endpoint !== undefined)
+          linked.endpoint = { ...linked.endpoint, ...patch.endpoint };
+        if (patch.environmentIdOverride !== undefined) {
+          linked.connectEnvironmentIdOverride =
+            patch.environmentIdOverride === null
+              ? undefined
+              : EnvironmentId.make(patch.environmentIdOverride);
+        }
+        if (patch.gate === "hold") {
+          const gate = yield* Deferred.make<void>();
+          linked.connectFault = { kind: "gate", gate };
+          authStore.get(state).relayConnectGates.set(ref.environmentId, gate);
+        } else if (patch.gate === "release") {
+          const gates = authStore.get(state).relayConnectGates;
+          const gate = requireKey(gates, ref.environmentId, "Relay /connect gate");
+          gates.delete(ref.environmentId);
+          linked.connectFault = null;
+          yield* Deferred.succeed(gate, undefined);
+        }
       }),
     );
   },
 
-  authorizeBearer(
-    ref: HostRef,
-    options?: {
-      readonly bearerToken?: string;
-      readonly connectionMethod?: ClientConnectionMethod;
-    },
-  ): StoryStep {
-    return doStep(`authorize bearer on ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const host = state.host(ref);
-        yield* state.auth().authorizeBearer({
-          expectedEnvironmentId: ref.environmentId,
-          httpBaseUrl: host.httpBaseUrl,
-          wsBaseUrl: host.wsBaseUrl,
-          bearerToken: options?.bearerToken ?? "tok",
-          connectionMethod: options?.connectionMethod ?? "direct",
-        });
-      }),
-    );
-  },
-
-  expectBearerBlocked(
-    ref: HostRef,
-    expected: {
-      readonly reason: ConnectionBlockedError["reason"];
-      readonly bearerToken?: string;
-      readonly connectionMethod?: ClientConnectionMethod;
-    },
-  ): StoryStep {
-    return expectStep(`bearer auth on ${ref.environmentId} blocked (${expected.reason})`, (state) =>
-      Effect.gen(function* () {
-        const host = state.host(ref);
-        const exit = yield* Effect.exit(
-          state.auth().authorizeBearer({
-            expectedEnvironmentId: ref.environmentId,
-            httpBaseUrl: host.httpBaseUrl,
-            wsBaseUrl: host.wsBaseUrl,
-            bearerToken: expected.bearerToken ?? "tok",
-            connectionMethod: expected.connectionMethod ?? "direct",
-          }),
-        );
-        assertFailureExit(exit, { tag: "ConnectionBlockedError", reason: expected.reason });
-      }),
-    );
+  setCloudState(mode: "signed-out" | "pending"): StoryStep {
+    return doStep(`set cloud account state -> ${mode}`, (state) => {
+      if (mode === "signed-out") state.platform.signOutCloud();
+      else state.platform.setCloudPending();
+    });
   },
 
   rememberCheckedDescriptor(
@@ -290,73 +243,10 @@ export const Auth = {
           : Option.some(
               options.environmentId === undefined
                 ? host.descriptor
-                : {
-                    ...host.descriptor,
-                    environmentId: EnvironmentId.make(options.environmentId),
-                  },
+                : { ...host.descriptor, environmentId: EnvironmentId.make(options.environmentId) },
             );
       return state.auth().rememberCheckedDescriptor(host.httpBaseUrl, descriptor, options.keepHost);
     });
-  },
-
-  impersonate(ref: HostRef, environmentId: string): StoryStep {
-    return doStep(`host ${ref.environmentId} advertises identity '${environmentId}'`, (state) => {
-      const host = state.host(ref);
-      host.descriptor = {
-        ...host.descriptor,
-        environmentId: EnvironmentId.make(environmentId),
-      };
-    });
-  },
-
-  restoreIdentity(ref: HostRef): StoryStep {
-    return doStep(`restore host ${ref.environmentId} identity`, (state) => {
-      const host = state.host(ref);
-      host.descriptor = {
-        ...host.descriptor,
-        environmentId: ref.environmentId,
-      };
-    });
-  },
-
-  impersonateOrigin(ref: HostRef, origin: string, environmentId: string): StoryStep {
-    return doStep(`origin ${origin} advertises identity '${environmentId}'`, (state) => {
-      const host = state.host(ref);
-      host.endpointBehavior(origin).descriptorOverride = {
-        ...host.descriptor,
-        environmentId: EnvironmentId.make(environmentId),
-      };
-    });
-  },
-
-  restoreOriginIdentity(ref: HostRef, origin: string): StoryStep {
-    return doStep(`restore origin ${origin} identity`, (state) => {
-      state.host(ref).endpointBehavior(origin).descriptorOverride = null;
-    });
-  },
-
-  setWsTicketFault(
-    ref: HostRef,
-    fault: Parameters<FakeHost["setWebSocketTicketFault"]>[0],
-  ): StoryStep {
-    return doStep(
-      `configure WS ticket fault on ${ref.environmentId} (${fault === null ? "clear" : String(fault.status)})`,
-      (state) => {
-        state.host(ref).setWebSocketTicketFault(fault);
-      },
-    );
-  },
-
-  setTokenExchangeBehavior(
-    ref: HostRef,
-    behavior: Parameters<FakeHost["setTokenExchangeBehavior"]>[0],
-  ): StoryStep {
-    return doStep(
-      `configure /oauth/token behavior on ${ref.environmentId} (${behavior === null ? "clear" : "fault"})`,
-      (state) => {
-        state.host(ref).setTokenExchangeBehavior(behavior);
-      },
-    );
   },
 
   seedDirectDpop(
@@ -368,11 +258,9 @@ export const Auth = {
     },
   ): StoryStep {
     return doStep(`seed direct DPoP credential for ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const connectionId = options.connectionId ?? defaultConnectionId(ref);
+      Effect.map(Clock.currentTimeMillis, (now) => {
         state.storage.credentials.set(
-          connectionId,
+          options.connectionId ?? defaultConnectionId(ref),
           new DpopConnectionCredential({
             accessToken: options.accessToken,
             expiresAtEpochMs: now + options.expiresInMs,
@@ -382,149 +270,144 @@ export const Auth = {
     );
   },
 
-  authorizeDirectDpop(
+  setRelayDpop(
     ref: HostRef,
-    options?: {
-      readonly connectionId?: string;
-      readonly expectHttpAuthTag?: "Dpop" | "Bearer";
-      readonly expectRenewedFrom?: string;
-    },
+    update: null | { readonly accessToken?: string; readonly expiresInMs?: number },
   ): StoryStep {
-    return doStep(`authorize direct DPoP on ${ref.environmentId}`, (state) =>
+    return doStep(`update cached relay DPoP for ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const host = state.host(ref);
-        const connectionId = options?.connectionId ?? defaultConnectionId(ref);
-        const prepared = yield* state.auth().authorizeDirectDpop({
-          connectionId,
-          expectedEnvironmentId: ref.environmentId,
-          httpBaseUrl: host.httpBaseUrl,
-          wsBaseUrl: host.wsBaseUrl,
-        });
-        if (options?.expectHttpAuthTag !== undefined) {
-          expect(prepared.httpAuthorization?._tag).toBe(options.expectHttpAuthTag);
+        if (update === null) {
+          state.storage.dpopTokens.delete(ref.environmentId);
+          return;
         }
-        if (options?.expectRenewedFrom !== undefined) {
-          const renewedCred = state.storage.credentials.get(connectionId);
-          expect(renewedCred?._tag).toBe("DpopConnectionCredential");
-          if (renewedCred?._tag === "DpopConnectionCredential") {
-            expect(renewedCred.accessToken).not.toBe(options.expectRenewedFrom);
-          }
-        }
+        const now = yield* Clock.currentTimeMillis;
+        const cached = state.storage.dpopTokens.get(ref.environmentId);
+        expect(cached).toBeDefined();
+        if (cached === undefined) return;
+        state.storage.dpopTokens.set(
+          ref.environmentId,
+          new TokenStore.RemoteDpopAccessToken({
+            ...cached,
+            ...(update.accessToken === undefined ? {} : { accessToken: update.accessToken }),
+            ...(update.expiresInMs === undefined
+              ? {}
+              : { expiresAtEpochMs: now + update.expiresInMs }),
+          }),
+        );
       }),
     );
   },
 
-  expectDirectDpopBlocked(
+  saveRelayToken(ref: HostRef, as: string): StoryStep {
+    return doStep(`save relay DPoP token '${as}' for ${ref.environmentId}`, (state) => {
+      const token = state.storage.dpopTokens.get(ref.environmentId)?.accessToken;
+      if (token === undefined)
+        throw new Error(`No cached relay DPoP token for '${ref.environmentId}'`);
+      authStore.get(state).savedTokens.set(as, token);
+    });
+  },
+
+  expectDpopCache(
     ref: HostRef,
     expected: {
+      readonly relayAbsent?: boolean;
+      readonly relaySameAs?: string;
+      readonly directRenewedFrom?: string;
       readonly connectionId?: string;
-      readonly reason?: ConnectionBlockedError["reason"];
-      readonly failureCause?: string;
-      readonly traceId?: string;
     },
   ): StoryStep {
-    return expectStep(
-      `direct DPoP on ${ref.environmentId} blocked (${expected.failureCause ?? expected.reason ?? "blocked"})`,
-      (state) =>
-        Effect.gen(function* () {
-          const host = state.host(ref);
-          const connectionId = expected.connectionId ?? defaultConnectionId(ref);
-          const exit = yield* Effect.exit(
+    return expectStep(`verify cached DPoP state for ${ref.environmentId}`, (state) => {
+      if (expected.relayAbsent === true)
+        expect(state.storage.dpopTokens.has(ref.environmentId)).toBe(false);
+      if (expected.relaySameAs !== undefined) {
+        expect(state.storage.dpopTokens.get(ref.environmentId)?.accessToken).toBe(
+          requireKey(authStore.get(state).savedTokens, expected.relaySameAs, "Saved token"),
+        );
+      }
+      if (expected.directRenewedFrom !== undefined) {
+        assertDirectDpopRenewed(
+          state,
+          expected.connectionId ?? defaultConnectionId(ref),
+          expected.directRenewedFrom,
+        );
+      }
+    });
+  },
+
+  authorize(ref: HostRef, options: AuthorizeOptions): StoryStep {
+    return doStep(`authorize (${options.mode}) on ${ref.environmentId}`, (state) => {
+      const host = state.host(ref);
+      switch (options.mode) {
+        case "bearer":
+          return runAuthCall(
+            state.auth().authorizeBearer({
+              expectedEnvironmentId: ref.environmentId,
+              httpBaseUrl: host.httpBaseUrl,
+              wsBaseUrl: host.wsBaseUrl,
+              bearerToken: options.bearerToken ?? "tok",
+              connectionMethod: options.connectionMethod ?? "direct",
+            }),
+            options.expectFailure,
+          );
+        case "direct-dpop": {
+          const connectionId = options.connectionId ?? defaultConnectionId(ref);
+          return runAuthCall(
             state.auth().authorizeDirectDpop({
               connectionId,
               expectedEnvironmentId: ref.environmentId,
               httpBaseUrl: host.httpBaseUrl,
               wsBaseUrl: host.wsBaseUrl,
             }),
+            options.expectFailure,
+            (prepared) => {
+              if (options.expectHttpAuthTag !== undefined) {
+                expect(prepared.httpAuthorization?._tag).toBe(options.expectHttpAuthTag);
+              }
+              if (options.expectRenewedFrom !== undefined) {
+                assertDirectDpopRenewed(state, connectionId, options.expectRenewedFrom);
+              }
+            },
           );
-          assertFailureExit(exit, {
-            tag: "ConnectionBlockedError",
-            ...(expected.reason === undefined ? {} : { reason: expected.reason }),
-            ...(expected.failureCause === undefined ? {} : { failureCause: expected.failureCause }),
-            ...(expected.traceId === undefined ? {} : { traceId: expected.traceId }),
-          });
-        }),
-    );
-  },
-
-  expectDirectDpopRenewed(
-    ref: HostRef,
-    options: { readonly connectionId?: string; readonly previousToken: string },
-  ): StoryStep {
-    return expectStep(`direct DPoP credential renewed for ${ref.environmentId}`, (state) => {
-      const connectionId = options.connectionId ?? defaultConnectionId(ref);
-      const renewed = state.storage.credentials.get(connectionId);
-      expect(renewed?._tag).toBe("DpopConnectionCredential");
-      if (renewed?._tag === "DpopConnectionCredential") {
-        expect(renewed.accessToken).not.toBe(options.previousToken);
+        }
+        case "dpop":
+          return runAuthCall(
+            state.auth().authorizeDpop({
+              expectedEnvironmentId: ref.environmentId,
+              ...(options.directEndpoint === undefined
+                ? {}
+                : { directEndpoint: options.directEndpoint }),
+            }),
+            options.expectFailure,
+            (prepared) => {
+              if (options.expectHttpBaseUrl !== undefined)
+                expect(prepared.httpBaseUrl).toBe(options.expectHttpBaseUrl);
+            },
+          );
+        case "dpop-http":
+          return runAuthCall(
+            state.auth().authorizeDpopHttp({
+              expectedEnvironmentId: ref.environmentId,
+              ...(options.rejectedAccessToken === undefined
+                ? {}
+                : { rejectedAccessToken: options.rejectedAccessToken }),
+            }),
+            options.expectFailure,
+            (result) => {
+              const token = result.httpAuthorization.accessToken;
+              const saved = authStore.get(state).savedTokens;
+              if (options.expectTruthyToken === true) expect(token).toBeTruthy();
+              if (options.expectSameTokenAs !== undefined) {
+                expect(token).toBe(requireKey(saved, options.expectSameTokenAs, "Saved token"));
+              }
+              if (options.expectDifferentTokenFrom !== undefined) {
+                expect(token).not.toBe(
+                  requireKey(saved, options.expectDifferentTokenFrom, "Saved token"),
+                );
+              }
+              if (options.saveTokenAs !== undefined) saved.set(options.saveTokenAs, token);
+            },
+          );
       }
-    });
-  },
-
-  expireRelayDpop(ref: HostRef, options: { readonly accessToken: string }): StoryStep {
-    return doStep(`expire cached relay DPoP token for ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const cached = state.storage.dpopTokens.get(ref.environmentId);
-        expect(cached).toBeDefined();
-        if (cached === undefined) return;
-        state.storage.dpopTokens.set(
-          ref.environmentId,
-          new TokenStore.RemoteDpopAccessToken({
-            ...cached,
-            accessToken: options.accessToken,
-            expiresAtEpochMs: now - 1_000,
-          }),
-        );
-      }),
-    );
-  },
-
-  setRelayDpopExpiry(ref: HostRef, options: { readonly expiresInMs: number }): StoryStep {
-    return doStep(`set relay DPoP expiry for ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const cached = state.storage.dpopTokens.get(ref.environmentId);
-        expect(cached).toBeDefined();
-        if (cached === undefined) return;
-        state.storage.dpopTokens.set(
-          ref.environmentId,
-          new TokenStore.RemoteDpopAccessToken({
-            ...cached,
-            expiresAtEpochMs: now + options.expiresInMs,
-          }),
-        );
-      }),
-    );
-  },
-
-  clearRelayDpop(ref: HostRef): StoryStep {
-    return doStep(`clear cached relay DPoP token for ${ref.environmentId}`, (state) => {
-      state.storage.dpopTokens.delete(ref.environmentId);
-    });
-  },
-
-  rememberRelayDpopToken(ref: HostRef, as: string): StoryStep {
-    return doStep(`remember relay DPoP token '${as}' for ${ref.environmentId}`, (state) => {
-      const token = state.storage.dpopTokens.get(ref.environmentId)?.accessToken;
-      if (token === undefined) {
-        throw new Error(`No cached relay DPoP token for '${ref.environmentId}'`);
-      }
-      getAuthContext(state).savedTokens.set(as, token);
-    });
-  },
-
-  expectRelayDpopToken(ref: HostRef, options: { readonly sameAs: string }): StoryStep {
-    return expectStep(`relay DPoP token matches '${options.sameAs}'`, (state) => {
-      expect(state.storage.dpopTokens.get(ref.environmentId)?.accessToken).toBe(
-        requireSavedToken(state, options.sameAs),
-      );
-    });
-  },
-
-  expectNoRelayDpop(ref: HostRef): StoryStep {
-    return expectStep(`no relay DPoP token cached for ${ref.environmentId}`, (state) => {
-      expect(state.storage.dpopTokens.has(ref.environmentId)).toBe(false);
     });
   },
 
@@ -535,9 +418,8 @@ export const Auth = {
     return doStep(`fetch HTTP session state on ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
         const prepared = yield* state.currentPrepared(ref.environmentId);
-        if (prepared === undefined) {
+        if (prepared === undefined)
           throw new Error(`No prepared connection for '${ref.environmentId}'`);
-        }
         const signer = yield* ManagedRelay.ManagedRelayDpopSigner.pipe(
           Effect.provide(state.runtimeContext()),
         );
@@ -546,10 +428,8 @@ export const Auth = {
           signer: Option.some(signer),
           remoteAuthorization: Option.some(state.auth()),
         }).pipe(Effect.provide(state.runtimeContext()));
-
         if (options.expectFailure === true) {
-          const exit = yield* Effect.exit(call);
-          expect(Exit.isFailure(exit)).toBe(true);
+          expect(Exit.isFailure(yield* Effect.exit(call))).toBe(true);
           return;
         }
         const sessionState = yield* call;
@@ -560,313 +440,124 @@ export const Auth = {
     );
   },
 
-  authorizeDpop(
+  startAttempt(
     ref: HostRef,
-    options?: {
-      readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
-      readonly expectHttpBaseUrl?: string;
+    options: {
+      readonly as: string;
+      readonly kind: "bearer" | "dpop-http";
+      readonly count?: number;
+      readonly bearerToken?: string;
+      readonly connectionMethod?: ClientConnectionMethod;
     },
   ): StoryStep {
-    return doStep(`authorize DPoP on ${ref.environmentId}`, (state) =>
+    return doStep(`start ${options.kind} auth '${options.as}' on ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
-        const prepared = yield* state.auth().authorizeDpop({
-          expectedEnvironmentId: ref.environmentId,
-          ...(options?.directEndpoint === undefined
-            ? {}
-            : { directEndpoint: options.directEndpoint }),
-        });
-        if (options?.expectHttpBaseUrl !== undefined) {
-          expect(prepared.httpBaseUrl).toBe(options.expectHttpBaseUrl);
-        }
-      }),
-    );
-  },
-
-  expectAuthorizeDpopFailed(
-    ref: HostRef,
-    options?: FailureExpectation & {
-      readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
-    },
-  ): StoryStep {
-    return expectStep(`authorize DPoP fails on ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const exit = yield* Effect.exit(
-          state.auth().authorizeDpop({
-            expectedEnvironmentId: ref.environmentId,
-            ...(options?.directEndpoint === undefined
-              ? {}
-              : { directEndpoint: options.directEndpoint }),
-          }),
+        const host = state.host(ref);
+        const call: Effect.Effect<unknown, ConnectionAttemptError> =
+          options.kind === "bearer"
+            ? state.auth().authorizeBearer({
+                expectedEnvironmentId: ref.environmentId,
+                httpBaseUrl: host.httpBaseUrl,
+                wsBaseUrl: host.wsBaseUrl,
+                bearerToken: options.bearerToken ?? "tok",
+                connectionMethod: options.connectionMethod ?? "direct",
+              })
+            : state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId });
+        const fibers = yield* Effect.forEach(Array.from({ length: options.count ?? 1 }), () =>
+          call.pipe(Effect.exit, Effect.forkScoped),
         );
-        assertFailureExit(exit, options);
-      }),
-    );
-  },
-
-  authorizeDpopHttp(
-    ref: HostRef,
-    options?: {
-      readonly rejectedAccessToken?: string;
-      readonly saveTokenAs?: string;
-      readonly expectSameTokenAs?: string;
-      readonly expectDifferentTokenFrom?: string;
-      readonly expectTruthyToken?: boolean;
-    },
-  ): StoryStep {
-    return doStep(`authorize DPoP HTTP on ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const result = yield* state.auth().authorizeDpopHttp({
-          expectedEnvironmentId: ref.environmentId,
-          ...(options?.rejectedAccessToken === undefined
-            ? {}
-            : { rejectedAccessToken: options.rejectedAccessToken }),
-        });
-        const token = result.httpAuthorization.accessToken;
-        if (options?.expectTruthyToken === true) {
-          expect(token).toBeTruthy();
-        }
-        if (options?.expectSameTokenAs !== undefined) {
-          expect(token).toBe(requireSavedToken(state, options.expectSameTokenAs));
-        }
-        if (options?.expectDifferentTokenFrom !== undefined) {
-          expect(token).not.toBe(requireSavedToken(state, options.expectDifferentTokenFrom));
-        }
-        if (options?.saveTokenAs !== undefined) {
-          getAuthContext(state).savedTokens.set(options.saveTokenAs, token);
-        }
-      }),
-    );
-  },
-
-  expectAuthorizeDpopHttpFailed(ref: HostRef, expected?: FailureExpectation): StoryStep {
-    return expectStep(`authorize DPoP HTTP fails on ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const exit = yield* Effect.exit(
-          state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId }),
-        );
-        assertFailureExit(exit, expected);
-      }),
-    );
-  },
-
-  startConcurrentDpopHttp(
-    ref: HostRef,
-    options: { readonly as: string; readonly count: number },
-  ): StoryStep {
-    return doStep(
-      `start ${options.count} concurrent DPoP HTTP requests '${options.as}' on ${ref.environmentId}`,
-      (state) =>
-        Effect.gen(function* () {
-          const fibers = yield* Effect.forEach(Array.from({ length: options.count }), () =>
-            state
-              .auth()
-              .authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId })
-              .pipe(Effect.forkScoped),
-          );
-          getAuthContext(state).concurrentBatches.set(options.as, fibers);
+        authStore.get(state).attempts.set(options.as, fibers);
+        if (options.kind === "dpop-http") {
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
-        }),
+        }
+      }),
     );
   },
 
-  interruptConcurrentInitiator(name: string): StoryStep {
-    return doStep(`interrupt initiator of concurrent batch '${name}'`, (state) =>
+  interruptFirst(name: string): StoryStep {
+    return doStep(`interrupt initiator of attempt '${name}'`, (state) =>
       Effect.gen(function* () {
-        const fibers = getAuthContext(state).concurrentBatches.get(name);
-        if (fibers === undefined || fibers.length === 0) {
-          throw new Error(`No concurrent DPoP HTTP batch named '${name}'`);
-        }
-        const initiator = fibers[0]!;
-        getAuthContext(state).concurrentBatches.set(name, fibers.slice(1));
+        const attempts = authStore.get(state).attempts;
+        const fibers = requireKey(attempts, name, "Auth attempt");
+        const initiator = fibers[0];
+        if (initiator === undefined) throw new Error(`Empty auth attempt '${name}'`);
+        attempts.set(name, fibers.slice(1));
         yield* Fiber.interrupt(initiator);
       }),
     );
   },
 
-  expectConcurrentDpopHttpSharedToken(
+  expectAttempt(
     name: string,
-    options: { readonly expectedCount: number; readonly saveTokenAs?: string },
+    expected:
+      | "pending"
+      | { readonly failed: FailureExpectation }
+      | { readonly sharedToken: { readonly count: number; readonly saveAs?: string } },
   ): StoryStep {
-    return expectStep(
-      `concurrent batch '${name}' (${options.expectedCount} waiters) shares one token`,
-      (state) =>
-        Effect.gen(function* () {
-          const fibers = getAuthContext(state).concurrentBatches.get(name);
-          if (fibers === undefined) {
-            throw new Error(`No concurrent DPoP HTTP batch named '${name}'`);
-          }
-          const results = yield* Effect.forEach(fibers, Fiber.join);
-          expect(results).toHaveLength(options.expectedCount);
-          const tokens = results.map((r) => r.httpAuthorization.accessToken);
-          expect(new Set(tokens).size).toBe(1);
-          if (options.saveTokenAs !== undefined && tokens[0] !== undefined) {
-            getAuthContext(state).savedTokens.set(options.saveTokenAs, tokens[0]);
-          }
-        }),
-    );
-  },
-
-  expectConcurrentDpopHttpAllFail(ref: HostRef, options: { readonly count: number }): StoryStep {
-    return expectStep(
-      `${options.count} concurrent DPoP HTTP requests all fail on ${ref.environmentId}`,
-      (state) =>
-        Effect.gen(function* () {
-          const exits = yield* Effect.all(
-            Array.from({ length: options.count }, () =>
-              state
-                .auth()
-                .authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId })
-                .pipe(Effect.exit),
-            ),
-            { concurrency: "unbounded" },
-          );
-          expect(exits.every(Exit.isFailure)).toBe(true);
-        }),
-    );
-  },
-
-  gateRelayConnect(ref: HostRef): StoryStep {
-    return doStep(`gate relay /connect for ${ref.environmentId}`, (state) =>
+    return expectStep(`verify auth attempt '${name}'`, (state) =>
       Effect.gen(function* () {
-        const gate = yield* Deferred.make<void>();
-        requireLinkedRelayEnv(state, ref).connectFault = { kind: "gate", gate };
-        getAuthContext(state).relayConnectGates.set(ref.environmentId, gate);
-      }),
-    );
-  },
-
-  releaseRelayConnect(ref: HostRef): StoryStep {
-    return doStep(`release relay /connect gate for ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getAuthContext(state);
-        const gate = ctx.relayConnectGates.get(ref.environmentId);
-        if (gate === undefined) {
-          throw new Error(`No relay /connect gate active for '${ref.environmentId}'`);
+        const fibers = requireKey(authStore.get(state).attempts, name, "Auth attempt");
+        if (expected === "pending") {
+          for (const fiber of fibers) expect(fiber.pollUnsafe()).toBeUndefined();
+          return;
         }
-        ctx.relayConnectGates.delete(ref.environmentId);
-        requireLinkedRelayEnv(state, ref).connectFault = null;
-        yield* Deferred.succeed(gate, undefined);
-      }),
-    );
-  },
-
-  setRelayConnectFault(
-    ref: HostRef,
-    fault: Exclude<LinkedRelayEnvironment["connectFault"], undefined>,
-  ): StoryStep {
-    return doStep(
-      `set relay /connect fault on ${ref.environmentId} (${fault === null ? "clear" : fault.kind})`,
-      (state) => {
-        requireLinkedRelayEnv(state, ref).connectFault = fault;
-      },
-    );
-  },
-
-  rotateRelayEndpoint(
-    ref: HostRef,
-    endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
-  ): StoryStep {
-    return doStep(
-      `rotate relay endpoint for ${ref.environmentId} to ${endpoint.httpBaseUrl}`,
-      (state) => {
-        const linked = requireLinkedRelayEnv(state, ref);
-        linked.endpoint = {
-          ...linked.endpoint,
-          httpBaseUrl: endpoint.httpBaseUrl,
-          wsBaseUrl: endpoint.wsBaseUrl,
-        };
-      },
-    );
-  },
-
-  setRelayConnectEnvironmentIdOverride(ref: HostRef, environmentId: string | undefined): StoryStep {
-    return doStep(
-      `set relay /connect environmentId override on ${ref.environmentId} (${environmentId ?? "clear"})`,
-      (state) => {
-        requireLinkedRelayEnv(state, ref).connectEnvironmentIdOverride =
-          environmentId === undefined ? undefined : EnvironmentId.make(environmentId);
-      },
-    );
-  },
-
-  signOutCloudOnly(): StoryStep {
-    return doStep("sign out cloud account (mid-flight)", (state) => {
-      state.platform.signOutCloud();
-    });
-  },
-
-  setCloudPending(): StoryStep {
-    return doStep("set cloud session to pending", (state) => {
-      state.platform.setCloudPending();
-    });
-  },
-
-  startProactiveRelayRenewal(ref: HostRef, options: { readonly as: string }): StoryStep {
-    return doStep(`start proactive relay DPoP renewal '${options.as}'`, (state) =>
-      Effect.gen(function* () {
-        const cached = state.storage.dpopTokens.get(ref.environmentId);
-        if (cached === undefined) {
-          throw new Error(`No cached relay DPoP token for '${ref.environmentId}'`);
+        const exits = yield* Effect.forEach(fibers, Fiber.join);
+        if ("failed" in expected) {
+          for (const exit of exits) assertFailureExit(exit, expected.failed);
+          return;
         }
-        const ctx = getAuthContext(state);
-        const scope = yield* createTrackedRenewalScope(ctx, options.as);
-        yield* state
-          .auth()
-          .renewDpopBeforeExpiry({
-            expectedEnvironmentId: ref.environmentId,
-            expiresAtEpochMs: cached.expiresAtEpochMs,
-          })
-          .pipe(Effect.forkIn(scope));
-        yield* Effect.yieldNow;
+        expect(exits).toHaveLength(expected.sharedToken.count);
+        const tokens = exits.map((exit) => {
+          expect(Exit.isSuccess(exit)).toBe(true);
+          return Exit.isSuccess(exit)
+            ? (exit.value as { readonly httpAuthorization: { readonly accessToken: string } })
+                .httpAuthorization.accessToken
+            : "";
+        });
+        expect(new Set(tokens).size).toBe(1);
+        if (expected.sharedToken.saveAs !== undefined && tokens[0] !== undefined) {
+          authStore.get(state).savedTokens.set(expected.sharedToken.saveAs, tokens[0]);
+        }
       }),
     );
   },
 
-  startProactiveDirectRenewal(
+  startProactiveRenewal(
     ref: HostRef,
-    options: { readonly as: string; readonly connectionId?: string },
+    options: { readonly mode: "relay" | "direct"; readonly connectionId?: string },
   ): StoryStep {
-    return doStep(`start proactive direct DPoP renewal '${options.as}'`, (state) =>
+    return doStep(`start proactive ${options.mode} DPoP renewal on ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
         const connectionId = options.connectionId ?? defaultConnectionId(ref);
         const cred = state.storage.credentials.get(connectionId);
-        if (cred?._tag !== "DpopConnectionCredential") {
-          throw new Error(`No direct DPoP credential seeded for '${connectionId}'`);
+        const expiresAtEpochMs =
+          options.mode === "relay"
+            ? state.storage.dpopTokens.get(ref.environmentId)?.expiresAtEpochMs
+            : cred?._tag === "DpopConnectionCredential"
+              ? cred.expiresAtEpochMs
+              : undefined;
+        if (expiresAtEpochMs === undefined) {
+          throw new Error(`No cached ${options.mode} DPoP token for '${ref.environmentId}'`);
         }
-        const ctx = getAuthContext(state);
-        const scope = yield* createTrackedRenewalScope(ctx, options.as);
         yield* state
           .auth()
           .renewDpopBeforeExpiry({
             expectedEnvironmentId: ref.environmentId,
-            expiresAtEpochMs: cred.expiresAtEpochMs,
-            directConnection: {
-              connectionId,
-              httpBaseUrl: state.host(ref).httpBaseUrl,
-            },
+            expiresAtEpochMs,
+            ...(options.mode === "direct"
+              ? { directConnection: { connectionId, httpBaseUrl: state.host(ref).httpBaseUrl } }
+              : {}),
           })
-          .pipe(Effect.forkIn(scope));
+          .pipe(Effect.forkScoped);
         yield* Effect.yieldNow;
-      }),
-    );
-  },
-
-  stopProactiveRenewal(name: string): StoryStep {
-    return doStep(`stop proactive renewal '${name}'`, (state) =>
-      Effect.gen(function* () {
-        const ctx = getAuthContext(state);
-        const scope = ctx.renewalScopes.get(name);
-        if (scope === undefined) return;
-        ctx.renewalScopes.delete(name);
-        yield* Scope.close(scope, Exit.void);
       }),
     );
   },
 
   rememberCounts(ref: HostRef, options?: { readonly origin?: string }): StoryStep {
     return doStep(`remember request counts for ${ref.environmentId}`, (state) => {
-      const ctx = getAuthContext(state);
+      const ctx = authStore.get(state);
       ctx.countBaselines.set(ref.environmentId, takeCountSnapshot(state, ref));
       if (options?.origin !== undefined) {
         ctx.originWsTicketBaselines.set(
@@ -891,48 +582,25 @@ export const Auth = {
     },
   ): StoryStep {
     return expectStep(`verify request counts for ${ref.environmentId}`, (state) => {
-      const ctx = getAuthContext(state);
-      const baseline = ctx.countBaselines.get(ref.environmentId);
-      if (baseline === undefined) {
-        throw new Error(`Call Auth.rememberCounts(${ref.environmentId}) first`);
-      }
+      const ctx = authStore.get(state);
+      const baseline = requireKey(ctx.countBaselines, ref.environmentId, "Count baseline");
       const current = takeCountSnapshot(state, ref);
-      if (expected.descriptorFetchesDelta !== undefined) {
-        expect(current.descriptorFetches - baseline.descriptorFetches).toBe(
-          expected.descriptorFetchesDelta,
-        );
+      for (const [snapshotKey, expectedKey] of COUNT_KEYS) {
+        const delta = expected[expectedKey];
+        if (delta !== undefined) expect(current[snapshotKey] - baseline[snapshotKey]).toBe(delta);
       }
       if (expected.wsTicketFetchesDelta !== undefined) {
-        if (expected.origin !== undefined) {
-          const originBaseline =
-            ctx.originWsTicketBaselines.get(`${ref.environmentId}::${expected.origin}`) ?? 0;
-          expect(originWsTicketCount(state, ref, expected.origin) - originBaseline).toBe(
-            expected.wsTicketFetchesDelta,
-          );
-        } else {
-          expect(current.wsTicketFetches - baseline.wsTicketFetches).toBe(
-            expected.wsTicketFetchesDelta,
-          );
-        }
-      }
-      if (expected.tokenExchangesDelta !== undefined) {
-        expect(current.tokenExchanges - baseline.tokenExchanges).toBe(expected.tokenExchangesDelta);
+        const actual =
+          expected.origin !== undefined
+            ? originWsTicketCount(state, ref, expected.origin) -
+              (ctx.originWsTicketBaselines.get(`${ref.environmentId}::${expected.origin}`) ?? 0)
+            : current.wsTicketFetches - baseline.wsTicketFetches;
+        expect(actual).toBe(expected.wsTicketFetchesDelta);
       }
       if (expected.tokenExchangesGreaterThan !== undefined) {
         expect(current.tokenExchanges - baseline.tokenExchanges).toBeGreaterThan(
           expected.tokenExchangesGreaterThan,
         );
-      }
-      if (expected.hostHttpRequestsDelta !== undefined) {
-        expect(current.hostHttpRequests - baseline.hostHttpRequests).toBe(
-          expected.hostHttpRequestsDelta,
-        );
-      }
-      if (expected.relayConnectsDelta !== undefined) {
-        expect(current.relayConnects - baseline.relayConnects).toBe(expected.relayConnectsDelta);
-      }
-      if (expected.socketsDelta !== undefined) {
-        expect(current.sockets - baseline.sockets).toBe(expected.socketsDelta);
       }
     });
   },
@@ -946,18 +614,13 @@ export const Auth = {
     return expectStep("verify registry entries and removal tombstones", (state) =>
       Effect.gen(function* () {
         const entries = yield* SubscriptionRef.get(state.registry().entries);
-        for (const ref of expected.present ?? []) {
-          expect(entries.has(ref.environmentId)).toBe(true);
-        }
-        for (const ref of expected.absent ?? []) {
-          expect(entries.has(ref.environmentId)).toBe(false);
-        }
+        for (const ref of expected.present ?? []) expect(entries.has(ref.environmentId)).toBe(true);
+        for (const ref of expected.absent ?? []) expect(entries.has(ref.environmentId)).toBe(false);
         for (const ref of expected.removedTombstones ?? []) {
           expect(state.storage.removedEnvs.has(ref.environmentId)).toBe(true);
         }
-        if (expected.removedTombstonesEmpty === true) {
+        if (expected.removedTombstonesEmpty === true)
           expect(state.storage.removedEnvs.size).toBe(0);
-        }
       }),
     );
   },
