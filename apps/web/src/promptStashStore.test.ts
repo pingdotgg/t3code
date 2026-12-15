@@ -223,6 +223,32 @@ describe("promptStashStore", () => {
     }
   });
 
+  // regression: #56725 another open tab treated an image still saving as lost
+  it("keeps an image another open tab is still saving pending until it is saved", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const otherTab = await import("./promptStashStore");
+      vi.resetModules();
+      const savingTab = await import("./promptStashStore");
+      const prompt = "Check this screenshot ![shot.png](t3-context://v1/image/image_encoding-img)";
+      savingTab.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({ id: "encoding-image", prompt }),
+        pendingImageCount: 1,
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+
+      const [seen] = otherTab.usePromptStashStore.getState().entries;
+      expect(seen).toMatchObject({ id: "encoding-image", prompt, pendingImageCount: 1 });
+      expect(seen?.unreadableImageNames ?? []).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("drops inline image references when a pending image is lost across reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("window", new EventTarget());
