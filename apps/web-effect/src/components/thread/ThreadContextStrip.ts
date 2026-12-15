@@ -41,7 +41,7 @@ import {
   StartCloneToMachine,
 } from "../newThread/AddProjectToMachineDialog.ts";
 import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
-import { issueLinkKey, linkedIssueState } from "../sidebar/sidebarIssueStates.ts";
+import { linkedIssueState, readLinkedIssueStates } from "../sidebar/sidebarIssueStates.ts";
 import {
   IssueMiniList,
   issueFace,
@@ -60,6 +60,8 @@ import { textDirection, type TextDirection } from "@t3tools/shared/textDirection
 
 const ThreadContextStripProps = Schema.Struct({
   environmentId: EnvironmentId,
+  /** The server reads linked GitLab issues' summaries, without their discussions. */
+  issueSummaries: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   /** The checkout the thread works in: its worktree, else the project folder. */
   cwd: Schema.String,
@@ -118,7 +120,12 @@ export const ThreadContextStripEvents = UiSchema.TaggedEnum({
 class LinkedIssueStates extends Query.Service<LinkedIssueStates>()(
   "t3/thread/strip/LinkedIssueStates",
   {
-    args: { environmentId: EnvironmentId, issues: Schema.Array(ThreadIssueLink) },
+    args: {
+      environmentId: EnvironmentId,
+      issues: Schema.Array(ThreadIssueLink),
+      /** The server reads linked GitLab issues' summaries (`gitLabIssueSummaries`). */
+      summaries: Schema.Boolean,
+    },
     success: Schema.Record(Schema.String, IssueState),
     staleTime: "60 seconds",
   },
@@ -126,27 +133,10 @@ class LinkedIssueStates extends Query.Service<LinkedIssueStates>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return ({ environmentId, issues }) =>
-        Effect.forEach(
-          issues,
-          (link) =>
-            api
-              .issueDetail({
-                environmentId,
-                projectId: link.projectId,
-                tracker: link.tracker,
-                host: link.host,
-                scope: link.scope,
-                key: link.key,
-              })
-              .pipe(
-                Effect.map((detail): ReadonlyArray<readonly [string, IssueState]> => [
-                  [issueLinkKey({ environmentId, link }), detail.state],
-                ]),
-                Effect.orElseSucceed(() => []),
-              ),
-          { concurrency: 4 },
-        ).pipe(Effect.map((entries) => Object.fromEntries(entries.flat())));
+      return ({ environmentId, issues, summaries }) =>
+        readLinkedIssueStates(api, environmentId, issues, summaries).pipe(
+          Effect.map((entries) => Object.fromEntries(entries)),
+        );
     }),
   );
 }
@@ -239,7 +229,11 @@ export const ThreadContextStrip = Html.component({
       args: ({ props }) =>
         props.issues.length === 0
           ? undefined
-          : { environmentId: props.environmentId, issues: props.issues },
+          : {
+              environmentId: props.environmentId,
+              issues: props.issues,
+              summaries: props.issueSummaries === true,
+            },
       restore: false,
     },
   },

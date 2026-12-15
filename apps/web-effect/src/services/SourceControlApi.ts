@@ -20,6 +20,8 @@ import {
   type IssueListResult,
   type IssueReactionInput,
   type IssueRef,
+  type IssueSummariesInput,
+  type IssueSummary,
   type IssueCandidatesInput,
   type IssueScopeRef,
   type IssueSetStateInput,
@@ -121,6 +123,7 @@ const OPERATION_LABELS = {
   invalidatePullRequests: "Refresh failed",
   listIssues: "Issues failed",
   issueDetail: "Issue failed",
+  issueSummaries: "Issues failed",
   issueComments: "Older comments failed",
   issueTemplates: "Templates failed",
   issueTrackers: "Issue trackers failed",
@@ -354,6 +357,8 @@ export class SourceControlApi extends Context.Service<
 
     readonly listIssues: Op<ListInput<IssueListInput>, IssueListAnswer>;
     readonly issueDetail: Scoped<IssueRef, IssueDetail>;
+    /** Linked GitLab issues read in one batch, without their discussions. */
+    readonly issueSummaries: Scoped<IssueSummariesInput, ReadonlyArray<IssueSummary>>;
     readonly issueComments: Scoped<IssueCommentsPageInput, IssueCommentsPage>;
     readonly issueTemplates: Scoped<IssueScopeRef, IssueTemplateList>;
     /** The environment's standalone trackers and their project bindings. */
@@ -612,6 +617,9 @@ const make = Effect.gen(function* () {
       };
     }),
     issueDetail: run("issueDetail", (c, i: IssueRef) => c[WS_METHODS.issuesDetail](i)),
+    issueSummaries: run("issueSummaries", (c, i: IssueSummariesInput) =>
+      c[WS_METHODS.issuesSummaries](i),
+    ),
     issueComments: run("issueComments", (c, i: IssueCommentsPageInput) =>
       c[WS_METHODS.issuesComments](i),
     ),

@@ -3968,6 +3968,10 @@ const ThreadViewBase = Html.component({
           fallback: () => h.div.class("hidden"),
           props: {
             environmentId: h.props.environmentId,
+            issueSummaries: Option.exists(
+              AsyncResult.value(h.queries.config),
+              (config) => config.environment.capabilities.gitLabIssueSummaries === true,
+            ),
             threadId: h.props.threadId,
             cwd: workspaceCwd,
             worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,

@@ -1514,6 +1514,15 @@ export const SidebarNoDeps = SidebarDef.make({
       ...props.projects.map((project) => `new:${projectKey(project.ref)}`),
     ];
     const issueLinks = linksToWatch(props.threads);
+    // apps/web reads linked GitLab issues' summaries where the server offers them.
+    const summaryEnvironments = new Set(
+      queries.configs.flatMap(({ args, result }) =>
+        AsyncResult.isSuccess(result) &&
+        result.value.environment.capabilities.gitLabIssueSummaries === true
+          ? [args.environmentId]
+          : [],
+      ),
+    );
     const undoShown = shownUndo(model.undo, props.threads);
     // Search results replace the list, so the reveal waits for the search to end, as in apps/web.
     const selectedRef = props.selectedThread;
@@ -1669,8 +1678,10 @@ export const SidebarNoDeps = SidebarDef.make({
         ),
       ),
       issueLinks.length > 0 &&
-        Subscription.make("issueStates", issueLinks.map(issueLinkKey).join("\n"), () =>
-          linkedIssueStates(issueLinks),
+        Subscription.make(
+          "issueStates",
+          [...issueLinks.map(issueLinkKey), ...summaryEnvironments].join("\n"),
+          () => linkedIssueStates(issueLinks, summaryEnvironments),
         ),
       Subscription.make(
         "hostPressures",

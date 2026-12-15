@@ -1,4 +1,10 @@
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import {
+  ISSUE_SUMMARY_BATCH_LIMIT,
+  type EnvironmentId,
+  type IssueState,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -25,33 +31,102 @@ export function linksToWatch(
   );
 }
 
+type IssueStateEntries = ReadonlyArray<readonly [string, IssueState]>;
+
 /**
- * Each linked issue's live state, as apps/web's sidebar reads it through the issue detail. An
- * issue that can't be read (no tracker access, no issues capability) keeps the muted badge.
+ * Each linked issue's state by `issueLinkKey`, as apps/web reads it. With `summaries` (the
+ * server's `gitLabIssueSummaries`), a GitLab project's links share one read that skips their
+ * discussions; any other issue reads its detail. One that can't be read is left out.
  */
-export const linkedIssueStates = (links: ReadonlyArray<WatchedIssueLink>) =>
+export const readLinkedIssueStates = (
+  api: SourceControlApi.SourceControlApi["Service"],
+  environmentId: EnvironmentId,
+  links: ReadonlyArray<ThreadIssueLink>,
+  summaries: boolean,
+): Effect.Effect<IssueStateEntries> => {
+  const viaSummary = (link: ThreadIssueLink) => summaries && link.tracker === "gitlab";
+  const batches = Object.values(
+    Arr.groupBy(links.filter(viaSummary), (link) =>
+      JSON.stringify([link.projectId, link.tracker, link.host, link.scope]),
+    ),
+  ).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT));
+  const readBatch = (batch: Arr.NonEmptyReadonlyArray<ThreadIssueLink>) => {
+    const { projectId, tracker, host, scope } = batch[0];
+    return api
+      .issueSummaries({
+        environmentId,
+        projectId,
+        tracker,
+        host,
+        scope,
+        keys: [...new Set(batch.map((link) => link.key))],
+      })
+      .pipe(
+        Effect.map((items): IssueStateEntries => {
+          const states = new Map(items.map((item) => [item.key, item.state]));
+          return batch.flatMap((link) => {
+            const state = states.get(link.key);
+            return state === undefined ? [] : [[issueLinkKey({ environmentId, link }), state]];
+          });
+        }),
+        Effect.orElseSucceed((): IssueStateEntries => []),
+      );
+  };
+  const readDetail = (link: ThreadIssueLink) =>
+    api
+      .issueDetail({
+        environmentId,
+        projectId: link.projectId,
+        tracker: link.tracker,
+        host: link.host,
+        scope: link.scope,
+        key: link.key,
+      })
+      .pipe(
+        Effect.map((detail): IssueStateEntries => [
+          [issueLinkKey({ environmentId, link }), detail.state],
+        ]),
+        Effect.orElseSucceed((): IssueStateEntries => []),
+      );
+  return Effect.all(
+    [
+      Effect.forEach(batches, readBatch, { concurrency: 2 }),
+      Effect.forEach(
+        links.filter((link) => !viaSummary(link)),
+        readDetail,
+        { concurrency: 4 },
+      ),
+    ],
+    { concurrency: 2 },
+  ).pipe(Effect.map(([fromSummaries, fromDetails]) => [...fromSummaries, ...fromDetails].flat()));
+};
+
+/** Each linked issue's live state, read per environment; see `readLinkedIssueStates`. */
+export const linkedIssueStates = (
+  links: ReadonlyArray<WatchedIssueLink>,
+  summaryEnvironments: ReadonlySet<EnvironmentId>,
+) =>
   Stream.unwrap(
     Effect.map(SourceControlApi.SourceControlApi, (api) =>
-      Stream.fromIterable(links).pipe(
+      Stream.fromIterable(
+        Object.values(Arr.groupBy(links, (watched) => watched.environmentId)),
+      ).pipe(
         Stream.mapEffect(
-          (watched) =>
-            api
-              .issueDetail({
-                environmentId: watched.environmentId,
-                projectId: watched.link.projectId,
-                tracker: watched.link.tracker,
-                host: watched.link.host,
-                scope: watched.link.scope,
-                key: watched.link.key,
-              })
-              .pipe(
-                Effect.map((detail) => ({ [issueLinkKey(watched)]: detail.state })),
-                Effect.orElseSucceed(() => ({}) as Record<string, IssueState>),
-              ),
+          (group) => {
+            const { environmentId } = group[0];
+            return readLinkedIssueStates(
+              api,
+              environmentId,
+              group.map((watched) => watched.link),
+              summaryEnvironments.has(environmentId),
+            );
+          },
           { concurrency: 4 },
         ),
-        Stream.filter((states) => Object.keys(states).length > 0),
-        Stream.map((states) => SidebarMessage.FoundIssueStates({ states })),
+        Stream.filter((entries) => entries.length > 0),
+        Stream.map((entries) =>
+          SidebarMessage.FoundIssueStates({ states: Object.fromEntries(entries) }),
+        ),
       ),
     ),
   );

@@ -651,6 +651,7 @@ const make = Effect.gen(function* () {
       return yield* on(input.environmentId, (api) => api.invalidatePullRequests(input));
     }),
     issueDetail: byEnvironment((api) => api.issueDetail),
+    issueSummaries: byEnvironment((api) => api.issueSummaries),
     issueComments: byEnvironment((api) => api.issueComments),
     issueTemplates: byEnvironment((api) => api.issueTemplates),
     issueTrackers: byEnvironment((api) => api.issueTrackers),

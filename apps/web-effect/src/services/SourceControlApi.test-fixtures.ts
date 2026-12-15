@@ -999,6 +999,18 @@ export const makeMemory = (environmentId: EnvironmentId) =>
             }),
           ),
         issueDetail: (ref) => findIssue(ref).pipe(Effect.map((issue) => issue.detail)),
+        issueSummaries: (input) =>
+          Ref.get(issuesRef).pipe(
+            Effect.map((issues) =>
+              issues.flatMap(({ detail }) =>
+                detail.tracker === input.tracker &&
+                detail.scope === input.scope &&
+                input.keys.includes(detail.key)
+                  ? [detail]
+                  : [],
+              ),
+            ),
+          ),
         issueComments: () => Effect.succeed({ comments: [], nextCursor: null }),
         issueTrackers: () => Effect.succeed({ trackers: [], bindings: {} }),
         issueTemplates: () =>
