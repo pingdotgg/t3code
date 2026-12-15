@@ -729,8 +729,14 @@ function csvCellText(cell: Element): string {
 }
 
 function csvCell(value: string): string {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
+  // Nonbreaking spaces mark verbatim code spacing; restore them after collapsing prose.
+  const normalized = value
+    .replace(COLLAPSIBLE_WHITESPACE, " ")
+    .replace(/^ +| +$/g, "")
+    .replaceAll("\u00a0", " ");
+  return /[",\n\u2028\u2029]/.test(normalized) || normalized !== normalized.trim()
+    ? `"${normalized.replaceAll('"', '""')}"`
+    : normalized;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -798,7 +804,9 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        const text = csvCellText(cell)
+          .replace(COLLAPSIBLE_WHITESPACE, " ")
+          .replace(/^ +| +$/g, "");
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -827,7 +835,9 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
   if (rows.length === 0) return { text: "", html: "" };
   const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
   const texts = rows.map((gridRow) =>
-    Array.from({ length: columns }, (_, column) => gridRow[column]?.text ?? ""),
+    Array.from({ length: columns }, (_, column) =>
+      (gridRow[column]?.text ?? "").replaceAll("\u00a0", " "),
+    ),
   );
   const widths = Array.from({ length: columns }, (_, column) =>
     texts.reduce((max, cells) => Math.max(max, monospaceWidth(cells[column] ?? "")), 1),
@@ -940,6 +950,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       collectHtmlCellText(element, code, true);
       // A code block's closing newline ends the block, not a blank line.
       parts.push(CELL_BLOCK_EDGE, code.join("").replace(/\u0002$/, ""), CELL_BLOCK_EDGE);
+      continue;
+    }
+    if (element.tagName === "CODE") {
+      // Inline code is verbatim too: repeated spaces can be the value being copied.
+      collectHtmlCellText(element, parts, true);
       continue;
     }
     // Cells of a nested table stay apart on their row's line.
