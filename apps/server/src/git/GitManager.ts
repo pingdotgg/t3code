@@ -790,6 +790,36 @@ function formatCommitMessage(subject: string, body: string): string {
   return `${subject}\n\n${trimmedBody}`;
 }
 
+// Harnesses with a known no-reply address; any other harness gets no trailer rather than a guess.
+const AGENT_CO_AUTHOR_EMAILS = new Map([
+  ["Claude", "noreply@anthropic.com"],
+  ["Codex", "noreply@openai.com"],
+]);
+
+function withAgentCoAuthors(
+  body: string,
+  producedBy: ReadonlyArray<{ readonly harness?: string | undefined }>,
+): string {
+  const lines = body.trim().split("\n");
+  const credited = (email: string) =>
+    lines.some(
+      (line) => /^co-authored-by:/i.test(line.trim()) && line.toLowerCase().includes(`<${email}>`),
+    );
+  const trailers = Arr.dedupe(
+    producedBy.flatMap(({ harness }) => {
+      const email = harness === undefined ? undefined : AGENT_CO_AUTHOR_EMAILS.get(harness);
+      return email === undefined || credited(email)
+        ? []
+        : [`Co-authored-by: ${harness} <${email}>`];
+    }),
+  );
+  if (trailers.length === 0) return body;
+  const joiner = /^co-authored-by:/i.test(lines.at(-1)!.trim()) ? "\n" : "\n\n";
+  return body.trim().length === 0
+    ? trailers.join("\n")
+    : `${body.trim()}${joiner}${trailers.join("\n")}`;
+}
+
 function parseCustomCommitMessage(raw: string): { subject: string; body: string } | null {
   const normalized = raw.replace(/\r\n/g, "\n").trim();
   if (normalized.length === 0) {
@@ -2906,6 +2936,7 @@ export const make = Effect.gen(function* () {
       commitMessage?: string;
       includeBranch?: boolean;
       filePaths?: readonly string[];
+      threadId?: ThreadId | undefined;
       settings: SourceControlTextGenerationSettings;
     }) {
       const customCommit = parseCustomCommitMessage(input.commitMessage ?? "");
@@ -2946,11 +2977,14 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      const { producedBy = [] } = yield* readThreadContext(input.threadId);
+      const body = withAgentCoAuthors(generated.body, producedBy);
+
       return {
         subject: generated.subject,
-        body: generated.body,
+        body,
         ...(generated.branch !== undefined ? { branch: generated.branch } : {}),
-        commitMessage: formatCommitMessage(generated.subject, generated.body),
+        commitMessage: formatCommitMessage(generated.subject, body),
       };
     },
   );
@@ -2966,6 +3000,7 @@ export const make = Effect.gen(function* () {
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
     expectedBranch?: string,
+    threadId?: ThreadId,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -2998,6 +3033,7 @@ export const make = Effect.gen(function* () {
         branch,
         ...(commitMessage ? { commitMessage } : {}),
         ...(filePaths ? { filePaths } : {}),
+        threadId,
         settings,
       });
     }
@@ -4816,6 +4852,7 @@ export const make = Effect.gen(function* () {
     beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
     commitMessage?: string,
     filePaths?: readonly string[],
+    threadId?: ThreadId,
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
@@ -4834,6 +4871,7 @@ export const make = Effect.gen(function* () {
       ...(commitMessage ? { commitMessage } : {}),
       ...(filePaths ? { filePaths } : {}),
       includeBranch: true,
+      threadId,
       settings,
     });
     if (!suggestion) {
@@ -4993,6 +5031,7 @@ export const make = Effect.gen(function* () {
             options?.beforeCheckout ?? Effect.void,
             input.commitMessage,
             input.filePaths,
+            input.threadId,
           );
           branchStep = result.branchStep;
           commitMessageForStep = result.resolvedCommitMessage;
@@ -5028,6 +5067,7 @@ export const make = Effect.gen(function* () {
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
+                  input.threadId,
                 ),
               ),
             )

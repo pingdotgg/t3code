@@ -3606,6 +3606,159 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  const createPrCommitMessage = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly seed: (
+      worktreePath: string,
+    ) => Effect.Effect<
+      void,
+      ProjectionStore.ProjectionStoreV2Error,
+      ProjectionStore.ProjectionStoreV2
+    >;
+    readonly writerBody?: string;
+  }) {
+    const repoDir = yield* makeTempDir("t3code-git-manager-");
+    yield* initRepo(repoDir);
+    yield* runGit(repoDir, ["checkout", "-b", "feature/commit-trailer"]);
+    const remoteDir = yield* createBareRemote();
+    yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+    NodeFS.writeFileSync(NodePath.join(repoDir, "trailer.txt"), "trailer\n");
+    const { manager } = yield* makeManager({
+      providers: [claudeWorkProvider],
+      seed: input.seed(repoDir),
+      textGeneration: {
+        generateCommitMessage: () =>
+          Effect.succeed({ subject: "Add trailer file", body: input.writerBody ?? "" }),
+      },
+      providerScenario: {
+        prListSequence: [
+          [],
+          [
+            {
+              number: 88,
+              title: "Add trailer file",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/88",
+              baseRefName: "main",
+              headRefName: "feature/commit-trailer",
+            },
+          ],
+        ],
+      },
+    });
+    const result = yield* manager.runStackedAction({
+      actionId: "test-action-id",
+      cwd: repoDir,
+      action: "commit_push_pr",
+      threadId: input.threadId,
+    });
+    expect(result.commit.status).toBe("created");
+    return (yield* runGit(repoDir, ["log", "-1", "--format=%B"])).stdout.trim();
+  });
+
+  it.effect("Create PR credits the Claude thread that made the change in the commit", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-trailer-claude");
+      const message = yield* createPrCommitMessage({
+        threadId,
+        writerBody: "- Add the trailer file",
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Add the trailer file",
+              },
+            ],
+          }),
+      });
+
+      expect(message).toBe(
+        "Add trailer file\n\n- Add the trailer file\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+      );
+    }),
+  );
+
+  it.effect("Create PR credits every harness a thread used in the commit, once each", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-trailer-mixed");
+      const message = yield* createPrCommitMessage({
+        threadId,
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "gpt-6.2",
+                },
+                text: "Add the trailer file",
+              },
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Polish it",
+              },
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-sonnet-5-5",
+                },
+                text: "Polish it more",
+              },
+            ],
+          }),
+      });
+
+      expect(message).toBe(
+        "Add trailer file\n\nCo-authored-by: Codex <noreply@openai.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+      );
+    }),
+  );
+
+  it.effect("Create PR keeps a trailer the writer already added and skips unknown harnesses", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-trailer-existing");
+      const message = yield* createPrCommitMessage({
+        threadId,
+        writerBody: "- Add the file\n\nCo-Authored-By: Claude Opus 5.5 <NOREPLY@anthropic.com>",
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Add the trailer file",
+              },
+              {
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("opencode"),
+                  model: "some-model",
+                },
+                text: "Polish it",
+              },
+            ],
+          }),
+      });
+
+      expect(message).toBe(
+        "Add trailer file\n\n- Add the file\n\nCo-Authored-By: Claude Opus 5.5 <NOREPLY@anthropic.com>",
+      );
+    }),
+  );
+
   it.effect("creates a PR against the default branch with a legacy commit base setting", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
