@@ -1712,7 +1712,8 @@ const encodePlanPayload = Schema.encodeEffect(
 export const encodeTurnItemPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
-// The codec every *Json payload schema uses for timestamps, so index columns match payload_json.
+// The *Json payload schemas encode timestamps with formatIso (DateTimeUtcFromString), so index
+// columns match payload_json.
 function formatNullableTimestamp(value: DateTime.Utc | null | undefined): string | null {
   return value === null || value === undefined ? null : DateTime.formatIso(value);
 }

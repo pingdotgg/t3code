@@ -663,16 +663,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             pendingSavepoints.push(statement);
             return Effect.succeed([]);
           }
-          const release = !readOnly ? /^RELEASE SAVEPOINT (effect_sql_\d+)$/.exec(statement) : null;
-          if (release !== null) {
-            const pending = pendingSavepoints.lastIndexOf(`SAVEPOINT ${release[1]}`);
-            if (pending !== -1) {
-              pendingSavepoints.splice(pending);
-              return Effect.succeed([]);
-            }
-            pendingSavepoints.push(statement);
-            return Effect.succeed([]);
-          }
           const rollback = /^ROLLBACK TO SAVEPOINT (effect_sql_\d+)$/.exec(statement);
           if (rollback !== null) {
             const pending = pendingSavepoints.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
