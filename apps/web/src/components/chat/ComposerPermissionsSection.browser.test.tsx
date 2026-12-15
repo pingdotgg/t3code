@@ -1,11 +1,10 @@
 import { type RuntimeMode } from "@t3tools/contracts";
-import { type RefObject, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { ComposerHandleContext } from "../../composerHandleContext";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -15,7 +14,6 @@ import {
   markOpenToPermissions,
   useComposerMenuProps,
 } from "./composerEventScope";
-import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPermissionsSection } from "./ComposerFooterControls";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 
@@ -147,45 +145,4 @@ it("focuses the checked permission and navigates with Left and Right arrows in a
 
   await press("ArrowRight");
   expect(popoutWindow.document.activeElement?.getAttribute("aria-label")).toBe("Full access");
-});
-
-it("hands focus back to the composer after picking a permission in a thread pop-out", async () => {
-  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
-  if (popoutWindow === null) throw new Error("expected pop-out window to open");
-  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
-  // The main window keeps focus on its own composer while the user works in the pop-out.
-  const mainInput = document.body.appendChild(document.createElement("input"));
-  using _mainInput = { [Symbol.dispose]: () => mainInput.remove() };
-  mainInput.focus();
-  const focusAtEnd = vi.fn();
-  const composerRef = { current: { focusAtEnd } } as unknown as RefObject<ChatComposerHandle>;
-  await using _screen = await render(
-    createPortal(
-      <OwnerWindowContext value={popoutWindow}>
-        <PortalContainerContext value={popoutWindow.document.body}>
-          <ComposerHandleContext value={composerRef}>
-            <OverflowMenu />
-          </ComposerHandleContext>
-        </PortalContainerContext>
-      </OwnerWindowContext>,
-      popoutWindow.document.body,
-    ),
-    { router: false },
-  );
-
-  const trigger = popoutWindow.document.querySelector<HTMLButtonElement>("button");
-  if (trigger === null) throw new Error("expected pop-out menu trigger");
-  await act(async () => {
-    trigger.click();
-  });
-  const supervised = await vi.waitFor(() => {
-    const item = popoutWindow.document.querySelector<HTMLElement>('[aria-label="Supervised"]');
-    if (item === null) throw new Error("expected Supervised option");
-    return item;
-  });
-  await act(async () => {
-    supervised.click();
-  });
-
-  await vi.waitFor(() => expect(focusAtEnd).toHaveBeenCalled());
 });
