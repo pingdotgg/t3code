@@ -52,6 +52,7 @@ describe("markdownTaskMarkerOffset", () => {
       expect(markdownTaskMarkerOffset(markdown, 3, text, true)).toBe(markdown.lastIndexOf("[ ]"));
     }
     expect(markdownTaskMarkerOffset("- [ ]\n  Task", 0, "Task", true)).toBe(2);
+    expect(markdownTaskMarkerOffset("- [ ] Install</br>then run", 0, "Install", true)).toBe(2);
   });
 
   it("skips next-line markers that the native renderer does not render as checkboxes", () => {
