@@ -1581,7 +1581,11 @@ const make = Effect.gen(function* () {
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { target, ref } = yield* locate(input);
-        const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
+        // A host whose plain merge lands the layers below takes no stack scope.
+        const stack =
+          input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
+            ? yield* stackMergeScope(ref, input)
+            : {};
         yield* pullRequests
           .runAction({
             ...ref,

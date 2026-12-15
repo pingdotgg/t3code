@@ -72,7 +72,9 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
       const decoded = decodePullRequestStacksJson(`[${body}]`);
       if (Result.isFailure(decoded) || decoded.success === null)
         return yield* invalid(Result.isFailure(decoded) ? decoded.failure : undefined);
-      return decoded.success;
+      // Write replies carry only the API url; this is the page gh stack links to.
+      const url = `https://${input.host}/${input.repository}/stack/${decoded.success.number}`;
+      return { ...decoded.success, url };
     });
 
     return yield* Effect.gen(function* () {

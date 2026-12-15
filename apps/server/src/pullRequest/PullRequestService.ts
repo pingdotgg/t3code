@@ -218,6 +218,8 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestSummary, PullRequestError>;
     /** Whether the reference's host batches summary reads; false when it cannot be resolved. */
     readonly batchesReads: (input: PullRequestRef) => Effect.Effect<boolean>;
+    /** Whether the host's plain merge also lands every open stack layer below; false when unknown. */
+    readonly mergeLandsStack: (input: PullRequestRef) => Effect.Effect<boolean>;
     readonly stack: (
       input: PullRequestRef,
       options?: {
@@ -227,8 +229,8 @@ export class PullRequestService extends Context.Service<
       },
     ) => Effect.Effect<PullRequestStack | null, PullRequestError>;
     /**
-     * Joins the PR to a native stack with the open PRs its base branch chain names. Null when
-     * nothing sits below it, or the host has no native stacks.
+     * Joins the PR to a native stack with the open PRs its base branch chain names, or reads the
+     * one a host formed itself. Null when nothing sits below it, or the host has no stacks.
      */
     readonly linkStack: (
       input: PullRequestRef,
@@ -2238,7 +2240,8 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const { project, ref } = yield* resolveCanonicalRef(input);
     const link = project.api.linkChangeRequestStack;
-    if (link === undefined) return null;
+    // Hosts without a link step stack a PR on another's head branch themselves.
+    if (link === undefined) return yield* stackUncached(ref);
     const stack = yield* link({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -3712,6 +3715,16 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const mergeLandsStack: PullRequestService["Service"]["mergeLandsStack"] = Effect.fn(
+    "PullRequestService.mergeLandsStack",
+  )(
+    function* (input) {
+      const { capabilities } = (yield* requireProject(input)).api;
+      return capabilities.stacks === true && capabilities.stackActions !== true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const stack: PullRequestService["Service"]["stack"] = (input, options) =>
     options?.bypassCache === true
       ? stackUncached(input, options)
@@ -5006,6 +5019,7 @@ const make = Effect.gen(function* () {
     }),
     summary: credentialCached(summary),
     batchesReads,
+    mergeLandsStack,
     stack: credentialCached(stack),
     linkStack: credentialCached(linkStack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(

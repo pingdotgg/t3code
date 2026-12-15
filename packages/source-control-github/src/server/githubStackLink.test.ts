@@ -134,6 +134,7 @@ it.effect("creates one stack, bottom to top, from a base-branch chain", () =>
     const repository = fakeRepository(chain, []);
     const stack = yield* link(3, repository);
     expect(stack?.layers.map((layer) => layer.number)).toEqual([1, 2, 3]);
+    expect(stack?.url).toBe("https://github.com/acme/app/stack/900");
     expect(repository.posts).toEqual([
       { path: "repos/acme/app/stacks", body: { pull_requests: [1, 2, 3] } },
     ]);
