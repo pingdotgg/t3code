@@ -2891,20 +2891,27 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     codexErrorInfo: "other",
   };
 
-  it.effect.each(["recover", "late-interrupt", "exhaust"] as const)(
-    "retries capacity and late-interrupt failures (%s)",
-    (mode) =>
+  it.effect.each([
+    { mode: "recover", maxRetries: 1, outcome: "completed" },
+    { mode: "exhaust", maxRetries: 5, outcome: "failed" },
+    { mode: "late-interrupt", maxRetries: 1, outcome: "completed" },
+    { mode: "no-progress", maxRetries: 1, outcome: "failed" },
+    { mode: "new-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "progress-at-limit", maxRetries: 2, outcome: "failed" },
+  ] as const)(
+    "retries capacity and late-interrupt failures ($mode)",
+    ({ mode, maxRetries, outcome }) =>
       Effect.gen(function* () {
         let attempts = 0;
-        const maxRetries = mode === "exhaust" ? 5 : 1;
+        const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
+        const progress = mode === "new-progress" || mode === "progress-at-limit";
         const { harness, thread, controller } = yield* openCodexHarness({
-          scenario: `capacity-${mode}`,
+          scenario: `retry-${mode}`,
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 const index = attempts++;
-                const err = mode === "late-interrupt" ? lateInterruptError : capacityError;
-                if (mode === "late-interrupt" && index === 0) {
+                if (err === lateInterruptError && index === 0) {
                   yield* controller.emitItem({
                     phase: "completed",
                     threadId,
@@ -2916,7 +2923,18 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     },
                   });
                 }
-                if (mode === "exhaust" || index === 0) {
+                if (index > 0 && progress) {
+                  for (const status of ["inProgress", "completed"] as const) {
+                    yield* controller.emitCommand({
+                      threadId,
+                      turnId,
+                      id: `cmd-${index}`,
+                      command: `echo ${index}`,
+                      status,
+                    });
+                  }
+                }
+                if (index < maxRetries || outcome === "failed") {
                   yield* controller.emitError({
                     threadId,
                     turnId,
@@ -2938,24 +2956,44 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         });
         const turn = yield* thread.startTurn("Continue.");
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
-          yield* harness.awaitEventOf(
-            "turn_item.updated",
-            (event) =>
-              event.turnItem.type === "error" &&
-              event.turnItem.status === "running" &&
-              event.turnItem.retry?.attempt === attempt,
-          );
+          yield* harness
+            .awaitEventOf(
+              "turn_item.updated",
+              (event) =>
+                event.turnItem.type === "error" &&
+                event.turnItem.status === "running" &&
+                event.turnItem.retry?.attempt === attempt,
+            )
+            .pipe(Effect.raceFirst(turn.awaitTerminal()));
           assert.isEmpty(harness.terminals());
           yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
         }
         const terminal = yield* turn.awaitTerminal();
-        assert.equal(terminal.status, mode === "exhaust" ? "failed" : "completed");
-        assert.lengthOf(
-          controller.requests().filter((r) => r.method === "turn/start"),
-          1 + maxRetries,
-        );
+        assert.equal(terminal.status, outcome);
+        assert.lengthOf(harness.terminals(), 1);
+        const starts = controller.requests().filter((r) => r.method === "turn/start");
+        assert.lengthOf(starts, 1 + maxRetries);
+        for (const start of starts.slice(1)) {
+          assert.deepEqual((start.params as { readonly input: unknown }).input, []);
+        }
         const retryItems = harness.turnItems().filter((item) => item.type === "error");
-        assert.lengthOf(new Set(retryItems.map((item) => item.id)), 1);
+        if (progress) {
+          assert.deepEqual(
+            retryItems.map((item) => [item.retry?.attempt, item.retry?.maxAttempts, item.status]),
+            [
+              [1, 2, "completed"],
+              [2, 2, "completed"],
+            ],
+          );
+          assert.lengthOf(
+            harness
+              .turnItems()
+              .filter((item) => item.type === "command_execution" && item.status === "completed"),
+            2,
+          );
+        } else {
+          assert.lengthOf(retryItems, 1);
+        }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
