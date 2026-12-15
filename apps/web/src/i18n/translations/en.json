@@ -22813,6 +22813,80 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
+  "bc67db5cb12b92e0": [["_gt_1"], ": ", ["_gt_2"], " merges in the last 14 days"],
+  "4ddf57c5e9c3bc3b": [["_gt_1"], ": merges per day"],
+  "cb2ef910c3386c66": "Merges",
+  "6938cb15b32cd492": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " merged in 14 days"
+  ],
+  "3ef7d80645d74a7d": "Merges, last 14 days",
+  "7d902d561db98952": "Could not be read just now. These are the last counts.",
+  "7770ae66434970a9": "Pull requests by wave",
+  "9960070c68b181ba": "None listed.",
+  "41cac52683b24940": "Wave",
+  "a76a071c564dd82b": "Merged",
+  "2256a8f68ee3bfba": "No wave",
+  "0e88dac7ddf70b5d": "Pass",
+  "2d89c37551be35d8": "Fail",
+  "a72a526f49d22921": "Block",
+  "b8dfc6cb51ea53e9": "Not a screen",
+  "72b4e0dcb665ec04": "Verdict",
+  "ba9f4dde57daa8a5": "Security",
+  "32f47ed89434ad8f": "Design",
+  "440ab8099f450e00": "QA",
+  "566d4fe1a38003b2": ["Pull request ", ["_gt_1"], ", opens in a new tab"],
+  "d6cf2003c7931286": "Open pull requests",
+  "a17ae9c78466de40": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pull requests were left out of this reading to keep it small."
+  ],
+  "6bf40d47e501e012": "No projects are listed on this Mac.",
+  "31a3fc764d3ddeb4": "Its pull requests could not be read, so this list may be missing some.",
+  "dda90c94ea6b854d": "No open pull requests.",
+  "7d97b815ab824d64": "Draft. ",
+  "0652de03be0123ee": [
+    "Wave ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d48d40e5763e288a": "Backup taken",
+  "267af52e249cfb1b": "Applied",
+  "098b9e2f07fce0ea": "Verified",
+  "550c00b6d539ad64": "Passing",
+  "51ee23bd33d228f4": "Failing",
+  "5910fa722aafe642": "None, this repo has no CI",
+  "b700919b0b439148": "Online",
+  "fda52e944dabf61c": "Busy",
+  "6744f65a1dfa97c9": "The Integrator's merge queue",
+  "2e3963e21341c51e": "Main is red. The queue is stopped and nothing merges until it is green.",
+  "9184a2c819f33b37": "The queue is moving.",
+  "d58168aa0c45efb1": "Nothing is waiting to merge.",
+  "e3bb8f174f7c18a9": "Touches the spine",
+  "79c6001437b9ae07": "Migrations",
+  "305dc3a4c334b61e": "No migrations are on record.",
+  "216cb13e51775c2c": "Not yet",
+  "d9e6245d14e9f7e8": "CI and local checks",
+  "9461c665a44f1980": "Studio runner",
+  "1ee0912d594fa8e8": [
+    "checked ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8be90d5d0d9f5451": "No open pull requests to check.",
+  "df70e90bdb3c2adc": "CI",
+  "8094156a70919286": "Local check",
+  "35f16b5452140293": "Stale",
   "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
   "93cd1976850fed52": ["Relay rejected the machine request (", ["reason"], ")."],
   "2bd26446508bc312": "This machine request no longer exists.",
