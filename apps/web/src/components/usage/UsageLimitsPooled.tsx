@@ -50,6 +50,7 @@ import {
   useState,
 } from "react";
 
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -795,21 +796,25 @@ const closestPool: CollisionDetection = ({
   return nearest === undefined ? [] : [{ id: nearest }];
 };
 
+function nextPoolReset(pool: LimitPool, now: number) {
+  return Math.min(
+    ...displayLimitWindows(pool).flatMap((window) =>
+      window.resets.filter((reset) => reset.at > now).map((reset) => reset.at),
+    ),
+  );
+}
+
 function orderedPools(pools: readonly LimitPool[], order: LimitOrder, now: number) {
   const rank = (pool: LimitPool) => {
     if (order.sort === "manual") {
       const index = order.drivers.indexOf(pool.driver);
       return index < 0 ? order.drivers.length : index;
     }
-    const windows = displayLimitWindows(pool);
     if (order.sort === "soonest" || order.sort === "latest") {
-      const next = Math.min(
-        ...windows.flatMap((window) =>
-          window.resets.filter((reset) => reset.at > now).map((reset) => reset.at),
-        ),
-      );
+      const next = nextPoolReset(pool, now);
       return order.sort === "latest" && Number.isFinite(next) ? -next : next;
     }
+    const windows = displayLimitWindows(pool);
     if (windows.length === 0) return Infinity;
     const remaining = Math.min(...windows.map((window) => window.remainingPercent));
     return order.sort === "most" ? -remaining : remaining;
@@ -905,7 +910,7 @@ export function UsageLimitsPooled({
   order = { sort: "manual", drivers: [] },
   onOrderChange,
   presentations,
-  now,
+  now: refreshedAt,
 }: {
   readonly order: LimitOrder | undefined;
   readonly onOrderChange: (update: (current: LimitOrder) => LimitOrder) => void;
@@ -918,11 +923,20 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const [resetClock, setResetClock] = useState(refreshedAt);
+  const now = Math.max(refreshedAt, resetClock);
   const pools = orderedPools(
     collectLimitPools(collectLimitAccounts(presentations), now),
     order,
     now,
   );
+  const nextReset =
+    pools.length > 1 && (order.sort === "soonest" || order.sort === "latest")
+      ? Math.min(...pools.map((pool) => nextPoolReset(pool, now)))
+      : Infinity;
+  const elapsed = useDeadlinePassed(Number.isFinite(nextReset) ? nextReset : null);
+  if (elapsed) setResetClock(() => Date.now());
+
   const drivers = pools.map((pool) => pool.driver);
   const move = (from: number, to: number) => {
     if (from < 0 || from >= drivers.length || to < 0 || to >= drivers.length || from === to) return;
