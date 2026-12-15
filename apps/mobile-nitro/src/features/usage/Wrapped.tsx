@@ -12,7 +12,7 @@ import {
   wrappedPosition,
 } from "@t3tools/client-runtime/state/wrappedSlides";
 import { useMemo, useState } from "react";
-import { View, Text } from "nitro-ui-renderer";
+import { View, Text, type ViewProps } from "nitro-ui-renderer";
 import { msg } from "gt-i18n";
 import { useMessages, useFormattingLocale } from "../../i18n/messages.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -23,8 +23,22 @@ import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { savePreferences } from "../../state/preferences.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
+
+function StoryControl({
+  label,
+  onPress,
+  children,
+  layout,
+}: Pick<ViewProps, "layout" | "children"> & { label: string; onPress: () => void }) {
+  return (
+    <View layout={layout}>
+      {children}
+      <MenuOverlay items={[]} onSelect={() => {}} onPress={onPress} accessibilityTitle={label} />
+    </View>
+  );
+}
 
 export function WrappedInvitation() {
   const m = useMessages();
@@ -41,7 +55,8 @@ export function WrappedInvitation() {
       }}
       style={{ background: "#111827", cornerRadius: 16 }}
     >
-      <Pressable
+      <StoryControl
+        label={m(msg("T3 Wrapped 2026"))}
         onPress={() => setOpen(true)}
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", padding: 14, gap: 10 }}
       >
@@ -50,13 +65,14 @@ export function WrappedInvitation() {
           {m(msg("T3 Wrapped 2026"))}
         </Text>
         <Icon name="arrow.up.right" size={16} color="#93f2da" />
-      </Pressable>
-      <Pressable
+      </StoryControl>
+      <StoryControl
+        label={m(msg("Dismiss"))}
         onPress={() => void savePreferences({ wrapped2026Dismissed: true })}
         layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
       >
         <Icon name="xmark" size={16} color="#a6caff" />
-      </Pressable>
+      </StoryControl>
       {open && (
         <StoryModal
           timeZone={new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}
@@ -131,12 +147,13 @@ function Story({ timeZone, close }: StoryProps) {
           />
         ))}
         <View layout={{ flex: page ? 0 : 1 }} />
-        <Pressable
+        <StoryControl
+          label={m(msg("Close"))}
           onPress={close}
           layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="xmark" color={color} size={18} />
-        </Pressable>
+        </StoryControl>
       </View>
       {page && (
         <View layout={{ flex: 1 }}>
@@ -158,20 +175,27 @@ function Story({ timeZone, close }: StoryProps) {
               flexDirection: "row",
             }}
           >
-            {index > 0 && <Pressable layout={{ flex: 1 }} onPress={() => setPosition(previous)} />}
-            <Pressable
+            {index > 0 && (
+              <StoryControl
+                layout={{ flex: 1 }}
+                label={m(msg("Previous"))}
+                onPress={() => setPosition(previous)}
+              />
+            )}
+            <StoryControl
               layout={{
                 flex: 2,
                 alignItems: "flex-end",
                 justifyContent: "center",
                 paddingRight: 12,
               }}
+              label={index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
               onPress={() => setPosition(nextId)}
             >
               {index === pages.length - 1 && (
                 <Icon name="arrow.clockwise" color={color} size={22} />
               )}
-            </Pressable>
+            </StoryControl>
           </View>
         </View>
       )}
