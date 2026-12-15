@@ -26,10 +26,12 @@ function Fail([string] $message) {
   exit 1
 }
 
+# Only the server's own programs: projects and worktrees under the data folder run programs too.
 function Get-OwnProcesses {
-  $prefix = $root + "\"
-  @(Get-Process | Where-Object {
-      $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+  $folders = @((Join-Path $root "releases"), $versions) | ForEach-Object { $_ + "\" }
+  @(Get-Process -Name "t3", "t3-resource-monitor" -ErrorAction SilentlyContinue | Where-Object {
+      $path = $_.Path
+      $path -and ($folders | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
     })
 }
 
