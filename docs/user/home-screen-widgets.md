@@ -8,7 +8,7 @@ Ask any agent to make a widget for your phone, such as "a widget with my open PR
 
 1. In a thread, describe the widget you want. The agent saves it to that environment.
 2. On your phone, open that thread in T3 Code. The widget shows up as a card in the conversation.
-3. Tap **Add to Home Screen**. On Android, confirm, and the widget lands on your Home Screen already showing it. On iOS, which doesn't let apps place widgets, follow the steps it shows: add the **Custom Widget** from T3 Code, then edit it and pick your widget by title.
+3. Tap **Add to Home Screen**. On Android, confirm, and the widget lands on your Home Screen already showing it. If your launcher can't place widgets for apps, follow the steps the app shows instead. On iOS, which doesn't let apps place widgets, follow the steps it shows: add the **Custom Widget** from T3 Code, then edit it and pick your widget by title.
 
 You can also add any widget from **Settings → Home Screen widgets** in the app. The web and desktop apps show the card, but only the phone app can place it.
 

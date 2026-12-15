@@ -118,7 +118,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  homeWidgetIdFromToolItem,
+  htmlRenderFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
@@ -3748,7 +3752,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${updatedAt},
                 ${payload},
-                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
+                ${
+                  event.payload.type === "dynamic_tool" &&
+                  // Code Mode widgets are `execute` items, which only the output names.
+                  (isInlineWorkOutput(payloadJson) ||
+                    homeWidgetIdFromToolItem(event.payload) !== undefined)
+                    ? 1
+                    : 0
+                }
             `;
               const full = sql`
               ON CONFLICT(turn_item_id)

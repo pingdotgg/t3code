@@ -128,8 +128,8 @@ export function HomeWidgetTimelineRow() {
         </p>
         <p className="text-muted-foreground text-xs">
           <T>
-            Home Screen widgets aren't supported on this platform. Add it from T3 Code on your
-            phone.
+            Home Screen widgets aren't supported on this platform. The next version of the T3 Code
+            phone app can add this widget.
           </T>
         </p>
       </div>
