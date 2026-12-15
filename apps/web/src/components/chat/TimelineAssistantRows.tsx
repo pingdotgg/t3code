@@ -26,7 +26,7 @@ import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
-import { readThreadTurnItems } from "../../state/entities";
+import { readThreadShell, readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
@@ -80,6 +80,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                       readThreadTurnItems(ctx.threadRef),
                       row.projectedItem,
                       ctx.markdownCwd,
+                      (threadId) =>
+                        ctx.threadRef &&
+                        readThreadShell({ environmentId: ctx.threadRef.environmentId, threadId })
+                          ?.worktreePath,
                     )
                   : []
               }

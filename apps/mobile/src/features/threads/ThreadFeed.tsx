@@ -3768,6 +3768,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           )?.projection.visibleTurnItems ?? [],
           reply,
           workspaceRoot,
+          (childThreadId) =>
+            appAtomRegistry.get(
+              environmentThreadShells.threadShellAtom(
+                scopeThreadRef(props.environmentId, childThreadId),
+              ),
+            )?.worktreePath,
         ).filter((root) => root !== workspaceRoot);
         const agentPaths = agentRoots.map((root) => resolveWorkspaceFilePath(root, relativePath));
         if (agentPaths.length === 0) return relativePath;

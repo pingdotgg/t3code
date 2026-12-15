@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { ThreadId } from "@t3tools/contracts";
 
 import {
   agentWorkingDirectories,
@@ -117,6 +118,41 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+
+  // regression: #56754 a file a worktree delegate wrote, cited by its repo-relative path
+  it("lists the worktrees of children delegated to above the reply", () => {
+    const worktrees: Record<string, string> = { child: "/worktrees/child" };
+    expect(
+      agentWorkingDirectories(
+        [
+          {
+            sourceThreadId: "t",
+            sourceItemId: "a",
+            item: { type: "command_execution", input: "cd /work/repo" },
+          },
+          {
+            sourceThreadId: "t",
+            sourceItemId: "b",
+            item: { type: "subagent", childThreadId: ThreadId.make("child") },
+          },
+          {
+            sourceThreadId: "t",
+            sourceItemId: "c",
+            item: { type: "subagent", childThreadId: ThreadId.make("same-folder") },
+          },
+          { sourceThreadId: "t", sourceItemId: "d", item: { type: "agent_message" } },
+          {
+            sourceThreadId: "t",
+            sourceItemId: "e",
+            item: { type: "subagent", childThreadId: ThreadId.make("later") },
+          },
+        ],
+        { sourceThreadId: "t", sourceItemId: "d" },
+        "/home/user/project",
+        (threadId) => worktrees[threadId] ?? null,
+      ),
+    ).toEqual(["/worktrees/child", "/work/repo"]);
   });
 });
 

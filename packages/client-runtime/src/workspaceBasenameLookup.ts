@@ -1,4 +1,4 @@
-import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts";
+import { FILESYSTEM_METADATA_BATCH_LIMIT, type ThreadId } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
@@ -255,16 +255,24 @@ interface TimelineItemSource {
 }
 
 /**
- * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
- * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
+ * The folders the commands above `reply` in a thread's timeline changed into, and the worktrees
+ * of the children it delegated to there, the latest first. A reply cites paths relative to where
+ * the work happened, which no project has to be rooted at.
  * Rows below the reply, a fork's own commands under an inherited one included, came after it.
  */
 export function agentWorkingDirectories(
   items: ReadonlyArray<
-    TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
+    TimelineItemSource & {
+      readonly item: {
+        readonly type: string;
+        readonly input?: unknown;
+        readonly childThreadId?: ThreadId | null;
+      };
+    }
   >,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  childWorktreePath?: (childThreadId: ThreadId) => string | null | undefined,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
@@ -272,6 +280,12 @@ export function agentWorkingDirectories(
   );
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
+    if (item?.type === "subagent" && item.childThreadId) {
+      const worktreePath = childWorktreePath?.(item.childThreadId);
+      if (worktreePath) directories.add(worktreePath);
+      if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
+      continue;
+    }
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
     for (const operand of cdOperands(item.input).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
