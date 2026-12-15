@@ -2965,6 +2965,40 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #56610 every parent idle pass re-archived finished delegated children
+  it.effect("archives a finished thread once across repeated archive unloads", () =>
+    Effect.gen(function* () {
+      const archived = new Set<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-once",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "thread/archive") {
+              const threadId = (params as { readonly threadId: string }).threadId;
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Finish.");
+      const unload = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      yield* unload;
+      yield* unload;
+      yield* unload;
+      assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {
