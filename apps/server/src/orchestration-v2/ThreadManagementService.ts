@@ -1325,7 +1325,9 @@ const make = Effect.gen(function* () {
       };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    const delegatedWorkResult = Effect.gen(function* () {
+    const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+      // A named run removed before it started has no work; another run's reply is not its answer.
+      if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
       const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
@@ -1396,10 +1398,10 @@ const make = Effect.gen(function* () {
         progress.resultRun === undefined &&
         records.runs.every((run) => isTerminalRunStatus(run.status))
       ) {
-        return latestRun(records);
+        return { resultRun: latestRun(records), runs: records.runs };
       }
       if (progress.state !== "result_available" || progress.resultRun === undefined)
-        return undefined;
+        return { resultRun: undefined, runs: records.runs };
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
@@ -1412,11 +1414,15 @@ const make = Effect.gen(function* () {
               records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
               orchestrator.restartContinuationPending,
             )).includes(true);
-      return pending ? undefined : resultRun;
+      return { resultRun: pending ? undefined : resultRun, runs: records.runs };
     });
-    const blockingQuestions = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-      // The run can finish before its own delegated work settles. Its questions end with it.
-      if (isTerminalRunStatus(run.status) || run.status === "queued") return [];
+    const blockingQuestions = Effect.fnUntraced(function* (
+      runs: ReadonlyArray<OrchestrationV2Run>,
+    ) {
+      const active = runs.filter(
+        (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
+      );
+      if (active.length === 0) return [];
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
@@ -1428,9 +1434,13 @@ const make = Effect.gen(function* () {
         const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
           nodeIds: questions.map((question) => question.nodeId),
         });
+        const activeNodes = new Set(
+          nodes
+            .filter((node) => active.some((run) => run.id === node.runId))
+            .map((node) => node.id),
+        );
         for (const question of questions) {
-          if (nodes.some((node) => node.id === question.nodeId && node.runId === run.id))
-            ids.push(question.id);
+          if (activeNodes.has(question.nodeId)) ids.push(question.id);
         }
       }
       return ids.toSorted();
@@ -1439,21 +1449,25 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
+      // Only the runs whose work holds this wait open can ask its caller a question.
+      const delegated =
+        current.settled && untilDelegatedWorkSettled
+          ? yield* delegatedWorkResult(current.run)
+          : undefined;
       if (input.questionCursor !== undefined) {
-        const pendingQuestionRequestIds = yield* blockingQuestions(current.run);
+        const pendingQuestionRequestIds = yield* blockingQuestions(
+          delegated?.runs ?? [current.run],
+        );
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
           return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
         }
       }
-      if (!current.settled || !untilDelegatedWorkSettled) {
-        return { ...current, resultRun: undefined };
-      }
-      // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && neverStarted(current.run)) {
-        return { ...current, resultRun: current.run };
-      }
-      const resultRun = yield* delegatedWorkResult;
-      return { ...current, settled: resultRun !== undefined, resultRun };
+      if (!delegated) return { ...current, resultRun: undefined };
+      return {
+        ...current,
+        settled: delegated.resultRun !== undefined,
+        resultRun: delegated.resultRun,
+      };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,

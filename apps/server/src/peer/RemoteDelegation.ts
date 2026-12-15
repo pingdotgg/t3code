@@ -799,7 +799,7 @@ const make = Effect.gen(function* () {
     known: Set<RuntimeRequestId>,
     pending: readonly RuntimeRequestId[],
   ) {
-    const prefix = `remote-question:${taskId}:`;
+    const prefix = `remote-question:${encodeURIComponent(taskId)}:`;
     for (const id of known) {
       if (pending.includes(id)) continue;
       const messageId = MessageId.make(`message:${prefix}${id}`);
@@ -808,14 +808,12 @@ const make = Effect.gen(function* () {
       });
       const queued = runs.find((run) => run.status === "queued" && run.userMessageId === messageId);
       if (queued) {
-        yield* threads
-          .dispatch({
-            type: "queued-run.cancel",
-            commandId: CommandId.make(`cancel:${prefix}${id}`),
-            threadId: parentThreadId,
-            runId: queued.id,
-          })
-          .pipe(Effect.ignoreCause({ log: true }));
+        yield* threads.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`cancel:${prefix}${id}`),
+          threadId: parentThreadId,
+          runId: queued.id,
+        });
       }
       known.delete(id);
     }
@@ -1238,22 +1236,33 @@ const make = Effect.gen(function* () {
         );
         const open = yield* projections.getOpenRemoteDelegatedTasks;
         yield* Effect.forEach(
-          open,
-          Effect.fnUntraced(function* ({ parentThreadId, taskId }) {
+          Map.groupBy(open, (task) => task.parentThreadId),
+          Effect.fn("RemoteDelegation.recoverParent")(function* ([parentThreadId, tasks]) {
             // An answer while this server was down must also withdraw the queued wake.
             const { runs } = yield* threads
               .getThreadRecords(parentThreadId, ["runs"], {
                 runStatuses: ["queued"],
               })
               .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-            const prefix = `message:remote-question:${taskId}:`;
-            const queued = runs.flatMap(({ userMessageId }) => {
-              const id = userMessageId?.startsWith(prefix)
-                ? userMessageId.slice(prefix.length)
-                : "";
-              return id.trim() ? [RuntimeRequestId.make(id)] : [];
-            });
-            yield* followOne(parentThreadId, taskId, new Set(queued));
+            const prefix = "message:remote-question:";
+            const queued = new Map<string, Set<RuntimeRequestId>>();
+            for (const { userMessageId } of runs) {
+              if (!userMessageId?.startsWith(prefix)) continue;
+              const separator = userMessageId.indexOf(":", prefix.length);
+              if (separator < 0) continue;
+              const key = userMessageId.slice(prefix.length, separator);
+              const id = userMessageId.slice(separator + 1);
+              if (!id.trim()) continue;
+              const ids = queued.get(key) ?? new Set<RuntimeRequestId>();
+              ids.add(RuntimeRequestId.make(id));
+              queued.set(key, ids);
+            }
+            yield* Effect.forEach(
+              tasks,
+              ({ taskId }) =>
+                followOne(parentThreadId, taskId, queued.get(encodeURIComponent(taskId))),
+              { concurrency: "unbounded", discard: true },
+            );
           }),
           {
             concurrency: "unbounded",
