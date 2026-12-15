@@ -1,4 +1,5 @@
-import { threadMoveTargets, type EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -9,6 +10,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { threadMoveNotice } from "@t3tools/shared/threadMove";
 import * as Haptics from "expo-haptics";
 import { getMessages, msg } from "gt-react-native";
+import { useMemo } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 
@@ -16,15 +18,23 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
+import { legacyThreadMoveTargets } from "./moveThreadToProject.logic";
 
-/** Projects this thread can move into, on a server that can move it. */
-export function readThreadMoveTargets(
+/** Projects the legacy "Move to project" submenu offers for this thread. */
+export function useThreadMoveTargets(
   thread: EnvironmentThreadShell,
   projects: ReadonlyArray<EnvironmentProject>,
 ): ReadonlyArray<EnvironmentProject> {
-  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
-  if (config?.environment.capabilities.threadMoveToProject !== true) return [];
-  return threadMoveTargets(projects, thread, config.scratchWorkspaceRoot);
+  const permitted = useAtomValue(
+    projectEnvironment.moveThread.permissionAtom(thread.environmentId),
+  );
+  const config = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    configs.get(thread.environmentId),
+  );
+  return useMemo(
+    () => legacyThreadMoveTargets({ thread, projects, config, permitted }),
+    [thread, projects, config, permitted],
+  );
 }
 
 export async function moveThreadToProject(

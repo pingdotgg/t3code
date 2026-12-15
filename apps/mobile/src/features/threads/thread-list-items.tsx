@@ -133,7 +133,7 @@ import {
   resolveThreadSwipeButtons,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
-import { moveThreadToProject, readThreadMoveTargets } from "./moveThreadToProject";
+import { moveThreadToProject, useThreadMoveTargets } from "./moveThreadToProject";
 import { moveThreadToMachine, readThreadMachineMoveTargets } from "./moveThreadToMachine";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -1702,7 +1702,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const projects = useProjects();
-  const moveTargets = useMemo(() => readThreadMoveTargets(thread, projects), [thread, projects]);
+  const moveTargets = useThreadMoveTargets(thread, projects);
   const machineMoveTargets = useMemo(
     () => readThreadMachineMoveTargets(thread, projects),
     [thread, projects],
@@ -1791,7 +1791,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // submenu would lose its children there.
     const groupsUnderMore = Platform.OS === "ios";
     const moveMenus: MenuAction[] = [
-      ...(!canMoveWorkspace && moveTargets.length > 0
+      ...(moveTargets.length > 0
         ? [
             {
               id: "move-to-project",

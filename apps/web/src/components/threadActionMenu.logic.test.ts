@@ -85,6 +85,21 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  it("keeps project and machine destinations actionable in the sidebar", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: true,
+      moveTargets: [{ id: "docs", title: "Docs" }],
+      machineMoveTargets: [{ label: "Laptop", projects: [{ title: "Tools" }] }],
+    });
+    expect(items.find((item) => item.id === "move-to-project")?.children).toEqual([
+      { id: "move-to-project:docs", label: "Docs" },
+    ]);
+    expect(items.find((item) => item.id === "move-to-machine")?.children?.[0]?.children).toEqual([
+      { id: "move-to-machine:0:0", label: "Tools" },
+    ]);
+  });
+
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,

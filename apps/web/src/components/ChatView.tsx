@@ -3300,7 +3300,7 @@ export default function ChatView(props: ChatViewProps) {
       if (!event.repeat) void restartAgentSession(serverThread, activeProjectCwd);
     },
     "thread.showPullRequests": () => {
-      if (!pullRequestsSurfaceAvailable || activeThreadRef === null) return false;
+      if (!linkedItemsSurfaceAvailable || activeThreadRef === null) return false;
       useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
     },
     "thread.linkPullRequest": () => {

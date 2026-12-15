@@ -379,6 +379,52 @@ function lockForReadOnly(
   });
 }
 
+function projectMoveItems(
+  state: Pick<ThreadActionMenuState, "isRunning" | "moveTargets">,
+  resolve: MessageResolver,
+  showIcon: boolean,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  return state.moveTargets && state.moveTargets.length > 0
+    ? [
+        {
+          id: "move-to-project" as const,
+          label: resolve(msg("Move to project")),
+          ...(showIcon ? { icon: "folder-input" } : {}),
+          disabled: state.isRunning,
+          children: state.moveTargets.map((project) => ({
+            id: `move-to-project:${project.id}` as const,
+            label: project.title,
+          })),
+        },
+      ]
+    : [];
+}
+
+function machineMoveItems(
+  state: Pick<ThreadActionMenuState, "isRunning" | "machineMoveTargets">,
+  resolve: MessageResolver,
+  showIcon: boolean,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  return state.machineMoveTargets && state.machineMoveTargets.length > 0
+    ? [
+        {
+          id: "move-to-machine" as const,
+          label: resolve(msg("Move to machine")),
+          ...(showIcon ? { icon: "server" } : {}),
+          disabled: state.isRunning,
+          children: state.machineMoveTargets.map((machine, machineIndex) => ({
+            id: `move-to-machine:${machineIndex}` as const,
+            label: machine.label,
+            children: machine.projects.map((project, projectIndex) => ({
+              id: `move-to-machine:${machineIndex}:${projectIndex}` as const,
+              label: project.title,
+            })),
+          })),
+        },
+      ]
+    : [];
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -452,6 +498,7 @@ export function buildSidebarThreadMenuItems(
           },
         ]
       : []),
+    ...projectMoveItems(state, resolve, false),
     ...(state.canTurnIntoProject
       ? [
           {
@@ -473,6 +520,7 @@ export function buildSidebarThreadMenuItems(
           },
         ]
       : []),
+    ...machineMoveItems(state, resolve, false),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
       : []),
@@ -674,38 +722,8 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.moveTargets && state.moveTargets.length > 0
-      ? [
-          {
-            id: "move-to-project" as const,
-            label: resolve(msg("Move to project")),
-            icon: "folder-input",
-            disabled: state.isRunning,
-            children: state.moveTargets.map((project) => ({
-              id: `move-to-project:${project.id}` as const,
-              label: project.title,
-            })),
-          },
-        ]
-      : []),
-    ...(state.machineMoveTargets && state.machineMoveTargets.length > 0
-      ? [
-          {
-            id: "move-to-machine" as const,
-            label: resolve(msg("Move to machine")),
-            icon: "server",
-            disabled: state.isRunning,
-            children: state.machineMoveTargets.map((machine, machineIndex) => ({
-              id: `move-to-machine:${machineIndex}` as const,
-              label: machine.label,
-              children: machine.projects.map((project, projectIndex) => ({
-                id: `move-to-machine:${machineIndex}:${projectIndex}` as const,
-                label: project.title,
-              })),
-            })),
-          },
-        ]
-      : []),
+    ...projectMoveItems(state, resolve, true),
+    ...machineMoveItems(state, resolve, true),
     ...(state.supports.autoSettleOptOut
       ? [
           {

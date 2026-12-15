@@ -9,34 +9,11 @@ import {
 } from "react";
 import { View } from "react-native";
 
-export const THREAD_LIST_SHELF_SPACER_KEY = "list-shelf-spacer";
-
-export interface ThreadListShelfSpacerItem {
-  readonly type: "list-shelf-spacer";
-  readonly key: typeof THREAD_LIST_SHELF_SPACER_KEY;
-}
-
-const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
-  type: "list-shelf-spacer",
-  key: THREAD_LIST_SHELF_SPACER_KEY,
-};
-
-function isShelfHeaderItem(item: { readonly type: string }): boolean {
-  return (
-    item.type === "list-working-shelf" ||
-    item.type === "list-snoozed-shelf" ||
-    item.type === "list-settled-shelf"
-  );
-}
-
-/** Places a single anchor spacer right before the first shelf header so shelves sit at the bottom when content is short. */
-export function insertThreadListShelfSpacer<T extends { readonly type: string }>(
-  items: ReadonlyArray<T>,
-): ReadonlyArray<T | ThreadListShelfSpacerItem> {
-  const firstShelfIndex = items.findIndex(isShelfHeaderItem);
-  if (firstShelfIndex < 0) return items;
-  return [...items.slice(0, firstShelfIndex), SHELF_SPACER_ITEM, ...items.slice(firstShelfIndex)];
-}
+import { THREAD_LIST_SHELF_SPACER_KEY } from "./thread-list-shelf-spacer";
+export {
+  insertThreadListShelfSpacer,
+  type ThreadListShelfSpacerItem,
+} from "./thread-list-shelf-spacer";
 
 export function computeThreadListShelfSpacerHeight(input: {
   readonly scrollLength: number;
