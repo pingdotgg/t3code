@@ -89,5 +89,21 @@ export function createMoorageArtifactsEnvironmentAtoms<R, E>(
       label: "environment-command:moorage-artifacts:empty-bin",
       tag: WS_METHODS.moorageArtifactsEmptyBin,
     }),
+    addComment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:moorage-artifacts:add-comment",
+      tag: WS_METHODS.moorageArtifactsAddComment,
+    }),
+    resolveComment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:moorage-artifacts:resolve-comment",
+      tag: WS_METHODS.moorageArtifactsResolveComment,
+    }),
+    share: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:moorage-artifacts:share",
+      tag: WS_METHODS.moorageArtifactsShare,
+    }),
+    stopSharing: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:moorage-artifacts:stop-sharing",
+      tag: WS_METHODS.moorageArtifactsStopSharing,
+    }),
   };
 }

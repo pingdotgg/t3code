@@ -72,6 +72,15 @@ export const readShow = (raw: unknown): Exclude<Show, "all"> | undefined =>
     ? (raw as Kind | "bin")
     : undefined;
 
+/** Only the server's own pages report their height and take the app's colours. */
+export const isDrawnPage = ({
+  kind,
+  madeBy,
+  attachmentId,
+  messageId,
+}: Pick<Artifact, "kind" | "madeBy" | "attachmentId" | "messageId">) =>
+  kind === "page" && madeBy.type === "agent" && attachmentId !== null && messageId === null;
+
 export const isPicture = ({ kind }: Pick<Artifact, "kind">) =>
   kind === "picture" || kind === "snap";
 
