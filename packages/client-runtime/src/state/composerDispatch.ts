@@ -8,7 +8,7 @@ import { msg } from "gt-i18n";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
-export const FORK_UNAVAILABLE = msg("No response available to fork.");
+export const FORK_UNAVAILABLE = msg("Cannot fork from the last response.");
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;

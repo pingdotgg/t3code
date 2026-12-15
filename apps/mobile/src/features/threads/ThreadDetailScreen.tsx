@@ -1,5 +1,7 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -43,6 +45,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import {
   childThreadInputsTitle,
   type CodexFeedbackSubmission,
+  resolveLatestForkTarget,
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -1138,11 +1141,21 @@ function ThreadDetailBody(
     props.activePendingApproval === null &&
     props.activePendingUserInput === null;
   const { fork } = useForkFromRun(props.environmentId, props.selectedThread.title);
-  const forkTarget = useAtomValue(
-    environmentThreadDetails.latestForkTargetAtom(
-      canRunThreadCommand ? props.selectedThreadDetailRef : null,
-    ),
+  const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
+    canRunThreadCommand ? props.selectedThreadDetailRef : null,
   );
+  const forkTarget = useAtomValue(forkTargetAtom);
+  const forkLatest = async () => {
+    const stillOnSourcePage = watchShownPage();
+    const target = await resolveLatestForkTarget(
+      appAtomRegistry,
+      forkTargetAtom,
+      threadEnvironment.loadEarlierHistory,
+    );
+    if (!stillOnSourcePage()) return;
+    if (target) fork(target);
+    else Dialog.alert(messages(FORK_UNAVAILABLE));
+  };
   const freshSessionAvailable =
     canRunThreadCommand &&
     props.selectedThread.latestRun != null &&
@@ -2271,7 +2284,7 @@ function ThreadDetailBody(
                         hasCompactableConversation={
                           hasCompactableConversation && !props.isCompacting
                         }
-                        onForkLatest={forkTarget ? () => fork(forkTarget) : undefined}
+                        onForkLatest={forkTarget ? forkLatest : undefined}
                         {...(freshSessionAvailable
                           ? {
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),

@@ -481,6 +481,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     const fork =
       !queuedRunEdit.isEditing &&
       !activePendingUserInput &&
@@ -493,13 +494,14 @@ export function useComposerSend(input: ComposerSendInput) {
       !draftHasNonPromptContent(composerDraftTarget) &&
       countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
     ) {
-      if (fork && !onForkLatest) {
+      // A detached dictation still owns its draft, but the fork action follows the visible chat.
+      if (fork && (!isCurrentRouteThread() || !onForkLatest)) {
         toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
         return;
       }
       if (!fork && !openUsageLimits()) return;
       setComposerDraftPrompt(composerDraftTarget, "");
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+      if (isCurrentRouteThread()) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();
       }
@@ -511,7 +513,6 @@ export function useComposerSend(input: ComposerSendInput) {
     let sendCtx = detachedOverride
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
-    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -10,6 +11,7 @@ import {
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type CodexFeedbackSubmission,
+  resolveLatestForkTarget,
   submitCodexFeedback,
 } from "@t3tools/client-runtime/state/threads";
 import {
@@ -32,6 +34,7 @@ import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
+import { showAlert } from "../../ui/uikit.ts";
 import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -77,10 +80,20 @@ export function useComposerLocalCommands(
   );
   const handlesFork =
     !editingQueuedMessage && !pending?.approvals.length && !pending?.userInputs.length;
-  const forkTarget = useAtomValue(
-    environmentThreadDetails.latestForkTargetAtom(hasThread && handlesFork ? threadRef : null),
+  const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
+    hasThread && handlesFork ? threadRef : null,
   );
+  const forkTarget = useAtomValue(forkTargetAtom);
   const { fork } = useForkFromRun(threadRef);
+  const forkLatest = async () => {
+    const target = await resolveLatestForkTarget(
+      appAtomRegistry,
+      forkTargetAtom,
+      threadEnvironment.loadEarlierHistory,
+    );
+    if (target) await fork(target);
+    else void showAlert(m(FORK_UNAVAILABLE), "");
+  };
   const config = picks.config;
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
@@ -105,7 +118,7 @@ export function useComposerLocalCommands(
     runtimeMode: picks.runtimeMode,
     sideChatUnavailableReason,
     handlesFork,
-    forkLatest: forkTarget ? () => void fork(forkTarget) : undefined,
+    forkLatest: forkTarget ? forkLatest : undefined,
     offersFreshSession:
       hasThread &&
       !editingQueuedMessage &&

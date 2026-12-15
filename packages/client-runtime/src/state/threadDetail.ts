@@ -4,7 +4,9 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import {
@@ -767,12 +769,25 @@ export function createEnvironmentThreadDetailAtoms<E>(
   });
 
   const latestForkTargetAtomFamily = Atom.family((key: string) => {
-    const { environmentId } = parseThreadKey(key);
+    const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
       const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
         ({ item }) => item.type === "assistant_message" && item.status === "completed",
       );
-      if (!projectedItem || projectedItem.item.runId === null) return null;
+      // A jump can leave an older reply on screen with newer history still missing above the seam.
+      const history = get(historyAtomFamily(key));
+      const gap = history.gaps?.at(-1);
+      if (!projectedItem || (gap && projectedItem.item.ordinal < gap.ordinal)) {
+        const cursor = gap?.cursor ?? (history.hasMoreHistory ? history.historyCursor : null);
+        return cursor
+          ? {
+              cursor,
+              environmentId,
+              input: { threadId, ...(gap ? { gapSeamItemId: gap.seamItemId } : {}) },
+            }
+          : null;
+      }
+      if (projectedItem.item.runId === null) return null;
       // An inherited reply belongs to the original thread, including its provider session.
       const { sourceThreadId, item } = projectedItem;
       const source = get(
@@ -984,4 +999,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
   };
+}
+
+export async function resolveLatestForkTarget(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<ReturnType<typeof createEnvironmentThreadDetailAtoms>["latestForkTargetAtom"]>,
+  loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"],
+) {
+  let target = registry.get(atom);
+  while (target?.cursor !== undefined) {
+    const { cursor, environmentId, input } = target;
+    const result = await runAtomCommand(registry, loadEarlier, { environmentId, input });
+    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
+    target = registry.get(atom);
+    if (target?.cursor === cursor) return null;
+  }
+  return target;
 }
