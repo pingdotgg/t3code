@@ -887,6 +887,127 @@ describe("Messaging image attachments", () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    ["taller", 300, 900, 360],
+    ["shorter", 1600, 500, 113],
+  ] as const)(
+    "keeps a last-message image fully in view once it loads %s, with no Jump to latest",
+    async (_label, width, height, shown) => {
+      // The 320×240 placeholder grows or shrinks to the image's own aspect when it decodes.
+      const tall = (() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        return canvas.toDataURL("image/png").split(",")[1]!;
+      })();
+      setup({
+        history: {
+          messages: [
+            ...Array.from({ length: 40 }, (_, i) => ({
+              id: `t${i}`,
+              author: BOB,
+              createdAt: 1_765_000_000 + i,
+              content: `line ${i}`,
+              edited: false,
+              attachments: [],
+            })),
+            {
+              id: "pic",
+              author: BOB,
+              createdAt: 1_765_000_100,
+              content: "",
+              edited: false,
+              attachments: [attachment("tall.png", "image/png", "5")],
+            },
+          ],
+          activity: [],
+          hasMore: false,
+        },
+      });
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      state.run.mockImplementation(async (value) => {
+        const input = (value as { input: { _tag: string } }).input;
+        if (input._tag !== "download") return { _tag: "Success", value: {} };
+        await gate;
+        return { _tag: "Success", value: { file: { mime: "image/png", dataBase64: tall } } };
+      });
+      await using _ = await renderAt("g:general");
+      await expect.element(page.getByRole("img", { name: "Loading image tall.png" })).toBeVisible();
+      const list = document.querySelector<HTMLElement>('[aria-label="Messages"]')!;
+      await vi.waitFor(() =>
+        expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3),
+      );
+      release();
+      const open = page.getByRole("button", { name: "Open image tall.png" });
+      await expect.element(open).toBeVisible();
+      await vi.waitFor(() => expect(open.element().getBoundingClientRect().height).toBe(shown));
+      const composer = document.querySelector('[data-slot="composer-shell"]')!;
+      await vi.waitFor(() => {
+        const image = open.element().getBoundingClientRect();
+        expect(image.bottom).toBeLessThanOrEqual(list.getBoundingClientRect().bottom);
+        expect(image.bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
+        expect(page.getByRole("button", { name: "Jump to latest" }).elements()).toHaveLength(0);
+      });
+    },
+  );
+
+  it("floats Jump to latest over the list, and jumping shows the whole last image", async () => {
+    const wide = (() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1600;
+      canvas.height = 1000;
+      return canvas.toDataURL("image/png").split(",")[1]!;
+    })();
+    setup({
+      history: {
+        messages: [
+          ...Array.from({ length: 60 }, (_, i) => ({
+            id: `t${i}`,
+            author: BOB,
+            createdAt: 1_765_000_000 + i,
+            content: `line ${i}`,
+            edited: false,
+            attachments: [],
+          })),
+          {
+            id: "pic",
+            author: BOB,
+            createdAt: 1_765_000_100,
+            content: "",
+            edited: false,
+            attachments: [attachment("shot.png", "image/png", "6")],
+          },
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    serve({ "6": wide });
+    await using _ = await renderAt("g:general");
+    const open = page.getByRole("button", { name: "Open image shot.png" });
+    await expect.element(open).toBeVisible();
+    const list = document.querySelector<HTMLElement>('[aria-label="Messages"]')!;
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    await vi.waitFor(() => {
+      expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3);
+      expect(jump.elements()).toHaveLength(0);
+    });
+    const height = list.clientHeight;
+    list.scrollTop = 0;
+    await expect.element(jump).toBeVisible();
+    // The pill floats over the list instead of taking a row: the list keeps its height.
+    expect(list.clientHeight).toBe(height);
+    await userEvent.click(jump);
+    await vi.waitFor(() => {
+      expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3);
+      expect(jump.elements()).toHaveLength(0);
+      const image = open.element().getBoundingClientRect();
+      expect(image.height).toBe(225);
+      expect(image.bottom).toBeLessThanOrEqual(list.getBoundingClientRect().bottom);
+    });
+  });
+
   it("keeps a card for SVG, for bytes that aren't the declared type, and for a failed fetch", async () => {
     withAttachments([
       attachment("logo.svg", "image/svg+xml", "2"),
