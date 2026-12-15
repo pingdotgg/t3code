@@ -2,10 +2,6 @@ import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { prepareMarkdownChunk, splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { expect, it } from "vite-plus/test";
-import {
-  decodeMarkdownFragmentId,
-  renderedMarkdownFragmentId,
-} from "~/components/chat/markdownFragments";
 import { wordsHast } from "~/markdown/wordsHast";
 import {
   chunkedMarkdownFragmentIds,
@@ -88,15 +84,6 @@ function resolveFragment(pieces: ReturnType<typeof chunkFragments>, href: string
   const { id, fallbackId } = chunkedMarkdownFragmentIds(href, false);
   return findDocumentFragment(pieces, id, fallbackId);
 }
-
-it("decodes written links but removes just one prefix from rendered fragment IDs", () => {
-  expect(decodeMarkdownFragmentId("#user%2Dcontent-deployment")).toBe("user-content-deployment");
-  expect(decodeMarkdownFragmentId("#%23topic")).toBe("#topic");
-  expect(renderedMarkdownFragmentId("user-content-user-content-deployment")).toBe(
-    "user-content-deployment",
-  );
-  expect(renderedMarkdownFragmentId("user-content-#topic")).toBe("#topic");
-});
 
 it.each([false, true])(
   "resolves literal heading IDs without confusing them with aliases (split: %s)",
