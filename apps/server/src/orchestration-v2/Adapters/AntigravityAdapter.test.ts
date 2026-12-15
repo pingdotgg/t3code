@@ -3343,6 +3343,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           instanceId,
           profileDirectory: profile.dir,
           runtime: {
+            configOptions: [
+              ...agyConfigOptions(),
+              {
+                id: "thought_level",
+                name: "Thinking",
+                category: "thought_level",
+                type: "select",
+                currentValue: "high",
+                options: [
+                  { value: "low", name: "Low" },
+                  { value: "high", name: "High" },
+                ],
+              },
+            ],
             onPrompt: Effect.fn("followup404.onPrompt")(function* (payload) {
               const text = payload.prompt
                 .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -3359,12 +3373,19 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           },
         });
 
-        // Turn 1 answers on gemini-test-low.
+        // Turn 1 answers on gemini-test-low (high).
         const turn1 = yield* agy.thread.turn("turn 1");
         assert.equal(turn1.terminal.status, "completed");
 
-        // Turn 2 (unchanged model) hits a first-call 404, auto-resumes once with "continue", and recovers.
-        const turn2 = yield* agy.thread.turn("turn 2");
+        // Turn 2 requests an unadvertised thought_level ("xhigh") skipped by configureSession:
+        // effective level stays "high", so a first-call 404 still auto-resumes and recovers.
+        const turn2 = yield* agy.thread.turn("turn 2", {
+          modelSelection: {
+            instanceId,
+            model: "gemini-test-low",
+            options: [{ id: "thought_level", value: "xhigh" }],
+          },
+        });
         assert.equal(turn2.terminal.status, "completed");
         assert.equal(promptTexts[2], "continue");
         const retryTitles = agy.harness
