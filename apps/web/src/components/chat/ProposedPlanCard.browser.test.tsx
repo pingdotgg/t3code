@@ -54,3 +54,16 @@ it("saves the plan once when Enter is pressed in the workspace path field", asyn
     .element(page.getByRole("dialog", { name: "Save plan to workspace" }))
     .not.toBeInTheDocument();
 });
+
+it("lays out a right-to-left plan title from the right so truncation keeps its opening words", async () => {
+  await using screen = await render(
+    <ProposedPlanCard
+      planMarkdown={"# خطة ترحيل قاعدة البيانات إلى الإصدار الجديد\n\n- الخطوة الأولى"}
+      environmentId={EnvironmentId.make("environment-local")}
+      cwd="/workspace"
+      workspaceRoot="/workspace"
+    />,
+  );
+
+  await expect.element(screen.getByRole("heading", { level: 3 })).toHaveAttribute("dir", "rtl");
+});
