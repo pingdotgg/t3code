@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  createMarkdownPrewarmCache,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
   markdownWithHtmlImages,
-  MAX_NATIVE_MARKDOWN_WARM_ENTRIES,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
@@ -298,64 +296,5 @@ describe("markdownLinksJson", () => {
       "spec.md",
       "notes.md · L10",
     ]);
-  });
-});
-
-describe("createMarkdownPrewarmCache", () => {
-  it("deduplicates repeated prewarms, re-warms evicted documents past native's 32-entry cap, and re-warms consumed parts", () => {
-    const cache = createMarkdownPrewarmCache();
-    const calls: Array<{ prepared: string; styleJson: string; linksJson: string }> = [];
-    const enqueue = (prepared: string, styleJson: string, linksJson: string) => {
-      calls.push({ prepared, styleJson, linksJson });
-    };
-    const styleJson = JSON.stringify({ theme: "light" });
-    const fileColor = "#0096af";
-
-    // Repeated calls during streaming deduplicate to a single native enqueue.
-    const first = "Thread A message 0";
-    for (let index = 0; index < 10; index += 1) {
-      cache.prewarm({ text: first, styleJson, fileColor, splitImages: true }, enqueue);
-    }
-    expect(calls).toHaveLength(1);
-
-    // 31 more entries fill the 32-entry native cache without evicting `first`.
-    for (let index = 1; index < MAX_NATIVE_MARKDOWN_WARM_ENTRIES; index += 1) {
-      cache.prewarm(
-        { text: `Thread B message ${index}`, styleJson, fileColor, splitImages: false },
-        enqueue,
-      );
-    }
-    calls.length = 0;
-    cache.prewarm({ text: first, styleJson, fileColor, splitImages: true }, enqueue);
-    expect(calls).toHaveLength(0);
-
-    // One more entry evicts `first` (FIFO limit 32), so returning to Thread A re-prewarms it.
-    cache.prewarm(
-      { text: "Thread B message 32", styleJson, fileColor, splitImages: false },
-      enqueue,
-    );
-    calls.length = 0;
-    cache.prewarm({ text: first, styleJson, fileColor, splitImages: true }, enqueue);
-    expect(calls.map((call) => call.prepared)).toEqual([first]);
-
-    // Split-image parts each occupy a native slot; consuming one re-warms only that part.
-    const splitMessage = [
-      "Part one before image",
-      "![diagram](./diagram.png)",
-      "Part two after image",
-    ].join("\n");
-    calls.length = 0;
-    cache.prewarm({ text: splitMessage, styleJson, fileColor, splitImages: true }, enqueue);
-    expect(calls).toHaveLength(2);
-    const [partOne, partTwo] = calls;
-
-    calls.length = 0;
-    cache.prewarm({ text: splitMessage, styleJson, fileColor, splitImages: true }, enqueue);
-    expect(calls).toHaveLength(0);
-
-    cache.consume(partOne!.styleJson, partOne!.linksJson, partOne!.prepared);
-    cache.prewarm({ text: splitMessage, styleJson, fileColor, splitImages: true }, enqueue);
-    expect(calls.map((call) => call.prepared)).toEqual([partOne!.prepared]);
-    expect(calls[0]?.prepared).not.toBe(partTwo!.prepared);
   });
 });

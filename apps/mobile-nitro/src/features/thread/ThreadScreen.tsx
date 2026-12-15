@@ -74,7 +74,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -114,10 +114,11 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
+import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   confirm,
   copyText,
@@ -1268,6 +1269,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     syncWorktreeSetupDetails(worktreeSetupProps);
   }, [worktreeSetupProps]);
 
+  const prewarmedEntriesRef = useRef<{
+    readonly environmentId: string;
+    readonly threadId: string;
+    readonly embedWidth: number;
+    readonly theme: Theme;
+    readonly m: MessageResolver;
+    readonly typographyKey: string;
+    readonly windowsDrivePaths: boolean | undefined;
+    readonly entries: ReadonlyMap<string, string>;
+  } | null>(null);
+
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
     const feed = buildThreadFeed(items, {
@@ -1459,30 +1471,50 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }
     // Pre-parse and warm-layout nearby assistant messages (newest first) off the scroll critical path.
     if (embedWidth > 0) {
+      const typographyKey = appAtomRegistry.get(appearanceTypographyAtom).key;
+      const previous = prewarmedEntriesRef.current;
+      const previousEntries =
+        previous !== null &&
+        previous.environmentId === environmentId &&
+        previous.threadId === threadId &&
+        previous.embedWidth === embedWidth &&
+        previous.theme === theme &&
+        previous.m === m &&
+        previous.typographyKey === typographyKey &&
+        previous.windowsDrivePaths === windowsDrivePaths
+          ? previous.entries
+          : null;
+      const nextEntries = new Map<string, string>();
       let prewarmed = 0;
       for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
         const entry = presented[index]!;
-        if (
-          entry.type === "message" &&
-          entry.message.role === "assistant" &&
-          !entry.message.streaming &&
-          entry.message.text.trim().length > 0
-        ) {
-          prewarmMarkdown(entry.message.text, theme, m, {
+        const text =
+          entry.type === "message" && entry.message.role === "assistant" && !entry.message.streaming
+            ? entry.message.text
+            : entry.type === "sent-message"
+              ? entry.text
+              : null;
+        if (text === null || text.trim().length === 0) continue;
+        nextEntries.set(entry.id, text);
+        prewarmed += 1;
+        if (previousEntries?.get(entry.id) !== text) {
+          prewarmMarkdown(text, theme, m, {
             splitImages: true,
             width: embedWidth,
             windowsDrivePaths,
           });
-          prewarmed += 1;
-        } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
-          prewarmMarkdown(entry.text, theme, m, {
-            splitImages: true,
-            width: embedWidth,
-            windowsDrivePaths,
-          });
-          prewarmed += 1;
         }
       }
+      prewarmedEntriesRef.current = {
+        environmentId,
+        threadId,
+        embedWidth,
+        theme,
+        m,
+        typographyKey,
+        windowsDrivePaths,
+        entries: nextEntries,
+      };
     }
   }, [
     activeWorkStartedAt,
