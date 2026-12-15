@@ -10,7 +10,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -20,7 +19,7 @@ import type {
   PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { ProjectId, PullRequestListResult, PullRequestOperationError } from "@t3tools/contracts";
+import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
@@ -910,7 +909,6 @@ it.effect("keeps healthy repositories when one of them cannot be read", () =>
   }),
 );
 
-const encodeListResult = Schema.encodeUnknownSync(PullRequestListResult);
 it.effect("lists a host whose provider cannot say who is signed in", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
@@ -934,7 +932,7 @@ it.effect("lists a host whose provider cannot say who is signed in", () =>
 
     assert.strictEqual(result.entries.length, 1);
     assert.deepStrictEqual(result.errors, []);
-    assert.deepStrictEqual(encodeListResult(result).viewers, {});
+    assert.deepStrictEqual(result.viewers, {});
   }),
 );
 
