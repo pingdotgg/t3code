@@ -296,12 +296,19 @@ const make = Effect.gen(function* () {
                   "messages",
                   "runs",
                 ]);
-                const changed = thread.messages.flatMap((message, index) =>
+                // Imported messages cannot be dropped. When a rewind leaves the transcript's active
+                // branch shorter than the thread, the thread follows the file instead: it keeps
+                // the discarded turns it already shows and still gains what came after them.
+                const history =
+                  runs.length === 0 && stored.length > thread.messages.length
+                    ? (thread.fileOrderHistory ?? thread)
+                    : thread;
+                const changed = history.messages.flatMap((message, index) =>
                   stored[index]?.role === message.role && stored[index]?.text === message.text
                     ? []
                     : messageEvents({ threadId, index, message }),
                 );
-                if (changed.length === 0 && stored.length === thread.messages.length) return true;
+                if (changed.length === 0 && stored.length === history.messages.length) return true;
                 if (runs.length > 0) {
                   // Turns run here shift positions against a capped transcript window, so match
                   // by content: only a transcript message the thread lacks counts as skipped.
@@ -318,14 +325,14 @@ const make = Effect.gen(function* () {
                   });
                   return holdsAll ? null : false;
                 }
-                if (stored.length > thread.messages.length) return false;
+                if (stored.length > history.messages.length) return false;
                 const events = [
-                  ...(thread.omittedMessageCount > 0
+                  ...(history.omittedMessageCount > 0
                     ? [
                         historyTruncatedEvent({
                           threadId,
                           at: existing.value.thread.createdAt,
-                          omittedMessageCount: thread.omittedMessageCount,
+                          omittedMessageCount: history.omittedMessageCount,
                         }),
                       ]
                     : []),

@@ -1285,6 +1285,112 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    // A rewind to "Say pear" links the next prompt to that prompt's parent and leaves the
+    // discarded turn in the file.
+    const scanRewoundClaudeSession = Effect.fn(function* (discardedReplyCount: number) {
+      const path = yield* Path.Path;
+      const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
+      const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+      const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+      const workspace = yield* makeTempDir("t3code-workspace-");
+      const record = (uuid: string, parentUuid: string | null, fields: object) =>
+        encodeTranscriptRecord({
+          uuid,
+          parentUuid,
+          cwd: workspace,
+          sessionId: "claude-rewound",
+          timestamp: "2026-08-24T11:00:00.000Z",
+          ...fields,
+        });
+      const prompt = (uuid: string, parentUuid: string | null, content: string) =>
+        record(uuid, parentUuid, { type: "user", message: { role: "user", content } });
+      const reply = (uuid: string, parentUuid: string, id: string, block: object) =>
+        record(uuid, parentUuid, {
+          type: "assistant",
+          message: { id, role: "assistant", content: [block] },
+        });
+      const text = (value: string) => ({ type: "text", text: value });
+      const toolUse = { type: "tool_use", id: "tool", name: "Read", input: {} };
+      yield* writeTranscript({
+        filePath: path.join(claudeHomePath, "projects", "-selected", "claude-rewound.jsonl"),
+        contents: [
+          prompt("u1", null, "Say apple"),
+          reply("a1", "u1", "msg-1", text("apple")),
+          // Compaction starts a new root that names the turn it follows.
+          record("c1", null, { type: "system", logicalParentUuid: "a1" }),
+          prompt("u2", "c1", "Say pear"),
+          ...Array.from({ length: discardedReplyCount }, (_, index) =>
+            reply(
+              `a2-${index}`,
+              index === 0 ? "u2" : `a2-${index - 1}`,
+              `msg-2-${index}`,
+              text(`pear ${index}`),
+            ),
+          ),
+          prompt("u3", "c1", "Say plum"),
+          // One reply saved as a record per block. The tool result links to its tool call, so
+          // the chain from the newest turn passes by the text that followed the call.
+          reply("a3-call", "u3", "msg-3", toolUse),
+          reply("a3-text", "a3-call", "msg-3", text("plum")),
+          record("r3", "a3-call", {
+            type: "user",
+            message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tool" }] },
+          }),
+          reply("a4", "r3", "msg-4", text("done")),
+          // A prompt sent mid-turn that no reply has followed yet.
+          record("q4", "a4", {
+            type: "attachment",
+            attachment: { type: "queued_command", prompt: "Also lint", commandMode: "prompt" },
+          }),
+        ].join("\n"),
+        mtimeMs: nowMs - 60 * 1000,
+      });
+
+      const [thread] = yield* runRecentThreads({
+        claudeHomePath,
+        codexHomePath,
+        workspaceRoot: workspace,
+      });
+      return {
+        messages: thread?.messages.map((message) => message.text),
+        omittedMessageCount: thread?.omittedMessageCount,
+        fileOrderMessages: thread?.fileOrderHistory?.messages.map((message) => message.text),
+      };
+    });
+
+    it.effect("imports a rewound Claude session along its active branch", () =>
+      Effect.gen(function* () {
+        expect(yield* scanRewoundClaudeSession(1)).toEqual({
+          messages: ["Say apple", "apple", "Say plum", "plum", "done", "Also lint"],
+          omittedMessageCount: 0,
+          fileOrderMessages: [
+            "Say apple",
+            "apple",
+            "Say pear",
+            "pear 0",
+            "Say plum",
+            "plum",
+            "done",
+            "Also lint",
+          ],
+        });
+      }),
+    );
+
+    it.effect("keeps discarded Claude turns out of the history window", () =>
+      Effect.gen(function* () {
+        // More discarded replies than the window holds would otherwise push "apple" out of it.
+        const thread = yield* scanRewoundClaudeSession(200);
+
+        expect(thread).toMatchObject({
+          messages: ["Say apple", "apple", "Say plum", "plum", "done", "Also lint"],
+          omittedMessageCount: 0,
+        });
+        expect(thread.fileOrderMessages).toHaveLength(200);
+      }),
+    );
+
     it.effect("keeps the provider instance that owns a custom session home", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

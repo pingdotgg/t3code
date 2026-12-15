@@ -93,6 +93,9 @@ const MAX_IMPORT_HISTORY_BYTES = 32 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORT_TRANSCRIPTS = 100;
 const MAX_IMPORT_RECORDS = 100_000;
+// Past this many bytes of uuid links a Claude import keeps file order.
+const MAX_CLAUDE_LINK_BYTES = 16 * 1024 * 1024;
+const CLAUDE_LINK_OVERHEAD_BYTES = 128;
 
 /**
  * open() of a file under macOS privacy protection waits on a consent prompt
@@ -115,6 +118,8 @@ const TranscriptContentBlock = Schema.Struct({
 });
 
 const TranscriptMessage = Schema.Struct({
+  // Claude Code splits one reply into a record per content block; they share this id.
+  id: Schema.optional(Schema.String),
   role: Schema.optional(Schema.String),
   content: Schema.optional(Schema.Union([Schema.String, Schema.Array(TranscriptContentBlock)])),
   model: Schema.optional(Schema.String),
@@ -129,6 +134,11 @@ const TranscriptRecord = Schema.Struct({
   // Pi entries form a tree through id/parentId; session_info entries carry its name.
   id: Schema.optional(Schema.String),
   parentId: Schema.optional(Schema.NullOr(Schema.String)),
+  // Claude entries form a tree through uuid/parentUuid; a compaction links back to the turns
+  // it summarized through logicalParentUuid.
+  uuid: Schema.optional(Schema.String),
+  parentUuid: Schema.optional(Schema.NullOr(Schema.String)),
+  logicalParentUuid: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.String),
   timestamp: Schema.optional(Schema.String),
   cwd: Schema.optional(Schema.String),
@@ -238,6 +248,11 @@ export interface AgentSessionThread {
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
   readonly omittedMessageCount: number;
+  /**
+   * Set when a rewind left turns off the active branch: the history as the file holds it,
+   * discarded turns included. For a thread that cannot drop messages it already imported.
+   */
+  readonly fileOrderHistory?: Pick<AgentSessionThread, "messages" | "omittedMessageCount">;
 }
 
 export type AgentSessionRecentThread =
@@ -601,6 +616,69 @@ function activePiBranch(
   }
   return branch.toReversed();
 }
+
+// Decoded strings can be slices of the whole JSON line; a copy lets that line be collected.
+const detachedString = (value: string) => Buffer.from(value, "utf8").toString("utf8");
+
+// A rewind leaves the discarded turns in the file and links the next prompt to an earlier record.
+// Claude Code resumes along the parent links of the newest turn, so that chain is the conversation.
+function createClaudeBranchTracker() {
+  let links:
+    | Map<
+        string,
+        {
+          readonly parent: string | undefined;
+          readonly messageId: string | undefined;
+          readonly retained: boolean;
+        }
+      >
+    | undefined = new Map();
+  let head: string | undefined;
+  let bytes = 0;
+  return {
+    add: (record: DecodedTranscriptRecord, retained: boolean) => {
+      if (links === undefined || record.uuid === undefined || record.isSidechain === true) return;
+      const uuid = detachedString(record.uuid);
+      const parent = record.parentUuid ?? record.logicalParentUuid ?? undefined;
+      const messageId = record.type === "assistant" ? record.message?.id : undefined;
+      links.set(uuid, {
+        parent: parent === undefined ? undefined : detachedString(parent),
+        messageId: messageId === undefined ? undefined : detachedString(messageId),
+        retained,
+      });
+      if (claudeRole(record) !== undefined) head = uuid;
+      bytes +=
+        CLAUDE_LINK_OVERHEAD_BYTES +
+        2 * (uuid.length + (parent?.length ?? 0) + (messageId?.length ?? 0));
+      if (bytes > MAX_CLAUDE_LINK_BYTES) links = undefined;
+    },
+    // The uuids of the active branch, or undefined when it leaves out no message: nothing was
+    // rewound, or a chain that leaves the file cannot tell discarded turns from kept ones.
+    activeBranch: (): ReadonlySet<string> | undefined => {
+      if (links === undefined) return undefined;
+      const branch = new Set<string>();
+      const messageIds = new Set<string>();
+      for (let uuid = head; uuid !== undefined && !branch.has(uuid);) {
+        const link = links.get(uuid);
+        if (link === undefined) return undefined;
+        branch.add(uuid);
+        if (link.messageId !== undefined) messageIds.add(link.messageId);
+        uuid = link.parent;
+      }
+      let rewound = false;
+      for (const [uuid, link] of links) {
+        if (branch.has(uuid)) continue;
+        // Tool results link to their own tool call, so the chain can pass by a reply's other blocks.
+        if (link.messageId !== undefined && messageIds.has(link.messageId)) branch.add(uuid);
+        else if (link.retained) rewound = true;
+      }
+      return rewound ? branch : undefined;
+    },
+  };
+}
+
+const onClaudeBranch = (branch: ReadonlySet<string>, record: DecodedTranscriptRecord) =>
+  record.uuid === undefined || branch.has(record.uuid);
 
 function isPiConversationRecord(
   record: DecodedTranscriptRecord,
@@ -1476,6 +1554,8 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     decompressionBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
+    // A second read of a rewound Claude session, so discarded turns take no history window slot.
+    claudeBranch?: ReadonlySet<string>,
   ) {
     const compressed = isCompressedTranscript(filePath);
     const readToEnd = compressed && prefix === undefined;
@@ -1498,6 +1578,7 @@ export const make = Effect.gen(function* () {
             const readChunk = yield* transcriptChunkReader(file, filePath);
             const records: Array<DecodedTranscriptRecord> = [];
             const claudeHistory = createClaudeHistoryWindow();
+            const claudeBranches = createClaudeBranchTracker();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
             let historyBytes = prefix?.historyBytes ?? 0;
@@ -1532,9 +1613,15 @@ export const make = Effect.gen(function* () {
                 if (source === "claudeAgent") {
                   claudeFields = foldClaudeFields(claudeFields, decoded.value);
                 }
-                if (shouldRetainDecodedRecord(source, decoded.value)) {
+                const retained = shouldRetainDecodedRecord(source, decoded.value);
+                if (source === "claudeAgent" && claudeBranch === undefined) {
+                  claudeBranches.add(decoded.value, retained);
+                }
+                if (retained) {
                   if (source === "claudeAgent") {
-                    historyBytes += recordBytes - claudeHistory.push(decoded.value, recordBytes);
+                    if (claudeBranch === undefined || onClaudeBranch(claudeBranch, decoded.value)) {
+                      historyBytes += recordBytes - claudeHistory.push(decoded.value, recordBytes);
+                    }
                   } else if (
                     source === "pi" &&
                     decoded.value.type === "message" &&
@@ -1604,6 +1691,7 @@ export const make = Effect.gen(function* () {
               ? {
                   records: source === "claudeAgent" ? claudeHistory.records() : records,
                   droppedMessageCount: claudeHistory.droppedMessageCount(),
+                  claudeBranch: claudeBranches.activeBranch(),
                   cwd,
                   claudeFields,
                   historyBytes,
@@ -2518,15 +2606,16 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           bytesRemaining -= identity.size;
-          const snapshot = yield* readTranscript(
+          const fileOrder = yield* readTranscript(
             transcript.filePath,
             identity,
             candidate.source,
             decompressionBudget,
           );
-          if (snapshot === null) {
+          if (fileOrder === null) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          let snapshot = fileOrder;
 
           if (Option.isNone(snapshot.cwd)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
@@ -2540,6 +2629,33 @@ export const make = Effect.gen(function* () {
           }
           const worktree = yield* rootWorktree(path.resolve(expandedCwd));
 
+          const { claudeBranch } = snapshot;
+          if (claudeBranch !== undefined && snapshot.droppedMessageCount === 0) {
+            snapshot = {
+              ...snapshot,
+              records: snapshot.records.filter((record) => onClaudeBranch(claudeBranch, record)),
+            };
+          } else if (claudeBranch !== undefined) {
+            // Discarded turns pushed messages out of the history window, so only a second read
+            // can tell which messages of the active branch belong in it.
+            if (identity.size > bytesRemaining) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            bytesRemaining -= identity.size;
+            const activeBranch = yield* readTranscript(
+              transcript.filePath,
+              identity,
+              candidate.source,
+              decompressionBudget,
+              undefined,
+              claudeBranch,
+            );
+            if (activeBranch === null) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            snapshot = activeBranch;
+          }
+
           const inheritedRecords =
             candidate.source === "codex"
               ? yield* readCodexHistoryBase(
@@ -2549,18 +2665,17 @@ export const make = Effect.gen(function* () {
                   snapshot.historyBytes,
                 )
               : null;
+          const metadata = {
+            source: candidate.source,
+            providerInstanceId: candidate.providerInstanceId,
+            fallbackSessionId: path.basename(
+              transcript.filePath,
+              isCompressedTranscript(transcript.filePath) ? COMPRESSED_TRANSCRIPT_SUFFIX : ".jsonl",
+            ),
+            lastActiveAtMs: transcript.mtimeMs,
+          };
           const parsedThread = parseAgentSessionRecords(
-            {
-              source: candidate.source,
-              providerInstanceId: candidate.providerInstanceId,
-              fallbackSessionId: path.basename(
-                transcript.filePath,
-                isCompressedTranscript(transcript.filePath)
-                  ? COMPRESSED_TRANSCRIPT_SUFFIX
-                  : ".jsonl",
-              ),
-              lastActiveAtMs: transcript.mtimeMs,
-            },
+            metadata,
             inheritedRecords === null
               ? snapshot.records
               : [...inheritedRecords, ...snapshot.records],
@@ -2600,10 +2715,29 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
           }
           importedSessions.add(sessionKey);
+          const fileOrderThread =
+            claudeBranch === undefined
+              ? null
+              : parseAgentSessionRecords(
+                  metadata,
+                  fileOrder.records,
+                  fileOrder.claudeFields,
+                  fileOrder.droppedMessageCount,
+                );
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
-            thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+            thread: {
+              ...parsedThread,
+              ...(savedTitle === undefined ? {} : { title: savedTitle }),
+              ...(fileOrderThread === null || fileOrderThread === "empty"
+                ? {}
+                : {
+                    fileOrderHistory: {
+                      messages: fileOrderThread.messages,
+                      omittedMessageCount: fileOrderThread.omittedMessageCount,
+                    },
+                  }),
+            },
             source,
             worktree,
           });

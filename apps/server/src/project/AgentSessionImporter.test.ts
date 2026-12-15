@@ -630,6 +630,53 @@ it.effect("re-import brings a continued transcript into an import thread with no
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
+it.effect("re-import keeps turns a rewind discarded and adds the turns after it", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const message = (role: "user" | "assistant", text: string) => ({
+      role,
+      text,
+      createdAt: timestamp,
+    });
+    const first = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "6f1a2b3c-4d5e-4f6a-8b7c-9d0e1f2a3b4c",
+      "claudeAgent",
+    );
+    first.thread.messages.push(message("user", "Try pear"), message("assistant", "pear"));
+    const threadId = importId(first);
+    yield* (yield* makeImporter([first])).run;
+
+    // Rewound to after "Fixed": the active branch is shorter than the thread.
+    const rewound = candidate(
+      CLAUDE_MODEL_SELECTION,
+      first.source.providerSessionId,
+      "claudeAgent",
+    );
+    rewound.source.size = 200;
+    rewound.source.mtimeMs = 3;
+    const replacement = [message("user", "Try plum"), message("assistant", "plum")];
+    const scanned = {
+      ...rewound,
+      thread: {
+        ...rewound.thread,
+        messages: [...rewound.thread.messages, replacement[0]!],
+        fileOrderHistory: {
+          messages: [...first.thread.messages, ...replacement],
+          omittedMessageCount: 0,
+        },
+      },
+    };
+
+    expect(yield* (yield* makeImporter([scanned])).run).toMatchObject({ skippedCount: 0 });
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
+        (stored) => stored.text,
+      ),
+    ).toEqual(["Fix it", "Fixed", "Try pear", "pear", "Try plum", "plum"]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
 it.effect("re-import brings back a deleted import thread with its continued transcript", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
