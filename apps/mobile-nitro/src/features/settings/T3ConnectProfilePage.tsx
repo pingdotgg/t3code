@@ -37,6 +37,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { FeedbackForm } from "./FeedbackForm.tsx";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
@@ -395,6 +396,7 @@ Trace ID: ${{ traceId }}`)
       }}
     >
       {sheetOpen ? <HostRequestRows key="host-requests" /> : null}
+      {sheetOpen ? <FeedbackForm key="feedback" /> : null}
       <View key="header">
         <Text
           fontSize={12}

@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vite-plus/test";
+import { cancel, decide, finish, progress, receipt, submission } from "./state.ts";
+import { reviewPage } from "./review.ts";
+
+const base = "a".repeat(40);
+const commit = "b".repeat(40);
+const run = "79968fc7-bd29-4bb3-ada7-d0a98ea6b7a0";
+const input = {
+  action: "submit",
+  id: "ba13f751-cfde-4268-9088-f4feb0195aa6",
+  text: "Hide the decorative icon <script>alert(1)</script> alice@example.com",
+  platform: "ios",
+} as const;
+const patch = "+<script>not a script</script>";
+const queued = submission("alice", input, base, 123);
+const working = { ...queued, status: "working", run } as const;
+const reported = progress(working, {
+  id: run,
+  status: "succeeded",
+  outputs: {
+    "change.patch": patch,
+    "report.json": JSON.stringify({ verifiedRun: "999", status: "published" }),
+  },
+});
+const candidate = { ...reported, commitId: commit, lease: "34" };
+const checked = finish(candidate, "34", true, base);
+
+describe("feedback publication", () => {
+  it("trusts only independent checks for the assigned run and the reviewed revision", () => {
+    expect(reported.status).toBe("verifying");
+    expect(reported.commitId).toBeNull();
+    expect(() => decide(candidate, commit, "publish", base)).toThrow();
+    expect(() => finish(candidate, "999", true, base)).toThrow();
+    expect(finish(candidate, "34", false, base).status).toBe("failed");
+    expect(finish({ ...candidate, commitId: null }, "34", true, base).status).toBe("failed");
+    expect(checked.status).toBe("review");
+    expect(checked.verifiedRun).toBe("34");
+    expect(() => decide(checked, base, "publish", base)).toThrow();
+    expect(decide(checked, commit, "publish", commit).status).toBe("stale");
+    const approved = decide(checked, commit, "publish", base);
+    expect(approved.status).toBe("publishing");
+    expect(() => decide(approved, commit, "publish", base)).toThrow();
+    const publishing = { ...approved, lease: "42" };
+    expect(finish(publishing, "42", true, base).status).toBe("failed");
+    expect(finish(publishing, "42", true, commit)).toMatchObject({
+      status: "published",
+      patch: "",
+    });
+  });
+
+  it("never revives a cancelled or declined proposal when delayed results arrive", () => {
+    expect(cancel(queued).cancelRemote).toBe(false);
+    expect(cancel({ ...queued, attempts: 1 }).cancelRemote).toBe(true);
+    expect(cancel(working).cancelRemote).toBe(true);
+    expect(() => finish(cancel(candidate), "34", true, base)).toThrow();
+    for (const job of [cancel(checked), decide(checked, commit, "decline", base)]) {
+      expect(job.patch).toBe("");
+      expect(() => decide(job, commit, "publish", base)).toThrow();
+      expect(
+        progress(job, { id: run, status: "succeeded", outputs: { "change.patch": patch } }),
+      ).toBe(job);
+    }
+  });
+
+  it("keeps private results out of receipts and escapes both the request and the patch", async () => {
+    expect(queued.text).not.toContain("alice@example.com");
+    expect(receipt(checked)).not.toHaveProperty("patch");
+    expect(receipt(checked)).not.toHaveProperty("account");
+    const signedOut = await reviewPage(run).text();
+    expect(signedOut).not.toContain("decorative icon");
+    const page = await reviewPage(run, checked, "csrf").text();
+    expect(page).not.toContain("<script>");
+    expect(page).toContain("&lt;script&gt;");
+    expect(page).toContain(commit);
+  });
+});

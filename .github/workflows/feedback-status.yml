@@ -1,0 +1,31 @@
+name: S3 feedback result
+
+on:
+  workflow_run:
+    workflows: [S3 feedback]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  result:
+    if: >-
+      github.repository == 'colechristini/t3code' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/feedback.yml' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Record the outcome independently of the candidate
+        env:
+          FEEDBACK_RUN: ${{ github.event.workflow_run.id }}
+          FEEDBACK_OUTCOME: ${{ github.event.workflow_run.conclusion }}
+        run: bash infra/feedback/ci.sh finish

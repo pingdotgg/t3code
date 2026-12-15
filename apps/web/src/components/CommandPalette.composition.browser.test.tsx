@@ -13,6 +13,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
+import { feedbackTargetAtom } from "./feedbackDialogStore";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
@@ -76,7 +77,11 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
   useAtomValue: (atom: unknown) =>
-    atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
+    atom === primaryServerKeybindingsAtom
+      ? DEFAULT_RESOLVED_KEYBINDINGS
+      : atom === feedbackTargetAtom
+        ? null
+        : [],
 }));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
@@ -84,8 +89,9 @@ vi.mock("../hooks/useTheme", () => ({
 }));
 vi.mock("../hooks/useCustomThemes", () => ({ useCustomThemes: () => [] }));
 vi.mock("../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("../hooks/useSettings", async (original) => ({
-  ...(await original<typeof import("../hooks/useSettings")>()),
+// Loading both originals deadlocks the browser mocks. Settings and environments import each other.
+vi.mock("../hooks/useSettings", () => ({
+  getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));

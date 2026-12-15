@@ -1,0 +1,527 @@
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch -- Durable Object alarms and outbound webhooks use the Workers runtime.
+import { DurableObject } from "cloudflare:workers";
+import * as Schema from "effect/Schema";
+import { FEEDBACK_ORIGIN, FeedbackFixInput } from "@t3tools/contracts/feedbackFix";
+import {
+  account,
+  isSha,
+  lookupRun,
+  mainHead,
+  profile,
+  refused,
+  isRefused,
+  runRequest,
+  workflow,
+} from "./control.ts";
+import {
+  completeLogin,
+  currentApproval,
+  fromReview,
+  leave,
+  reviewer,
+  reviewPage,
+  signIn,
+} from "./review.ts";
+import {
+  cancel,
+  day,
+  decide,
+  finish,
+  progress,
+  receipt,
+  smokeAccount,
+  submission,
+  transition,
+  type Job,
+} from "./state.ts";
+
+interface Bindings {
+  FEEDBACK: DurableObjectNamespace<Feedback>;
+  SBX_RUN_KEY: string;
+  SESSION_KEY: string;
+  GROK_HOOK?: string;
+  GROK_KEY?: string;
+}
+
+const json = (data: unknown, status = 200) =>
+  Response.json(data, {
+    status,
+    headers: { "cache-control": "no-store" },
+  });
+const cors = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "authorization, content-type",
+};
+const decodeInput = Schema.decodeUnknownOption(FeedbackFixInput);
+const paths = /^\/review\/([0-9a-f-]{36})(?:\/(login|logout))?$/;
+const isBody = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+async function body(request: Request): Promise<Record<string, unknown>> {
+  if (
+    request.method !== "POST" ||
+    request.headers.get("content-type")?.split(";")[0] !== "application/json"
+  ) {
+    throw refused(415, "Send JSON by POST.");
+  }
+  const data = await request.json().catch(() => null);
+  if (!isBody(data)) throw refused(400, "Invalid request.");
+  return data;
+}
+
+export default {
+  async fetch(request: Request, env: Bindings) {
+    const url = new URL(request.url);
+    const submit = url.pathname === "/feedback";
+    if (submit && request.method === "OPTIONS")
+      return new Response(null, { status: 204, headers: cors });
+    const ready = !!(env.SBX_RUN_KEY && env.SESSION_KEY);
+    if (url.pathname === "/health") return json({ ready }, ready ? 200 : 503);
+    if (!ready) return json({ error: "Feedback is unavailable." }, 503);
+    let response: Response;
+    try {
+      if (request.method === "POST") {
+        const max = url.pathname === "/ci/candidate" ? 65536 : 16384;
+        const size = Number(request.headers.get("content-length") ?? "NaN");
+        if (!(size >= 0 && size <= max)) throw refused(413, "Invalid request size.");
+      }
+      if (url.pathname === "/oauth/callback" && request.method === "GET") {
+        return await completeLogin(request, env.SESSION_KEY);
+      }
+      const inbox = env.FEEDBACK.getByName("inbox");
+      if (url.pathname === "/dispatch" && request.method === "GET")
+        return json({ pending: await inbox.pending() });
+      if (submit) {
+        const user = await account(request);
+        const decoded = decodeInput(await body(request));
+        if (decoded._tag !== "Some") throw refused(400, "Invalid feedback.");
+        response = await inbox.manage(user, decoded.value);
+      } else if (url.pathname.startsWith("/ci/")) {
+        const event = url.pathname.slice(4);
+        const run = await workflow(request, event === "finish");
+        response = await inbox.ci(event, run, await body(request));
+      } else {
+        const match = paths.exec(url.pathname);
+        const run = match?.[1];
+        if (!run) return json({ error: "Not found." }, 404);
+        if (match[2] === "login") return await signIn(request, run, env.SESSION_KEY);
+        if (match[2] === "logout") {
+          fromReview(request);
+          return leave(run);
+        }
+        const reviewerSession = await reviewer(request, run, env.SESSION_KEY);
+        if (request.method === "GET")
+          return reviewerSession ? await inbox.view(run, reviewerSession.csrf) : reviewPage(run);
+        fromReview(request);
+        const data = await request.formData();
+        if (!reviewerSession || data.get("csrf") !== reviewerSession.csrf)
+          throw refused(403, "Open the review again.");
+        const action = String(data.get("decision"));
+        const commit = String(data.get("commit"));
+        const proof = action === "publish" ? await reviewerSession.approvalFor(commit) : null;
+        response = await inbox.decision(run, commit, action, proof);
+        if (response.ok) return Response.redirect(FEEDBACK_ORIGIN + "/review/" + run, 303);
+      }
+    } catch (error) {
+      response = failure(error);
+    }
+    if (!submit) return response;
+    return new Response(response.body, {
+      status: response.status,
+      headers: { ...cors, "content-type": "application/json", "cache-control": "no-store" },
+    });
+  },
+};
+
+function failure(error: unknown) {
+  return isRefused(error)
+    ? json({ error: error.message }, error.status)
+    : json({ error: "Feedback is temporarily unavailable." }, 503);
+}
+
+interface EventRow {
+  id: string;
+  run: string;
+  state: string;
+  attempts: number;
+}
+
+const jobOf = (row?: { data: string }) => (row ? (JSON.parse(row.data) as Job) : null);
+const jobId = (value: unknown) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
+const actionsUrl = "https://github.com/colechristini/t3code/actions/workflows/feedback.yml";
+
+export class Feedback extends DurableObject<Bindings> {
+  private readonly sql = this.ctx.storage.sql;
+
+  constructor(ctx: DurableObjectState, env: Bindings) {
+    super(ctx, env);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT PRIMARY KEY, account TEXT NOT NULL, request TEXT NOT NULL, created INTEGER NOT NULL,
+      run TEXT UNIQUE, lease TEXT UNIQUE, state TEXT NOT NULL, next INTEGER, data TEXT NOT NULL,
+      UNIQUE(account,request));
+      CREATE INDEX IF NOT EXISTS jobs_due ON jobs(next);
+      CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(account,created);
+      CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY, run TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+        next INTEGER NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, status INTEGER NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS claims (id TEXT PRIMARY KEY, created INTEGER NOT NULL);`);
+  }
+
+  private find(column: "id" | "run" | "lease", value: string) {
+    return jobOf(
+      this.sql
+        .exec<{ data: string }>(`SELECT data FROM jobs WHERE ${column} = ?`, value)
+        .toArray()[0],
+    );
+  }
+
+  private save(job: Job, next: number | null = null) {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        `INSERT INTO jobs(id,account,request,created,run,lease,state,next,data)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET run=excluded.run,lease=excluded.lease,
+        state=excluded.state,next=excluded.next,data=excluded.data`,
+        job.id,
+        job.account,
+        job.request,
+        job.created,
+        job.run,
+        job.lease,
+        job.status,
+        next,
+        JSON.stringify({ ...job, sent: true }),
+      );
+      if (!job.sent && job.run && this.env.GROK_HOOK && this.env.GROK_KEY) {
+        this.sql.exec(
+          "INSERT OR IGNORE INTO events(id,run,state,next,created) VALUES(?,?,?,?,?)",
+          job.id + "." + job.status,
+          job.run,
+          job.status,
+          Date.now(),
+          Date.now(),
+        );
+      }
+    });
+  }
+
+  private async wake() {
+    const soon = Date.now() + 100;
+    const current = await this.ctx.storage.getAlarm();
+    if (!current || current > soon) await this.ctx.storage.setAlarm(soon);
+  }
+
+  async manage(user: string, input: FeedbackFixInput) {
+    try {
+      if (input.action === "submit") {
+        const old = () =>
+          jobOf(
+            this.sql
+              .exec<{ data: string }>(
+                "SELECT data FROM jobs WHERE account=? AND request=?",
+                user,
+                input.id,
+              )
+              .toArray()[0],
+          );
+        const prior = old();
+        const base = prior?.base ?? (await mainHead());
+        const proposed = submission(user, input, base, Date.now());
+        const existing = prior ?? old();
+        if (existing) {
+          if (existing.text !== proposed.text || existing.platform !== input.platform)
+            throw refused(409, "This submission was already used.");
+        } else {
+          const count = this.sql
+            .exec<{ total: number; own: number }>(
+              "SELECT count(*) total,coalesce(sum(account=?),0) own FROM jobs WHERE created>?",
+              user,
+              Date.now() - day,
+            )
+            .one();
+          if (count.own >= 3 || count.total >= 30)
+            throw refused(429, "Daily feedback limit reached.");
+          this.save(proposed, Date.now());
+        }
+        await this.wake();
+      } else if (input.action === "cancel") {
+        const job = this.find("id", input.id);
+        if (!job || job.account !== user) throw refused(404, "Request not found.");
+        if (job.status !== "cancelled") {
+          const cancelled = cancel(job);
+          this.save(cancelled, cancelled.cancelRemote ? Date.now() : null);
+          await this.wake();
+        }
+      }
+      return json(
+        this.sql
+          .exec<{ data: string }>(
+            "SELECT data FROM jobs WHERE account=? ORDER BY created DESC LIMIT 20",
+            user,
+          )
+          .toArray()
+          .map((row) => receipt(jobOf(row)!)),
+      );
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  async view(run: string, csrf: string) {
+    const job = this.find("run", run);
+    return job ? reviewPage(run, job, csrf) : json({ error: "Review expired." }, 404);
+  }
+
+  async decision(run: string, commit: string, action: string, approval: string | null) {
+    try {
+      const head = action === "publish" ? await mainHead() : "";
+      const job = this.find("run", run);
+      if (!job) throw refused(404, "No such request.");
+      const result = decide(job, commit, action, head);
+      this.save(result.status === "publishing" ? { ...result, approval } : result);
+      await this.wake();
+      return json({ status: result.status });
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  async pending() {
+    return (
+      this.sql
+        .exec(
+          "SELECT 1 FROM jobs WHERE state IN ('verifying','publishing') AND lease IS NULL LIMIT 1",
+        )
+        .toArray().length !== 0
+    );
+  }
+
+  async ci(event: string, workflowId: string, data: Record<string, unknown>) {
+    try {
+      if (event === "smoke") {
+        const result = await this.manage(smokeAccount, {
+          action: "submit",
+          platform: "web",
+          id: "smoke-" + workflowId,
+          text: "Deployment check. In SidebarChrome.tsx, hide the decorative arrow next to the Back label in the sidebar from screen readers by adding aria-hidden to ArrowLeftIcon. Keep everything else unchanged.",
+        });
+        if (!result.ok) return result;
+        return json({ accepted: true });
+      }
+      if (event === "finish") {
+        const id = data.run;
+        if (typeof id !== "string" || !/^\d+$/.test(id)) throw refused(400, "Invalid run.");
+        if (!this.find("lease", id)) return json({ status: "closed" });
+        const head = await mainHead();
+        const job = this.find("lease", id);
+        if (!job) return json({ status: "closed" });
+        const result = finish(job, id, data.success === true, head);
+        this.save(result);
+        await this.wake();
+        const notice = this.sql
+          .exec<{ status: number }>(
+            "SELECT status FROM deliveries WHERE id=?",
+            job.id + "." + job.status,
+          )
+          .toArray()[0];
+        return json({
+          status: result.status,
+          previousNotificationHttpStatus: notice?.status ?? null,
+        });
+      }
+      if (event === "claim") {
+        if (this.sql.exec("SELECT id FROM claims WHERE id=?", workflowId).toArray().length)
+          throw refused(409, "Already claimed.");
+        const job = jobOf(
+          this.sql
+            .exec<{
+              data: string;
+            }>(`SELECT data FROM jobs WHERE state IN ('verifying','publishing') AND lease IS NULL
+          ORDER BY state='publishing' DESC,created LIMIT 1`)
+            .toArray()[0],
+        );
+        this.sql.exec("INSERT INTO claims VALUES(?,?)", workflowId, Date.now());
+        if (!job) {
+          await this.wake();
+          return json({ action: "idle" });
+        }
+        this.save({ ...job, lease: workflowId, updated: Date.now() }, Date.now() + 45 * 60000);
+        await this.wake();
+        return json({ action: job.status === "verifying" ? "verify" : "publish" });
+      }
+      const job = this.find("lease", workflowId);
+      if (!job || !job.run || !jobId(job.run)) throw refused(409, "No job assigned.");
+      if (event === "input") {
+        if (job.status === "publishing") {
+          const stillAllowed = await currentApproval(job, this.env.SESSION_KEY);
+          const head = await mainHead();
+          if (this.find("id", job.id)?.lease !== workflowId) throw refused(409, "Lease closed.");
+          if (!stillAllowed || head !== job.base) {
+            this.save(
+              head !== job.base
+                ? transition(job, "stale", "Main changed. Submit again for a fresh review.")
+                : transition(job, "review", "Approval expired. Review the revision again."),
+            );
+            await this.wake();
+            throw refused(409, "A current approval is required.");
+          }
+        }
+        return json({
+          run: job.run,
+          base: job.base,
+          created: Math.floor(job.created / 1000),
+          patch: job.patch,
+          commit: job.commitId,
+          action: job.status === "publishing" ? "publish" : "verify",
+        });
+      }
+      if (
+        event === "candidate" &&
+        job.status === "verifying" &&
+        !job.commitId &&
+        isSha(data.commit) &&
+        data.base === job.base &&
+        typeof data.patch === "string" &&
+        data.patch.trim() &&
+        new TextEncoder().encode(data.patch).length <= 24000 &&
+        !/[\u202a-\u202e\u2066-\u2069]/u.test(data.patch)
+      ) {
+        this.save({ ...job, commitId: data.commit, patch: data.patch }, Date.now() + 45 * 60000);
+        return json({ accepted: true });
+      }
+      throw refused(409, "This candidate is no longer eligible.");
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  private async advance(job: Job) {
+    const now = Date.now();
+    if (job.lease) {
+      const head = await mainHead();
+      if (this.find("id", job.id)?.lease === job.lease)
+        this.save(finish(job, job.lease, false, head));
+      return;
+    }
+    const invoke = (path: string, body?: object) => runRequest(this.env.SBX_RUN_KEY, path, body);
+    const submit = () =>
+      invoke("", {
+        key: job.id,
+        input: { base: job.base, text: job.text, platform: job.platform },
+      });
+    try {
+      if (job.cancelRemote) {
+        const id = job.run ?? (await lookupRun(this.env.SBX_RUN_KEY, job.id));
+        if (id) await invoke("/" + id + "/cancel", {});
+        const current = this.find("id", job.id);
+        if (!current?.cancelRemote || (current.run && current.run !== id)) return;
+        // A request still in flight may not have reached the controller at the first lookup.
+        if (!id && now - current.updated < 120000) this.save(current, now + 15000);
+        else this.save({ ...current, run: id, cancelRemote: false });
+      } else if (job.status === "queued") {
+        this.save({ ...job, attempts: job.attempts + 1 }, now + 30000);
+        const result = await submit();
+        const current = this.find("id", job.id);
+        if (current?.status === "cancelled")
+          this.save({ ...current, run: result.id, cancelRemote: true }, now);
+        else if (current?.status === "queued")
+          this.save(
+            transition({ ...job, run: result.id }, "working", "Preparing a change."),
+            now + 3000,
+          );
+      } else if (job.status === "working" && job.run) {
+        const result = await invoke("/" + job.run);
+        if (this.find("id", job.id)?.status !== "working") return;
+        const updated = progress(job, result);
+        this.save(updated, updated.status === "working" ? now + 10000 : null);
+      }
+    } catch (error) {
+      const current = this.find("id", job.id);
+      if (current?.status !== job.status) return;
+      if (job.cancelRemote) this.save(current, now + 60000);
+      else if (
+        now - job.created > 60 * 60000 ||
+        (isRefused(error) && [400, 403, 404, 409, 429].includes(error.status))
+      ) {
+        this.save(transition(current, "failed", "Could not complete the sandbox request."));
+      } else this.save({ ...current, attempts: current.attempts + 1 }, now + 30000);
+    }
+  }
+
+  private async deliver(event: EventRow) {
+    const hook = this.env.GROK_HOOK;
+    const key = this.env.GROK_KEY;
+    try {
+      if (!hook || !key || new URL(hook).protocol !== "https:") throw Error();
+      const result = await fetch(hook, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(10000),
+        headers: { "content-type": "application/json", authorization: "Bearer " + key },
+        body: JSON.stringify({
+          eventId: event.id,
+          profile,
+          runId: event.run,
+          status: event.state,
+          review: FEEDBACK_ORIGIN + "/review/" + event.run,
+          checks: actionsUrl,
+          mcp: "https://sbx.spandrelresearch.com/mcp",
+        }),
+      });
+      await result.body?.cancel();
+      if (!result.ok) throw Error();
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          "INSERT OR REPLACE INTO deliveries VALUES(?,?,?)",
+          event.id,
+          result.status,
+          Date.now(),
+        );
+        this.sql.exec("DELETE FROM events WHERE id=?", event.id);
+      });
+    } catch {
+      this.sql.exec(
+        "UPDATE events SET attempts=attempts+1,next=? WHERE id=?",
+        Date.now() + Math.min(3600000, 60000 * 2 ** event.attempts),
+        event.id,
+      );
+    }
+  }
+
+  override async alarm() {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM jobs WHERE created<?", now - 7 * day);
+    this.sql.exec("DELETE FROM events WHERE created<?", now - 7 * day);
+    this.sql.exec("DELETE FROM claims WHERE created<?", now - 7 * day);
+    this.sql.exec("DELETE FROM deliveries WHERE created<?", now - 7 * day);
+    const jobs = this.sql
+      .exec<{ data: string }>("SELECT data FROM jobs WHERE next<=? ORDER BY next LIMIT 4", now)
+      .toArray();
+    const events = this.sql
+      .exec<EventRow & Record<string, SqlStorageValue>>(
+        `SELECT * FROM events e WHERE next<=? AND NOT EXISTS (
+          SELECT 1 FROM events prev WHERE prev.run=e.run AND prev.rowid<e.rowid)
+          ORDER BY next LIMIT 4`,
+        now,
+      )
+      .toArray();
+    await Promise.allSettled([
+      ...jobs.map((row) => this.advance(jobOf(row)!)),
+      ...events.map((event) => this.deliver(event)),
+    ]);
+    const due = this.sql
+      .exec<{ due: number | null }>(
+        `SELECT min(t) due FROM (
+      SELECT min(next) t FROM jobs UNION SELECT min(next) FROM events
+      WHERE rowid IN (SELECT min(rowid) FROM events GROUP BY run)
+      UNION SELECT min(created)+? FROM jobs UNION SELECT min(created)+? FROM claims
+      UNION SELECT min(created)+? FROM deliveries)`,
+        7 * day,
+        7 * day,
+        7 * day,
+      )
+      .one().due;
+    if (due !== null) await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, due));
+  }
+}

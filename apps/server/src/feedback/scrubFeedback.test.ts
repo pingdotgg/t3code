@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { scrubFeedback } from "./scrubFeedback.ts";
+import { scrubFeedback } from "@t3tools/shared/scrubFeedback";
 
 describe("scrubFeedback", () => {
   it.each([

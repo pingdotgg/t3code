@@ -164,6 +164,7 @@ import {
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
+import { feedbackTargetAtom, showFeedback } from "./feedbackDialogStore";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
@@ -480,6 +481,7 @@ function OpenCommandPaletteDialog(props: {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
+  const feedbackTarget = useAtomValue(feedbackTargetAtom);
   const { environments } = useEnvironments();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const [workspaceFolder] = useState(() =>
@@ -2121,6 +2123,15 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (feedbackTarget)
+    actionItems.push({
+      kind: "action",
+      value: "action:feedback",
+      title: gt`Feedback`,
+      searchTerms: ["feedback", "report", "fix", "grok"],
+      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      run: async () => showFeedback(feedbackTarget),
+    });
   actionItems.push({
     kind: "action",
     value: "action:sandboxes",

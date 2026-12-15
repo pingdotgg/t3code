@@ -156,6 +156,11 @@
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
     },
+    "infra/feedback": {
+      "entry": ["worker.ts!"],
+      // tsconfig loads the ambient Workers bindings.
+      "ignoreDependencies": ["@cloudflare/workers-types"],
+    },
     "infra/task-cache": {
       "ignore": ["vendor/**"],
       // The bootstrap and Vite+ hook are loaded by shell/package configuration.

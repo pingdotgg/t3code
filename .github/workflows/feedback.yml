@@ -1,0 +1,93 @@
+name: S3 feedback
+
+on:
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: Submit a fixed deployment check that can never publish
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  claim:
+    if: github.repository == 'colechristini/t3code' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      action: ${{ steps.claim.outputs.action }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - id: claim
+        env:
+          FEEDBACK_SMOKE: ${{ inputs.smoke }}
+        run: bash infra/feedback/ci.sh claim
+
+  verify:
+    needs: claim
+    if: needs.claim.outputs.action == 'verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - name: Install from trusted main
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          vp install --frozen-lockfile
+          node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Validate patch and register the exact candidate
+        id: candidate
+        run: bash infra/feedback/ci.sh verify
+      - name: Check the candidate offline without credentials
+        env:
+          BASE: ${{ steps.candidate.outputs.base }}
+        run: |
+          set -euo pipefail
+          # Separate PID, network and mount namespaces keep the runner, OIDC endpoint,
+          # workflow commands and host credentials out of the proposed code's reach.
+          empty_home=$(mktemp -d)
+          sudo bwrap --die-with-parent --new-session --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
+            --clearenv --setenv CI true --setenv HOME "$HOME" --setenv USER runner \
+            --setenv PATH "$HOME/.vite-plus/bin:/usr/bin:/bin" \
+            --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm \
+            --bind "$empty_home" "$HOME" \
+            --bind "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" --chdir "$GITHUB_WORKSPACE" \
+            --bind "$HOME/.vite-plus" "$HOME/.vite-plus" \
+            --ro-bind "$HOME/.cache/ms-playwright" "$HOME/.cache/ms-playwright" \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs --bounding-set=-all \
+            bash -ec 'vp run --no-cache check:changed "$1" --concurrency 2 --timeout 360 && git diff --quiet HEAD' -- "$BASE" \
+            > "$RUNNER_TEMP/checks.log" 2>&1 || {
+              echo "::error::The proposed revision did not pass offline checks."
+              exit 1
+            }
+
+  publish:
+    needs: claim
+    if: needs.claim.outputs.action == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Rebuild the approved commit in a private index and fast-forward main
+        run: bash infra/feedback/ci.sh publish

@@ -33,7 +33,7 @@ import {
   FEEDBACK_TRACE_ITEM_TYPES,
   feedbackTraceWindow,
 } from "./FeedbackTrace.ts";
-import { scrubFeedback } from "./scrubFeedback.ts";
+import { scrubFeedback } from "@t3tools/shared/scrubFeedback";
 
 /** A requested report needs a thread with an active turn to show the user its card. */
 export class FeedbackApprovalError extends Schema.TaggedError<FeedbackApprovalError>()(

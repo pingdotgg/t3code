@@ -1,8 +1,10 @@
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useEffect } from "react";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
+import { feedbackDialogAtom } from "./feedbackDialogStore";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 
 const LazyCustomSnoozeDialog = lazy(() =>
@@ -37,4 +39,17 @@ export function UseInAnotherAppDialogHost() {
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
     </Suspense>
   );
+}
+
+const LazyFeedbackDialog = lazy(() =>
+  import("./sidebar/FeedbackDialog").then((module) => ({ default: module.FeedbackDialog })),
+);
+export function FeedbackDialogHost() {
+  const id = useAtomValue(feedbackDialogAtom);
+  const session = useAtomValue(managedRelaySessionAtom);
+  return session && session.accountId === id ? (
+    <Suspense fallback={null}>
+      <LazyFeedbackDialog key={id} session={session} />
+    </Suspense>
+  ) : null;
 }

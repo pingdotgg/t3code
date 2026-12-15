@@ -59,11 +59,22 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onFeedback?: () => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
+    ...(props.onFeedback
+      ? [
+          {
+            id: "feedback",
+            title: resolve(msg("Feedback")),
+            icon: "bubble.left",
+            onPress: props.onFeedback,
+          },
+        ]
+      : []),
     ...(props.onSelectThreads
       ? [
           {

@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   BoxIcon,
   ChartNoAxesColumnIcon,
+  MessageSquarePlusIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -24,6 +25,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
+import { feedbackTargetAtom, showFeedback } from "../feedbackDialogStore";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -241,6 +243,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+  const feedbackTarget = useAtomValue(feedbackTargetAtom);
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
@@ -312,6 +315,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
+          {feedbackTarget ? (
+            <SidebarUtilityItem
+              icon={<MessageSquarePlusIcon />}
+              label={gt`Feedback`}
+              onClick={() => {
+                closeMobileSidebar();
+                showFeedback(feedbackTarget);
+              }}
+            />
+          ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

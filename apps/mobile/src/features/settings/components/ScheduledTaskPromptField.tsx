@@ -15,6 +15,9 @@ import { resolveVoiceComposerPresentation } from "../../voice-input/voiceInputPr
 const FIRST_LINE_HEIGHT = 24;
 
 export function ScheduledTaskPromptField(props: {
+  readonly label?: string;
+  readonly placeholder?: string;
+  readonly maxLength?: number;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly selection: ComposerEditorSelection;
@@ -37,9 +40,7 @@ export function ScheduledTaskPromptField(props: {
 
   return (
     <View className="gap-2 border-t border-border-subtle px-4 py-3">
-      <Text className="text-sm text-foreground-muted">
-        <T>Prompt</T>
-      </Text>
+      <Text className="text-sm text-foreground-muted">{props.label ?? <T>Prompt</T>}</Text>
       <View className="flex-row items-end">
         {dictationLevelFloats ? (
           <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-1">
@@ -49,7 +50,8 @@ export function ScheduledTaskPromptField(props: {
         <View className="min-w-0 flex-1">
           {/* Kept mounted at opacity 0 so the prompt keeps its height, caret, and focus. */}
           <TextInput
-            accessibilityLabel={gt`Prompt`}
+            maxLength={props.maxLength}
+            accessibilityLabel={props.label ?? gt`Prompt`}
             accessibilityElementsHidden={dictationCoversDraft}
             importantForAccessibility={dictationCoversDraft ? "no-hide-descendants" : "auto"}
             value={props.value}
@@ -60,7 +62,7 @@ export function ScheduledTaskPromptField(props: {
             multiline
             scrollEnabled
             textAlignVertical="top"
-            placeholder={gt`What should the agent do each time?`}
+            placeholder={props.placeholder ?? gt`What should the agent do each time?`}
             placeholderTextColorClassName="accent-foreground-muted"
             className="max-h-40 min-h-24 min-w-0 font-sans text-base text-foreground"
             style={{ opacity: dictationCoversDraft ? 0 : 1 }}
