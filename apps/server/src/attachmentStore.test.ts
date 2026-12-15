@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { extractedTextPath } from "./attachmentPaths.ts";
 import {
   chatAttachmentStableKey,
   createAttachmentId,
@@ -133,7 +134,7 @@ describe("attachmentStore", () => {
       const uuid = "00000000-0000-4000-8000-000000000002";
       const pendingPath = NodePath.join(attachmentsDir, `pending-${uuid}.png`);
       const pendingFilePath = NodePath.join(attachmentsDir, `pending-${uuid}-rtf.rtf`);
-      const sidecarPath = NodePath.join(attachmentsDir, `pending-${uuid}-rtf.rtf-v2.txt`);
+      const sidecarPath = extractedTextPath(pendingFilePath);
       const legacySidecarPath = `${pendingFilePath}.txt`;
       const threadPath = NodePath.join(attachmentsDir, `thread-1-${uuid}.png`);
       const partialPath = NodePath.join(attachmentsDir, `${uuid}.part`);

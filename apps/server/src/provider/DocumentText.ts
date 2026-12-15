@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { ChatAttachment } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { extractedTextPath } from "../attachmentPaths.ts";
+import { extractedTextPath, hasVersionedText } from "../attachmentPaths.ts";
 import { attachmentFileExtension, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
@@ -49,7 +49,7 @@ export class DocumentText extends Context.Service<
   }
 >()("t3/provider/DocumentText") {}
 
-export const makeRtfAttachmentPreparer = Effect.fn("DocumentText.makeRtfAttachmentPreparer")(
+export const makeAttachmentTextPreparer = Effect.fn("DocumentText.makeAttachmentTextPreparer")(
   function* () {
     const storage = yield* Effect.all({
       config: Effect.serviceOption(ServerConfig.ServerConfig),
@@ -61,7 +61,10 @@ export const makeRtfAttachmentPreparer = Effect.fn("DocumentText.makeRtfAttachme
       return Effect.forEach(
         attachments,
         (attachment) => {
-          if (attachment.type !== "file" || attachmentFileExtension(attachment.name) !== ".rtf") {
+          if (
+            attachment.type !== "file" ||
+            !hasVersionedText(attachmentFileExtension(attachment.name))
+          ) {
             return Effect.void;
           }
           const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
