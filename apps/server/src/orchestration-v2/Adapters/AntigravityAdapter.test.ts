@@ -1701,6 +1701,48 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("waits through an Antigravity checkpoint and a silent active planner reply", () =>
+    Effect.gen(function* () {
+      // agy records only the second, even when the turn starts partway through it.
+      const checkpointAt = "2026-12-14T12:00:00Z";
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(checkpointAt)) + 750);
+      const profile = yield* makeAgyProfile();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { profileDirectory: profile.dir },
+      );
+      const turn = yield* agy.thread.startTurn("run checks");
+      yield* agy.awaitPromptSettled();
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* Queue.clear(agy.scheduledFinalizes);
+      const checkpoint = tStep(1, "CHECKPOINT", undefined, {
+        source: "SYSTEM",
+        created_at: checkpointAt,
+      });
+      yield* profile.writeTranscript(SESSION_ID, [checkpoint]);
+      yield* agy.send(AGY_USAGE);
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+      const planner = tStep(2, "PLANNER_RESPONSE", undefined, {
+        source: "MODEL",
+        status: "RUNNING",
+        created_at: "2026-12-14T12:00:03Z",
+      });
+      yield* profile.writeTranscript(SESSION_ID, [checkpoint, planner]);
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+      yield* profile.writeTranscript(SESSION_ID, [checkpoint, { ...planner, status: "DONE" }]);
+      yield* agy.send(u.msg("Checks passed."));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(turn), "Checks passed.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });

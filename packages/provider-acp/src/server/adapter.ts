@@ -447,6 +447,13 @@ export function acpPerTurnPromptUsage(
   };
 }
 
+/** Native evidence for a settled prompt must belong to this turn and still be fresh. */
+export interface AcpDeferredReplyCheck {
+  readonly replyOpen: boolean;
+  readonly since: number;
+  readonly now: number;
+}
+
 /** Work the agent runs outside the turn's own tools and subagents. */
 export interface AcpPromptBackgroundActivity {
   /** Work is running now, so the deadline waits even when no progress token is new. */
@@ -835,7 +842,10 @@ export interface AcpAdapterFlavor {
    * Checked before finalizing a settled prompt or its deferred debounce, so the turn waits
    * through `ACP_OPEN_REPLY_QUIET_LIMIT` instead of closing early.
    */
-  readonly hasPendingReply?: (sessionId: string) => Effect.Effect<boolean>;
+  readonly hasPendingReply?: (
+    sessionId: string,
+    deferred?: AcpDeferredReplyCheck,
+  ) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -11613,14 +11623,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
+            const now = yield* Clock.currentTimeMillis;
+            // Native transcript timestamps can have whole seconds. Keep the inactivity cutoff exact.
+            const since = Math.max(
+              Math.floor(DateTime.toEpochMillis(context.startedAt) / 1000) * 1000,
+              now - (promptInactivityTimeoutMillis ?? 0),
+            );
             const pendingReply =
-              !replyOpen && flavor.hasPendingReply !== undefined
-                ? yield* flavor.hasPendingReply(context.nativeThreadId)
+              flavor.hasPendingReply !== undefined &&
+              (!replyOpen || context.lastProgressAt >= since)
+                ? yield* flavor.hasPendingReply(context.nativeThreadId, { replyOpen, since, now })
                 : false;
             if (!stillCurrent()) return;
             if (pendingReply) {
-              context.replyOpen = true;
-              context.steerBoundary?.onReplyResumed?.();
+              if (!replyOpen) {
+                context.replyOpen = true;
+                context.steerBoundary?.onReplyResumed?.();
+              }
               yield* scheduleDeferredFinalize(context);
               return;
             }

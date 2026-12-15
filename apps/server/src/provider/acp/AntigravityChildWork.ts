@@ -10,6 +10,7 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts";
 import type {
+  AcpDeferredReplyCheck,
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
@@ -1889,20 +1890,34 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
   },
 );
 
-/**
- * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
- * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
- * Fails closed when records are missing, linked, or unreadable.
- */
+// A checkpoint can delay finalization once. Only a fresh, running planner can extend the wait.
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly deferred?: AcpDeferredReplyCheck | undefined;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      const { deferred } = input;
+      if (!deferred?.replyOpen && (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)))
+        return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
+      if (lastStep === undefined) return false;
+      if (deferred !== undefined) {
+        const created = parseTranscriptTimestamp(lastStep.created_at);
+        const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
+        if (at !== undefined && at >= deferred.since && at <= deferred.now) {
+          if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL")
+            return isRunningStep(lastStep);
+          if (lastStep.type === "CHECKPOINT" && lastStep.source === "SYSTEM")
+            return !deferred.replyOpen && lastStep.status === "DONE";
+        }
+        if (deferred.replyOpen) return false;
+      }
+      if (lastStep.type !== "SYSTEM_MESSAGE") return false;
       return (
         lastStep.content === undefined ||
         lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
