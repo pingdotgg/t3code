@@ -188,7 +188,7 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
 );
 
 it.effect(
-  "reopens a stalled MCP registration without the user's servers before delivering the resumed prompt",
+  "reopens a stalled MCP registration with every server before delivering the resumed prompt",
   () =>
     Effect.gen(function* () {
       const input = {
@@ -196,6 +196,7 @@ it.effect(
         options: {
           ...resumedMcpQueryInput.options,
           mcpServers: {
+            tracker: { type: "http", url: "http://localhost:3900/mcp/" },
             offline: { type: "http", url: "http://10.255.255.1:3900/mcp/" },
             ...resumedMcpQueryInput.options.mcpServers,
           },
@@ -216,9 +217,9 @@ it.effect(
       const secondRegistration = async (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
         secondRegistrationCalls.push(servers);
         return {
-          added: ["t3-code"],
+          added: ["tracker", "offline", "t3-code"],
           removed: [],
-          errors: {},
+          errors: { offline: "connection timed out" },
         };
       };
       const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
@@ -263,8 +264,8 @@ it.effect(
         assert.equal(call.options?.resume, FORK_SESSION_ID);
         assert.isUndefined(call.options?.mcpServers);
       }
-      assert.deepEqual(secondRegistrationCalls, [resumedMcpQueryInput.options.mcpServers]);
-      assert.deepEqual(session.unavailableMcpServers, ["offline"]);
+      assert.deepEqual(secondRegistrationCalls, [input.options.mcpServers]);
+      assert.isUndefined(session.unavailableMcpServers);
       const message = {
         type: "user",
         message: { role: "user", content: "Continue where you left off." },
@@ -277,6 +278,59 @@ it.effect(
       assert.deepEqual(delivered.value, message);
       assert.isFalse(delivered.done);
     }),
+);
+
+it.effect("drops the user's MCP servers when registration stalls on the retry too", () =>
+  Effect.gen(function* () {
+    const input = {
+      ...resumedMcpQueryInput,
+      options: {
+        ...resumedMcpQueryInput.options,
+        mcpServers: {
+          offline: { type: "http", url: "http://10.255.255.1:3900/mcp/" },
+          ...resumedMcpQueryInput.options.mcpServers,
+        },
+      },
+    } satisfies ClaudeAgentSdkQueryOpenInput;
+    const stalled = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const registrations: Array<Record<string, ClaudeSdk.McpServerConfig>> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: () => {
+            const attempt = registrations.length;
+            return {
+              initializationResult: async () => ({}),
+              setMcpServers: (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
+                registrations.push(servers);
+                if (attempt === 2) {
+                  return Promise.resolve({ added: ["t3-code"], removed: [], errors: {} });
+                }
+                stalled[attempt]!.resolve();
+                return new Promise<ClaudeSdk.McpSetServersResult>(() => {});
+              },
+              close: () => {},
+              [Symbol.asyncDispose]: async () => {},
+            } as unknown as ClaudeSdk.Query;
+          },
+        }),
+      ),
+    );
+    const opening = yield* runner.open(input).pipe(Effect.forkChild);
+    for (const attempt of stalled) {
+      yield* Effect.promise(() => attempt.promise);
+      yield* TestClock.adjust("90 seconds");
+    }
+    const session = yield* Fiber.join(opening);
+    yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+
+    assert.deepEqual(registrations, [
+      input.options.mcpServers,
+      input.options.mcpServers,
+      resumedMcpQueryInput.options.mcpServers,
+    ]);
+    assert.deepEqual(session.unavailableMcpServers, ["offline"]);
+  }),
 );
 
 it.effect.each([
