@@ -14,7 +14,6 @@ import { msg } from "gt-i18n";
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
@@ -47,8 +46,6 @@ import {
   sameProjectRef,
   sameThreadRef,
   threadRefOf,
-  type ProjectItem,
-  type ThreadItem,
 } from "../model.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
@@ -133,6 +130,7 @@ import {
   type AppState,
   appSignedIn,
   groupedShells,
+  mostRecentProject,
   otherConfigArgs,
   shellArgs,
   stateOf,
@@ -386,37 +384,6 @@ const rightPanelToggle = (model: AppModel, reads: Parameters<typeof panelStoresO
   const open = !rightPanelOpenIn(panelStoresOf(reads), key);
   return RightPanelStore.set(withRightPanelOpen(reads.rightPanelStore, key, open));
 };
-
-function mostRecentProject(shell: {
-  readonly projects: ReadonlyArray<ProjectItem>;
-  readonly threads: ReadonlyArray<ThreadItem>;
-}): ProjectItem | null {
-  const latestByProject = new Map<string, number>();
-  for (const thread of shell.threads) {
-    const key = `${thread.environmentId}\0${thread.projectId}`;
-    const at = getThreadSortTimestamp(
-      {
-        createdAt: thread.createdAt ?? thread.updatedAt,
-        updatedAt: thread.updatedAt,
-        latestUserMessageAt: thread.latestUserMessageAt ?? null,
-        ...(thread.latestUserAuthoredMessageAt === undefined
-          ? {}
-          : { latestUserAuthoredMessageAt: thread.latestUserAuthoredMessageAt }),
-      },
-      "updated_at",
-    );
-    latestByProject.set(key, Math.max(latestByProject.get(key) ?? Number.NEGATIVE_INFINITY, at));
-  }
-  const at = (project: ProjectItem) =>
-    latestByProject.get(`${project.environmentId}\0${project.id}`) ?? Number.NEGATIVE_INFINITY;
-  return (
-    shell.projects
-      .filter((project) => project.archived !== true)
-      .toSorted(
-        (left, right) => at(right) - at(left) || left.title.localeCompare(right.title),
-      )[0] ?? null
-  );
-}
 
 /** The fields that hand the page or a thread's view `pageAsk`; the target answers `HandledRequest`. */
 const ask = (model: Pick<AppModel, "requestSeq">, pageAsk: PageAsk) => {

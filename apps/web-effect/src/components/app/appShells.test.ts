@@ -1,10 +1,10 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
-import { serverConfigsOf, shellsBootstrapped } from "./appShells.ts";
+import { mostRecentProject, serverConfigsOf, shellsBootstrapped } from "./appShells.ts";
 
 describe("App shells", () => {
   it("say the workspace is loaded only once every environment loaded or stopped trying, as apps/web (#51977)", () => {
@@ -69,6 +69,58 @@ describe("App server configs", () => {
         [primary.environment.environmentId, "mac-studio"],
         [remote, "linux"],
       ],
+    );
+  });
+
+  it("the index lands in a connected machine's project, waiting for the primary's own, as apps/web", () => {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const project = (environmentId: EnvironmentId, id: string) => ({
+      id: ProjectId.make(id),
+      environmentId,
+      title: id,
+      workspaceRoot: `/${id}`,
+      defaultProvider: null,
+      defaultModel: null,
+    });
+    const env = (environmentId: EnvironmentId, phase: string) => ({
+      environmentId,
+      label: environmentId,
+      primary: environmentId === local,
+      phase,
+      error: null,
+      address: null,
+    });
+    const remoteProject = project(remote, "remote-app");
+    const localProject = project(local, "local-app");
+    const thread = {
+      environmentId: remote,
+      projectId: remoteProject.id,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const base = {
+      threads: [thread],
+      shellsBootstrapped: false,
+      connectionStatus: "connecting" as const,
+    };
+    // The linked machine's cache came first: the primary is still connecting.
+    assert.isNull(
+      mostRecentProject({
+        ...base,
+        projects: [remoteProject],
+        environments: [env(local, "connecting"), env(remote, "connected")],
+      }),
+    );
+    // The remote one has the latest thread, but its machine is offline.
+    assert.strictEqual(
+      mostRecentProject({
+        ...base,
+        shellsBootstrapped: true,
+        connectionStatus: "live",
+        projects: [remoteProject, localProject],
+        environments: [env(local, "connected"), env(remote, "offline")],
+      }),
+      localProject,
     );
   });
 });

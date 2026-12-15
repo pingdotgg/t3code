@@ -1,4 +1,5 @@
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -397,4 +398,72 @@ export function groupedShells(
   const value = computeGrouped(shells, settings, primaryId);
   grouped.set(shells, { settings, primaryId, value });
   return value;
+}
+
+/**
+ * apps/web's index landing: the project with the latest thread activity on a connected machine,
+ * or on the primary while it connects. A linked machine's cached shell can arrive before the
+ * primary's, so the landing waits for the primary's own while it is still on its way.
+ */
+export function mostRecentProject(
+  shell: Pick<AppState, "projects" | "environments" | "connectionStatus" | "shellsBootstrapped"> & {
+    readonly threads: ReadonlyArray<
+      Pick<
+        ThreadItem,
+        | "environmentId"
+        | "projectId"
+        | "createdAt"
+        | "updatedAt"
+        | "latestUserMessageAt"
+        | "latestUserAuthoredMessageAt"
+      >
+    >;
+  },
+): ProjectItem | null {
+  const primary = shell.environments.find((env) => env.primary);
+  const phase = primary?.phase ?? "available";
+  const starting = phase === "available" || phase === "connecting";
+  if (
+    primary !== undefined &&
+    !shell.shellsBootstrapped &&
+    shell.connectionStatus !== "live" &&
+    (starting || phase === "connected") &&
+    expectsPrimaryEnvironment()
+  ) {
+    return null;
+  }
+  const connected = new Set(
+    shell.environments.flatMap((env) => (env.phase === "connected" ? [env.environmentId] : [])),
+  );
+  const latestByProject = new Map<string, number>();
+  for (const thread of shell.threads) {
+    const key = `${thread.environmentId}\0${thread.projectId}`;
+    const at = getThreadSortTimestamp(
+      {
+        createdAt: thread.createdAt ?? thread.updatedAt,
+        updatedAt: thread.updatedAt,
+        latestUserMessageAt: thread.latestUserMessageAt ?? null,
+        ...(thread.latestUserAuthoredMessageAt === undefined
+          ? {}
+          : { latestUserAuthoredMessageAt: thread.latestUserAuthoredMessageAt }),
+      },
+      "updated_at",
+    );
+    latestByProject.set(key, Math.max(latestByProject.get(key) ?? Number.NEGATIVE_INFINITY, at));
+  }
+  const at = (project: ProjectItem) =>
+    latestByProject.get(`${project.environmentId}\0${project.id}`) ?? Number.NEGATIVE_INFINITY;
+  const recent = shell.projects
+    .filter((project) => project.archived !== true)
+    .toSorted((left, right) => at(right) - at(left) || left.title.localeCompare(right.title));
+  // With every machine offline, the recency order stands.
+  return (
+    recent.find(
+      (project) =>
+        connected.has(project.environmentId) ||
+        (starting && project.environmentId === primary?.environmentId),
+    ) ??
+    recent[0] ??
+    null
+  );
 }
