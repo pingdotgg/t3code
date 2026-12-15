@@ -114,9 +114,17 @@ class T3ReviewDiffView(context: Context) : FrameLayout(context) {
   }
 
   fun setCollapsedFileIdsJson(value: String) {
-    collapsedFileIds = parseStringSet(value)
+    val nextCollapsedFileIds = parseStringSet(value)
+    val toggledFileId =
+      ((collapsedFileIds - nextCollapsedFileIds) + (nextCollapsedFileIds - collapsedFileIds)).singleOrNull()
+    val headerTop = toggledFileId?.let { canvasView.fileHeaderScreenTop(it) }
+    collapsedFileIds = nextCollapsedFileIds
     canvasView.collapsedFileIds = collapsedFileIds
     rebuildVisibleRows()
+    // Pin the toggled header to its screen position; the old offset would land in a later file.
+    if (toggledFileId != null && headerTop != null) {
+      canvasView.anchorFileHeader(toggledFileId, headerTop)
+    }
   }
 
   fun setViewedFileIdsJson(value: String) {
@@ -941,6 +949,21 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   fun rowTop(index: Int): Int = rowOffsets[index.coerceIn(0, max(0, rowOffsets.size - 2))]
 
+  fun fileHeaderScreenTop(fileId: String): Int? {
+    val index = fileHeaderIndex(fileId) ?: return null
+    val sticky = stickyFileHeader(firstVisibleRow())
+    return if (sticky?.index == index) sticky.top else rowOffsets[index] - verticalOffset
+  }
+
+  fun anchorFileHeader(fileId: String, screenTop: Int) {
+    val index = fileHeaderIndex(fileId) ?: return
+    onVerticalAnchorRestored?.invoke()
+    setVerticalOffset(rowOffsets[index] - screenTop)
+  }
+
+  private fun fileHeaderIndex(fileId: String): Int? =
+    fileHeaderIndices.firstOrNull { rows[it].resolvedFileId == fileId }
+
   fun setVerticalOffset(value: Int) {
     val maxOffset = maxVerticalOffset()
     val nextOffset = value.coerceIn(0, maxOffset)
@@ -1174,7 +1197,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   }
 
   private fun maxHeaderPathOffset(fileId: String): Int {
-    val rowIndex = fileHeaderIndices.firstOrNull { rows[it].resolvedFileId == fileId } ?: return 0
+    val rowIndex = fileHeaderIndex(fileId) ?: return 0
     val row = rows[rowIndex]
     val top = 0
     val bottom = rowHeight(row)
