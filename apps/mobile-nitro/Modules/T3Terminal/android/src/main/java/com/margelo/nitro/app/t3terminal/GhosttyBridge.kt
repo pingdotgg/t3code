@@ -2,10 +2,11 @@ package com.margelo.nitro.app.t3terminal
 
 internal object GhosttyBridge {
   init {
+    // Loaded on first terminal use, not at launch; T3TerminalJni.cpp then dlopens the loaded copy.
     try {
       System.loadLibrary("ghostty-vt")
     } catch (_: UnsatisfiedLinkError) {
-      // Already loaded via libNitroUIRuntime.so dependency.
+      // nativeCreate reports the failure by returning a 0 handle.
     }
   }
 
