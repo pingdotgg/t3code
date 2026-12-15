@@ -402,6 +402,51 @@ describe("media tables", () => {
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
   });
+
+  it("lifts a pipe table whose body is only media, and leaves any other pipe table alone", () => {
+    const ios = "https://example.com/ios.mp4";
+    const android = "https://example.com/android.mp4";
+    const segments = split(
+      `Intro\n\n| iOS | Android |\n| --- | :-: |\n| ${ios} | ${android} |\n\nOutro`,
+    );
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "table", "markdown"]);
+    const table = segments[1]!;
+    if (table.kind !== "table") throw new Error("expected a table segment");
+    expect(table.rows).toEqual([
+      [
+        {
+          header: true,
+          segments: [{ id: "markdown:0", kind: "markdown", text: "iOS", sourceOffset: 9 }],
+        },
+        {
+          header: true,
+          segments: [{ id: "markdown:0", kind: "markdown", text: "Android", sourceOffset: 15 }],
+        },
+      ],
+      [
+        {
+          header: false,
+          segments: [{ id: "attachment:0", kind: "attachment", url: ios, media: "video" }],
+        },
+        {
+          header: false,
+          segments: [{ id: "attachment:0", kind: "attachment", url: android, media: "video" }],
+        },
+      ],
+    ]);
+
+    for (const body of [
+      `| Demo | Score |\n| --- | ---: |\n| ${ios} | 12 |`,
+      `| Demo | Note |\n| --- | --- |\n| ${ios} | \`a|b\` |`,
+      `Text\n| iOS |\n| --- |\n| ${ios} |`,
+      `| iOS |\n| --- |\n| ${ios} |\ntrailing`,
+      `| iOS | Android |\n| --- |\n| ${ios} |`,
+    ]) {
+      expect(split(body)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+      ]);
+    }
+  });
 });
 
 describe("isMarkdownVideoEmbed", () => {
