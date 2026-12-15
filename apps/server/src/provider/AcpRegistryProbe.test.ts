@@ -224,8 +224,8 @@ describe("ACP Registry probe", () => {
     } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
 
     expect(result.models).toEqual([
-      { id: codexModel, name: "GPT-6.1 Sol", description: null },
-      { id: goModel, name: "DeepSeek V4.1 Flash", description: null },
+      { id: codexModel, name: "GPT-6.1 Sol", description: null, group: "Codex" },
+      { id: goModel, name: "DeepSeek V4.1 Flash", description: null, group: "OpenCode Go" },
     ]);
     expect(result.currentModelId).toBe(goModel);
     expect(result.configOptions).toEqual([
