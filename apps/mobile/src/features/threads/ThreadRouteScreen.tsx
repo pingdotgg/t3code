@@ -509,13 +509,12 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       ? null
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const detailStatus = useSelectedThreadDetailStatus();
-  const detailErrorValue = useSelectedThreadDetailError();
-  const detailError = Option.fromNullishOr(detailErrorValue);
-  const [errorBeforeConnected, setErrorBeforeConnected] = useState<string | null>(() =>
-    routeConnectionState === "connected" ? null : detailErrorValue,
+  const detailError = useSelectedThreadDetailError();
+  const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
+    routeConnectionState === "connected" ? Option.none<string>() : detailError,
   );
-  if (routeConnectionState !== "connected" && errorBeforeConnected !== detailErrorValue) {
-    setErrorBeforeConnected(detailErrorValue);
+  if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
+    setErrorBeforeConnected(detailError);
   }
   const routeThreadShown = selectedThread !== null && selectedThreadKey === routeThreadKey;
   const focused = useIsFocused();
@@ -597,7 +596,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const detailHasError = threadDetailErrorIsCurrent({
     connectionState: routeConnectionState,
     error: detailError,
-    errorBeforeConnected: Option.fromNullishOr(errorBeforeConnected),
+    errorBeforeConnected,
   });
   const reopened = reopenedUnproven
     ? reopenedThreadOutcome({
@@ -623,7 +622,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
-        <ThreadRouteContent {...props} detailStatus={detailStatus} detailError={detailErrorValue} />
+        <ThreadRouteContent
+          {...props}
+          detailStatus={detailStatus}
+          detailError={Option.getOrNull(detailError)}
+        />
       </InspectorHeaderShownContext>
     );
   }
@@ -1327,6 +1330,10 @@ function ThreadRouteContent(
             },
           ]
         : []),
+      ...composer.selectedThreadPendingAcknowledgedMessages.map((message) => ({
+        id: message.messageId,
+        createdAt: message.createdAt,
+      })),
       ...composer.selectedThreadQueuedMessages.map((message) => ({
         id: message.messageId,
         createdAt: message.createdAt,

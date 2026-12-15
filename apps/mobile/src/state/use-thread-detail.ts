@@ -15,6 +15,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, useEnvironmentThread } from "./threads";
@@ -35,7 +36,7 @@ const EMPTY_QUIET_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadState["status"]>(
   EMPTY_ENVIRONMENT_THREAD_STATE.status,
 ).pipe(Atom.withLabel("mobile-thread-status:empty"));
-const EMPTY_THREAD_ERROR_ATOM = Atom.make<string | null>(null).pipe(
+const EMPTY_THREAD_ERROR_ATOM = Atom.make<Option.Option<string>>(Option.none()).pipe(
   Atom.withLabel("mobile-thread-error:empty"),
 );
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
@@ -64,12 +65,12 @@ export function useSelectedThreadDetailStatus(): EnvironmentThreadState["status"
   );
 }
 
-export function useSelectedThreadDetailError(): string | null {
+export function useSelectedThreadDetailError(): Option.Option<string> {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_THREAD_ERROR_ATOM
-      : environmentThreadDetails.errorAtom(selectedThreadDetailRef),
+      : environmentThreadDetails.errorOptionAtom(selectedThreadDetailRef),
   );
 }
 

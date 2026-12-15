@@ -153,6 +153,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -2165,6 +2166,7 @@ type AssistantMessageRowProps = {
  */
 const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMessageRowProps) {
   const m = useMessages();
+  const parentGallery = useContext(FilePreviewGallery);
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
@@ -2253,18 +2255,19 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     </Animated.View>
   );
 
-  if (message.streaming && liveText !== null && liveText !== message.text) {
-    const streamingImages = messageImageGallery(
-      { ...message, text: renderedText },
-      {
-        environmentId: props.environmentId,
-        threadId: props.threadId,
-        workspaceRoot: props.workspaceRoot,
-      },
-    );
-    return <FilePreviewGallery value={streamingImages}>{content}</FilePreviewGallery>;
-  }
-  return content;
+  const gallery =
+    message.streaming && liveText !== null && liveText !== message.text
+      ? messageImageGallery(
+          { ...message, text: renderedText },
+          {
+            environmentId: props.environmentId,
+            threadId: props.threadId,
+            workspaceRoot: props.workspaceRoot,
+          },
+        )
+      : parentGallery;
+
+  return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
 
 function renderFeedEntry(
