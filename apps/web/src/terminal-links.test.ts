@@ -489,6 +489,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5)", "/repo/src/App.jsx", "10"],
+    [
+      "[plugin:vite:react-babel] /repo/src/App.jsx: Missing semicolon. (3:4)",
+      "/repo/src/App.jsx",
+      "3",
+    ],
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5) later", "/repo/src/App.jsx", null],
+  ])("opens the path in the Babel error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     [
       "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
       "App/ContentView.swift",
