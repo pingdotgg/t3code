@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   isSecretReference,
   type EnvironmentId,
@@ -64,8 +64,6 @@ export function SimlockDeviceHostEditor(props: {
   const messages = useMessages();
   const gt = useGT();
   const [draft, setDraft] = useState(props.host);
-  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
-  const nameInputRef = useRef<HTMLInputElement>(null);
   const [urlEdited, setUrlEdited] = useState(false);
   const machineGateways = useAtomValue(
     machineGatewaysAtom(
@@ -137,7 +135,7 @@ export function SimlockDeviceHostEditor(props: {
         if (!open && !props.busy) props.onClose();
       }}
     >
-      <DialogPopup showCloseButton={!props.busy} initialFocus={nameInputRef}>
+      <DialogPopup showCloseButton={!props.busy}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -159,7 +157,7 @@ export function SimlockDeviceHostEditor(props: {
                 <T>Name</T>
               </span>
               <Input
-                ref={nameInputRef}
+                autoFocus
                 required
                 value={draft.label}
                 disabled={props.busy}

@@ -73,8 +73,6 @@ export function EasDeviceHostEditor(props: {
   const m = useMessages();
   const check = useAtomCommand(deviceEnvironment.easAccount, { reportFailure: false });
   const [draft, setDraft] = useState(props.host);
-  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
-  const nameInputRef = useRef<HTMLInputElement>(null);
   const tokenId = useId();
   const secretSources = useSecretSources(props.environmentId);
   const [tokenValid, setTokenValid] = useState(true);
@@ -182,7 +180,7 @@ export function EasDeviceHostEditor(props: {
         if (!open && !props.busy) props.onClose();
       }}
     >
-      <DialogPopup showCloseButton={!props.busy} initialFocus={nameInputRef}>
+      <DialogPopup showCloseButton={!props.busy}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -205,7 +203,7 @@ export function EasDeviceHostEditor(props: {
                 <T>Name</T>
               </span>
               <Input
-                ref={nameInputRef}
+                autoFocus
                 required
                 value={draft.label}
                 disabled={props.busy}
