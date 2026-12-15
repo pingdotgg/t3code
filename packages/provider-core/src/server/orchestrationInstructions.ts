@@ -92,11 +92,6 @@ export function buildOrchestrationInstructions(
   return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}\n`;
 }
 
-export const t3CodeOrchestrationInstructions = (
-  options: T3CodeOrchestrationOptions = {},
-  agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
-): string => buildOrchestrationInstructions(agentRules, true, options);
-
 function buildLeanOrchestrationInstructions(
   agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
 ): string {
