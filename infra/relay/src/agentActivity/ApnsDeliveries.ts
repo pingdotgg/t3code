@@ -23,11 +23,18 @@ import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
+  isTerminalPhase,
+  MAX_ACTIVITY_ROWS,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  activityPhasePriority,
+  isRecentTerminalState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -50,6 +57,7 @@ import {
   alertForAttentionTransition,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
+  isAttentionPhase,
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -203,6 +211,115 @@ function notificationForState(input: {
   const preferences = parsePreferences(input.target.preferences_json);
   if (!shouldAlertForActivity({ ...state, preferences, nowMs: input.nowMs })) return null;
   return notificationForActivity({ ...state, status: statusForPhase(state.phase) });
+}
+
+const rowKey = (row: { readonly environmentId: string; readonly threadId: string }) =>
+  `${row.environmentId}\u0000${row.threadId}`;
+
+// A queued job delivers itself while current, a rebuild when its rows only expired or aged out,
+// or null when newer work superseded it (that publish queued its own job). A superseded job that
+// carries an alert still sends the current card, since the newer job may not show its thread.
+function currentAggregateForJob(input: {
+  readonly job: RelayAgentActivityAggregateState;
+  readonly carriesAlert: boolean;
+  readonly delivered: RelayAgentActivityAggregateState | null;
+  readonly currentStates: ReadonlyArray<RelayAgentActivityState>;
+  readonly nowMs: number;
+}): RelayAgentActivityAggregateState | null {
+  const { job, nowMs } = input;
+  const currentByThread = new Map(input.currentStates.map((state) => [rowKey(state), state]));
+  const rowsMatch = job.activities.every((row) => {
+    const current = currentByThread.get(rowKey(row));
+    return (
+      current !== undefined && current.phase === row.phase && current.updatedAt === row.updatedAt
+    );
+  });
+  if (!rowsMatch) return null;
+  const liveStates = input.currentStates.filter((state) =>
+    isTerminalPhase(state)
+      ? isRecentTerminalState(state, nowMs)
+      : !isExpiredAgentActivityState(state, nowMs),
+  );
+  const liveKeys = new Set(liveStates.map(rowKey));
+  const shownKeys = new Set(job.activities.map(rowKey));
+  const deliveredPhases = new Map(
+    (input.delivered?.activities ?? []).map((row) => [rowKey(row), row.phase]),
+  );
+  const current = makeAggregateState({
+    activeStates: input.currentStates,
+    terminalState: null,
+    nowMs,
+  });
+  const canAlert = (row: Pick<RelayAgentActivityState, "phase">) =>
+    isTerminalPhase(row) || isAttentionPhase(row.phase);
+  // An unshown row that can alert, and that the device has not shown in that phase, may be a
+  // transition from a slower clock; its own queued job carries the alert, and showing it here
+  // first would make that job look unchanged.
+  const currentCard =
+    current === null
+      ? null
+      : sanitizeAgentActivityAggregateState({
+          ...current,
+          activities: current.activities.filter(
+            (row) =>
+              shownKeys.has(rowKey(row)) ||
+              deliveredPhases.get(rowKey(row)) === row.phase ||
+              !canAlert(row),
+          ),
+        });
+  // The sent card becomes the alert baseline, so it keeps the rows this job alerts for;
+  // otherwise another queued job for the same transition would alert again.
+  const alertRows = job.activities.filter((row) => canAlert(row) && liveKeys.has(rowKey(row)));
+  const missingAlertRows = alertRows.filter(
+    (row) => !currentCard?.activities.some((shown) => rowKey(shown) === rowKey(row)),
+  );
+  const superseded =
+    !input.carriesAlert || currentCard === null
+      ? null
+      : sanitizeAgentActivityAggregateState({
+          ...currentCard,
+          activities: [
+            ...currentCard.activities.slice(0, MAX_ACTIVITY_ROWS - missingAlertRows.length),
+            ...missingAlertRows,
+          ],
+        });
+  // A Done names only its own thread, so only live work supersedes it. Finish times come from
+  // different machines' clocks, so they cannot order one Done against another.
+  if (job.activeCount === 0) {
+    return liveStates.some((state) => !isTerminalPhase(state)) ? superseded : job;
+  }
+  if (current === null || current.activeCount > job.activeCount) {
+    return superseded;
+  }
+  const lowestShownPriority = Math.max(
+    ...job.activities
+      .filter((row) => !isTerminalPhase(row))
+      .map((row) => activityPhasePriority(row.phase)),
+  );
+  // Priority catches promotions even when environment clocks disagree on updatedAt.
+  const outranked = current.activities.some(
+    (row) =>
+      !shownKeys.has(rowKey(row)) &&
+      !isTerminalPhase(row) &&
+      activityPhasePriority(row.phase) < lowestShownPriority,
+  );
+  const newerUnshown = liveStates.some(
+    (state) => !shownKeys.has(rowKey(state)) && state.updatedAt.localeCompare(job.updatedAt) > 0,
+  );
+  if (outranked || newerUnshown) return superseded;
+  const currentKeys = new Set(current.activities.map(rowKey));
+  if (
+    current.activeCount === job.activeCount &&
+    job.activities.every((row) => currentKeys.has(rowKey(row)))
+  ) {
+    // Nothing the job showed expired, so any extra row is newer work, whatever its timestamp.
+    return current.activities.length === job.activities.length ? job : superseded;
+  }
+  // A shown row that is still live but lost its slot was displaced by newer work, not expiry.
+  if (job.activities.some((row) => !currentKeys.has(rowKey(row)) && liveKeys.has(rowKey(row)))) {
+    return superseded;
+  }
+  return currentCard;
 }
 
 // Suppressed Live Activity updates must not fall back to alert pushes or unchanged replays would ring.
@@ -566,32 +683,29 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+  const resolveCurrentAggregate = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly carriesAlert: boolean;
+    readonly delivered: RelayAgentActivityAggregateState | null;
   }) {
+    // Sample the clock after the read so rows that expired while it ran count as expired.
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
-      Effect.map((currentStates) => {
-        const currentByThread = new Map(
-          currentStates.map((current) => [
-            `${current.environmentId}\u0000${current.threadId}`,
-            current,
-          ]),
-        );
-        return input.aggregate.activities.every((row) => {
-          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-          return (
-            current !== undefined &&
-            current.phase === row.phase &&
-            current.updatedAt === row.updatedAt
-          );
-        });
-      }),
+      Effect.zip(DateTime.now),
+      Effect.map(([currentStates, now]) =>
+        currentAggregateForJob({
+          job: input.aggregate,
+          carriesAlert: input.carriesAlert,
+          delivered: input.delivered,
+          currentStates,
+          nowMs: now.epochMilliseconds,
+        }),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -648,8 +762,9 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
+    const queuedAggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
+    let aggregate = queuedAggregate;
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
@@ -688,37 +803,40 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+    if (queuedAggregate !== null) {
+      aggregate = yield* resolveCurrentAggregate({
+        userId: input.target.user_id,
+        aggregate: queuedAggregate,
+        carriesAlert: alert !== null,
+        delivered: previousAggregate,
+      });
+      if (aggregate === null) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale agent activity state skipped.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+    }
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
-        !preferences?.notificationsEnabled || !aggregate
+        // The queued rows were just validated; the sent card may no longer show them.
+        !preferences?.notificationsEnabled || !aggregate || !queuedAggregate
           ? null
           : (alertForAttentionTransition({
               previousAggregate,
-              nextAggregate: aggregate,
+              nextAggregate: queuedAggregate,
               preferences,
             }) ??
             alertForNewlyTerminal({
               previousAggregate,
-              nextAggregate: aggregate,
+              nextAggregate: queuedAggregate,
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
             }));
-    }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
-        userId: input.target.user_id,
-        aggregate,
-      }))
-    ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
