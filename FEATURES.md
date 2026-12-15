@@ -24,7 +24,8 @@ and desktop app.
 ## Work
 
 - Work Items, Milestones and Goals are kept on Moorage Next's own server, in a shape Moorage's items
-  can be copied into. (moorage#7033, [#13](https://github.com/herki18/moorage-next/pull/13))
+  can be copied into. New ones are numbered from 10000; copied ones keep their numbers.
+  (moorage#7033, moorage#7047, [#13](https://github.com/herki18/moorage-next/pull/13))
 - A Work Item says what is happening, what it needs from you and the proof for each acceptance line,
   and shows where its thread and pull request are. (moorage#7012,
   [#2](https://github.com/herki18/moorage-next/pull/2))

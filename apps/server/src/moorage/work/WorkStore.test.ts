@@ -159,19 +159,21 @@ const copied = (by: MoorageWorkActor): MoorageWorkItem => ({
 });
 
 describe("WorkStore", () => {
-  it.effect("keeps an item copied from elsewhere exactly, and numbers new ones after it", () =>
+  it.effect("keeps an item copied from elsewhere exactly, and numbers new ones from 10000", () =>
     Effect.gen(function* () {
       yield* withProject;
       const work = yield* WorkStore.WorkStore;
-      const item = copied({ type: "person", name: "Robin", id: "p-1" });
-      yield* work.put({ items: [item] }, PERSON);
-      assert.deepStrictEqual((yield* work.get(7040)).item, item);
+      const story = { project: "wayfarer-app", kind: "story", title: "Next" } as const;
+      assert.strictEqual((yield* work.create(story, PERSON)).number, 10000);
 
-      const made = yield* work.create(
-        { project: "wayfarer-app", kind: "story", title: "Next" },
-        PERSON,
-      );
-      assert.strictEqual(made.number, 7041);
+      const item = copied({ type: "person", name: "Robin", id: "p-1" });
+      const low = { ...item, id: "0190a6c1-0000-7000-8000-000000000233", number: 233, aliases: [] };
+      yield* work.put({ items: [item, low] }, PERSON);
+      assert.deepStrictEqual((yield* work.get(7040)).item, item);
+      assert.strictEqual((yield* work.get(233)).item.number, 233);
+
+      const made = yield* work.create(story, PERSON);
+      assert.strictEqual(made.number, 10001);
       const taken = yield* work
         .put({ items: [{ ...item, id: "other" }] }, PERSON)
         .pipe(Effect.flip);
