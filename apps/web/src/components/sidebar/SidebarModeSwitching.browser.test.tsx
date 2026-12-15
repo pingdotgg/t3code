@@ -120,6 +120,10 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(useSidebarModeStore.getState().mode).toBe("bots");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
     expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
+    // The bar is explained on hover: Code is open in a pane while the sidebar shows Bots.
+    await userEvent.hover(screen.getByRole("button", { name: /^Code/ }));
+    await expect.element(screen.getByText("Open in a pane")).toBeVisible();
+    await userEvent.unhover(screen.getByRole("button", { name: /^Code/ }));
     await expect
       .poll(() => messagingTab.querySelector('[data-switcher-badge="messaging"]')?.textContent)
       .toBe("3");
