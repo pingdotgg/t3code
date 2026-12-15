@@ -31,6 +31,7 @@ export class WorkspaceCheckout extends Context.Service<
   {
     readonly bind: (
       input: WorkspaceCheckoutInput,
+      options?: { readonly refreshLocalStatus?: boolean },
     ) => Effect.Effect<WorkspaceCheckoutResult, WorkspaceCheckoutError>;
   }
 >()("t3/workspace/WorkspaceCheckout") {}
@@ -50,7 +51,7 @@ const make = Effect.gen(function* () {
 
   return WorkspaceCheckout.of({
     bind: Effect.fn("WorkspaceCheckout.bind")(
-      function* (input) {
+      function* (input, options) {
         return yield* withWorkspaceLease(
           `prepare:${input.threadId}`,
           Effect.gen(function* () {
@@ -257,9 +258,11 @@ const make = Effect.gen(function* () {
                 workspace: revision,
               });
             }
-            yield* status
-              .refreshLocalStatus(checkout.checkoutRoot)
-              .pipe(Effect.ignore({ log: true }));
+            if (options?.refreshLocalStatus !== false) {
+              yield* status
+                .refreshLocalStatus(checkout.checkoutRoot)
+                .pipe(Effect.ignore({ log: true }));
+            }
             return { branch, worktreePath };
           }),
         );
