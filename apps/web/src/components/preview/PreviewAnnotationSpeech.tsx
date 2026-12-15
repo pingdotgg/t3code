@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
@@ -17,7 +18,8 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDictationShortcut, type DictationKeyHandlers } from "~/speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
-import { useProject, useThreadShell } from "~/state/entities";
+import { useProject } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { previewBridge } from "./previewBridge";
 
 /**
@@ -38,9 +40,9 @@ export function PreviewAnnotationSpeech({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const thread = useThreadShell(threadRef);
+  const workspace = useAtomValue(environmentThreadShells.threadWorkspaceAtom(threadRef));
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  const projectId = thread?.projectId ?? draftThread?.projectId ?? null;
+  const projectId = workspace?.projectId ?? draftThread?.projectId ?? null;
   const project = useProject(
     projectId ? scopeProjectRef(threadRef.environmentId, projectId) : null,
   );
@@ -65,6 +67,7 @@ export function PreviewAnnotationSpeech({
     projectName: project?.title,
     ownerKey: JSON.stringify(["preview-annotation", threadRef, tabId, config.sessionId]),
     offerSetup: false,
+    readsLevel: true,
     readDraft: () => ({
       text: draft.current.text,
       selection: { start: draft.current.cursor, end: draft.current.selectionEnd },
@@ -118,7 +121,7 @@ export function PreviewAnnotationSpeech({
         toastManager.add({
           type: "error",
           title: gt`Could not update annotation voice input`,
-          description: thrownErrorMessage(error, m) ?? String(error),
+          description: thrownErrorMessage(error, messages) ?? String(error),
         });
       }
     },
