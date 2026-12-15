@@ -969,6 +969,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     requires: ["providerSettingsOnly", "textGeneratorsOnly"],
   },
   {
+    id: "provider-auto-update",
+    title: msg("Automatically update provider CLIs"),
+    to: "providers",
+    requires: ["providerSettingsOnly"],
+  },
+  {
     id: "provider-health-check-interval",
     title: msg("Health check interval"),
     to: "providers",

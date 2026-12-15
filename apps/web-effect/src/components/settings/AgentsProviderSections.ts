@@ -1735,6 +1735,7 @@ const IDLE_COMPACTION_MODES: ReadonlyArray<{
 const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
 
 const AdvancedMessage = UiSchema.TaggedEnum({
+  ToggledAutoUpdate: { enabled: Schema.Boolean },
   ChangedHealthInterval: { seconds: Schema.Number },
   PressedResetHealthInterval: {},
   ChangedIdleCompaction: { mode: Schema.String },
@@ -1786,6 +1787,10 @@ export const ProviderAdvancedSettings = Html.component({
 }).make({
   init: () => ({ error: null }),
   update: {
+    ToggledAutoUpdate: ($, { enabled }) =>
+      settingsOf($.queries.settings) === null
+        ? $.model
+        : $.run(saveAdvanced({ autoUpdateProviders: enabled })),
     ChangedHealthInterval: ($, { seconds }) => {
       const settings = settingsOf($.queries.settings);
       return settings ? $.run(saveAdvanced(healthIntervalPatch(settings, seconds))) : $.model;
@@ -1824,10 +1829,27 @@ export const ProviderAdvancedSettings = Html.component({
       getBackgroundActivityPresetSettings(resolved.profile).providerHealthRefreshInterval,
     );
     const idle = globalIdleCompaction(settings);
+    const canManageProviders =
+      AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.canManageProviders;
     return h.div.class("space-y-2").children(
       Settings.Section(h, {
         title: m(msg("Advanced")),
         children: [
+          Settings.Row(h, {
+            id: "provider-auto-update",
+            title: m(msg("Automatically update provider CLIs")),
+            description: m(
+              msg(
+                "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
+              ),
+            ),
+            control: Switch(h, {
+              checked: settings.autoUpdateProviders,
+              disabled: !canManageProviders,
+              label: m(msg("Automatically update provider CLIs")),
+              onCheckedChange: (enabled) => AdvancedMessage.ToggledAutoUpdate({ enabled }),
+            }),
+          }),
           Settings.Row(h, {
             id: "provider-health-check-interval",
             title: h.span.class("inline-flex items-center gap-1.5").children(

@@ -72,6 +72,17 @@ describe("ProviderAdvancedSettings", () => {
     }),
   );
 
+  it.effect("saves the environment's automatic provider CLI updates, as apps/web (#55152)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ProviderAdvancedSettings, sectionProps);
+      s.loaded("settings", settingsWith({}))
+        .send({ _tag: "ToggledAutoUpdate", enabled: true })
+        .expectExact(SaveServerSettings);
+      assert.deepStrictEqual(s.pending[0]?.command.args, { patch: { autoUpdateProviders: true } });
+      s.resolve(SaveServerSettings, undefined);
+    }),
+  );
+
   it.effect("saves a committed health check interval as a custom override", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ProviderAdvancedSettings, sectionProps);
