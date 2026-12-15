@@ -110,6 +110,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "HomeWidgets":
+      return "home-widgets";
     case "Projects":
     case "Project":
       return "projects";
@@ -408,6 +410,13 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`webhook`,
           ],
           open: openPage("ScheduledTasks"),
+        },
+        {
+          id: "home-widgets",
+          icon: "square.grid.2x2",
+          title: m(msg("Home Screen widgets")),
+          terms: [msg({ context: "settings search keyword" })`widget`],
+          open: openPage("HomeWidgets"),
         },
       ],
     },
