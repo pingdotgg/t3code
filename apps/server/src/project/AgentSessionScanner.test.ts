@@ -1311,7 +1311,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           role: "assistant",
           content: [{ type: "text", text }],
         });
-        // Restoring the conversation to "pear" links the next prompt to pear's parent.
+        // Rewinding the long "pear" branch links the next prompt to its parent; the abandoned
+        // replies outnumber the history window, so they also must not count as omitted.
+        const pearReplies = Array.from({ length: 200 }, (_, index) =>
+          record(`a2-${index}`, index === 0 ? "u2" : `a2-${index - 1}`, reply(`pear ${index}`)),
+        );
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-selected", "claude-rewound.jsonl"),
           contents: [
@@ -1319,7 +1323,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             record("a1", "u1", reply("apple")),
             record("s1", "a1"),
             record("u2", "s1", { role: "user", content: "Say pear" }),
-            record("a2", "u2", reply("pear")),
+            ...pearReplies,
             record("u3", "s1", { role: "user", content: "Say plum" }),
             record("a3", "u3", reply("plum")),
           ].join("\n"),
@@ -1334,10 +1338,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(threads[0]?.messages.map((message) => message.text)).toEqual([
           "Say apple",
-          "apple",
           "Say plum",
           "plum",
         ]);
+        expect(threads[0]?.omittedMessageCount).toBe(1);
       }),
     );
 

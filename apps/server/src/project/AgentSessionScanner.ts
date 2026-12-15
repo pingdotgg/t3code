@@ -93,6 +93,8 @@ const MAX_IMPORT_HISTORY_BYTES = 32 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORT_TRANSCRIPTS = 100;
 const MAX_IMPORT_RECORDS = 100_000;
+// Roughly the history budget's worth of uuid links; past it a Claude import keeps file order.
+const MAX_CLAUDE_BRANCH_LINKS = 250_000;
 
 /**
  * open() of a file under macOS privacy protection waits on a consent prompt
@@ -607,19 +609,22 @@ function activePiBranch(
 }
 
 // A rewind leaves the abandoned turns in the file; Claude Code resumes along the newest turn's chain.
+// Undefined keeps every record: a chain that leaves the file cannot tell abandoned turns from kept ones.
 function activeClaudeBranch(
-  records: ReadonlyArray<DecodedTranscriptRecord>,
-  parents: ReadonlyMap<string, string | undefined>,
+  parents: ReadonlyMap<string, string | undefined> | undefined,
   head: string | undefined,
-): ReadonlyArray<DecodedTranscriptRecord> {
+): ReadonlySet<string> | undefined {
+  if (parents === undefined) return undefined;
   const branch = new Set<string>();
   for (let uuid = head; uuid !== undefined && !branch.has(uuid); uuid = parents.get(uuid)) {
-    // A chain that leaves the file cannot tell abandoned turns from kept ones.
-    if (!parents.has(uuid)) return records;
+    if (!parents.has(uuid)) return undefined;
     branch.add(uuid);
   }
-  return records.filter((record) => record.uuid === undefined || branch.has(record.uuid));
+  return branch;
 }
+
+const onClaudeBranch = (branch: ReadonlySet<string> | undefined, uuid: string | undefined) =>
+  branch === undefined || uuid === undefined || branch.has(uuid);
 
 function isPiConversationRecord(
   record: DecodedTranscriptRecord,
@@ -938,7 +943,7 @@ function shouldRetainDecodedRecord(
 function createClaudeHistoryWindow() {
   const recent: Array<{ readonly record: DecodedTranscriptRecord; readonly bytes: number }> = [];
   let firstUser: DecodedTranscriptRecord | undefined;
-  let droppedMessageCount = 0;
+  const droppedUuids: Array<string | undefined> = [];
   return {
     // Takes a record shouldRetainDecodedRecord kept; returns the bytes it released.
     push: (record: DecodedTranscriptRecord, bytes: number): number => {
@@ -947,14 +952,16 @@ function createClaudeHistoryWindow() {
       if (recent.length <= MAX_IMPORTED_MESSAGES) return 0;
       const evicted = recent.shift();
       if (evicted === undefined || evicted.record === firstUser) return 0;
-      droppedMessageCount += 1;
+      droppedUuids.push(evicted.record.uuid);
       return evicted.bytes;
     },
-    records: () => {
+    records: (branch: ReadonlySet<string> | undefined) => {
       const held = recent.map((entry) => entry.record);
-      return firstUser === undefined || held.includes(firstUser) ? held : [firstUser, ...held];
+      const all = firstUser === undefined || held.includes(firstUser) ? held : [firstUser, ...held];
+      return all.filter((record) => onClaudeBranch(branch, record.uuid));
     },
-    droppedMessageCount: () => droppedMessageCount,
+    droppedMessageCount: (branch: ReadonlySet<string> | undefined) =>
+      droppedUuids.filter((uuid) => onClaudeBranch(branch, uuid)).length,
   };
 }
 
@@ -1519,7 +1526,7 @@ export const make = Effect.gen(function* () {
             const claudeHistory = createClaudeHistoryWindow();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
-            const claudeParents = new Map<string, string | undefined>();
+            let claudeParents: Map<string, string | undefined> | undefined = new Map();
             let claudeHead: string | undefined;
             let historyBytes = prefix?.historyBytes ?? 0;
             let recordBytes = 0;
@@ -1553,9 +1560,10 @@ export const make = Effect.gen(function* () {
                 if (source === "claudeAgent") {
                   claudeFields = foldClaudeFields(claudeFields, decoded.value);
                   const { uuid, parentUuid, logicalParentUuid, isSidechain, type } = decoded.value;
-                  if (uuid !== undefined && isSidechain !== true) {
+                  if (claudeParents !== undefined && uuid !== undefined && isSidechain !== true) {
                     claudeParents.set(uuid, parentUuid ?? logicalParentUuid ?? undefined);
                     if (type === "user" || type === "assistant") claudeHead = uuid;
+                    if (claudeParents.size > MAX_CLAUDE_BRANCH_LINKS) claudeParents = undefined;
                   }
                 }
                 if (shouldRetainDecodedRecord(source, decoded.value)) {
@@ -1626,13 +1634,11 @@ export const make = Effect.gen(function* () {
               }))
             )
               return null;
+            const claudeBranch = activeClaudeBranch(claudeParents, claudeHead);
             return sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))
               ? {
-                  records:
-                    source === "claudeAgent"
-                      ? activeClaudeBranch(claudeHistory.records(), claudeParents, claudeHead)
-                      : records,
-                  droppedMessageCount: claudeHistory.droppedMessageCount(),
+                  records: source === "claudeAgent" ? claudeHistory.records(claudeBranch) : records,
+                  droppedMessageCount: claudeHistory.droppedMessageCount(claudeBranch),
                   cwd,
                   claudeFields,
                   historyBytes,
