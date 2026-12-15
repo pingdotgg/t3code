@@ -22,7 +22,7 @@ export interface ProjectSearch {
   readonly milestone?: number | undefined;
   /** The Work list's filter. Absent shows everything open. */
   readonly filter?: Exclude<WorkFilter, "open"> | undefined;
-  /** The kinds the Work list shows. Absent shows every kind. */
+  /** The kinds the Work list or a Milestone shows. Absent shows every kind. */
   readonly kind?: ReadonlyArray<WorkKind> | undefined;
   /** The order of the Work list or a Milestone's items, such as `-priority`. Absent is the latest change first. */
   readonly sortBy?: string | undefined;
@@ -45,13 +45,14 @@ export function readProjectSearch(raw: Record<string, unknown>): ProjectSearch {
   if (raw.view === "goals") return { view: "goals", goal: number(raw.goal), item };
   // Not `sort`: the pull requests page's own `sort` holds other words.
   const sortBy = writeWorkSort(readWorkSort(raw.sortBy));
+  const kinds = readWorkKinds(raw.kind);
+  const kind = kinds.length > 0 ? kinds : undefined;
   if (raw.view === "milestones")
-    return { view: "milestones", milestone: number(raw.milestone), sortBy, item };
+    return { view: "milestones", milestone: number(raw.milestone), kind, sortBy, item };
   const filter = readWorkFilter(raw.filter);
-  const kind = readWorkKinds(raw.kind);
   return {
     filter: filter === "open" ? undefined : filter,
-    kind: kind.length > 0 ? kind : undefined,
+    kind,
     sortBy,
     item,
   };

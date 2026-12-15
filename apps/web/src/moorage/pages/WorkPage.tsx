@@ -35,14 +35,19 @@ interface ListChoices {
   readonly onSort: (key: WorkSortKey) => void;
 }
 
+const severalProjects = (rows: ReadonlyArray<WorkRowView>) =>
+  new Set(rows.map((row) => row.project.slug)).size > 1;
+
 export function WorkSidebar({
   rows,
   filter,
   query,
   kinds,
+  sort,
   onFilter,
   onQuery,
   onKinds,
+  onSort,
 }: ListChoices) {
   return (
     <>
@@ -67,6 +72,7 @@ export function WorkSidebar({
       />
       <PageSidebarSection>
         <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
+          <WorkSortMenu sort={sort} onSort={onSort} showProject={severalProjects(rows)} />
           <WorkFiltersMenu kinds={kinds} onKinds={onKinds} />
         </div>
       </PageSidebarSection>
@@ -87,15 +93,12 @@ function ListBar({
   onSort,
 }: ListChoices) {
   return (
-    // As wide as the list below, so Sort shows exactly while the column headings are hidden.
-    <div className="@container/bar shrink-0 border-b">
-      <div className="flex items-center gap-2 px-3 py-2 @max-lg/bar:flex-wrap">
+    <div className="shrink-0 border-b">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <div className="w-44">
           <WorkFilterSelect rows={rows} kinds={kinds} value={filter} onChange={onFilter} />
         </div>
-        <div className="@lg/bar:hidden">
-          <WorkSortMenu sort={sort} onSort={onSort} />
-        </div>
+        <WorkSortMenu sort={sort} onSort={onSort} showProject={severalProjects(rows)} />
         <WorkFiltersMenu kinds={kinds} onKinds={onKinds} size="sm" />
         {query.trim() ? (
           <Button
@@ -110,17 +113,6 @@ function ListBar({
             <XIcon />
           </Button>
         ) : null}
-      </div>
-    </div>
-  );
-}
-
-/** Sort alone, for a list squeezed beside the open left side until its headings are hidden. */
-function SortBar({ sort, onSort }: Pick<ListChoices, "sort" | "onSort">) {
-  return (
-    <div className="@container/bar shrink-0">
-      <div className="flex border-b px-3 py-2 @lg/bar:hidden">
-        <WorkSortMenu sort={sort} onSort={onSort} />
       </div>
     </div>
   );
@@ -145,21 +137,21 @@ export function WorkMain({
 }) {
   const { rows, query, sort, onSort } = choices;
   const sidebarShown = useSidebarVisibility();
-  const severalProjects = new Set(rows.map((row) => row.project.slug)).size > 1;
+  const several = severalProjects(rows);
   return (
     <>
-      {sidebarShown ? <SortBar sort={sort} onSort={onSort} /> : <ListBar {...choices} />}
+      {sidebarShown ? null : <ListBar {...choices} />}
       <ScrollArea className="min-h-0 flex-1">
         <div>
           {shown.length > 0 ? (
-            <WorkItemHead showProject={severalProjects} sort={sort} onSort={onSort} />
+            <WorkItemHead showProject={several} sort={sort} onSort={onSort} />
           ) : null}
           {shown.map((row) => (
             <WorkItemRow
               key={itemKey(row)}
               row={row}
               selected={selected === itemKey(row)}
-              showProject={severalProjects}
+              showProject={several}
               onOpen={onOpen}
             />
           ))}

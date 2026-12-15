@@ -173,7 +173,11 @@ function ProjectPageFor({
     milestones: () =>
       milestone
         ? milestoneRows(
-            allRows.filter((row) => row.project.slug === milestone.project.slug),
+            allRows.filter(
+              (row) =>
+                row.project.slug === milestone.project.slug &&
+                (kinds.length === 0 || kinds.includes(row.kind)),
+            ),
             milestone,
             null,
             sort,
@@ -244,7 +248,12 @@ function ProjectPageFor({
             milestones={milestones}
             chosen={milestone}
             onChoose={(key) =>
-              show({ view: "milestones", milestone: Number(key), sortBy: address.sortBy })
+              show({
+                view: "milestones",
+                milestone: Number(key),
+                kind: address.kind,
+                sortBy: address.sortBy,
+              })
             }
           />
         )}
@@ -301,13 +310,17 @@ function ProjectPageFor({
               milestone={milestone}
               panelRef={panelRef}
               selected={openKey}
-              sort={sort}
-              onSort={(key) =>
-                show(
-                  { ...address, sortBy: writeWorkSort(nextWorkSort(sort, key)) },
-                  { replace: true },
-                )
-              }
+              choices={{
+                sort,
+                kinds,
+                onSort: (key) =>
+                  show(
+                    { ...address, sortBy: writeWorkSort(nextWorkSort(sort, key)) },
+                    { replace: true },
+                  ),
+                onKinds: (next) =>
+                  show({ ...address, kind: next.length > 0 ? next : undefined }, { replace: true }),
+              }}
               onRun={(entry) => setPending({ kind: "milestone", milestone: entry })}
             />
           )}
@@ -321,7 +334,12 @@ function ProjectPageFor({
             onOpen={item.follow}
             onOpenMilestone={(entry) =>
               show(
-                { view: "milestones", milestone: Number(entry.key) },
+                {
+                  view: "milestones",
+                  milestone: Number(entry.key),
+                  kind: address.kind,
+                  sortBy: address.sortBy,
+                },
                 projects.some((owner) => owner.slug === entry.project.slug)
                   ? {}
                   : { projectSlug: entry.project.slug },

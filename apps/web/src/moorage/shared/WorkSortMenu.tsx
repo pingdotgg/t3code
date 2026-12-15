@@ -4,26 +4,30 @@ import { ArrowDownUpIcon, ArrowDownWideNarrowIcon, ArrowUpNarrowWideIcon } from 
 import { PullRequestCompactFilterMenu } from "~/components/pullRequest/PullRequestCompactFilterMenu";
 import { nextWorkSort, workSortDescending, type WorkSort, type WorkSortKey } from "./workSort";
 
-const MENU_KEYS = [
+const MENU_KEYS: ReadonlyArray<WorkSortKey> = [
   "number",
   "title",
+  "project",
   "state",
   "area",
   "priority",
   "size",
   "updated",
-] as const satisfies ReadonlyArray<WorkSortKey>;
+];
 
 /**
- * T3 Code's Sort button for where the column headings are hidden. Picking the chosen sort again
- * turns it round, as a second click on its heading does.
+ * T3 Code's Sort button, beside Filters: it reaches every column, also those whose headings are
+ * hidden. Picking the chosen sort again turns it round, as a second click on its heading does.
  */
 export function WorkSortMenu({
   sort,
   onSort,
+  showProject = false,
 }: {
   readonly sort: WorkSort;
   readonly onSort: (key: WorkSortKey) => void;
+  /** Whether the list holds several Projects, so sorting by Project means something. */
+  readonly showProject?: boolean;
 }) {
   const gt = useGT();
   const named: Record<WorkSortKey, readonly [first: string, reversed: string]> = {
@@ -36,8 +40,8 @@ export function WorkSortMenu({
     size: [gt`Size, smallest first`, gt`Size, largest first`],
     updated: [gt`Updated, newest first`, gt`Updated, oldest first`],
   };
-  // A link can sort by a column the menu leaves out; it is listed while chosen.
-  const keys = MENU_KEYS.some((key) => key === sort.key) ? MENU_KEYS : [...MENU_KEYS, sort.key];
+  // A link can sort by Project with one Project listed; it stays listed while chosen.
+  const keys = MENU_KEYS.filter((key) => key !== "project" || showProject || sort.key === key);
   const options = keys.map((key) => {
     const shown = key === sort.key ? sort : nextWorkSort(sort, key);
     return {

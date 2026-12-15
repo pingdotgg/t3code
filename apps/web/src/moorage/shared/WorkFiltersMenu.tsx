@@ -39,7 +39,7 @@ export function WorkFiltersMenu({
         <span>
           <T>Filters</T>
         </span>
-        {kinds.length > 0 ? (
+        {kinds.length > 0 && kinds.length < WORK_KINDS.length ? (
           <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
             {kinds.length}
           </span>
