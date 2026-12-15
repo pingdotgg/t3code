@@ -308,6 +308,23 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(parseMarkdownFileLink(route)).not.toBeNull();
   });
 
+  it.each([
+    "src/routes/{-$locale}/about.tsx",
+    "src/routes/{-$locale}.about.tsx:3:5",
+    "src/routes/files/{$}.tsx",
+  ])("links the TanStack Router param route %s in inline code and markdown", (route) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(route)).toBe(true);
+    expect(parseMarkdownFileLink(route)).not.toBeNull();
+  });
+
+  it.each(["${dir}/file.ts", "${$locale}/file.ts"])(
+    "keeps the template expression %s out of inline code and markdown file links",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(parseMarkdownFileLink(text)).toBeNull();
+    },
+  );
+
   it("keeps bare assignments out of inline code and markdown file links", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("a=b/c.ts")).toBe(false);
     expect(parseMarkdownFileLink("a=b/c.ts")).toBeNull();
