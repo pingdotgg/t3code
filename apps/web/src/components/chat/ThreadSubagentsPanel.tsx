@@ -35,16 +35,18 @@ import {
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   GitBranchIcon,
   GitForkIcon,
   SquareIcon,
 } from "lucide-react";
-import { createContext, Fragment, use, useState, type ReactNode } from "react";
+import { createContext, use, useId, useRef, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -88,7 +90,9 @@ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadR
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import {
   resolvePanelSubagentStopTarget,
+  subagentListPage,
   toSubagentElapsedInput,
+  workflowMemberEntries,
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
@@ -180,6 +184,112 @@ function RowActionButton(props: {
       }
       label={props.tooltip ?? props.label}
     />
+  );
+}
+
+function SubagentPageButton(props: {
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          variant="ghost"
+          size="icon-micro"
+          aria-label={props.label}
+          // Stays focusable at either end so paging never drops keyboard focus.
+          aria-disabled={props.disabled || undefined}
+          onClick={props.disabled ? undefined : props.onPress}
+        >
+          {props.children}
+        </Button>
+      }
+      label={props.label}
+    />
+  );
+}
+
+function SubagentListPages<
+  Item extends Pick<ThreadSubagentOverviewRow, "key" | "depth" | "subtreeActive">,
+>(props: {
+  readonly items: ReadonlyArray<Item>;
+  readonly label: string;
+  readonly className: string;
+  readonly renderItem: (item: Item) => ReactNode;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const listId = useId();
+  const list = useRef<HTMLUListElement>(null);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [paging, setPaging] = useState(false);
+  const { starts, page, start, end } = subagentListPage(props.items, anchor);
+  const goTo = (index: number) => {
+    const first = starts[index];
+    if (first === undefined || index === page) return;
+    setAnchor(props.items[first]!.key);
+    list.current?.scrollIntoView({ block: "start" });
+  };
+  const paged = starts.length > 1 || paging;
+  const format = paged ? new Intl.NumberFormat(locale).format : null;
+  return (
+    <>
+      {format ? (
+        <div
+          role="group"
+          aria-controls={listId}
+          aria-labelledby={listId + "-range"}
+          className="flex items-center justify-end gap-1 py-0.5 pe-1 text-2xs text-muted-foreground tabular-nums"
+          onFocus={() => setPaging(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setPaging(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Home" && event.key !== "End") return;
+            event.preventDefault();
+            goTo(event.key === "Home" ? 0 : starts.length - 1);
+          }}
+        >
+          <SubagentPageButton
+            label={gt`Previous page`}
+            disabled={page === 0}
+            onPress={() => goTo(page - 1)}
+          >
+            <ChevronLeftIcon aria-hidden className="size-3.5 rtl:rotate-180" />
+          </SubagentPageButton>
+          <span id={listId + "-range"} aria-live={paging ? "polite" : "off"} aria-atomic="true">
+            <span className="sr-only">{props.label} </span>
+            {gt`${{ start: format(start + 1) }}–${{ end: format(end) }} of ${{ total: format(props.items.length) }}`}
+          </span>
+          <SubagentPageButton
+            label={gt`Next page`}
+            disabled={page === starts.length - 1}
+            onPress={() => goTo(page + 1)}
+          >
+            <ChevronRightIcon aria-hidden className="size-3.5 rtl:rotate-180" />
+          </SubagentPageButton>
+        </div>
+      ) : null}
+      <ul
+        ref={list}
+        id={listId}
+        aria-label={props.label}
+        className={cn("scroll-mt-7", props.className)}
+        onFocusCapture={(event) => {
+          if (!paged) return;
+          // New work sorts to the front. Keep the focused row mounted across page boundaries.
+          const index = Array.from(event.currentTarget.children).findIndex((child) =>
+            child.contains(event.target),
+          );
+          if (index >= 0) setAnchor(props.items[start + index]!.key);
+        }}
+      >
+        {props.items.slice(start, end).map((item) => props.renderItem(item))}
+      </ul>
+    </>
   );
 }
 
@@ -517,21 +627,33 @@ function SubagentRowItem(props: {
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
     ) : null;
 
-  const renderWorkflowMembers = (members: ReadonlyArray<RuntimeSubagent>) => (
-    <ul className="m-0 list-none p-0">
-      {members.map((member) => {
-        const memberThreadId = member.childThreadId as ThreadId | null;
-        const memberFailed = member.status === "failed";
-        const detail = subagentCardDetail(
-          isTerminalSubagentStatus(member.status)
-            ? (member.error ?? member.result ?? member.progress)
-            : member.progress,
-        );
-        const descendants =
-          memberThreadId !== null ? (ctx.workflowMemberDescendants.get(memberThreadId) ?? []) : [];
-        return (
-          <Fragment key={member.id}>
-            <li className="list-none">
+  const renderWorkflowMembers = (members: ReadonlyArray<RuntimeSubagent>, label: string) => {
+    const entries = workflowMemberEntries(members, ctx.workflowMemberDescendants);
+    return (
+      <SubagentListPages
+        items={entries}
+        label={label}
+        className="m-0 list-none p-0"
+        renderItem={(entry) => {
+          if (entry.kind === "descendant") {
+            return (
+              <SubagentRowItem
+                key={entry.row.key}
+                row={entry.row}
+                depthOverride={depth + 1 + entry.row.depth}
+              />
+            );
+          }
+          const { member } = entry;
+          const memberThreadId = member.childThreadId as ThreadId | null;
+          const memberFailed = member.status === "failed";
+          const detail = subagentCardDetail(
+            isTerminalSubagentStatus(member.status)
+              ? (member.error ?? member.result ?? member.progress)
+              : member.progress,
+          );
+          return (
+            <li key={member.id} className="list-none">
               <SubagentRowLayout
                 depth={depth + 1}
                 rail
@@ -596,18 +718,11 @@ function SubagentRowItem(props: {
                 }
               />
             </li>
-            {descendants.map((descendant) => (
-              <SubagentRowItem
-                key={descendant.key}
-                row={descendant}
-                depthOverride={depth + 1 + descendant.depth}
-              />
-            ))}
-          </Fragment>
-        );
-      })}
-    </ul>
-  );
+          );
+        }}
+      />
+    );
+  };
 
   const phases = workflowGroup?.phases.filter((phase) => phase.members.length > 0) ?? [];
 
@@ -800,12 +915,12 @@ function SubagentRowItem(props: {
                     <AgentElapsed agent={phaseElapsed(phase)} compact />
                   </span>
                 </button>
-                {isOpen ? renderWorkflowMembers(phase.members) : null}
+                {isOpen ? renderWorkflowMembers(phase.members, phase.title) : null}
               </div>
             );
           })}
           {workflowGroup.unphasedMembers.length > 0
-            ? renderWorkflowMembers(workflowGroup.unphasedMembers)
+            ? renderWorkflowMembers(workflowGroup.unphasedMembers, title)
             : null}
         </div>
       ) : null}
@@ -958,11 +1073,12 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
           <ScrollArea scrollFade className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
+              <SubagentListPages
+                items={overview.rows}
+                label={gt`Subagents`}
+                className="m-0 flex list-none flex-col p-0"
+                renderItem={(row) => <SubagentRowItem key={row.key} row={row} />}
+              />
               {familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
