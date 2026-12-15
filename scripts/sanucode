@@ -2,9 +2,13 @@
 # Sanu Code: runs this fork from source beside an installed T3 Code, with its own data in ~/.sanucode.
 #   sanucode           serve the web app (extra flags pass through, e.g. --share --built)
 #   sanucode app       open the desktop app (shares data with the web app; run one at a time)
-#   sanucode build     build Sanu Code.app and put it in /Applications (macOS)
+#   sanucode build     build the Mac app or the production Linux server
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
 #   sanucode install   link `sanucode` and `sn` in ~/.local/bin to this checkout
+#   sanucode up        install and start the Linux server on the tailnet
+#   sanucode pair      print a pairing link for the Linux server
+#   sanucode down      stop the Linux server and disable automatic startup
+#   sanucode status    show the Linux service status
 set -eu
 
 repo=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
@@ -20,7 +24,7 @@ require_quit() {
 
 case "${1:-}" in
   help | -h | --help)
-    sed -n '2,7s/^# //p' "$repo/scripts/sanucode"
+    sed -n '2,11s/^# //p' "$repo/scripts/sanucode"
     exit 0
     ;;
   install)
@@ -37,6 +41,12 @@ case "${1:-}" in
     ;;
 esac
 
+unit=sanucode.service
+case "${1:-}" in
+  down) exec systemctl --user disable --now "$unit" ;;
+  status) exec systemctl --user status "$unit" ;;
+esac
+
 if ! command -v vp >/dev/null 2>&1; then
   echo "sanucode: vp is not installed. See \"Install vp\" in $repo/README.md." >&2
   exit 1
@@ -47,14 +57,53 @@ node_version=$(sed -n 's/^ *"node": "\([0-9.]*\)".*/\1/p' "$repo/package.json" |
 cd "$repo"
 
 case "${1:-}" in
+  up|pair|serve)
+    if [ "$(uname)" != Linux ] || [ ! -f apps/server/dist/bin.mjs ]; then
+      echo "sanucode: run sn build on Linux first." >&2
+      exit 1
+    fi
+    node=$(vp env exec --node "$node_version" node -p process.execPath)
+    cli="$repo/apps/server/dist/bin.mjs"
+    case "$1" in
+      up)
+        command -v tailscale >/dev/null && tailscale ip -4 >/dev/null || {
+          echo "sanucode: connect this machine to Tailscale first." >&2
+          exit 1
+        }
+        "$repo/scripts/sanucode" install
+        units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        install -Dm644 "$repo/scripts/$unit" "$units/$unit"
+        systemctl --user daemon-reload
+        exec systemctl --user enable --now "$unit"
+        ;;
+      serve)
+        host=$(tailscale ip -4)
+        test -n "$host" || exit 1
+        exec "$node" "$cli" serve --base-dir "$home" --port 5733 --host "$host"
+        ;;
+      pair)
+        shift
+        exec "$node" "$cli" pair --base-dir "$home" "$@"
+        ;;
+    esac
+    ;;
   app)
     shift
     set -- dev:desktop --home-dir "$home" "$@"
     ;;
   build)
     shift
+    if [ "$(uname)" = Linux ]; then
+      if systemctl --user is-active --quiet "$unit"; then
+        echo "sanucode: stop the server with sn down before rebuilding." >&2
+        exit 1
+      fi
+      require_quit build
+      vp env exec --node "$node_version" vp i
+      exec vp env exec --node "$node_version" vp run --filter t3 build
+    fi
     if [ "$(uname)" != Darwin ]; then
-      echo "sanucode: build makes the macOS app, so it runs only on a Mac." >&2
+      echo "sanucode: build requires macOS or Linux." >&2
       exit 1
     fi
     # Replacing the app under a running copy crashes it, and `vp i` breaks a running `sn`.

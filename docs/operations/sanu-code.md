@@ -93,3 +93,31 @@ unique to this fork only work on machines that run Sanu Code.
 - Update with `git pull` in the checkout, then run `sn build` again or restart `sn`.
 - Keep T3 Code installed as a fallback, but never run agents in the same worktree from both apps.
 - Once you stop using T3 Code, remove its environment from your phone and other clients.
+
+## Run a production server on Linux
+
+Use a checkout dedicated to the server. It needs systemd user services, Tailscale and
+[vp](../../README.md#install-vp). Install vp in its default location, then run these commands
+as the user who owns the projects.
+
+```sh
+./scripts/sanucode install
+sn build
+sn up
+sn status
+sn pair
+```
+
+The Linux build bundles the production server and web client. It needs the checkout and its
+dependencies at runtime. The user service listens on the machine's Tailscale IPv4 address on
+port 5733. Paste the pairing URL into **Settings → Environments → Add environment** on the Mac.
+Run `sn pair` again for each additional device.
+
+The service starts at login. To start at boot and stay up after logout, enable lingering with
+`loginctl enable-linger "$USER"`. Inspect logs with `journalctl --user -u sanucode.service`.
+To update, finish active turns, run `sn down`, pull the latest changes, then run `sn build`
+and `sn up`. The service has no automatic updates. `sn down` stops it and disables startup.
+
+Sanu Code uses its own `~/.sanucode` directory. Starting the service leaves an existing
+`t3code.service` and its projects untouched. The desktop import above skips some thread
+families. Keep the original data if you need full history.
