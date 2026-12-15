@@ -291,7 +291,7 @@ export function projectSubdirectory(repositoryRoot: string | undefined, workspac
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
-  // Local paths and opaque Git helper addresses keep both delimiters. SSH remotes keep a literal # in the repository path.
+  // Local paths and Git helper addresses keep both delimiters. SSH remotes keep a literal #.
   const keepDelimiters =
     !trimmed.includes("://") &&
     (isHostPath(trimmed) || isExplicitRelativePath(trimmed) || isGitRemoteHelperUrl(trimmed));
