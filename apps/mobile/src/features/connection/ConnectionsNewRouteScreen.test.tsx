@@ -114,6 +114,7 @@ vi.mock("../device-runtime/device-runtime", () => ({
   deviceRuntime: null,
   supportsDeviceRuntime: () => false,
 }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),

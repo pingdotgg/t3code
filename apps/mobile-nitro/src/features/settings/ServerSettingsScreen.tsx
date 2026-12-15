@@ -1,7 +1,14 @@
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  T3_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -462,7 +469,9 @@ export function ServerSettingsScreen() {
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
   const pending = pendingWrites > 0;
-
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const rememberedApprovals =
+    page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const executeWrites = (
     writes: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
@@ -801,6 +810,59 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
           </>
+        ) : null}
+
+        {rememberedApprovals.length > 0 ? (
+          <GroupedSection>
+            <GroupedRow
+              icon="wrench.and.screwdriver"
+              title={m(T3_TOOLS_TITLE)}
+              detail={m(alwaysAllowedCount(rememberedApprovals.length))}
+              accessory={
+                <Icon
+                  name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                  size={14}
+                  color={theme.chevron}
+                />
+              }
+              onPress={() => setApprovalsOpen(!approvalsOpen)}
+            />
+            {approvalsOpen
+              ? rememberedApprovals.map((entry) => {
+                  const { approval, environmentId, detail } = entry;
+                  return (
+                    <GroupedRow
+                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
+                      title={approval.tool}
+                      subtitle={detail}
+                      accessory={
+                        <Button
+                          label={m(msg("Revoke"))}
+                          tone="secondary"
+                          disabled={
+                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+                          }
+                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                        />
+                      }
+                    />
+                  );
+                })
+              : null}
+            {approvalsOpen ? (
+              <GroupedRow
+                title={m(msg("Reset all"))}
+                tint={theme.danger}
+                disabled={
+                  pending ||
+                  !rememberedApprovals.every(({ environmentId }) =>
+                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                  )
+                }
+                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+              />
+            ) : null}
+          </GroupedSection>
         ) : null}
 
         {page === "source-control" ? (

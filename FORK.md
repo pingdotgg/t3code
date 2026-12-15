@@ -40,7 +40,7 @@ adds the feature, and remove it in the PR that drops the feature.
   agent; settling cannot detach that work, wake dispatches retry, and work lost with a provider
   session or Claude process is reported. After a provider crash or a Claude process exit,
   upstream's provider-exit continuation (pingdotgg/t3code#40170, pingdotgg/t3code#30214) wakes the
-  agent instead: `ClaudeAdapterV2.ts`
+  agent instead: `ClaudeAdapter.ts`
   (`deliveringBackgroundTasksByNativeThread`, `finalizeActiveTurnAfterQueryExit`),
   `Orchestrator.ts` (`automaticSettlementBlocker`), `ThreadManagementService.ts`
   (`settleAfterRun`), `ProviderSessionManager.ts`, `ProviderContinuationService.ts`,
