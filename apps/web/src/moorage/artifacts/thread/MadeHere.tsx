@@ -4,11 +4,12 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import type { ChatMessage } from "~/types";
 import { ArtifactPicture } from "../ArtifactPicture";
 import { useMadeInRun } from "../data";
-import { lookOf, type Artifact } from "../kinds";
+import { isPicture, lookOf, type Artifact } from "../kinds";
 import { dragArtifact, openThreadArtifact } from "./openArtifact";
 
 const IN_ONE_LINE = 4;
@@ -16,39 +17,49 @@ const IN_ONE_LINE = 4;
 const TILE =
   "min-w-0 cursor-pointer overflow-hidden rounded-lg border bg-card text-left text-card-foreground outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** A row on a narrow screen and for a single item, a small tile beside others on a wide one. */
-function Tile({
-  environmentId,
-  artifact,
-  alone,
-  onOpen,
-}: {
+interface ItemProps {
   readonly environmentId: EnvironmentId;
   readonly artifact: Artifact;
-  readonly alone: boolean;
   readonly onOpen: () => void;
-}) {
+}
+
+/** A picture or Snap at the size and in the frame of an image attached to a message with text. */
+function Thumbnail({ environmentId, artifact, onOpen }: ItemProps) {
+  return (
+    <SharedTooltipTrigger
+      label={artifact.title}
+      side="top"
+      render={
+        <button
+          type="button"
+          aria-label={artifact.title}
+          {...dragArtifact(environmentId, artifact)}
+          onClick={onOpen}
+          className="flex aspect-[4/3] w-[101px] cursor-pointer overflow-hidden rounded-lg border border-border/80 bg-background/70 outline-none hover:border-ring focus-visible:border-ring"
+        />
+      }
+    >
+      <ArtifactPicture
+        environmentId={environmentId}
+        artifact={artifact}
+        className="size-full transform-gpu"
+      />
+    </SharedTooltipTrigger>
+  );
+}
+
+/** Anything else, as a compact card with its kind and name. */
+function Card({ environmentId, artifact, onOpen }: ItemProps) {
   const { icon: Icon, label } = lookOf(artifact);
   return (
     <button
       type="button"
       {...dragArtifact(environmentId, artifact)}
       onClick={onOpen}
-      className={cn(TILE, "flex items-center", !alone && "@xl/made:block")}
+      className={cn(TILE, "flex items-center gap-2 px-2.5 py-2 text-xs")}
     >
-      <ArtifactPicture
-        environmentId={environmentId}
-        artifact={artifact}
-        className={cn(
-          "h-11 w-16 shrink-0 border-r",
-          !alone &&
-            "@xl/made:aspect-[16/10] @xl/made:h-auto @xl/made:w-full @xl/made:border-r-0 @xl/made:border-b",
-        )}
-      />
-      <span className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-xs">
-        <Icon aria-label={label} className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
-      </span>
+      <Icon aria-label={label} className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
     </button>
   );
 }
@@ -78,44 +89,59 @@ export function MadeHere({
 
   const long = made.length > IN_ONE_LINE;
   const shown = long && !all ? made.slice(0, IN_ONE_LINE - 1) : made;
+  const pictures = shown.filter(isPicture);
+  const cards = shown.filter((artifact) => !isPicture(artifact));
+  const folded = long && !all;
+  const { environmentId } = threadRef;
   return (
-    <div className="@container/made mt-3">
-      <div
-        className={cn(
-          "grid gap-1.5 @xl/made:gap-2",
-          made.length === 1
-            ? "max-w-sm"
-            : made.length < IN_ONE_LINE
-              ? "@xl/made:grid-cols-3"
-              : "@md/made:grid-cols-2 @xl/made:grid-cols-4",
-        )}
-      >
-        {shown.map((artifact) => (
-          <Tile
-            key={artifact.number}
-            environmentId={threadRef.environmentId}
-            artifact={artifact}
-            alone={made.length === 1}
-            onOpen={() => openThreadArtifact(threadRef, artifact)}
-          />
-        ))}
-        {long && !all ? (
-          <button
-            type="button"
-            aria-expanded={false}
-            onClick={() => setAll(true)}
-            className={cn(
-              TILE,
-              "flex min-h-9 items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {made.length - shown.length} more
-            <ChevronDownIcon aria-hidden className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
+    <div className="@container/made mt-3 space-y-1.5 @xl/made:space-y-2">
+      {pictures.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {pictures.map((artifact) => (
+            <Thumbnail
+              key={artifact.number}
+              environmentId={environmentId}
+              artifact={artifact}
+              onOpen={() => openThreadArtifact(threadRef, artifact)}
+            />
+          ))}
+        </div>
+      ) : null}
+      {cards.length > 0 || folded ? (
+        <div
+          className={cn(
+            "grid gap-1.5 @xl/made:gap-2",
+            cards.length + (folded ? 1 : 0) === 1
+              ? "max-w-sm"
+              : "@md/made:grid-cols-2 @xl/made:grid-cols-3",
+          )}
+        >
+          {cards.map((artifact) => (
+            <Card
+              key={artifact.number}
+              environmentId={environmentId}
+              artifact={artifact}
+              onOpen={() => openThreadArtifact(threadRef, artifact)}
+            />
+          ))}
+          {folded ? (
+            <button
+              type="button"
+              aria-expanded={false}
+              onClick={() => setAll(true)}
+              className={cn(
+                TILE,
+                "flex min-h-9 items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {made.length - shown.length} more
+              <ChevronDownIcon aria-hidden className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {long && all ? (
-        <Button size="xs" variant="ghost-muted" className="mt-1.5" onClick={() => setAll(false)}>
+        <Button size="xs" variant="ghost-muted" onClick={() => setAll(false)}>
           <ChevronUpIcon />
           Show less
         </Button>
