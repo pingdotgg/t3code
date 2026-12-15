@@ -21,7 +21,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
 
   private enum Phase: Equatable {
     case starting, ready, capturing(CGSize)
-    case asking, preparing, startingMovie, releasePending, recording, stopping, validating
+    case asking, preparing, restoringPhoto, startingMovie, releasePending, recording, stopping, validating
     case captured(Capture), cancelled, denied, failed
 
     func transition(_ event: Event) -> Phase? {
@@ -29,7 +29,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       case (.captured, _), (.cancelled, _), (.denied, _), (.failed, _): return nil
       case (_, .cancel): return .cancelled
       case (_, .failure): return .failed
-      case (.starting, .ready): return .ready
+      case (.starting, .ready), (.restoringPhoto, .ready): return .ready
       case (.ready, .tap(let size)): return .capturing(size)
       case (.capturing, .photo(let data)): return .captured(.photo(data))
       case (.ready, .hold(.authorized)): return .preparing
@@ -39,7 +39,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       case (.asking, .permission(let granted)): return granted ? .ready : .denied
       case (.preparing, .cancelHold), (.startingMovie, .cancelHold), (.recording, .cancelHold):
         return .cancelled
-      case (.preparing, .release): return .cancelled
+      case (.preparing, .release): return .restoringPhoto
       case (.preparing, .prepared): return .startingMovie
       case (.startingMovie, .recording): return .recording
       case (.startingMovie, .release): return .releasePending
@@ -66,6 +66,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   private lazy var preview = AVCaptureVideoPreviewLayer(session: session)
   private let completion: CheckedContinuation<Capture?, Error>
   private var phase = Phase.starting
+  private var deadline: DispatchWorkItem?
 
   init(options: AttachmentPickerOptions, completion: CheckedContinuation<Capture?, Error>) {
     self.completion = completion
@@ -221,14 +222,17 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   }
 
   private func timeout(_ expected: Phase) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+    let work = DispatchWorkItem { [weak self] in
       guard let self, self.phase == expected else { return }
       self.send(.failure)
     }
+    deadline = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
   }
 
   private func send(_ event: Event) {
     guard let next = phase.transition(event) else { return }
+    deadline?.cancel()
     phase = next
     disk.backgroundColor = (next == .recording ? UIColor.systemRed : UIColor.white).cgColor
     shutter.accessibilityLabel = next == .recording ? options.recordingLabel : options.shutterLabel
@@ -253,7 +257,26 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     case .preparing:
       queue.async { [session, output, movie] in
         let ready = Self.configureMovie(session, output, movie)
-        DispatchQueue.main.async { self.send(ready ? .prepared : .failure) }
+        DispatchQueue.main.async {
+          guard self.phase == .preparing else { return }
+          self.send(ready ? .prepared : .failure)
+        }
+      }
+      timeout(next)
+    case .restoringPhoto:
+      shutter.isEnabled = false
+      queue.async { [session, output, movie] in
+        // Movie setup runs on this same queue. Restore photo capture before accepting another press.
+        session.beginConfiguration()
+        if session.outputs.contains(movie) { session.removeOutput(movie) }
+        for input in session.inputs where input.ports.contains(where: { $0.mediaType == .audio }) {
+          session.removeInput(input)
+        }
+        if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
+        if session.canAddOutput(output) { session.addOutput(output) }
+        session.commitConfiguration()
+        let ready = session.isRunning && session.outputs.contains(output)
+        DispatchQueue.main.async { self.send(ready ? .ready : .failure) }
       }
       timeout(next)
     case .startingMovie:

@@ -4,7 +4,7 @@ import { Camera, CameraView, type CameraType } from "expo-camera";
 import type { ImageManipulatorContext, ImageRef } from "expo-image-manipulator";
 import type { ImagePickerResult } from "expo-image-picker";
 import { useGT } from "gt-react-native";
-import { use, useEffect, useReducer, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import { AppState, Dimensions, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
@@ -126,9 +126,17 @@ type Phase =
   | "capturing"
   | "permission"
   | "openingVideo"
+  | "startingRecorder"
   | "recording"
   | "stopping";
-type CameraEvent = "photoReady" | "tap" | "hold" | "granted" | "release" | "videoReady";
+type CameraEvent =
+  | "photoReady"
+  | "tap"
+  | "hold"
+  | "granted"
+  | "release"
+  | "videoReady"
+  | "progress";
 
 function transition(phase: Phase, event: CameraEvent): Phase {
   switch (event) {
@@ -141,10 +149,12 @@ function transition(phase: Phase, event: CameraEvent): Phase {
     case "granted":
       return phase === "permission" ? "openingVideo" : phase;
     case "videoReady":
-      return phase === "openingVideo" ? "recording" : phase;
+      return phase === "openingVideo" ? "startingRecorder" : phase;
+    case "progress":
+      return phase === "startingRecorder" ? "recording" : phase;
     case "release":
       if (phase === "permission") return "ready";
-      if (phase === "openingVideo") return "starting";
+      if (phase === "openingVideo" || phase === "startingRecorder") return "starting";
       return phase === "recording" ? "stopping" : phase;
   }
 }
@@ -157,7 +167,8 @@ function ComposerCamera({ request }: { request: Capture }) {
   const previewRatio = useRef(0);
   const [facing, setFacing] = useState<CameraType>("back");
   const [phase, dispatch] = useReducer(transition, "starting");
-  const video = phase === "openingVideo" || phase === "recording" || phase === "stopping";
+  const recording = phase === "startingRecorder" || phase === "recording";
+  const video = phase === "openingVideo" || recording || phase === "stopping";
   const canRecord = request.maxVideoBytes > 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the OS can stop the recorder and return a partial movie when the app backgrounds.
@@ -202,15 +213,22 @@ function ComposerCamera({ request }: { request: Capture }) {
     };
   }, [gt, phase, request]);
 
+  const savingClip = useEffectEvent(() => phase === "stopping");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native recording alive only while the shutter is held.
   useEffect(() => {
     const recorder = camera.current;
-    if (phase !== "recording" || !recorder) return;
+    if (!recording || !recorder) return;
+    let discarded = false;
     const record = async () => {
       const clip = await recorder.recordAsync({
+        progressUpdateInterval: 0.1,
         // The container still needs room for metadata after the recorder reaches the limit.
         maxFileSize: Math.max(1, Math.floor(request.maxVideoBytes * 0.95)),
       });
+      if (discarded) {
+        if (clip) await removeTemporaryCapture(clip.uri);
+        return;
+      }
       if (!clip) return request.resolve(null);
       const mov = clip.uri.toLowerCase().endsWith(".mov");
       const accepted = request.resolve({
@@ -228,9 +246,14 @@ function ComposerCamera({ request }: { request: Capture }) {
       });
       if (!accepted) await removeTemporaryCapture(clip.uri);
     };
-    void record().catch(request.reject);
-    return () => recorder.stopRecording();
-  }, [phase, request]);
+    void record().catch((error) => {
+      if (!discarded) request.reject(error);
+    });
+    return () => {
+      discarded = !savingClip();
+      recorder.stopRecording();
+    };
+  }, [recording, request]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- CameraX can stay pending without sending Expo a mount error.
   useEffect(() => {
@@ -284,9 +307,9 @@ function ComposerCamera({ request }: { request: Capture }) {
           }}
           style={StyleSheet.absoluteFill}
           onCameraReady={() => dispatch(video ? "videoReady" : "photoReady")}
-          onRecordingProgress={() => {
-            // A release can precede the native recorder's first frame.
-            if (phase === "stopping") camera.current?.stopRecording();
+          onRecordingProgress={({ duration }) => {
+            // Camera readiness can precede the first frame by hundreds of milliseconds.
+            if (phase === "startingRecorder" && duration > 0) dispatch("progress");
           }}
           onMountError={(error) => {
             if (facing === "back" && phase === "starting") {
@@ -316,13 +339,13 @@ function ComposerCamera({ request }: { request: Capture }) {
         }
         onAccessibilityAction={({ nativeEvent }) => {
           if (nativeEvent.actionName === "startVideo" && canRecord) dispatch("hold");
-          if (nativeEvent.actionName === "stopVideo" && phase === "recording") dispatch("release");
+          if (nativeEvent.actionName === "stopVideo" && recording) dispatch("release");
         }}
         disabled={phase === "starting" || phase === "capturing" || phase === "stopping"}
         delayLongPress={400}
         onLongPress={canRecord ? () => dispatch("hold") : undefined}
         onPressOut={() => dispatch("release")}
-        onPress={() => (phase === "recording" ? dispatch("release") : void shoot())}
+        onPress={() => (recording ? dispatch("release") : void shoot())}
         className="size-[80px] items-center justify-center rounded-full border-4 border-white bg-black/25 active:opacity-70 disabled:opacity-50"
       >
         <View

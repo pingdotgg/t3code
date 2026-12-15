@@ -178,20 +178,36 @@ internal class ComposerCamera(
       true
     }
     val slop = ViewConfiguration.get(activity).scaledTouchSlop
+    var shutterPointer = MotionEvent.INVALID_POINTER_ID
     shutter.setOnTouchListener { view, event ->
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        shutterPointer = event.getPointerId(0)
+        dispatch(Event.Press)
+      }
+      val index = event.findPointerIndex(shutterPointer)
       when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> dispatch(Event.Press)
-        MotionEvent.ACTION_MOVE -> if (phase == Phase.Pressed &&
-          (event.x < -slop || event.x >= view.width + slop ||
-            event.y < -slop || event.y >= view.height + slop)
-        ) dispatch(Event.ReleaseOutside)
-        MotionEvent.ACTION_UP -> when {
-          phase.filming -> view.performClick()
-          phase != Phase.Pressed -> Unit
-          event.x >= 0 && event.x < view.width && event.y >= 0 && event.y < view.height -> view.performClick()
-          else -> dispatch(Event.ReleaseOutside)
+        MotionEvent.ACTION_MOVE -> if (index >= 0 && phase == Phase.Pressed) {
+          val x = event.getX(index)
+          val y = event.getY(index)
+          if (x < -slop || x >= view.width + slop || y < -slop || y >= view.height + slop) {
+            dispatch(Event.ReleaseOutside)
+          }
         }
-        MotionEvent.ACTION_CANCEL -> if (phase.filming) cancel() else dispatch(Event.ReleaseOutside)
+        MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> if (event.actionIndex == index) {
+          shutterPointer = MotionEvent.INVALID_POINTER_ID
+          val x = event.getX(index)
+          val y = event.getY(index)
+          when {
+            phase.filming -> view.performClick()
+            phase != Phase.Pressed -> Unit
+            x >= 0 && x < view.width && y >= 0 && y < view.height -> view.performClick()
+            else -> dispatch(Event.ReleaseOutside)
+          }
+        }
+        MotionEvent.ACTION_CANCEL -> {
+          shutterPointer = MotionEvent.INVALID_POINTER_ID
+          if (phase.filming) cancel() else dispatch(Event.ReleaseOutside)
+        }
       }
       true
     }

@@ -107,22 +107,25 @@ internal object AttachmentImporter {
       val ext = extensionFor(displayName, mime, "mp4")
       val fileName = "${UUID.randomUUID()}.$ext"
       val dest = File(outDir, fileName)
-      copyUriToFile(context, uri, dest)
-      if (dest.length() <= 0L) {
-        dest.delete()
-        return null
+      var attachment: PickedAttachment? = null
+      try {
+        copyUriToFile(context, uri, dest)
+        if (dest.length() <= 0L) return null
+        val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
+        attachment = PickedAttachment(
+          path = "$ATTACHMENTS_REL_DIR/$fileName",
+          name = displayName,
+          mimeType = mime,
+          sizeBytes = dest.length().toDouble(),
+          kind = "video",
+          width = w.toDouble(),
+          height = h.toDouble(),
+          thumbnailPath = thumbRel,
+        )
+        return attachment
+      } finally {
+        if (attachment == null) dest.delete()
       }
-      val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
-      return PickedAttachment(
-        path = "$ATTACHMENTS_REL_DIR/$fileName",
-        name = displayName,
-        mimeType = mime,
-        sizeBytes = dest.length().toDouble(),
-        kind = "video",
-        width = w.toDouble(),
-        height = h.toDouble(),
-        thumbnailPath = thumbRel,
-      )
     }
 
     val ext = extensionFor(displayName, mime, "bin")
