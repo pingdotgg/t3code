@@ -32,11 +32,7 @@ export interface AdaptiveWorkspaceActions {
   /** Opens a workspace tab with its list and, with columns, the page it last showed. */
   readonly openWorkspaceTab: (
     tab: WorkspaceTab | "settings",
-    options?: {
-      readonly columns?: boolean;
-      /** The tab was already selected. The caller reads it: iOS tab state sits below this layout. */
-      readonly reselected?: boolean;
-    },
+    options?: { readonly columns?: boolean },
   ) => void;
   readonly setAuxiliaryPaneWidth: (width: number) => void;
   readonly setNativeInspectorWidth: (width: number) => void;
