@@ -30,6 +30,7 @@ import {
   CircleDot,
   CircleSlash,
   CircleX,
+  Eye,
   GitMerge,
   GitPullRequestArrow,
   GitPullRequestClosed,
@@ -644,6 +645,78 @@ export function ReviewDecisionGlyph<M>(
     .class("inline-flex shrink-0", REVIEW_GLYPH[decision].tone)
     .attr("title", label)
     .children(LucideIcon(h, REVIEW_GLYPH[decision].Icon, { size: 14, label }));
+}
+
+/**
+ * apps/web's pullRequestRowStatus: what an open pull request waits on, in words. Failing checks
+ * first, then conflicts, requested changes, a draft, your review, running checks, a missing
+ * review, and last ready or passing. Null when there is nothing to say.
+ */
+export function PullRequestRowStatus<M>(
+  h: Html.H<M>,
+  entry: {
+    readonly state: PullRequestState;
+    readonly isDraft: boolean;
+    readonly mergeability?: string | undefined;
+    readonly baseBranch?: string | undefined;
+    readonly checksState?: PullRequestChecksState | null | undefined;
+    readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
+    readonly viewerReviewRequested?: boolean | undefined;
+  },
+  m: Messages = mSource,
+) {
+  if (entry.state !== "open") return null;
+  const word = (icon: LucideIconNode, tone: string, label: string) =>
+    h.span
+      .attr("data-pull-request-row-status", "")
+      .class("flex min-w-0 items-center gap-1")
+      .attr("title", label)
+      .children(
+        h.span.class("inline-flex shrink-0", tone).children(LucideIcon(h, icon, { size: 12 })),
+        h.span.class("truncate").children(label),
+      );
+  const checks = (label: string) =>
+    entry.checksState == null
+      ? null
+      : word(CHECKS_GLYPH[entry.checksState].Icon, CHECKS_GLYPH[entry.checksState].tone, label);
+  if (entry.checksState === "failing") return checks(m(msg("Checks failing")));
+  // A draft's conflict outranks the draft here.
+  if (entry.mergeability === "conflicting") {
+    return word(
+      TriangleAlert,
+      "text-destructive",
+      entry.baseBranch
+        ? m(msg`Conflicts with ${{ baseBranch: entry.baseBranch }}`)
+        : m(msg("Has conflicts")),
+    );
+  }
+  const review = entry.reviewDecision == null ? null : entry.reviewDecision;
+  if (review === "changes-requested") {
+    return word(
+      REVIEW_GLYPH[review].Icon,
+      REVIEW_GLYPH[review].tone,
+      m(REVIEW_DECISION[review].label),
+    );
+  }
+  if (entry.isDraft) {
+    return word(
+      STATE_GLYPH.draft.Icon,
+      STATE_GLYPH.draft.tone,
+      pullRequestStateLabel(entry.state, true, m),
+    );
+  }
+  if (entry.viewerReviewRequested === true) return word(Eye, "", m(msg("Your review")));
+  if (entry.checksState === "pending") return checks(m(msg("Checks running")));
+  if (review === "review-required") {
+    return word(REVIEW_GLYPH[review].Icon, REVIEW_GLYPH[review].tone, m(msg("Review required")));
+  }
+  if (review === "approved") {
+    return (
+      checks(m(msg("Ready to merge"))) ??
+      word(REVIEW_GLYPH[review].Icon, REVIEW_GLYPH[review].tone, m(REVIEW_DECISION[review].label))
+    );
+  }
+  return checks(m(msg("Checks passing")));
 }
 
 /** apps/web's relative time: "just now", "5m ago", "3h ago", "2d ago". */

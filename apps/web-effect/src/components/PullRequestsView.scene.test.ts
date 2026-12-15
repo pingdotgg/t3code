@@ -59,7 +59,7 @@ it.effect("j and k move the picked row through the list", () =>
 );
 
 it.effect(
-  "a row reads its title before its number, and a rule separates the rows, as apps/web (#53225)",
+  "a row reads its title before its number and what it waits on, and a rule separates the rows, as apps/web (#53225, #53307)",
   () =>
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
@@ -88,5 +88,10 @@ it.effect(
         )
         .expect(Locator.inside(list, Locator.attr("data-slot", "separator")))
         .toExist();
+      // Each open row says what it waits on, in words.
+      s.expect(Locator.inside(row(138), Locator.attr("data-pull-request-row-status")))
+        .toHaveText("Checks failing")
+        .expect(Locator.inside(row(142), Locator.attr("data-pull-request-row-status")))
+        .toHaveText("Ready to merge");
     }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );

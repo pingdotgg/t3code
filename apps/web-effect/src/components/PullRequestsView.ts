@@ -97,7 +97,6 @@ import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel.ts"
 import { ObservedMergeability } from "./pullRequest/pullRequestDetailSchema.ts";
 import {
   ActorLabel,
-  ChecksStateGlyph,
   ConflictGlyph,
   CopyToClipboard,
   HostMark,
@@ -106,7 +105,7 @@ import {
   listNavigationStep,
   providerPresentation,
   PullRequestStateGlyph,
-  ReviewDecisionGlyph,
+  PullRequestRowStatus,
   RowLabels,
   TEXT_2XS,
   actionFailure,
@@ -2089,6 +2088,21 @@ export const PullRequestsView = Html.component({
           );
       };
 
+      // apps/web's metaStatus: what the pull request waits on, right of the second line.
+      const rowStatusAndTime = (entry: SourceControlApi.ListedPullRequest) => {
+        const time = h.span
+          .class("shrink-0 whitespace-nowrap tabular-nums")
+          .children(formatRelativeTimeLabel(entry.updatedAt, nowMs, m));
+        const status = PullRequestRowStatus(h, entry, m);
+        return status === null
+          ? time.class("ml-auto")
+          : h.span
+              .class(
+                "ml-auto flex min-w-0 max-w-3/5 shrink-0 items-center gap-2 pl-2 @max-md/pr-list:ml-0 @max-md/pr-list:max-w-none @max-md/pr-list:basis-full @max-md/pr-list:justify-between @max-md/pr-list:pl-0",
+              )
+              .children(status, time);
+      };
+
       const row = (entry: SourceControlApi.ListedPullRequest) => {
         const key = pullRequestRefKey(entry);
         const isSelected = key === selectedKey;
@@ -2157,16 +2171,6 @@ export const PullRequestsView = Html.component({
                           { preventDefault: true },
                         )
                         .children(`#${entry.number}`),
-                      entry.checksState || entry.reviewDecision
-                        ? h.span
-                            .class(`flex shrink-0 items-center gap-1 ${TEXT_2XS}`)
-                            .children(
-                              entry.checksState ? ChecksStateGlyph(h, entry.checksState, m) : null,
-                              entry.reviewDecision
-                                ? ReviewDecisionGlyph(h, entry.reviewDecision, m)
-                                : null,
-                            )
-                        : null,
                       h.span
                         .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS}`)
                         .children(
@@ -2204,9 +2208,7 @@ export const PullRequestsView = Html.component({
                         ? h.span.class("min-w-0 max-w-32 truncate").children(environmentLabel)
                         : null,
                       RowLabels(h, entry.labels),
-                      h.span
-                        .class("ml-auto shrink-0 whitespace-nowrap tabular-nums")
-                        .children(formatRelativeTimeLabel(entry.updatedAt, nowMs, m)),
+                      rowStatusAndTime(entry),
                     ),
                 ),
               ),
