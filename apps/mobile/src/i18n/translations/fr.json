@@ -14341,5 +14341,8 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
-  ]
+  ],
+  "db2ab9179ba7afa9": "Impossible d’arrêter le serveur",
+  "09592a930d28bb13": "Serveurs",
+  "09756246b4f00416": ["Arrêter localhost:", ["port"]]
 }

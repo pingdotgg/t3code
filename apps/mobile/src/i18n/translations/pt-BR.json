@@ -14280,5 +14280,8 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "db2ab9179ba7afa9": "Não foi possível parar o servidor",
+  "09592a930d28bb13": "Servidores",
+  "09756246b4f00416": ["Parar localhost:", ["port"]]
 }
