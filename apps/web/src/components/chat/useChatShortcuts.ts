@@ -63,6 +63,15 @@ function isInsidePortalledPopup(target: Element): boolean {
   return isInsideComposerFloatingLayer(target) || target.closest(PORTALLED_POPUP) !== null;
 }
 
+// ProseMirror calls preventDefault on every Escape its editor receives, acting on it or not, so
+// there it says nothing; the composer stops propagation when Escape dismisses something.
+function isEscapeHandled(event: KeyboardEvent): boolean {
+  return (
+    event.defaultPrevented &&
+    !(isElementOfAnyWindow(event.target) && event.target.classList.contains("ProseMirror"))
+  );
+}
+
 function trackPopupOwner(target: EventTarget | null) {
   if (!isElementOfAnyWindow(target) || target.hasAttribute("data-base-ui-focus-guard")) return;
   const pane = target.closest("[data-side-chat-pane]");
@@ -243,7 +252,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||
-      event.defaultPrevented ||
+      isEscapeHandled(event) ||
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen(view) ||
