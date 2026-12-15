@@ -687,6 +687,58 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect("clears cached thinking levels a catalog probe no longer reports for a model", () =>
+    Effect.gen(function* () {
+      const catalogModels = {
+        ...modelConfig,
+        currentValue: "orchestrator",
+        options: [
+          { value: "orchestrator", name: "Orchestrator (Neon)" },
+          { value: "flash", name: "Flash" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const thinking = {
+        id: "thought_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "low",
+        options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+      } satisfies EffectAcpSchema.SessionConfigOption;
+
+      // An older agy offered thinking levels for the model, and the registry cached them.
+      const before = yield* makeHarness();
+      yield* before.initialize;
+      yield* before.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: { sessionId: "old", configOptions: [catalogModels, thinking] },
+        },
+        "/workspace",
+      );
+      const cached = yield* before.provider.snapshot.getSnapshot;
+      expect(
+        cached.models.find((model) => model.slug === "orchestrator")?.capabilities
+          ?.optionDescriptors,
+      ).toHaveLength(1);
+
+      // After an upgrade and restart, Refresh models probes the model and agy reports no levels.
+      const after = yield* makeHarness();
+      yield* after.initialize;
+      yield* after.provider.onSessionStarted(
+        { ...started, sessionSetupResult: { sessionId: "new", configOptions: [catalogModels] } },
+        "/workspace",
+      );
+      yield* after.provider.onConfigOptionsUpdated([catalogModels], { fromCatalogProbe: true });
+
+      const merged = mergeProviderSnapshot(cached, yield* after.provider.snapshot.getSnapshot);
+      expect(
+        merged.models.find((model) => model.slug === "orchestrator")?.capabilities
+          ?.optionDescriptors,
+      ).toEqual([]);
+    }),
+  );
+
   it.effect("retains known account metadata when a local health check fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
