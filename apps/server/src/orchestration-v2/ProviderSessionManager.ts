@@ -2913,20 +2913,46 @@ export const layerWithOptions = (
           );
         // MCP app and sign-in calls can resume an unloaded native thread, which must carry the
         // thread's MCP servers: the provider keeps that config while the thread stays loaded.
+        // A card from before a handoff must not take the credential of the instance now on it.
+        const heldByOtherInstance = Effect.fn("ProviderSessionManager.heldByOtherInstance")(
+          function* (threadId: ThreadId) {
+            const current = yield* mcpSessions.read(threadId);
+            if (
+              current !== undefined &&
+              isMcpCredentialReserved(threadId, current.providerSessionId)
+            ) {
+              return true;
+            }
+            return Array.from((yield* Ref.get(sessions)).values()).some(
+              (entry) =>
+                entry.runtime.instanceId !== runtime.instanceId &&
+                (entry.attachedThreadIds.has(threadId) ||
+                  entry.mcpCredentialIdByThread.has(threadId)),
+            );
+          },
+        );
         const attachedFor = <A, E>(
           providerThread: OrchestrationV2ProviderThread,
           run: Effect.Effect<A, E>,
-        ) =>
-          providerThread.appThreadId === null
-            ? run
-            : observeActivity(
-                providerSessionId,
-                ensureThreadAttached({
-                  providerSessionId,
-                  threadId: providerThread.appThreadId,
-                  providerInstanceId: runtime.instanceId,
-                }),
-              ).pipe(Effect.andThen(run));
+        ) => {
+          const threadId = providerThread.appThreadId;
+          if (threadId === null) return run;
+          return heldByOtherInstance(threadId).pipe(
+            Effect.flatMap((held) =>
+              held
+                ? Effect.void
+                : observeActivity(
+                    providerSessionId,
+                    ensureThreadAttached({
+                      providerSessionId,
+                      threadId,
+                      providerInstanceId: runtime.instanceId,
+                    }),
+                  ),
+            ),
+            Effect.andThen(run),
+          );
+        };
         const mcpApps = runtime.mcpApps;
         const mcpSignIn = runtime.mcpSignIn;
         const mcpSignInReconnect = mcpSignIn?.reconnect;
