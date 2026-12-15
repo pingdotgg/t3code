@@ -7,12 +7,11 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
-import android.view.Menu
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.PopupMenu
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -154,7 +153,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private val slotWidthPx get() = 64f * density
   private val actionsWidthPx get() = slotWidthPx * resolvedActions.size
   private val fullSwipeThresholdPx get() = max(actionsWidthPx + 44f * density, width * 0.58f)
-  private val swipeEnabled get() = hasActions || resolvedActions.isNotEmpty() || actionProvider != null
+  // A lazy provider only swipes while the row says it has actions: a row that cannot swipe keeps
+  // its provider mounted, and asking it on every drag would call into JavaScript for nothing.
+  private val swipeEnabled get() =
+    if (actionProvider != null) hasActions else hasActions || resolvedActions.isNotEmpty()
 
   fun setStaticActions(next: Array<SwipeAction>) {
     resolvedActions = next
@@ -343,7 +345,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         if (dragging) {
           val raw = (panStartReveal - dx).coerceAtLeast(0f)
           val maxTray = actionsWidthPx
-          val nextReveal = if (raw <= maxTray) {
+          val nextReveal = if (resolvedActions.firstOrNull()?.fullSwipe == "none") {
+            raw.coerceAtMost(maxTray)
+          } else if (raw <= maxTray) {
             raw
           } else {
             maxTray + (raw - maxTray) * 0.65f
@@ -372,10 +376,15 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           val wasArmed = armed
           armed = false
           if (event.actionMasked == MotionEvent.ACTION_UP && wasArmed && resolvedActions.isNotEmpty()) {
-            val leadId = resolvedActions[0].id
+            val lead = resolvedActions[0]
+            if (lead.fullSwipe != "dismiss") {
+              closeAnimated()
+              if (lead.fullSwipe == "close") onAction?.callAndForget(lead.id)
+              return true
+            }
             dismissed = true
             animateRevealTo(width.toFloat()) {
-              onAction?.callAndForget(leadId)
+              onAction?.callAndForget(lead.id)
             }
           } else {
             val openTarget = actionsWidthPx
@@ -412,22 +421,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private fun handleActionTap(action: SwipeAction) {
     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     if (action.menu.isNotEmpty()) {
-      val anchor = this
-      val popup = PopupMenu(context, anchor)
-      if (action.menuTitle.isNotEmpty()) {
-        popup.menu.add(Menu.NONE, -1, 0, action.menuTitle).isEnabled = false
-      }
-      action.menu.forEachIndexed { idx, item ->
-        val mi = popup.menu.add(Menu.NONE, idx, idx + 1, item.title)
-        mi.isEnabled = !item.disabled
-      }
-      popup.setOnMenuItemClickListener { item ->
-        val chosen = action.menu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+      T3Menu.show(this, contextMenuSections(action.menu.toList()), title = action.menuTitle, gravity = Gravity.END) { id ->
         closeAnimated()
-        onAction?.callAndForget(chosen.id)
-        true
+        onAction?.callAndForget(id)
       }
-      popup.show()
     } else {
       closeAnimated()
       onAction?.callAndForget(action.id)

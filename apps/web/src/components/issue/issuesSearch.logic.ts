@@ -6,17 +6,16 @@ import {
   type IssueListInput,
   type ProjectId,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-
 import type { IssueListTarget } from "@t3tools/client-runtime/state/issues";
 
+import { boundIssueFilterText } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
 
 // The router reads a bare `key=42` as a number.
 const bounded = (value: unknown): string | undefined => {
   const text = typeof value === "number" ? String(value) : value;
   const trimmed = typeof text === "string" ? text.trim() : "";
-  return trimmed ? trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200) : undefined;
+  return trimmed ? boundIssueFilterText(trimmed) || undefined : undefined;
 };
 
 const labels = (raw: unknown): ReadonlyArray<string> | undefined => {

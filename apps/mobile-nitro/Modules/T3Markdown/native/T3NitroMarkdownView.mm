@@ -1,5 +1,6 @@
 #import "T3NitroMarkdownView.h"
 
+#import "ENRMAccessibilityLabels.h"
 #import "ENRMBlockSlotRevealController.h"
 #import "ENRMBlockSlotSegmentView.h"
 #import "ENRMBlockquoteContainerView.h"
@@ -550,6 +551,8 @@ static CGFloat sLastMeasuredWidth = 0;
 
 /** In front of the cache key of a document rendered with its soft breaks kept. */
 static NSString *const kT3SoftBreaksKeyMarker = @"\x1E";
+/** In front of the cache key of a document rendered with its math left as source. */
+static NSString *const kT3LiteralMathKeyMarker = @"\x1F";
 
 static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 {
@@ -563,6 +566,18 @@ static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 // recognizer is found by name. Matching by class retargeted one of UIKit's instead: a tap on a
 // link then never reached textTapped:, and UIKit acted on the link by itself.
 static NSString *const T3TextTapRecognizerName = @"T3MarkdownTextTap";
+
+// Enriched Markdown builds VoiceOver row labels from this template, including tables in quotes.
+static ENRMAccessibilityLabels *T3MarkdownAccessibilityLabels()
+{
+  static ENRMAccessibilityLabels *labels;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    labels = [[ENRMAccessibilityLabels alloc] init];
+    labels.tableRow = @"{content}";
+  });
+  return labels;
+}
 
 static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id target, SEL action)
 {
@@ -801,6 +816,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if (table.config != _config) {
       table.config = _config;
     }
+    table.accessibilityLabels = T3MarkdownAccessibilityLabels();
     table.dynamicProps = _dynamicBlockProps;
     table.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     table.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -819,6 +835,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if (quote.config != _config) {
       quote.config = _config;
     }
+    quote.accessibilityLabels = T3MarkdownAccessibilityLabels();
     quote.dynamicProps = _dynamicBlockProps;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -1447,6 +1464,22 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
+- (void)setLiteralMath:(BOOL)literalMath
+{
+  if (_literalMath == literalMath) {
+    return;
+  }
+  _literalMath = literalMath;
+#if ENRICHED_MARKDOWN_MATH
+  _flags.latexMath = !literalMath;
+  _recreateSegments = YES;
+  [self setNeedsRender];
+  if (self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
+#endif
+}
+
 - (void)setStreaming:(BOOL)streaming
 {
   if (_streaming == streaming) {
@@ -1589,13 +1622,19 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   NSString *docKey = (!_streaming && _pacedMarkdown == nil && _activeBlockSlotIds.count == 0)
                          ? T3DocumentCacheKey(sourceMarkdown, _linksJSON)
                          : nil;
-  // The same text parses differently with soft breaks kept, so it is cached apart, under a marker
-  // no other key starts with: a document that itself starts with it is not cached.
+  // The same text parses differently with soft breaks kept or math left as source, so each is
+  // cached apart, under markers no other key starts with: a document that itself starts with one
+  // is not cached.
   if (docKey != nil) {
-    if (_preserveSoftBreaks) {
-      docKey = [kT3SoftBreaksKeyMarker stringByAppendingString:docKey];
-    } else if ([docKey hasPrefix:kT3SoftBreaksKeyMarker]) {
+    if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker]) {
       docKey = nil;
+    } else {
+      if (_literalMath) {
+        docKey = [kT3LiteralMathKeyMarker stringByAppendingString:docKey];
+      }
+      if (_preserveSoftBreaks) {
+        docKey = [kT3SoftBreaksKeyMarker stringByAppendingString:docKey];
+      }
     }
   }
 
@@ -2148,7 +2187,8 @@ static void T3RunIdleWarmStep(void)
   }
   NSString *safeLinks = linksJSON ?: @"";
   NSString *docKey = T3DocumentCacheKey(markdown, safeLinks);
-  if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [style hasWarmEntryForKey:docKey]) {
+  if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker] ||
+      [style hasWarmEntryForKey:docKey]) {
     return;
   }
 

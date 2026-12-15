@@ -95,15 +95,6 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
       return
     }
 
-    let config = UIImage.SymbolConfiguration(pointSize: CGFloat(size), weight: .regular)
-    guard let symbol =
-      UIImage(systemName: name, withConfiguration: config)
-      ?? UIImage(systemName: Self.fallbackName, withConfiguration: config)
-    else {
-      setLayerContents(nil)
-      return
-    }
-
     let tint: UIColor
     if let cachedColor = Self.colorCache[color] {
       tint = cachedColor
@@ -115,6 +106,21 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
       tint = UIColor.label.resolvedColor(with: view.traitCollection)
     }
 
+    guard let cgImage = Self.rasterize(name: name, size: size, tint: tint, scale: scale) else {
+      setLayerContents(nil)
+      return
+    }
+    if Self.rasterCache.count >= 512 { Self.rasterCache.removeAll(keepingCapacity: true) }
+    Self.rasterCache[key] = cgImage
+    setLayerContents(cgImage, scale: scale)
+  }
+
+  nonisolated private static func rasterize(name: String, size: Double, tint: UIColor, scale: CGFloat) -> CGImage? {
+    let config = UIImage.SymbolConfiguration(pointSize: CGFloat(size), weight: .regular)
+    guard let symbol =
+      UIImage(systemName: name, withConfiguration: config)
+      ?? UIImage(systemName: fallbackName, withConfiguration: config)
+    else { return nil }
     let tinted = symbol.withTintColor(tint, renderingMode: .alwaysOriginal)
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
@@ -123,15 +129,41 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
       width: max(tinted.size.width, 1),
       height: max(tinted.size.height, 1)
     )
-    let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+    return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
       tinted.draw(in: CGRect(origin: .zero, size: targetSize))
+    }.cgImage
+  }
+
+  /// Draws what rows are about to show on a background queue. Drawing a symbol for the first
+  /// time takes milliseconds, which a row would otherwise spend inside its bind.
+  @MainActor
+  static func preload(_ symbols: [SymbolPreload]) {
+    // The scale rows draw at: `UITraitCollection.current` is undefined outside a UIKit callback.
+    let screenScale = UIApplication.shared.connectedScenes
+      .compactMap { ($0 as? UIWindowScene)?.screen.scale }.first
+    guard let scale = screenScale, scale > 0 else { return }
+    var pending: [SymbolRasterKey: Double] = [:]
+    for symbol in symbols {
+      guard !symbol.name.isEmpty, symbol.size > 0, !symbol.color.isEmpty else { continue }
+      let key = SymbolRasterKey(
+        name: symbol.name,
+        sizeHalfPt: Int((symbol.size * 2).rounded()),
+        colorKey: symbol.color,
+        scale: Int(scale.rounded()),
+        dark: false
+      )
+      if rasterCache[key] == nil { pending[key] = symbol.size }
     }
-    guard let cgImage = rendered.cgImage else {
-      setLayerContents(nil)
-      return
+    guard !pending.isEmpty else { return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      for (key, size) in pending {
+        guard let tint = cssColor(key.colorKey),
+          let image = rasterize(name: key.name, size: size, tint: tint, scale: scale)
+        else { continue }
+        DispatchQueue.main.async {
+          if rasterCache.count < 512, rasterCache[key] == nil { rasterCache[key] = image }
+        }
+      }
     }
-    if Self.rasterCache.count >= 512 { Self.rasterCache.removeAll(keepingCapacity: true) }
-    Self.rasterCache[key] = cgImage
-    setLayerContents(cgImage, scale: scale)
   }
 }

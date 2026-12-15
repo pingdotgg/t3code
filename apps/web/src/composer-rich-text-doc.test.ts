@@ -188,6 +188,17 @@ describe("literal editor answers", () => {
 });
 
 describe("composer rich text document model", () => {
+  it("rebuilds every skill chip when one sits inside italic or strikethrough", () => {
+    for (const value of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      const map = roundTrip(value);
+      expect(map.value).toBe(value);
+      expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(3);
+    }
+  });
+
   it.each(["€"])("canonicalizes %s skill aliases while preserving amounts", (prefix) => {
     const value = `Use ${prefix}my-skill for ${prefix}20 please`;
     const expected = `Use $my-skill for ${prefix}20 please`;
@@ -283,10 +294,16 @@ describe("composer rich text document model", () => {
     "1. ordered\n   - bullet child\n2. next",
     "- [ ] task\n- bullet after",
     "para\n- item\n\npara",
+    "para\n\n\n2. after an extra blank",
     "- item\n\n- after a blank",
     "- item one\n```ts\ncode\n```\n- item two",
   ])("round-trips the list %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
+  });
+
+  it("keeps a ten-digit number at line start as a paragraph, not an ordered list", () => {
+    const json = buildDocJson("1234567890. call me", () => null);
+    expect(json.content?.[0]?.type).toBe("paragraph");
   });
 
   it.each([
@@ -392,6 +409,15 @@ describe("composer rich text document model", () => {
     expect(roundTrip(value).value).toBe(value);
   });
 
+  it("builds math fences as code blocks", () => {
+    const value = "before\n```math\nx + y\n```\n\n~~~math\na + b\n~~~";
+    const content = buildDocJson(value, () => ({ label: "", description: null })).content;
+    expect(content.filter((node) => node.type === "codeBlock").map((node) => node.content)).toEqual(
+      [[{ type: "text", text: "x + y" }], [{ type: "text", text: "a + b" }]],
+    );
+    expect(roundTrip(value).value).toBe(value);
+  });
+
   it("writes code holding a closing fence inside a longer fence", () => {
     const doc = ProseMirrorNode.fromJSON(schema, {
       type: "doc",
@@ -450,6 +476,13 @@ describe("serializeSelection", () => {
     expect(copy("- one\n- two\n- three", "one", "two")).toBe("- one\n- two");
     expect(copy("3) one\n4) two", "one", "two")).toBe("3) one\n4) two");
     expect(copy("- [ ] one\n- [x] two", "one", "two")).toBe("- [ ] one\n- [x] two");
+  });
+
+  it.each([
+    ["- one\n  - two\n    - three\n  - four\n- five", "three", "    - three\n  - four\n- five"],
+    ["- [x] one\n  - [ ] two\n- [ ] five", "two", "  - [ ] two\n- [ ] five"],
+  ])("omits the marker of a parent item whose text is not selected: %j", (value, first, copied) => {
+    expect(copy(value, first, "five")).toBe(copied);
   });
 });
 
@@ -518,6 +551,11 @@ describe("pasting into a path query", () => {
       expect(serializeEditorDoc(doc).value).toBe(`Open @${path}`);
     },
   );
+
+  it("sends pasted double underscores as pasted", () => {
+    const pasted = "#if defined(__i386__) || defined(__x86_64__)";
+    expect(serializeEditorDoc(paste("", pasted, false)).value).toBe(pasted);
+  });
 });
 
 describe("caret stops at styled edges", () => {

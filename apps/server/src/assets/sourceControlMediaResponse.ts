@@ -74,10 +74,10 @@ export const sourceControlMediaResponse = Effect.fn(
     "x-content-type-options": "nosniff",
   };
   const media = sourceControlDefinitions.mediaUrl(asset.url);
+  if (media === null) return HttpServerResponse.empty({ status: 404, headers });
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-  const fetchMedia = drivers.find(({ driver }) => driver.kind === media?.definition.kind)?.instance
-    .fetchMedia;
-  if (media === null || fetchMedia === undefined) {
+  const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
+  if (fetchMedia === undefined) {
     return HttpServerResponse.empty({ status: 404, headers });
   }
   const forwarded: Record<string, string> = {};

@@ -109,6 +109,10 @@ function inferHomeFromCwd(cwd: string): string | undefined {
     return `/home/${posixHome[1]}`;
   }
 
+  if (cwd === "/root" || cwd.startsWith("/root/")) {
+    return "/root";
+  }
+
   const windowsUser = cwd.match(/^([A-Za-z]:[\\/]Users[\\/][^\\/]+)/i);
   if (windowsUser?.[1]) {
     return windowsUser[1];
@@ -117,17 +121,31 @@ function inferHomeFromCwd(cwd: string): string | undefined {
   return undefined;
 }
 
-export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
+/**
+ * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
+ * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.
+ */
+export function expandHomePath(
+  path: string,
+  cwd: string,
+  homeDirectory?: string,
+): string | undefined {
+  const home = homeDirectory || inferHomeFromCwd(cwd);
+  if (!home) return undefined;
+  return joinPath(home, path.slice(2), isWindowsAbsolutePath(home) ? "\\" : "/");
+}
+
+export function resolvePathLinkTarget(
+  rawPath: string,
+  cwd: string,
+  homeDirectory?: string,
+): string {
   const position = splitFilePathPosition(rawPath);
   const { path } = position;
 
   let resolvedPath = path;
   if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
-    const home = inferHomeFromCwd(cwd);
-    if (home) {
-      const separator: "/" | "\\" = isWindowsAbsolutePath(home) ? "\\" : "/";
-      resolvedPath = joinPath(home, path.slice(2), separator);
-    }
+    resolvedPath = expandHomePath(path, cwd, homeDirectory) ?? path;
   } else if (!isAbsolutePath(path)) {
     const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
     resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);

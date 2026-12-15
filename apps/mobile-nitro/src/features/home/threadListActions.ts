@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListV2OrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -31,7 +31,14 @@ import {
   getPendingThreadOrder,
   threadDropBusyAtom,
 } from "../../state/threadOrder.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  environmentThreadShells,
+  showLatestThreadRows,
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
 import { showThreadUndoNotice } from "./threadUndoNotice.ts";
 
@@ -749,6 +756,12 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const title = m(msg("Could not move thread"));
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
   if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
+  // Held rows could carry a pin or an order key that the server has replaced, so a move
+  // first shows the latest rows. A replay still holds rows until it is live: a move waits
+  // for its own environment's, and leaves another replaying environment's rows as they are.
+  if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
+  const holding = appAtomRegistry.get(steadyShellsHoldingEnvironmentIdsAtom);
+  if (holding.has(thread.environmentId)) return false;
   const section =
     typeof direction === "object" && direction.section !== undefined
       ? direction.section
@@ -792,8 +805,8 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
-  const ordered = getThreadListV2OrderedSection({
-    threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+  const ordered = getThreadListOrderedSection({
+    threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
     settlementEnvironmentIds: loaded,
@@ -803,7 +816,9 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     allThreads: shells,
     ordered,
     section,
-    reorderableEnvironmentIds: new Set([...loaded].filter((id) => connected.has(id))),
+    reorderableEnvironmentIds: new Set(
+      [...loaded].filter((id) => connected.has(id) && !holding.has(id)),
+    ),
   })(threadKey(thread), direction);
   if (assignments === null) return false;
   const lifecycle = threadDropLifecycle(thread, section, nowIso);

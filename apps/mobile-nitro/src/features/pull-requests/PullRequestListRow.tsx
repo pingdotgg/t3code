@@ -52,7 +52,7 @@ const DiffStats = memo(function DiffStats(props: {
   const hasDel = props.deletions > 0;
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
-      <Text fontSize={11} fontWeight="medium" color={theme.done}>
+      <Text fontSize={11} fontWeight="medium" color={theme.online}>
         {hasAdd ? `+${formatCount(props.additions)}` : ""}
       </Text>
       <Text
@@ -120,6 +120,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
       nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
+      reserveFooter
       hasTrailing={Boolean(checks || review || diff)}
       trailing={
         <View layout={TRAILING_ROW_LAYOUT}>

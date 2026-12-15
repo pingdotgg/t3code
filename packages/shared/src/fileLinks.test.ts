@@ -116,6 +116,8 @@ describe("resolvePathLinkTarget", () => {
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
+    ["~/notes.md:3", "/root/project", "/root/notes.md:3"],
+    ["~/notes.md:3", "/rootfs/project", "~/notes.md:3"],
     // A terminal path keeps `..`: through a symlinked `link` it names a file the text does not.
     ["link/../only.txt", "/workspace", "/workspace/link/../only.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
@@ -135,4 +137,15 @@ describe("resolvePathLinkTarget", () => {
       expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
     },
   );
+
+  // regression: #56152 a home two levels under /home is not the folder below /home
+  it("expands home paths against the host's home folder when it is known", () => {
+    expect(
+      resolvePathLinkTarget(
+        "~/.claude/CLAUDE.md:4",
+        "/home/acme/alice/code/agent",
+        "/home/acme/alice",
+      ),
+    ).toBe("/home/acme/alice/.claude/CLAUDE.md:4");
+  });
 });
