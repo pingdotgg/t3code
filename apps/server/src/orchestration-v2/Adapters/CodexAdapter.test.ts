@@ -1610,7 +1610,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
-      const { thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "early-stop-await-native-start",
         client: {
           onRequest: (method, params, ctrl, fallback) => {
@@ -1618,7 +1618,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               const threadId = (params as { readonly threadId: string }).threadId;
               return ctrl
                 .schedule(
-                  Effect.sleep("1 second").pipe(
+                  Effect.sleep("70 seconds").pipe(
                     Effect.andThen(ctrl.emitTurnStarted({ threadId, turnId: "early-stop-turn" })),
                   ),
                 )
@@ -1653,11 +1653,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       const turn = yield* thread.startTurn("Run a command.");
       const providerTurnId = yield* deriveCodexTurnId("early-stop-turn");
-      const interrupt = yield* turn.interrupt({ providerTurnId }).pipe(Effect.forkScoped);
-      yield* TestClock.adjust("500 millis");
+      const interrupt = yield* turn
+        .interrupt({ providerTurnId })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      assert.isEmpty(harness.terminals());
       assert.isFalse(interruptSent, "Stop must not reach Codex before native turn/started");
-      yield* TestClock.adjust("500 millis");
-      yield* Fiber.join(interrupt);
+      assert.equal((yield* Fiber.join(interrupt))._tag, "ProviderAdapterInterruptTimeoutError");
+      yield* TestClock.adjust("60 seconds");
+      assert.isTrue(interruptSent);
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -2899,6 +2903,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "no-progress", maxRetries: 1, outcome: "failed" },
     { mode: "new-progress", maxRetries: 2, outcome: "completed" },
     { mode: "stop-preparing", maxRetries: 2, outcome: "interrupted" },
+    { mode: "stop-starting", maxRetries: 2, outcome: "interrupted" },
     { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
     { mode: "first-in-goal", maxRetries: 2, outcome: "completed" },
     { mode: "progress-before-goal", maxRetries: 2, outcome: "completed" },
@@ -2915,16 +2920,23 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           scenario: `retry-${mode}`,
           client: {
             onRequest: (method, _params, _ctrl, fallback) => {
-              if (mode === "stop-preparing" && attempts === 2 && method === "config/read") {
+              if (
+                attempts === 2 &&
+                ((mode === "stop-preparing" && method === "config/read") ||
+                  (mode === "stop-starting" && method === "turn/start"))
+              ) {
                 return Deferred.succeed(preparing, undefined).pipe(
                   Effect.andThen(Effect.delay(fallback(), "70 seconds")),
                 );
               }
               return fallback();
             },
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 const index = attempts++;
+                if (mode === "stop-starting" && index === 2) return;
                 if (mode === "unrecorded-prompt") {
                   yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
                 } else if (err === lateInterruptError && index === 0) {
@@ -3012,11 +3024,23 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
         }
         if (mode === "no-progress") yield* TestClock.adjust("4 seconds");
-        if (mode === "stop-preparing") {
+        if (outcome === "interrupted") {
           yield* Deferred.await(preparing);
-          const stop = yield* turn.interrupt().pipe(Effect.forkScoped);
+          const stop = yield* turn.interrupt().pipe(Effect.result, Effect.forkScoped);
           yield* TestClock.adjust("70 seconds");
-          yield* Fiber.join(stop);
+          const result = yield* Fiber.join(stop);
+          if (mode === "stop-starting") {
+            assert.equal(
+              result._tag === "Failure" && result.failure._tag,
+              "ProviderAdapterInterruptTimeoutError",
+            );
+            assert.lengthOf(
+              controller.requests().filter((r) => r.method === "turn/interrupt"),
+              1,
+            );
+          } else {
+            assert.equal(result._tag, "Success");
+          }
         }
         const terminal = yield* turn.awaitTerminal();
         assert.equal(terminal.status, outcome);
@@ -3032,14 +3056,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             retryItems.map((item) => [item.retry?.attempt, item.retry?.maxAttempts, item.status]),
             [
               [1, 2, "completed"],
-              [2, 2, mode === "stop-preparing" ? "interrupted" : "completed"],
+              [2, 2, outcome === "interrupted" ? "interrupted" : "completed"],
             ],
           );
           assert.lengthOf(
             harness
               .turnItems()
               .filter((item) => item.type === "command_execution" && item.status === "completed"),
-            mode === "progress-before-goal" || mode === "stop-preparing" ? 1 : 2,
+            mode === "progress-before-goal" || outcome === "interrupted" ? 1 : 2,
           );
         } else {
           assert.lengthOf(retryItems, maxRetries === 0 ? 0 : 1);

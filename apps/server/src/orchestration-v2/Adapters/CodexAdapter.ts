@@ -3265,9 +3265,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             turns.push(context);
             continuedRuns.set(continuation.context.providerTurnId, turns);
             continuedRuns.set(providerTurnId, turns);
-            if (continuation.context.turnRetryPending !== undefined) {
-              yield* Deferred.succeed(continuation.context.turnRetryPending, context);
-            }
           }
           yield* Ref.update(limitedTurnItems, (current) => {
             const next = new Map(current);
@@ -3291,6 +3288,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           if (continuation !== undefined && nativeThreadId != null) {
             turnContinuations.delete(nativeThreadId);
+            if (continuation.context.turnRetryPending !== undefined) {
+              yield* Deferred.succeed(continuation.context.turnRetryPending, context);
+            }
           }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
@@ -10094,13 +10094,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (startingRetry?.context.turnRetryPending !== undefined) {
                 // Cancel preparation. Once sent, turn/start must register before we can interrupt it.
                 yield* Deferred.fail(startingRetry.stop, retryStopped);
-                const started = yield* Deferred.await(startingRetry.context.turnRetryPending).pipe(
-                  Effect.timeoutOption("10 seconds"),
-                );
-                if (Option.isNone(started))
-                  return yield* toProtocolError(
-                    "Codex did not start the retry within 10 seconds; Stop could not be delivered.",
-                  );
+                yield* Deferred.await(startingRetry.context.turnRetryPending);
               }
               const { turnInput, goalTurns } = yield* resolveGoalStopTarget(requestedInput);
               const [activeTurnContexts, settledTurnContexts] =
@@ -10454,14 +10448,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                   // Null start timestamps ACK queued turns; interruption must wait for turn/started.
                   if (context.nativeStartReady !== undefined) {
-                    const ready = yield* Deferred.await(context.nativeStartReady).pipe(
-                      Effect.timeoutOption("10 seconds"),
-                    );
-                    if (Option.isNone(ready)) {
-                      return yield* toProtocolError(
-                        "Codex did not start the queued turn within 10 seconds; Stop could not be delivered.",
-                      );
-                    }
+                    yield* Deferred.await(context.nativeStartReady);
                   }
                   if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
                     continue;
@@ -10539,6 +10526,38 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       }),
                 ),
               ),
+            (stop, requestedInput) =>
+              Effect.gen(function* () {
+                const threadId = requestedInput.providerThread.nativeThreadRef?.nativeId;
+                const active = yield* Ref.get(activeTurns);
+                const turnId = latestRunTurnId(requestedInput.providerTurnId);
+                const awaitingStart =
+                  (threadId != null && turnContinuations.has(threadId)) ||
+                  Array.from(active.values()).some(
+                    (turn) =>
+                      turn.providerTurnId === turnId &&
+                      turn.nativeStartReady !== undefined &&
+                      !Deferred.isDoneUnsafe(turn.nativeStartReady),
+                  );
+                if (!awaitingStart) return yield* stop;
+                // Only the caller's wait expires. The session must still deliver Stop when
+                // Codex identifies the retry or starts the queued turn.
+                const delivery = yield* stop.pipe(Effect.forkIn(scope, { startImmediately: true }));
+                return yield* Fiber.join(delivery).pipe(
+                  Effect.timeoutOrElse({
+                    duration: CODEX_STOP_CONFIRM_TIMEOUT_MS,
+                    orElse: () =>
+                      Effect.fail(
+                        new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                          driver: CODEX_PROVIDER,
+                          providerThreadId: requestedInput.providerThread.id,
+                          providerTurnId: requestedInput.providerTurnId,
+                          timeoutMs: CODEX_STOP_CONFIRM_TIMEOUT_MS,
+                        }),
+                      ),
+                  }),
+                );
+              }),
           ),
           respondToRuntimeRequest: Effect.fn("CodexAdapter.respondToRuntimeRequest")(
             function* (requestInput) {
