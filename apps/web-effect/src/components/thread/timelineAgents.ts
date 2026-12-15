@@ -40,13 +40,33 @@ export interface AgentLayout {
   readonly hiddenRows: ReadonlySet<string>;
   /** The running turn's Working row, when its work is folded. */
   readonly collapsedWorking: string | null;
+  /** Work groups the folded Working row keeps, drawn with their failed entries alone. */
+  readonly failedOnly: ReadonlyMap<string, ThreadRow>;
 }
 
 const EMPTY_LAYOUT: AgentLayout = {
   subagents: new Map(),
   hiddenRows: new Set(),
   collapsedWorking: null,
+  failedOnly: new Map(),
 };
+
+type WorkGroupRow = Extract<ThreadRow, { _tag: "WorkGroup" }>;
+const failedOnlyCache = new WeakMap<WorkGroupRow, WorkGroupRow>();
+
+/** apps/web folds a turn's work down to its failures: a group keeps only its failed entries. */
+function failedEntriesOf(row: WorkGroupRow): WorkGroupRow {
+  if (row.entries.every((entry) => entry.failed)) return row;
+  const hit = failedOnlyCache.get(row);
+  if (hit !== undefined) return hit;
+  const failed: WorkGroupRow = {
+    ...row,
+    entries: row.entries.filter((entry) => entry.failed),
+    live: false,
+  };
+  failedOnlyCache.set(row, failed);
+  return failed;
+}
 
 /** Folds the reader has shut; an attempt fold inside a shut turn fold is shut with it. */
 function shutFolds(
@@ -152,14 +172,17 @@ export function agentLayout(
       });
     }
   }
+  const failedOnly = new Map<string, ThreadRow>();
   if (collapsedWorking !== null) {
     for (const row of rows.slice(workingAt + 1)) {
       if ((row._tag === "WorkGroup" && !row.hasFailure) || row._tag === "Thinking") {
         hiddenRows.add(row.id);
+      } else if (row._tag === "WorkGroup") {
+        failedOnly.set(row.id, failedEntriesOf(row));
       }
     }
   }
-  const layout = { subagents, hiddenRows, collapsedWorking };
+  const layout = { subagents, hiddenRows, collapsedWorking, failedOnly };
   cache.set(rows, { key, layout });
   return layout;
 }

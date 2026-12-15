@@ -383,14 +383,15 @@ const NO_REQUESTS: Readonly<Record<string, AgentRequest>> = {};
 
 function row(
   h: H,
-  value: ThreadRow,
+  given: ThreadRow,
   props: ThreadTimelineProps,
   expanded: Readonly<Record<string, boolean>>,
   hits: ReadonlySet<string>,
   collapsedCitation: number | null,
 ) {
   const agents = agentLayout(props.rows, expanded, props.subagentRequests ?? NO_REQUESTS);
-  if (agents.hiddenRows.has(value.id)) return null;
+  if (agents.hiddenRows.has(given.id)) return null;
+  const value = agents.failedOnly.get(given.id) ?? given;
   const subagentView = agents.subagents.get(value.id);
   const layout = timelineLayout(props.rows);
   const continuesSteer = layout.continuesSteer.has(value.id);

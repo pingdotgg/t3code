@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { HtmlScene } from "effect/ui/html/testing";
 import { Story } from "effect/ui/testing";
 
-import { snapshotFromDetail, ThreadRow } from "../../domain/thread/timeline.ts";
+import { snapshotFromDetail, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
 import { TimelineRowEvents } from "./TimelineRow.ts";
 import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
@@ -228,6 +228,29 @@ describe("ThreadTimeline", () => {
           model: null,
           modelSelection: null,
         });
+        const command = (id: string, failed: boolean): WorkEntry => ({
+          id,
+          createdAt: "",
+          itemType: "command_execution",
+          label: `Ran ${id}`,
+          detail: "",
+          command: id,
+          status: failed ? "failed" : "completed",
+          failed,
+          action: "",
+          output: "",
+          fileName: "",
+          diffStr: "",
+          oldStr: "",
+          newStr: "",
+          additions: 0,
+          deletions: 0,
+          steps: [],
+          answer: "",
+          qa: [],
+          links: [],
+          fetch: null,
+        });
         const runId = RunId.make("run-1");
         const agentRows = [
           ThreadRow.Working({
@@ -247,6 +270,15 @@ describe("ThreadTimeline", () => {
             foldId: null,
             runId,
             members: [agent("d", "child-d"), agent("e")],
+          }),
+          ThreadRow.WorkGroup({
+            id: "group:ok",
+            foldId: null,
+            summary: "Ran 2 commands",
+            hasFailure: true,
+            live: false,
+            kind: "command",
+            entries: [command("ok", false), command("broke", true)],
           }),
         ];
         const requests = { "child-d": "user_input" as const };
@@ -282,6 +314,12 @@ describe("ThreadTimeline", () => {
         const folded = agentLayout(agentRows, s.model.expanded, requests);
         assert.strictEqual(folded.collapsedWorking, "working:run-1");
         assert.isTrue(folded.hiddenRows.has("a"));
+        // A work group with a failure keeps only its failed entry in view.
+        const failed = folded.failedOnly.get("group:ok");
+        assert.deepStrictEqual(
+          failed?._tag === "WorkGroup" ? failed.entries.map((entry) => entry.id) : null,
+          ["broke"],
+        );
         assert.deepStrictEqual(folded.subagents.get("d")?.hidden, ["e"]);
       }),
   );
