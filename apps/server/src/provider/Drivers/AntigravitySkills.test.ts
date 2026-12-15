@@ -411,4 +411,25 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         ]);
       }),
   );
+  it.effect("expands ~/ paths in skills.json against the user's home, as agy 1.5.30+ does", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const skillPath = yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "yagni"),
+        "---\nname: yagni\n---\n",
+      );
+      const globalConfigDir = path.join(input.userHome, ".gemini", "config");
+      yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(globalConfigDir, "skills.json"),
+        JSON.stringify({ entries: [{ path: "~/.agents/skills" }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "yagni", path: skillPath, scope: "user", enabled: true },
+      ]);
+    }),
+  );
 });
