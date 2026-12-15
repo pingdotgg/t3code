@@ -1535,13 +1535,13 @@ function ThreadDetailBody(
     const scope = threadScope.current.signal;
     const threadKey = selectedThreadKey;
     const draftKey = props.composerDraftKey;
+    // Text merged into a draft that voice input is filling makes it discard the transcript.
+    const voiceFillsDraft = () =>
+      voiceInputSession.ownerKey === draftKey &&
+      voiceInputBlocksSubmission(voiceInputSession.controller.currentState);
     if (action === "edit") {
       if (draftKey === null) return;
-      // Text merged into a draft that voice input is filling makes it discard the transcript.
-      if (
-        voiceInputSession.ownerKey === draftKey &&
-        voiceInputBlocksSubmission(voiceInputSession.controller.currentState)
-      ) {
+      if (voiceFillsDraft()) {
         Dialog.alert(gt`Stop voice input before editing this steer.`);
         return;
       }
@@ -1579,6 +1579,15 @@ function ThreadDetailBody(
       }
       if (action !== "edit" || draftKey === null) return;
       if (result._tag === "Success" && result.value.outcome !== "withdrawn") return;
+      // Dictation started while the steer was taken back: its transcript lands first.
+      await new Promise<void>((resolve) => {
+        if (!voiceFillsDraft()) return resolve();
+        const unsubscribe = voiceInputSession.subscribe(() => {
+          if (voiceFillsDraft()) return;
+          unsubscribe();
+          resolve();
+        });
+      });
       // Appends to whatever is already in the composer rather than replacing it.
       const { content, droppedAttachmentCount } = withdrawnSteerDraftContent(item);
       // The composer already shows the text when saving it fails; only a restart would lose it.
