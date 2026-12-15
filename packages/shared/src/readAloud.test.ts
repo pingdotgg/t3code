@@ -436,6 +436,10 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "我修复了这个错误。测试全部通过。",
     "现在可以合并了。",
   ]);
+  expect(splitReadAloudText("「『成功！』」次に進みます。", 10)).toEqual([
+    "「『成功！』」",
+    "次に進みます。",
+  ]);
   const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
   expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
 });

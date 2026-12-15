@@ -499,6 +499,7 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   for (const [cjk, tapped, sentence] of [
     ["测试通过了。现在可以合并。", "合并", "现在可以合并。"],
     ["「成功！」次に進みます。", "進み", "次に進みます。"],
+    ["「『成功！』」次に進みます。", "進み", "次に進みます。"],
   ] as const) {
     void controller.start(cjk, cjk, settings);
     await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
