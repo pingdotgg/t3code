@@ -46,6 +46,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { isShortcutBlockedByOpenLayer } from "./composer/promptEditor/typeToFocus.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -765,6 +766,18 @@ const persistPanel = (
       ? (Option.getOrNull(storedPanel(props).read())?.surfaces ?? []).filter(isConversationSurface)
       : [];
   return storedPanel(props).save({ surfaces: [...surfaces, ...held], activeId: model.activeId });
+};
+
+/**
+ * A checkout, reset or pull changes files without a workspace mutation, so open files also key on
+ * Git's HEAD commit, or on its branch from a server that does not send the commit.
+ */
+export const filesRevisionOf = (
+  workspaceRevision: string | null,
+  checkout: { readonly headSha?: string | undefined; readonly refName: string | null } | null,
+) => {
+  const head = checkout?.headSha ?? checkout?.refName ?? null;
+  return head === null ? workspaceRevision : `${workspaceRevision ?? ""}:${head}`;
 };
 
 /** The panel's key in apps/web's right-panel store. */
@@ -1501,6 +1514,19 @@ export const DiffViewNoDeps = Html.component({
         props.threadId.length === 0
           ? undefined
           : { environmentId: props.environmentId, threadId: props.threadId },
+      restore: false,
+    },
+    // Read for filesRevisionOf while a workspace file is open.
+    checkout: {
+      query: LiveVcsStatus,
+      args: ({ props, model }) =>
+        props.onScreen === false ||
+        props.cwd.length === 0 ||
+        !model.surfaces.some(
+          (surface) => surface.kind === "file" && surface.attachment === undefined,
+        )
+          ? undefined
+          : { environmentId: props.environmentId, cwd: props.cwd },
       restore: false,
     },
   },
@@ -2507,6 +2533,10 @@ export const DiffViewNoDeps = Html.component({
     };
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
+    const filesRevision = filesRevisionOf(
+      props.workspaceRevision ?? null,
+      Option.getOrNull(AsyncResult.value(h.queries.checkout)),
+    );
     // apps/web's readThreadProjectRef: the thread shell's project (a draft's own), as the panel
     // was given it, else the thread's links once read.
     const faviconProjectId = props.projectId ?? model.relations?.projectId;
@@ -3039,7 +3069,7 @@ export const DiffViewNoDeps = Html.component({
               threadId,
               ...(props.draft === true ? { draft: true } : {}),
               active: surface.id === active?.id,
-              workspaceRevision: props.workspaceRevision ?? null,
+              workspaceRevision: filesRevision,
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -3632,6 +3662,7 @@ export const TrapSheetFocus = Mount.make("TrapSheetFocus", { args: {} }, (node: 
 export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(LiveServerConfig.layer),
   Component.provide(ThreadDiffContextQuery.layer),
+  Component.provide(LiveVcsStatus.layer),
   Component.provide(ClosePreview.layer),
   Component.provide(DuplicatePreview.layer),
   Component.provide(RememberClosedViews.layer),

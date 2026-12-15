@@ -8,6 +8,7 @@ import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import {
   DiffViewEvents,
   DiffViewNoDeps,
+  filesRevisionOf,
   TrackFullscreen,
   TrapSheetFocus,
   trappedFocusTarget,
@@ -245,4 +246,16 @@ describe("DiffView Subagents tab", () => {
           .toExist();
       }),
   );
+});
+
+describe("DiffView open files", () => {
+  it("read again after a checkout, reset or pull moves Git's HEAD, as apps/web (#56167)", () => {
+    const main = { refName: "main", headSha: "aaa111" };
+    assert.notStrictEqual(
+      filesRevisionOf("turn-1", main),
+      filesRevisionOf("turn-1", { ...main, headSha: "bbb222" }),
+    );
+    assert.strictEqual(filesRevisionOf("turn-1", { refName: "main" }), "turn-1:main");
+    assert.strictEqual(filesRevisionOf("turn-1", null), "turn-1");
+  });
 });
