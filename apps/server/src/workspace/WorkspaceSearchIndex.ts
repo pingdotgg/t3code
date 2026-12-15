@@ -1052,7 +1052,7 @@ function isIgnoredPath(
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
   // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
-  if (posixPath.split("/").includes(".git")) return true;
+  if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;
   while (candidate) {
