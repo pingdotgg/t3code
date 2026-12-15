@@ -62,6 +62,31 @@ export type ProviderSlashMenuCommand = ServerProviderSlashCommand & {
   readonly menuSkill?: ServerProviderSkill;
 };
 
+/** Show the source of a search result without changing the provider's command or the bare / menu. */
+export function providerSlashCommandDescription(
+  command: ProviderSlashMenuCommand,
+  query: string,
+  description = command.description ?? "",
+): string {
+  const skill = command.menuSkill;
+  if (!query || !skill?.displayName) return description;
+
+  // Antigravity qualifies plugin skills as plugin:skill. Other display names are free-form.
+  const suffix = `:${skill.name}`;
+  if (!skill.displayName.endsWith(suffix)) return description;
+  const plugin = skill.displayName.slice(0, -suffix.length).trim();
+  if (
+    !plugin ||
+    description === plugin ||
+    description.startsWith(`(${plugin})`) ||
+    description.startsWith(`${plugin} · `) ||
+    description.includes(skill.displayName)
+  ) {
+    return description;
+  }
+  return description ? `${plugin} · ${description}` : plugin;
+}
+
 export function isExplicitSkillQuery(query: string): boolean {
   return query === "skill" || query.startsWith("skill:");
 }

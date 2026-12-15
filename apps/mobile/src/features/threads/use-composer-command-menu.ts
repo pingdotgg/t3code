@@ -53,6 +53,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   matchingProviderSlashCommands,
+  providerSlashCommandDescription,
   type ProviderSlashMenuCommand,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
@@ -199,7 +200,7 @@ export function buildComposerSlashCommandItems(
       type: "provider-slash-command",
       command,
       label: `/${command.name}`,
-      description: command.description ?? "",
+      description: providerSlashCommandDescription(command, query),
     });
   }
   return items;

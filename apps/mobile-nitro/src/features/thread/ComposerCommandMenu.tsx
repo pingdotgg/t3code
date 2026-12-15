@@ -18,6 +18,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   matchingProviderSlashCommands,
+  providerSlashCommandDescription,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
@@ -321,7 +322,7 @@ function slashItems(input: {
         type: "provider-slash-command",
         command,
         label: `/${command.name}`,
-        description: command.description ?? "",
+        description: providerSlashCommandDescription(command, query),
       });
     }
   }
