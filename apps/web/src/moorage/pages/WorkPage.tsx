@@ -115,6 +115,17 @@ function ListBar({
   );
 }
 
+/** Sort alone, for a list squeezed beside the open left side until its headings are hidden. */
+function SortBar({ sort, onSort }: Pick<ListChoices, "sort" | "onSort">) {
+  return (
+    <div className="@container/bar shrink-0">
+      <div className="flex border-b px-3 py-2 @lg/bar:hidden">
+        <WorkSortMenu sort={sort} onSort={onSort} />
+      </div>
+    </div>
+  );
+}
+
 export function WorkMain({
   shown,
   selected,
@@ -137,7 +148,7 @@ export function WorkMain({
   const severalProjects = new Set(rows.map((row) => row.project.slug)).size > 1;
   return (
     <>
-      {sidebarShown ? null : <ListBar {...choices} />}
+      {sidebarShown ? <SortBar sort={sort} onSort={onSort} /> : <ListBar {...choices} />}
       <ScrollArea className="min-h-0 flex-1">
         <div>
           {shown.length > 0 ? (
