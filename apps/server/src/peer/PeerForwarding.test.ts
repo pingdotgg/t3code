@@ -266,6 +266,11 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
                 : real.dispatch(command),
             ),
           ),
+        settleOrArchiveThread: (input) =>
+          Ref.update(seen, (current) => ({
+            ...current,
+            stops: [...current.stops, `thread.${input.action} ${input.threadId}`],
+          })).pipe(Effect.andThen(real.settleOrArchiveThread(input))),
         stopDelegatedTasks: (input) =>
           Ref.update(seen, (current) => ({
             ...current,
