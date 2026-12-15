@@ -57,16 +57,18 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
       (thread) =>
         thread.worktreePath === matchingThreads.get(thread.id) && thread.branch !== input.refName,
     );
-    const rank = (t: (typeof sharing)[number]) => (t.archivedAt === null ? 0 : 1);
-    sharing.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+    sharing.sort(
+      (a, b) =>
+        Number(a.archivedAt !== null) - Number(b.archivedAt !== null) || a.id.localeCompare(b.id),
+    );
     if (sharing.length === 0) return;
     // Status events may queue behind a generated rename or another checkout.
     if ((yield* currentBranch(input.cwd)) !== input.refName) return;
     for (const thread of sharing) {
-      const path = thread.worktreePath;
       if (
-        path === null ||
-        (path !== input.cwd && (yield* Cache.refresh(cache, path)) !== input.cwd)
+        thread.worktreePath !== null &&
+        thread.worktreePath !== input.cwd &&
+        (yield* Cache.refresh(cache, thread.worktreePath)) !== input.cwd
       )
         continue;
       yield* threads
