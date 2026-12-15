@@ -665,6 +665,42 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("republishes a renamed finished thread without making its result look new", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(
+        currentShell,
+        shell({ status: "completed", latestRunId: RunId.make("run-1") }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      const completion = publications.findLast(
+        (publication) => publication.state?.phase === "completed",
+      );
+      assert.isDefined(completion);
+      const before = publications.length;
+
+      // A rename bumps the thread's time; the relay alerts on a completion whose time is fresh.
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "completed",
+          latestRunId: RunId.make("run-1"),
+          title: "Renamed thread",
+          updatedAt: DateTime.makeUnsafe("2026-09-04T13:00:00Z"),
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, before + 1);
+      assert.equal(publications[before]?.state?.threadTitle, "Renamed thread");
+      assert.equal(publications[before]?.state?.updatedAt, completion?.state?.updatedAt);
+    }),
+  );
+
   it.effect(
     "re-publishes a long running thread every few minutes so its card never goes stale",
     () =>
