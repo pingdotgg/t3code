@@ -66,14 +66,29 @@ export function useChangesPreview(input: {
         )
       : null,
   );
+  const isBreakdownPending = breakdownRequested && query.isPending;
+  const resolvedTotals = breakdownRequested
+    ? resolveChangesTotals(
+        input.gitStatus,
+        query.data?.sources.find((source) => source.kind === "branch-range"),
+      )
+    : null;
+  const hasPopup =
+    resolvedTotals !== null &&
+    (resolvedTotals.insertions > 0 || resolvedTotals.deletions > 0) &&
+    (resolvedTotals.breakdown !== null || isBreakdownPending);
   const markIntent = () => setBreakdownState((state) => (state === "open" ? "open" : "intent"));
   const clearIntent = () => setBreakdownState((state) => (state === "intent" ? "idle" : state));
   return {
     data: query.data,
-    isBreakdownPending: breakdownRequested && query.isPending,
+    isBreakdownPending,
     tooltipProps: {
       onOpenChange: (open: boolean) => {
-        if (open) setBreakdownState("open");
+        if (open) {
+          setBreakdownState("open");
+        } else if (!hasPopup) {
+          setBreakdownState("idle");
+        }
       },
       onOpenChangeComplete: (open: boolean) => {
         if (!open) setBreakdownState("idle");
