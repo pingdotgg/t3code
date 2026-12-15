@@ -2,13 +2,18 @@
 # Sanu Code: runs this fork from source beside an installed T3 Code, with its own data in ~/.sanucode.
 #   sanucode           serve the web app (extra flags pass through, e.g. --share --built)
 #   sanucode app       open the desktop app (shares data with the web app; run one at a time)
-#   sanucode build     build Sanu Code.app and put it in /Applications (macOS)
+#   sanucode build     build the Mac app or the production Linux server
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
 #   sanucode install   link `sanucode` and `sn` in ~/.local/bin to this checkout
+#   sanucode up        install and start the Linux server on the tailnet
+#   sanucode pair      print a pairing link for the Linux server
+#   sanucode down      stop the Linux server and disable automatic startup
+#   sanucode status    show the Linux service status
 set -eu
 
 repo=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
 home="$HOME/.sanucode"
+unit=sanucode.service
 
 # SQLite removes the -wal file on a clean shutdown, so its presence means Sanu Code is open.
 require_quit() {
@@ -18,9 +23,43 @@ require_quit() {
   fi
 }
 
+# A crashed server leaves the -wal file behind for good, so Linux checks the service and the
+# server's own runtime record instead.
+require_stopped_linux() {
+  if command -v systemctl >/dev/null 2>&1; then
+    state=$(systemctl --user show --property ActiveState --value "$unit") || {
+      echo "sanucode: could not check $unit, so nothing was built." >&2
+      exit 1
+    }
+    case "$state" in
+      inactive | failed) ;;
+      *)
+        echo "sanucode: $unit is $state. Run sn down, then sn build again." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  # As in the server's ownership check, a live PID that started before its record owns the data.
+  runtime="$home/userdata/server-runtime.json"
+  [ -f "$runtime" ] || return 0
+  pid=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$runtime")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+  recorded=$(sed -n 's/.*"startedAt": *"\([^"]*\)".*/\1/p' "$runtime")
+  started=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null) || started=
+  # ps reports whole seconds. A start it cannot report or parse counts as the owner.
+  if [ -n "$recorded" ] && [ -n "$started" ] &&
+    recorded=$(date -d "$recorded" +%s 2>/dev/null) &&
+    started=$(date -d "$started UTC" +%s 2>/dev/null) &&
+    [ "$started" -gt $((recorded + 1)) ]; then
+    return 0
+  fi
+  echo "sanucode: a Sanu Code server (PID $pid) is using $home. Stop it, then sn build again." >&2
+  exit 1
+}
+
 case "${1:-}" in
   help | -h | --help)
-    sed -n '2,7s/^# //p' "$repo/scripts/sanucode"
+    sed -n '2,11s/^# //p' "$repo/scripts/sanucode"
     exit 0
     ;;
   install)
@@ -37,6 +76,15 @@ case "${1:-}" in
     ;;
 esac
 
+case "${1:-}" in
+  down) exec systemctl --user disable --now "$unit" ;;
+  status) exec systemctl --user status "$unit" ;;
+esac
+
+# Non-interactive SSH does not normally load the user's shell profile.
+if [ "$(uname)" = Linux ]; then
+  export PATH="$PATH:$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/bin"
+fi
 if ! command -v vp >/dev/null 2>&1; then
   echo "sanucode: vp is not installed. See \"Install vp\" in $repo/README.md." >&2
   exit 1
@@ -47,14 +95,53 @@ node_version=$(sed -n 's/^ *"node": "\([0-9.]*\)".*/\1/p' "$repo/package.json" |
 cd "$repo"
 
 case "${1:-}" in
+  up|pair|serve)
+    if [ "$(uname)" != Linux ] || [ ! -f apps/server/dist/bin.mjs ]; then
+      echo "sanucode: run sn build on Linux first." >&2
+      exit 1
+    fi
+    node=$(vp env exec --node "$node_version" node -p process.execPath)
+    cli="$repo/apps/server/dist/bin.mjs"
+    case "$1" in
+      up)
+        command -v tailscale >/dev/null && tailscale ip -4 >/dev/null || {
+          echo "sanucode: connect this machine to Tailscale first." >&2
+          exit 1
+        }
+        "$repo/scripts/sanucode" install
+        units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        install -Dm644 "$repo/scripts/$unit" "$units/$unit"
+        systemctl --user daemon-reload
+        systemctl --user enable "$unit"
+        # Restart rather than start, so a running service picks up the new build and unit.
+        exec systemctl --user restart "$unit"
+        ;;
+      serve)
+        host=$(tailscale ip -4)
+        test -n "$host" || exit 1
+        # Run outside the checkout, so the server never mistakes it for a project.
+        cd "$HOME"
+        exec "$node" "$cli" serve --base-dir "$home" --port 5733 --host "$host"
+        ;;
+      pair)
+        shift
+        exec "$node" "$cli" pair --base-dir "$home" "$@"
+        ;;
+    esac
+    ;;
   app)
     shift
     set -- dev:desktop --home-dir "$home" "$@"
     ;;
   build)
     shift
+    if [ "$(uname)" = Linux ]; then
+      require_stopped_linux
+      vp env exec --node "$node_version" vp i --frozen-lockfile
+      exec vp env exec --node "$node_version" vp run --filter t3 build
+    fi
     if [ "$(uname)" != Darwin ]; then
-      echo "sanucode: build makes the macOS app, so it runs only on a Mac." >&2
+      echo "sanucode: build requires macOS or Linux." >&2
       exit 1
     fi
     # Replacing the app under a running copy crashes it, and `vp i` breaks a running `sn`.
