@@ -470,7 +470,7 @@ private class TableGridView(context: Context) : View(context) {
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
-      if (value == null) rows.clearFocus()
+      rows.beforeChange(value)
       field = value
       changedRows = true
     }
@@ -492,10 +492,14 @@ private class TableGridView(context: Context) : View(context) {
       grid?.accessibleRows?.forEachIndexed { index, row -> if (row != null) ids.add(index) }
     }
 
+    private var hovered = INVALID_ID
+
     override fun getVirtualViewAt(x: Float, y: Float): Int {
+      hovered = INVALID_ID
       if (x < 0 || y < 0) return INVALID_ID
       val index = grid?.accessibleRows?.indexOfFirst { it?.bounds?.contains(x.toInt(), y.toInt()) == true }
-      return index?.takeIf { it >= 0 } ?: INVALID_ID
+      hovered = index?.takeIf { it >= 0 } ?: INVALID_ID
+      return hovered
     }
 
     override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
@@ -511,18 +515,39 @@ private class TableGridView(context: Context) : View(context) {
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, args: Bundle?) = false
 
-    fun clearFocus() {
+    // AndroidX retains virtual IDs across invalidateRoot(), even when a row disappears.
+    fun beforeChange(next: TableGrid?) {
+      fun changed(id: Int): Boolean {
+        if (id == INVALID_ID) return false
+        val previous = grid?.accessibleRows?.getOrNull(id) ?: return true
+        return next?.accessibleRows?.getOrNull(id)?.label != previous.label
+      }
+
       val focused = accessibilityFocusedVirtualViewId
-      if (focused != INVALID_ID) {
+      if (changed(focused)) {
         getAccessibilityNodeProvider(this@TableGridView)?.performAction(
           focused, AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null,
         )
       }
+      if (changed(hovered)) endHover()
+    }
+
+    private fun endHover() {
+      val exit = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_HOVER_EXIT, 0f, 0f, 0)
+      if (dispatchHoverEvent(exit)) hovered = INVALID_ID
+      exit.recycle()
+    }
+
+    fun hover(event: MotionEvent): Boolean {
+      if (event.action == MotionEvent.ACTION_HOVER_ENTER && hovered != INVALID_ID) endHover()
+      val handled = dispatchHoverEvent(event)
+      if (handled && event.action == MotionEvent.ACTION_HOVER_EXIT) hovered = INVALID_ID
+      return handled
     }
   }
 
   override fun onDetachedFromWindow() {
-    rows.clearFocus()
+    rows.beforeChange(null)
     super.onDetachedFromWindow()
   }
 
@@ -532,7 +557,7 @@ private class TableGridView(context: Context) : View(context) {
   }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
-    rows.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+    rows.hover(event) || super.dispatchHoverEvent(event)
 
   init {
     ViewCompat.setAccessibilityDelegate(this, rows)
