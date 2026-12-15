@@ -72,11 +72,9 @@ const targetScope = (field: HTMLElement | null | undefined) =>
 // Keys an outside editor (the preview guest) relays arrive on window, so remember their editor.
 const relayedFrom = new WeakMap<Event, symbol>();
 
-// Escape inside another shown dictation editor, or the dialog hosting it, belongs to that editor;
-// Escape inside any other dialog, or while another layer (menu, drawer, find bar) is open,
-// belongs to that layer, so it closes before dictation cancels.
-// Open layers are checked first, since they also take Escape from inside this editor.
-// The editor itself is checked before dialogs, since one dialog can host several editors.
+// Escape belongs first to an open layer outside this editor, then to another shown dictation
+// editor or the dialog hosting it, then to any other dialog, so those close before dictation
+// cancels. The editor is checked before dialogs, since one dialog can host several editors.
 function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Event) {
   const source = relayedFrom.get(event);
   if (source) return source !== id;
