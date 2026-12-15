@@ -44,7 +44,7 @@
     "@generaltranslation/compiler": "2.0.0-samsara.14",
     "@tailwindcss/vite": "catalog:",
     "@types/canvas-confetti": "catalog:",
-    "gt": "3.0.0-samsara.16",
+    "gt": "12.0.0-samsara.21",
     "tailwindcss": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"

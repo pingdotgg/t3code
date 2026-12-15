@@ -1712,8 +1712,8 @@ importers:
         specifier: 'catalog:'
         version: 1.9.0
       gt:
-        specifier: 3.0.0-samsara.16
-        version: 3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
+        specifier: 12.0.0-samsara.21
+        version: 12.0.0-samsara.21(supports-color@8.1.1)(typescript@6.0.3)
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
@@ -4047,15 +4047,9 @@ packages:
   '@chevrotain/utils@13.2.0':
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
 
-  '@clack/core@1.0.0-alpha.6':
-    resolution: {integrity: sha512-eG5P45+oShFG17u9I1DJzLkXYB1hpUgTLi32EfsMjSHLEqJUR8BOBCVFkdbUX2g08eh/HCi6UxNGpPhaac1LAA==}
-
   '@clack/core@1.6.0':
     resolution: {integrity: sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA==}
     engines: {node: '>= 20.12.0'}
-
-  '@clack/prompts@1.0.0-alpha.6':
-    resolution: {integrity: sha512-75NCtYOgDHVBE2nLdKPTDYOaESxO0GLAKC7INREp5VbS988Xua1u+588VaGlcvXiLc/kSwc25Cd+4PeTSpY6QQ==}
 
   '@clack/prompts@1.9.0':
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
@@ -5233,10 +5227,6 @@ packages:
   '@generaltranslation/api@12.0.0-samsara.21':
     resolution: {integrity: sha512-vLFRrRR440WTlkMa24oR7R9WFoh/p5ZvFvcn7n9zCYB8Fetqk4Y22GHunLtOso8cXHE4i1OLeOwAHfk9WCCbxQ==}
 
-  '@generaltranslation/auth@0.1.0-samsara.3':
-    resolution: {integrity: sha512-pzYk3ayPmnvvzLVODS/2nwKE0zo88zKJ3YZCGyPwGTJ3EoVcXmf08ktKCU/gxDFq3QS16RuTCSfUP/Xc2NKEOA==}
-    engines: {node: '>=20.19.0'}
-
   '@generaltranslation/auth@12.0.0-samsara.21':
     resolution: {integrity: sha512-9WNbquxiVAvR1tZsLp2mQ159TSuy8IXinwVwUg6IQHErI/F/qE9RrsiPHnuwUad2KLtaEHwD5B1JcGLgsTBLGQ==}
     engines: {node: '>=20.19.0'}
@@ -5261,10 +5251,6 @@ packages:
   '@generaltranslation/icu@12.0.0-samsara.21':
     resolution: {integrity: sha512-28XqReLasmL47wufYfRrQotpTM85eec58dbTJZWg7y7LjyHWC060VaFlWZBGZ060lU7SCCLeShZwSKQ21vLzVw==}
 
-  '@generaltranslation/python-extractor@1.0.0-samsara.8':
-    resolution: {integrity: sha512-ufCZIdQO1jk62MmzwIwIc5DqDkh+gze/9Nn7opdPOVFVUXr/BEMB0HI7e5+WXSMHM0m/gHhj9jfmpCkNpYCkBw==}
-    engines: {node: '>=16.0.0'}
-
   '@generaltranslation/python-extractor@12.0.0-samsara.21':
     resolution: {integrity: sha512-9v6gcDO072KA36vq/o7BpyXj8GVOgTi9sTeaNr2O7Ev22rBifhRFXyYC7BdN6FnMsygY5xGlnrnUl5Pk2GwNqA==}
     engines: {node: '>=16.0.0'}
@@ -5281,17 +5267,6 @@ packages:
   '@generaltranslation/supported-locales@12.0.0-samsara.21':
     resolution: {integrity: sha512-FpsA/H5V99oO6usgytRvi0DJPyhIWO/04hOLs3MwrA8+PyFbkJ0x1MrXb6WoTkgstwRT7BI2fkHtVw1EWQgo7w==}
 
-  '@generaltranslation/supported-locales@2.1.49-samsara.6':
-    resolution: {integrity: sha512-0D7OvWRjd1TilULpKHxvzVXvgqhq/Rmg49QOEKog2X1Ujn7GNaIyH/w7cxCAUW/5ECgmMPc53GQy8OTjY1oJ7w==}
-
-  '@generaltranslation/svelte-extractor@1.0.0-samsara.15':
-    resolution: {integrity: sha512-uQZYHXNOxD71P0wIVWsX5n0Enh70H/p0zV96JNo26mwwnRL2swwm9IvtwZ5anEElVEQJHyZaiQesVhoWp4KI5Q==}
-    peerDependencies:
-      svelte: ^5.0.0
-    peerDependenciesMeta:
-      svelte:
-        optional: true
-
   '@generaltranslation/svelte-extractor@12.0.0-samsara.21':
     resolution: {integrity: sha512-ECCnuagZaCMy0r7SN7siZ++uGBzQ9VH6o9fPiPL7BVD0bmnb5J96sB1JIM2HLByRrPU69p4yaCYGqiJerV+jog==}
     peerDependencies:
@@ -5299,9 +5274,6 @@ packages:
     peerDependenciesMeta:
       svelte:
         optional: true
-
-  '@generaltranslation/vue-extractor@1.0.0-samsara.7':
-    resolution: {integrity: sha512-oJIsVS/hsNLvv9ii9ZUZ8g8oLMRyKH9XAVDo2D29YWKQsSSRg24NGowOPd4B/cmviM1iK7s/NlU3meEPdEHGSA==}
 
   '@generaltranslation/vue-extractor@12.0.0-samsara.21':
     resolution: {integrity: sha512-QTnOOQhFzEiCEumwZQ5UY8ftKjao9ErhGIexo1/ADi/KAYTs37bGyxvSMxXjV3F2IrsoK9EXUkm3bkncm/VKqQ==}
@@ -10817,11 +10789,6 @@ packages:
   es6-promise@3.3.1:
     resolution: {integrity: sha512-SOp9Phqvqn7jtEUxPWdWfWoLmyt2VaJ6MpvP9Comy1MceMXqE6bxvaTu4iaxpYYPzhny28Lc+M87/c2cPK6lDg==}
 
-  esbuild-wasm@0.27.7:
-    resolution: {integrity: sha512-1k03e2/tGz+sLz3/xzoZmUsIqtaGIvJa8k4UqUeqCUry83nHmlxQYZUUES0WBFUYilSQUf7nDUGAciIIklljSg==}
-    engines: {node: '>=18'}
-    hasBin: true
-
   esbuild-wasm@0.28.2:
     resolution: {integrity: sha512-GccVwhv3mmOUVQHCQm2Ox/rby8n/EqUwvZxE6Pjfikrq/lWw9g9WX/u9EykWnpot3Ko6j426DgQdea2xWKIAQA==}
     engines: {node: '>=18'}
@@ -11636,20 +11603,8 @@ packages:
   gt-remark@12.0.0-samsara.21:
     resolution: {integrity: sha512-Gw23xKct3Kl0nhjzjHaZ6wZ+MmyxBVCgMLNbb1IQqp/abjCRm89oNPeq/7/UQtoQktmlhhpNF7iPm/r4pHwI/Q==}
 
-  gt-remark@2.0.0-samsara.1:
-    resolution: {integrity: sha512-1tagDUBjdfVcBc598zeKkfDG6/2ig5e7sUgYjA8rE/i50BC06eRX+DBxAoWOh3ftV8Cr2E3kC++EJEfQ3yJDXQ==}
-
   gt@12.0.0-samsara.21:
     resolution: {integrity: sha512-9rEgWxlc7qojyYrUFXrLLkjNPtJDYYkXT2juwRGImbsAQiZdMB3ZQFLivPaVUb32Ko3mvBIvySblOsCZYRAdOg==}
-    hasBin: true
-    peerDependencies:
-      typescript: '>=5.0.0'
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
-  gt@3.0.0-samsara.16:
-    resolution: {integrity: sha512-rWEy7gDmFaXKvq7HWT7pLozf/jk9lsc1pK+0uCBwUiNP07sdZg1ypqyFcXhueodlPaTpCDdgX2x1ITcxVFO3MQ==}
     hasBin: true
     peerDependencies:
       typescript: '>=5.0.0'
@@ -11750,9 +11705,6 @@ packages:
   html-encoding-sniffer@6.0.0:
     resolution: {integrity: sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
-
-  html-entities@2.6.0:
-    resolution: {integrity: sha512-kig+rMn/QOVRvr7c86gQ8lWXq+Hkv6CbAH1hLu+RG338StTpE8Z0b44SDVaqVu7HGKf27frdmUYEs9hTUX/cLQ==}
 
   html-escaper@3.0.3:
     resolution: {integrity: sha512-RuMffC89BOWQoY0WKGpIhn5gX3iI54O6nRA0yC124NYVtzjmFWBIiFd8M0x+ZdX0P9R4lADg1mgP8C7PxGOWuQ==}
@@ -13115,10 +13067,6 @@ packages:
     resolution: {integrity: sha512-ijnSghbDHVWaQ2nDPmVccPlCHI8kH1Mx1aJ4a/qzRP16bBcVs4E3EqZQKZCkhWnbqN1tuQWxagimFtDpbPYYQw==}
     os: [win32, darwin, linux]
 
-  open@10.2.0:
-    resolution: {integrity: sha512-YgBpdJHPyQ2UE5x+hlSXcnejzAvD0b22U2OuAP+8OnlJT+PjWPxtgmGqKKc+RgTM63U9gN0YzrYc71R2WT/hTA==}
-    engines: {node: '>=18'}
-
   open@11.0.4:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
     engines: {node: '>=20'}
@@ -13129,9 +13077,6 @@ packages:
 
   openapi-sampler@1.7.11:
     resolution: {integrity: sha512-MpdmG+9cm1W5R/BASQNApcZam4RmK7Ahlcn5WqifHsA+Q7FiO/6qwRjopeJ4KY3LjminYyIOfjkz2p7MEmnstg==}
-
-  openid-client@6.8.8:
-    resolution: {integrity: sha512-ZsucJA5Ad04Uv7YN4ql+s4GXNmb9uAYQwyJTsJx7CH/MX3JZioLE2pVKi1SC+YrbSLA4Px3Gi30dMjgOZtb6pA==}
 
   openid-client@6.9.1:
     resolution: {integrity: sha512-wysSRjtNRRpu1S/HCVaQ7LRPSNc42lhS1szB1SihVTcA2kAarpzKyvAd+sjFX41ky7iDblGerORC8ASwpt3zqA==}
@@ -15146,9 +15091,6 @@ packages:
     resolution: {integrity: sha512-0rYDzGOh9EZpig92umN5g5D/9A1Kff7k0/mzPSSCY8jEQeYkgRMoY7LhbXtUCWzLCMX0TUE9aoHkjFNB7D9pfA==}
     engines: {node: '>= 8'}
 
-  web-tree-sitter@0.26.13:
-    resolution: {integrity: sha512-5bUZ7vbQ1kcondet96wzP974+JfCZDeQ7bTpacICm2nnvHpa5cO0ByRsoMcAhUP+743vpkb4m0BFlVSm+Ye9VA==}
-
   web-tree-sitter@0.27.2:
     resolution: {integrity: sha512-ZRo86GKI4aOSBAqOrPmCtriExI3xIzu1sNw/V6v3b4QGxrEmO19FGwbMNdyhw3MJLAZIw0xAV0oSpqX361eAyQ==}
 
@@ -15252,10 +15194,6 @@ packages:
         optional: true
       utf-8-validate:
         optional: true
-
-  wsl-utils@0.1.0:
-    resolution: {integrity: sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw==}
-    engines: {node: '>=18'}
 
   wsl-utils@1.0.1:
     resolution: {integrity: sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ==}
@@ -16461,22 +16399,11 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
-  '@clack/core@1.0.0-alpha.6':
-    dependencies:
-      picocolors: 1.1.1
-      sisteransi: 1.0.5
-
   '@clack/core@1.6.0':
     dependencies:
       fast-string-width: 3.0.2
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.0
-
-  '@clack/prompts@1.0.0-alpha.6':
-    dependencies:
-      '@clack/core': 1.0.0-alpha.6
-      picocolors: 1.1.1
-      sisteransi: 1.0.5
 
   '@clack/prompts@1.9.0':
     dependencies:
@@ -17860,15 +17787,6 @@ snapshots:
 
   '@generaltranslation/api@12.0.0-samsara.21': {}
 
-  '@generaltranslation/auth@0.1.0-samsara.3(typescript@6.0.3)':
-    dependencies:
-      '@generaltranslation/api': 0.7.0-samsara.4
-      generaltranslation: 10.0.0-samsara.14(typescript@6.0.3)
-      open: 10.2.0
-      openid-client: 6.8.8
-    transitivePeerDependencies:
-      - typescript
-
   '@generaltranslation/auth@12.0.0-samsara.21(typescript@6.0.3)':
     dependencies:
       '@generaltranslation/api': 12.0.0-samsara.21
@@ -17924,13 +17842,6 @@ snapshots:
 
   '@generaltranslation/icu@12.0.0-samsara.21': {}
 
-  '@generaltranslation/python-extractor@1.0.0-samsara.8(typescript@6.0.3)':
-    dependencies:
-      generaltranslation: 10.0.0-samsara.14(typescript@6.0.3)
-      web-tree-sitter: 0.26.13
-    transitivePeerDependencies:
-      - typescript
-
   '@generaltranslation/python-extractor@12.0.0-samsara.21(typescript@6.0.3)':
     dependencies:
       generaltranslation: 12.0.0-samsara.21(typescript@6.0.3)
@@ -17953,20 +17864,6 @@ snapshots:
     dependencies:
       '@generaltranslation/format': 12.0.0-samsara.21
 
-  '@generaltranslation/supported-locales@2.1.49-samsara.6':
-    dependencies:
-      '@generaltranslation/format': 1.0.0-samsara.13
-
-  '@generaltranslation/svelte-extractor@1.0.0-samsara.15(typescript@6.0.3)':
-    dependencies:
-      '@generaltranslation/format': 1.0.0-samsara.13
-      '@generaltranslation/icu': 1.0.0-samsara.11
-      fast-glob: 3.3.3
-      generaltranslation: 10.0.0-samsara.14(typescript@6.0.3)
-      magic-string: 1.4.5
-    transitivePeerDependencies:
-      - typescript
-
   '@generaltranslation/svelte-extractor@12.0.0-samsara.21(typescript@6.0.3)':
     dependencies:
       '@generaltranslation/format': 12.0.0-samsara.21
@@ -17975,25 +17872,6 @@ snapshots:
       generaltranslation: 12.0.0-samsara.21(typescript@6.0.3)
       magic-string: 1.4.5
     transitivePeerDependencies:
-      - typescript
-
-  '@generaltranslation/vue-extractor@1.0.0-samsara.7(supports-color@8.1.1)(typescript@6.0.3)':
-    dependencies:
-      '@babel/parser': 7.29.18
-      '@babel/traverse': 7.29.18(supports-color@8.1.1)
-      '@babel/types': 7.29.18
-      '@generaltranslation/format': 1.0.0-samsara.13
-      '@vue/shared': 3.5.47
-      enhanced-resolve: 5.27.2
-      entities: 7.0.1
-      es-module-lexer: 2.3.2
-      fast-glob: 3.3.3
-      generaltranslation: 10.0.0-samsara.14(typescript@6.0.3)
-      semver: 7.8.6
-      tsconfig-paths: 4.2.0
-      yaml: 2.9.0
-    transitivePeerDependencies:
-      - supports-color
       - typescript
 
   '@generaltranslation/vue-extractor@12.0.0-samsara.21(supports-color@8.1.1)(typescript@6.0.3)':
@@ -22772,8 +22650,6 @@ snapshots:
 
   es6-promise@3.3.1: {}
 
-  esbuild-wasm@0.27.7: {}
-
   esbuild-wasm@0.28.2: {}
 
   esbuild@0.28.2:
@@ -24157,20 +24033,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gt-remark@2.0.0-samsara.1(supports-color@8.1.1):
-    dependencies:
-      mdast-util-find-and-replace: 3.0.5
-      mdast-util-gfm-footnote: 2.1.0(supports-color@8.1.1)
-      mdast-util-gfm-strikethrough: 2.0.1(supports-color@8.1.1)
-      mdast-util-gfm-table: 2.0.1(supports-color@8.1.1)
-      mdast-util-gfm-task-list-item: 2.0.1(supports-color@8.1.1)
-      micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
-      micromark-extension-gfm-strikethrough: 2.1.0
-      micromark-extension-gfm-table: 2.1.1(patch_hash=9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8)
-      micromark-extension-gfm-task-list-item: 2.1.0
-    transitivePeerDependencies:
-      - supports-color
-
   gt@12.0.0-samsara.21(supports-color@8.1.1)(typescript@6.0.3):
     dependencies:
       '@babel/generator': 7.29.17
@@ -24220,62 +24082,6 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
     transitivePeerDependencies:
-      - supports-color
-      - svelte
-
-  gt@3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3):
-    dependencies:
-      '@babel/generator': 7.29.17
-      '@babel/parser': 7.29.18
-      '@babel/plugin-transform-react-jsx': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
-      '@babel/traverse': 7.29.18(supports-color@8.1.1)
-      '@babel/types': 7.29.18
-      '@clack/prompts': 1.0.0-alpha.6
-      '@generaltranslation/api': 0.7.0-samsara.4
-      '@generaltranslation/auth': 0.1.0-samsara.3(typescript@6.0.3)
-      '@generaltranslation/format': 1.0.0-samsara.13
-      '@generaltranslation/icu': 1.0.0-samsara.11
-      '@generaltranslation/python-extractor': 1.0.0-samsara.8(typescript@6.0.3)
-      '@generaltranslation/supported-locales': 2.1.49-samsara.6
-      '@generaltranslation/svelte-extractor': 1.0.0-samsara.15(typescript@6.0.3)
-      '@generaltranslation/vue-extractor': 1.0.0-samsara.7(supports-color@8.1.1)(typescript@6.0.3)
-      chalk: 5.6.2
-      commander: 12.1.0
-      dotenv: 16.6.1
-      enhanced-resolve: 5.27.2
-      esbuild-wasm: 0.27.7
-      fast-glob: 3.3.3
-      fast-json-stable-stringify: 2.1.0
-      fflate: 0.8.3
-      generaltranslation: 10.0.0-samsara.14(typescript@6.0.3)
-      gt-remark: 2.0.0-samsara.1(supports-color@8.1.1)
-      html-entities: 2.6.0
-      json-pointer: 0.6.2
-      jsonpath-plus: 10.4.0
-      jsonpointer: 5.0.1
-      mdast-util-find-and-replace: 3.0.5
-      micromatch: 4.0.8
-      open: 10.2.0
-      package-manager-detector: 1.10.0
-      pino: 10.4.0
-      pino-pretty: 13.2.0
-      remark-frontmatter: 5.0.0(supports-color@8.1.1)
-      remark-mdx: 3.1.1(supports-color@8.1.1)
-      remark-parse: 11.0.0(supports-color@8.1.1)
-      remark-stringify: 11.0.0
-      resolve: 1.22.14
-      semver: 7.8.6
-      smol-toml: 1.9.1
-      string-width: 7.2.0
-      tsconfig-paths: 4.2.0
-      unified: 11.0.5
-      unist-util-visit: 5.2.0
-      valibot: 1.5.0(typescript@6.0.3)
-      yaml: 2.9.0
-    optionalDependencies:
-      typescript: 6.0.3
-    transitivePeerDependencies:
-      - '@babel/core'
       - supports-color
       - svelte
 
@@ -24447,8 +24253,6 @@ snapshots:
       '@exodus/bytes': 1.15.1(patch_hash=ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8)(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - '@noble/hashes'
-
-  html-entities@2.6.0: {}
 
   html-escaper@3.0.3: {}
 
@@ -26327,13 +26131,6 @@ snapshots:
       global-agent: 4.1.8
       onnxruntime-common: 1.31.1
 
-  open@10.2.0:
-    dependencies:
-      default-browser: 5.5.1
-      define-lazy-prop: 3.0.0
-      is-inside-container: 1.0.0
-      wsl-utils: 0.1.0
-
   open@11.0.4:
     dependencies:
       default-browser: 5.5.1
@@ -26354,11 +26151,6 @@ snapshots:
       '@types/json-schema': 7.0.15
       fast-xml-parser: 5.7.3
       json-pointer: 0.6.2
-
-  openid-client@6.8.8:
-    dependencies:
-      jose: 6.3.1
-      oauth4webapi: 3.8.9
 
   openid-client@6.9.1:
     dependencies:
@@ -28737,8 +28529,6 @@ snapshots:
 
   web-streams-polyfill@4.2.0: {}
 
-  web-tree-sitter@0.26.13: {}
-
   web-tree-sitter@0.27.2: {}
 
   webcrypto-core@1.9.2:
@@ -28827,10 +28617,6 @@ snapshots:
   ws@7.5.11: {}
 
   ws@8.22.0: {}
-
-  wsl-utils@0.1.0:
-    dependencies:
-      is-wsl: 3.1.1
 
   wsl-utils@1.0.1:
     dependencies:
