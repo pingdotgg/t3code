@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,6 +25,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { TEAM_RELAY_BOT_CHANNEL, verifyWakeProof } from "../teamRelay/wakeProof.ts";
 import * as BotThreads from "./BotThreads.ts";
 
@@ -37,6 +39,9 @@ export const BotGatewayFailure = Schema.Literals([
   "no-asker-email",
   "no-wake-proof",
   "no-client-secret",
+  "not-owner",
+  "identity-unavailable",
+  "owner-mismatch",
   "refused",
   "unreachable",
   "bad-response",
@@ -59,6 +64,12 @@ export class BotGatewayError extends Schema.TaggedError<BotGatewayError>()("BotG
         return `${this.gateway} needs proof that the person who asked sent this message, and this turn has none it can check. Ask them to send it again.`;
       case "no-client-secret":
         return `This bot has no client secret for ${this.gateway}. Add it in the bot's gateway settings.`;
+      case "not-owner":
+        return `${this.gateway} acts with the owner's credentials only in the owner's private bot conversation.`;
+      case "identity-unavailable":
+        return `Could not verify the signed-in TruSphere account for ${this.gateway}.`;
+      case "owner-mismatch":
+        return `${this.gateway} belongs to a different TruSphere account than the one currently signed in.`;
       case "refused":
         return `${this.gateway} refused to let this bot act for the person who asked (${[this.status, this.code].filter((part) => part !== undefined).join(" ")}).`;
       case "unreachable":
@@ -147,13 +158,36 @@ const gatewayTurnId = (messageId: MessageId, wakeProof: string | undefined) => {
   return TURN_ID_PATTERN.test(messageId) ? messageId : bytesToHex(sha256(utf8ToBytes(messageId)));
 };
 
+const normalizeEmail = (email: string | null | undefined): string | undefined => {
+  const trimmed = email?.trim().toLowerCase();
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+};
+
 const isT3Owner = (asker: BotAsker) =>
   asker.channel === BOT_T3_CHANNEL && asker.id === BotThreads.T3_OWNER_ASKER.id;
+
+const isVerifiedOwnerDm = (asker: BotAsker) =>
+  asker.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true;
+
+const isPrivateOwnerChannel = (channel: string | null) =>
+  channel === BOT_T3_CHANNEL || channel === BotThreads.BOT_PROACTIVE_CHANNEL;
+
+interface ThreadGatewayContext {
+  readonly conversationChannel: string | null;
+  readonly relationshipToParent: string | null;
+  readonly hasGuestShare: boolean;
+  readonly hasTeamRelayShare: boolean;
+}
+
+const isHelperThreadContext = (context: ThreadGatewayContext) =>
+  context.conversationChannel === "delegate" || context.relationshipToParent === "subagent";
 
 interface HeldToken {
   readonly botId: BotId;
   readonly server: ResolvedMcpServer;
   readonly expiresAtMs: number;
+  readonly managed: boolean;
+  readonly managedOwner: { readonly personId: string; readonly email: string } | undefined;
 }
 
 const make = Effect.gen(function* () {
@@ -162,12 +196,50 @@ const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const botThreads = yield* BotThreads.BotThreads;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const capturedRelay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
   // In memory only: tokens never touch disk.
   const held = new Map<ThreadId, HeldToken>();
   /** The gateway each bot thread's sessions may carry, held token or not. */
   const gatewayNames = new Map<ThreadId, string>();
   /** Every gateway name a thread's session was given, so a renamed gateway's old entry goes too. */
   const attachedNames = new Map<ThreadId, Set<string>>();
+
+  const clearManagedTokens = (ownerOnly: boolean) => {
+    for (const [id, token] of held) {
+      if (ownerOnly ? token.managedOwner : token.managed) held.delete(id);
+    }
+  };
+
+  const fetchLiveTruSphereIdentity = Effect.fnUntraced(function* () {
+    const relay = Option.orElse(
+      yield* Effect.serviceOption(TeamRelay.TeamRelay),
+      () => capturedRelay,
+    );
+    return yield* BotThreads.fetchLiveTruSphereIdentity(relay);
+  });
+
+  const validHeld = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const token = held.get(threadId);
+    if (token === undefined) return undefined;
+    if (token.managedOwner !== undefined) {
+      const live = yield* fetchLiveTruSphereIdentity();
+      // A concurrent turn may have replaced the token while verification was in flight.
+      if (held.get(threadId) !== token) return undefined;
+      if (
+        live.status !== "verified" ||
+        live.identity.personId !== token.managedOwner.personId ||
+        normalizeEmail(live.identity.email) !== token.managedOwner.email
+      ) {
+        held.delete(threadId);
+        return undefined;
+      }
+    }
+    if (token.expiresAtMs - TOOL_CALL_MARGIN_MS <= (yield* Clock.currentTimeMillis)) {
+      held.delete(threadId);
+      return undefined;
+    }
+    return token;
+  });
 
   const audit = Effect.fn("BotGateway.audit")(
     function* (row: {
@@ -250,6 +322,33 @@ const make = Effect.gen(function* () {
     return token;
   });
 
+  const readThreadContext = (threadId: ThreadId) =>
+    sql<{
+      readonly channel: string | null;
+      readonly relationship_to_parent: string | null;
+      readonly guest_share_id: string | null;
+      readonly team_relay_shared: number;
+    }>`
+      SELECT
+        (SELECT channel FROM bot_conversation WHERE thread_id = ${threadId}) AS channel,
+        (SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.lineage.relationshipToParent')
+        END FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}) AS relationship_to_parent,
+        (SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.guestShare.id')
+        END FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}) AS guest_share_id,
+        EXISTS (SELECT 1 FROM team_relay_bot_share WHERE thread_id = ${threadId}) AS team_relay_shared
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows): ThreadGatewayContext => ({
+        conversationChannel: rows[0]?.channel ?? null,
+        relationshipToParent: rows[0]?.relationship_to_parent ?? null,
+        hasGuestShare: rows[0]?.guest_share_id !== null && rows[0]?.guest_share_id !== undefined,
+        hasTeamRelayShare: (rows[0]?.team_relay_shared ?? 0) !== 0,
+      })),
+      Effect.mapError((cause) => new BotThreads.BotThreadsReadError({ threadId, cause })),
+    );
+
   const prepareTurn: BotGateway["Service"]["prepareTurn"] = Effect.fn("BotGateway.prepareTurn")(
     function* ({ threadId, messageId }) {
       held.delete(threadId);
@@ -259,12 +358,17 @@ const make = Effect.gen(function* () {
         gatewayNames.delete(threadId);
         return undefined;
       }
+      const threadContext = yield* readThreadContext(threadId);
+      if (isHelperThreadContext(threadContext)) {
+        gatewayNames.delete(threadId);
+        return undefined;
+      }
       gatewayNames.set(threadId, gateway.name);
       const asker = yield* botThreads.askerForMessage(threadId, messageId);
       // TruSphere's own gateway fails closed by itself: without it the turn still runs, on the
       // bot's local tools only. A rejected client is provisioned again by the next sweep.
-      const secretName =
-        policy.gatewayManaged === true ? TRUSPHERE_GATEWAY_SECRET : clientSecretName(policy.botId);
+      const managed = policy.gatewayManaged === true;
+      const secretName = managed ? TRUSPHERE_GATEWAY_SECRET : clientSecretName(policy.botId);
       const failed = (error: BotGatewayError) =>
         audit({
           botId: policy.botId,
@@ -273,38 +377,140 @@ const make = Effect.gen(function* () {
           outcome: `failed:${error.reason}${error.code === undefined ? "" : `:${error.code}`}`,
         }).pipe(
           Effect.andThen(
-            policy.gatewayManaged !== true
+            !managed
               ? Effect.fail(error)
               : (error.code?.toUpperCase() === "INVALID_CLIENT"
-                  ? secrets.remove(secretName).pipe(Effect.ignore)
+                  ? Effect.sync(() => clearManagedTokens(false)).pipe(
+                      Effect.andThen(secrets.remove(secretName).pipe(Effect.ignore)),
+                    )
                   : Effect.void
                 ).pipe(Effect.as(undefined)),
           ),
         );
-      const email = isT3Owner(asker) ? gateway.ownerEmail : asker.email;
-      if (email === undefined) {
-        return yield* failed(
-          new BotGatewayError({
-            botId: policy.botId,
-            gateway: gateway.name,
-            reason: "no-asker-email",
-          }),
-        );
-      }
       // A signing channel's turn goes only with its asker's signed message, which the gateway
       // checks against the relay's key binding; a missing or broken one never reaches it.
       const wakeProof = yield* botThreads.wakeProofForMessage(threadId, messageId);
-      if (
-        asker.channel === TEAM_RELAY_BOT_CHANNEL &&
-        (wakeProof === undefined || verifyWakeProof(wakeProof) === undefined)
-      ) {
-        return yield* failed(
-          new BotGatewayError({
-            botId: policy.botId,
-            gateway: gateway.name,
-            reason: "no-wake-proof",
-          }),
-        );
+      const validWakeProof = wakeProof !== undefined && verifyWakeProof(wakeProof) !== undefined;
+      let email: string | undefined;
+      let managedOwner: HeldToken["managedOwner"];
+      if (!managed) {
+        email = isT3Owner(asker) ? gateway.ownerEmail : asker.email;
+        if (email === undefined) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "no-asker-email",
+            }),
+          );
+        }
+        if (asker.channel === TEAM_RELAY_BOT_CHANNEL && !validWakeProof) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "no-wake-proof",
+            }),
+          );
+        }
+      } else if (policy.kind === "team") {
+        // Shared team bots never get managed owner credentials; only signed requester-scoped turns exchange.
+        if (asker.channel !== TEAM_RELAY_BOT_CHANNEL) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "not-owner",
+            }),
+          );
+        }
+        if (asker.email === undefined) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "no-asker-email",
+            }),
+          );
+        }
+        if (!validWakeProof) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "no-wake-proof",
+            }),
+          );
+        }
+        email = asker.email;
+      } else {
+        const isOwnerLocalTurn =
+          isT3Owner(asker) && isPrivateOwnerChannel(threadContext.conversationChannel);
+        const isOwnerDmTurn =
+          isVerifiedOwnerDm(asker) && threadContext.conversationChannel === TEAM_RELAY_BOT_CHANNEL;
+        if (
+          threadContext.hasGuestShare ||
+          threadContext.hasTeamRelayShare ||
+          (!isOwnerLocalTurn && !isOwnerDmTurn)
+        ) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "not-owner",
+            }),
+          );
+        }
+        if (isOwnerDmTurn && !validWakeProof) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "no-wake-proof",
+            }),
+          );
+        }
+        const provisionedOwnerEmail = normalizeEmail(gateway.ownerEmail);
+        const dmEmail = isOwnerDmTurn ? normalizeEmail(asker.email) : undefined;
+        if (provisionedOwnerEmail === undefined || (isOwnerDmTurn && dmEmail === undefined)) {
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "no-asker-email",
+            }),
+          );
+        }
+        const live = yield* fetchLiveTruSphereIdentity();
+        if (live.status !== "verified") {
+          if (live.status === "not-signed-in" || live.status === "disconnected") {
+            clearManagedTokens(true);
+          }
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "identity-unavailable",
+            }),
+          );
+        }
+        const liveEmail = normalizeEmail(live.identity.email);
+        if (
+          liveEmail === undefined ||
+          liveEmail !== provisionedOwnerEmail ||
+          (isOwnerDmTurn && (live.identity.personId !== asker.id || dmEmail !== liveEmail))
+        ) {
+          clearManagedTokens(true);
+          return yield* failed(
+            new BotGatewayError({
+              botId: policy.botId,
+              gateway: gateway.name,
+              reason: "owner-mismatch",
+            }),
+          );
+        }
+        email = live.identity.email.trim();
+        managedOwner = { personId: live.identity.personId, email: liveEmail };
       }
       // Never reused, not even for the same asker: each turn starts with its token's full life.
       const now = yield* Clock.currentTimeMillis;
@@ -333,38 +539,48 @@ const make = Effect.gen(function* () {
         botId: policy.botId,
         server,
         expiresAtMs: now + issued.expires_in * 1_000,
+        managed,
+        managedOwner,
       });
       return server;
     },
   );
 
   const turnServer: BotGateway["Service"]["turnServer"] = (threadId) =>
-    Effect.sync(() => held.get(threadId)?.server);
+    validHeld(threadId).pipe(Effect.map((token) => token?.server));
 
   const tokenExpired: BotGateway["Service"]["tokenExpired"] = Effect.fn("BotGateway.tokenExpired")(
     function* (threadId, server) {
-      if (gatewayNames.get(threadId) !== server) return false;
-      const token = held.get(threadId);
-      if (token === undefined || token.server.name !== server) return true;
-      return token.expiresAtMs - TOOL_CALL_MARGIN_MS <= (yield* Clock.currentTimeMillis);
+      if (gatewayNames.get(threadId) !== server && !attachedNames.get(threadId)?.has(server)) {
+        return false;
+      }
+      const token = yield* validHeld(threadId);
+      return token === undefined || token.server.name !== server;
     },
   );
 
   const attachToSession: BotGateway["Service"]["attachToSession"] = Effect.fn(
     "BotGateway.attachToSession",
   )(function* (threadId) {
-    const server = held.get(threadId)?.server;
+    const server = (yield* validHeld(threadId))?.server;
     const names = attachedNames.get(threadId);
-    if (server === undefined && names === undefined) return;
+    const knownGateway = gatewayNames.get(threadId);
+    if (server === undefined && names === undefined && knownGateway === undefined) return;
     const session = yield* mcpSessions.read(threadId);
     if (session === undefined) return;
     const drop = new Set(names);
+    if (knownGateway !== undefined) drop.add(knownGateway);
     if (server !== undefined) drop.add(server.name);
     const tools = session.tools;
-    const servers = [
-      ...(tools?.servers ?? []).filter((entry) => !drop.has(entry.name)),
-      ...(server === undefined ? [] : [server]),
-    ].toSorted((left, right) => left.name.localeCompare(right.name));
+    const existing = tools?.servers ?? [];
+    const kept = existing.filter((entry) => !drop.has(entry.name));
+    if (server === undefined && kept.length === existing.length) {
+      attachedNames.delete(threadId);
+      return;
+    }
+    const servers = [...kept, ...(server === undefined ? [] : [server])].toSorted((left, right) =>
+      left.name.localeCompare(right.name),
+    );
     if (server === undefined) attachedNames.delete(threadId);
     else attachedNames.set(threadId, new Set([server.name]));
     yield* mcpSessions.set({ ...session, tools: agentTools(servers, tools?.disabledSkills ?? []) });
@@ -382,7 +598,7 @@ const make = Effect.gen(function* () {
   const forget: BotGateway["Service"]["forget"] = (botId) =>
     Effect.sync(() => {
       for (const [threadId, token] of held) {
-        if (token.botId === botId) held.set(threadId, { ...token, expiresAtMs: 0 });
+        if (token.botId === botId) held.delete(threadId);
       }
     });
 

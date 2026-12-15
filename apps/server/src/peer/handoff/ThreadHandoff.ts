@@ -46,6 +46,10 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import {
+  capturePrivateBotOwnershipDeps,
+  checkPrivateEnvironmentAccess,
+} from "../privateBotEnvironment.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -204,6 +208,16 @@ const make = Effect.gen(function* () {
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+  const ownershipDeps = yield* capturePrivateBotOwnershipDeps;
+
+  const assertPrivateOwner = (environmentId: EnvironmentId) =>
+    checkPrivateEnvironmentAccess(environmentId, ownershipDeps).pipe(
+      Effect.flatMap((denial) =>
+        denial === undefined
+          ? Effect.void
+          : Effect.fail(new ThreadHandoffError({ reason: "refused", message: denial.message })),
+      ),
+    );
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -603,6 +617,7 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      yield* assertPrivateOwner(handoff.environmentId);
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -693,6 +708,9 @@ const make = Effect.gen(function* () {
                 ),
                 Effect.catch(orSentBundle),
               );
+      if (packed !== undefined) {
+        yield* assertPrivateOwner(handoff.environmentId);
+      }
       const uploaded =
         packed === undefined
           ? undefined
@@ -749,6 +767,7 @@ const make = Effect.gen(function* () {
           )
         : importWith(importArgs);
       // Persist the fence before sending an import whose reply may be lost.
+      yield* assertPrivateOwner(handoff.environmentId);
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
           threadId,
@@ -767,11 +786,21 @@ const make = Effect.gen(function* () {
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") {
+        // When confirming a previously sent import, a local ownership loss never reached the peer
+        // and cannot prove no import landed; keep recovering until the assigned owner signs back in.
+        if (
+          handoff.confirmingImport === true &&
+          (yield* checkPrivateEnvironmentAccess(handoff.environmentId, ownershipDeps)) !== undefined
+        ) {
+          uncertain = true;
+          return yield* fromRemote(reply.failure);
+        }
         // A retried import returns the thread an earlier one created, so a refusal means none landed.
         uncertain = false;
         return yield* fromRemote(reply.failure);
       }
       uncertain = true;
+      yield* assertPrivateOwner(handoff.environmentId);
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
@@ -863,6 +892,17 @@ const make = Effect.gen(function* () {
         (link) =>
           Effect.gen(function* () {
             const destination = { environmentId: link.environmentId, label: link.label };
+            const ownershipDenial = yield* checkPrivateEnvironmentAccess(
+              link.environmentId,
+              ownershipDeps,
+            );
+            if (ownershipDenial !== undefined) {
+              return {
+                ...destination,
+                projectId: null,
+                reason: ownershipDenial.message,
+              };
+            }
             if (link.status !== "reachable" || link.access === "read-only") {
               return {
                 ...destination,
@@ -1004,6 +1044,9 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
+      if (input.environmentId !== undefined) {
+        yield* assertPrivateOwner(input.environmentId);
+      }
       const suggested =
         input.environmentId === undefined
           ? undefined
@@ -1079,6 +1122,7 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      yield* assertPrivateOwner(input.environmentId);
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??

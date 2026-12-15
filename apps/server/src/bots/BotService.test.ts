@@ -16,12 +16,15 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -80,6 +83,16 @@ interface World {
   readonly runMessage: Ref.Ref<string | undefined>;
   /** Another wake is starting the thread: it is not visible yet and its launch replays. */
   readonly launchRace: Ref.Ref<boolean>;
+  /** Simulates a thread launch failure before or after creating the thread projection. */
+  readonly failLaunch: Ref.Ref<"none" | "before-thread" | "after-thread">;
+  /** Simulates a projection read failure when checking whether onboarding already happened. */
+  readonly failProjectionRead: Ref.Ref<"none" | "messages-by-id" | "thread-records">;
+  /** Interrupts `upsert` right after the bot transaction commits, before onboarding runs. */
+  readonly interruptOnBotSaved: Ref.Ref<boolean>;
+  /** Message ids already accepted per thread (`threadId\nmessageId`). */
+  readonly sentMessages: Ref.Ref<Set<string>>;
+  /** Emits each completed launch so startup recovery tests wait deterministically. */
+  readonly launchQueue: Queue.Queue<ThreadLaunchService.ThreadLaunchInput>;
   /** What the test channel ("team-relay") was told: replies and bot changes. */
   readonly told: Ref.Ref<Array<string>>;
   /** The thread's projected messages, as the run's final answer is read from them. */
@@ -98,6 +111,11 @@ const makeWorld = Effect.gen(function* () {
     requests: yield* Ref.make(new Map<RuntimeRequestId, OrchestrationV2RuntimeRequest>()),
     runMessage: yield* Ref.make<string | undefined>(undefined),
     launchRace: yield* Ref.make(false),
+    failLaunch: yield* Ref.make<"none" | "before-thread" | "after-thread">("none"),
+    failProjectionRead: yield* Ref.make<"none" | "messages-by-id" | "thread-records">("none"),
+    interruptOnBotSaved: yield* Ref.make(false),
+    sentMessages: yield* Ref.make(new Set<string>()),
+    launchQueue: yield* Queue.unbounded<ThreadLaunchService.ThreadLaunchInput>(),
     told: yield* Ref.make<Array<string>>([]),
     messages: yield* Ref.make<Array<Record<string, unknown>>>([]),
     approvalItems: yield* Ref.make<Array<Record<string, unknown>>>([]),
@@ -111,13 +129,27 @@ const projectionLayer = (world: World) =>
         if (yield* Ref.get(world.launchRace)) return null;
         return (yield* Ref.get(world.threads)).has(threadId) ? ({ id: threadId } as never) : null;
       }),
-    getMessagesById: () => Effect.succeed(new Map()),
+    getMessagesById: (threadId, messageIds) =>
+      Effect.gen(function* () {
+        if ((yield* Ref.get(world.failProjectionRead)) === "messages-by-id") {
+          return yield* Effect.fail(new Error("Projection getMessagesById unavailable.") as never);
+        }
+        const sent = yield* Ref.get(world.sentMessages);
+        return new Map(
+          messageIds
+            .filter((id) => sent.has(`${threadId}\n${id}`))
+            .map((id) => [id, { id, threadId } as never]),
+        );
+      }),
     getThreadRecords: ((
       threadId: ThreadId,
       fields: ReadonlyArray<string>,
       filter?: ProjectionStore.ProjectionRecordFilter,
     ) =>
       Effect.gen(function* () {
+        if ((yield* Ref.get(world.failProjectionRead)) === "thread-records") {
+          return yield* Effect.fail(new Error("Projection getThreadRecords unavailable.") as never);
+        }
         const active = (yield* Ref.get(world.activeRuns)).has(threadId);
         const messageId = yield* Ref.get(world.runMessage);
         const requests = [...(yield* Ref.get(world.requests)).values()];
@@ -258,12 +290,19 @@ const serviceLayer = (
                 Ref.update(world.told, (all) => [...all, `ask:${input.summary ?? ""}`]),
               linkToThread: (threadId) => `/env/${threadId}`,
               botChanged: (change) =>
-                change._tag === "deleted"
-                  ? Ref.update(world.told, (all) => [...all, "deleted"])
-                  : Ref.update(world.told, (all) => [
-                      ...all,
-                      `saved:${change.bot.enabled ? "on" : "off"}`,
-                    ]),
+                Effect.gen(function* () {
+                  if (change._tag === "deleted") {
+                    yield* Ref.update(world.told, (all) => [...all, "deleted"]);
+                    return;
+                  }
+                  if (yield* Ref.get(world.interruptOnBotSaved)) {
+                    return yield* Effect.interrupt;
+                  }
+                  yield* Ref.update(world.told, (all) => [
+                    ...all,
+                    `saved:${change.bot.enabled ? "on" : "off"}`,
+                  ]);
+                }),
             },
           ]),
         ),
@@ -283,6 +322,16 @@ const serviceLayer = (
                   cause: new Error("No orchestration projection exists for this thread."),
                 });
               }
+              const failure = yield* Ref.get(world.failLaunch);
+              if (failure === "before-thread") {
+                return yield* new ThreadLaunchService.ThreadLaunchError({
+                  operation: "create-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: new Error("Provider unavailable."),
+                });
+              }
               yield* world.sql`
                 INSERT OR IGNORE INTO orchestration_v2_projection_threads
                   (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -290,9 +339,27 @@ const serviceLayer = (
                 VALUES (${input.threadId!}, ${input.projectId}, ${input.title}, 'claudeAgent',
                   ${input.runtimeMode}, ${input.interactionMode}, '2026-01-01', '2026-01-01', '{}')
               `.pipe(Effect.orDie);
+              if (failure === "after-thread") {
+                yield* Ref.update(world.threads, (all) => new Set(all).add(input.threadId!));
+                return yield* new ThreadLaunchService.ThreadLaunchError({
+                  operation: "dispatch-message",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: new Error("Initial message dispatch failed."),
+                });
+              }
+              if (
+                input.initialMessage?.messageId !== undefined &&
+                !(yield* Ref.get(world.launchRace))
+              ) {
+                const key = `${input.threadId!}\n${input.initialMessage.messageId}`;
+                yield* Ref.update(world.sentMessages, (all) => new Set(all).add(key));
+              }
             }).pipe(
               Effect.andThen(Ref.update(world.launches, (all) => [...all, input])),
               Effect.andThen(Ref.update(world.threads, (all) => new Set(all).add(input.threadId!))),
+              Effect.andThen(Queue.offer(world.launchQueue, input)),
               Effect.andThen(Ref.get(world.launchRace)),
               Effect.map((resumed) => ({
                 threadId: input.threadId!,
@@ -304,6 +371,13 @@ const serviceLayer = (
         Layer.mock(Orchestrator.OrchestratorV2)({
           dispatch: (command) =>
             Ref.update(world.commands, (all) => [...all, command]).pipe(
+              Effect.andThen(
+                command.type === "message.dispatch"
+                  ? Ref.update(world.sentMessages, (all) =>
+                      new Set(all).add(`${command.threadId}\n${command.messageId}`),
+                    )
+                  : Effect.void,
+              ),
               Effect.as({ sequence: 1 } as never),
             ),
           streamDomainEvents: Stream.empty,
@@ -464,7 +538,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
       const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
         prefix: "t3-bot-onboarding-",
       });
-      yield* run(
+      const created = yield* run(
         world,
         Effect.gen(function* () {
           const bots = yield* BotService.BotService;
@@ -480,12 +554,46 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           const greeting = launches[0]!.initialMessage?.text ?? "";
           assert.include(greeting, "Truly Free (Truly Free Home)");
           assert.include(greeting, "current verified name");
+          assert.include(greeting, "do not ask what your role is");
           assert.include(greeting, "Skip setup questions");
           assert.include(greeting, "Never ask for credentials");
           const agents = yield* bots.brainFileRead({ botId: bot.id, path: "AGENTS.md" as never });
-          assert.include(agents.content, "Answer briefly.");
-          yield* bots.upsert({ ...brainInput, id: bot.id, instructions: "Be kind." });
+          assert.notInclude(agents.content, "Answer briefly.");
+          assert.include(agents.content, "Do not copy or duplicate the standing mission here");
+          // Custom brain preferences survive standing instruction edits without stale mission copies.
+          yield* bots.brainFileWrite({
+            botId: bot.id,
+            path: "AGENTS.md" as never,
+            content: "# Helper\n\n## Confirmed Preferences\n- Use short bullet summaries.\n",
+          });
+          yield* bots.brainFileWrite({
+            botId: bot.id,
+            path: "MEMORY.md" as never,
+            content: "# Memory\n\n- Weekly launch checklist.\n",
+          });
+          const updated = yield* bots.upsert({
+            ...brainInput,
+            id: bot.id,
+            instructions: "Be kind.",
+          });
+          assert.strictEqual(updated.bot.instructions, "Be kind.");
+          assert.strictEqual(updated.bot.rulesRev, 2);
           assert.lengthOf(yield* Ref.get(world.launches), 1);
+          const policy = yield* (yield* BotThreads.BotThreads).forThread(bot.latestThreadId!);
+          assert.strictEqual(policy?.instructions, "Be kind.");
+          const agentsAfter = yield* bots.brainFileRead({
+            botId: bot.id,
+            path: "AGENTS.md" as never,
+          });
+          assert.strictEqual(
+            agentsAfter.content,
+            "# Helper\n\n## Confirmed Preferences\n- Use short bullet summaries.\n",
+          );
+          const memoryAfter = yield* bots.brainFileRead({
+            botId: bot.id,
+            path: "MEMORY.md" as never,
+          });
+          assert.strictEqual(memoryAfter.content, "# Memory\n\n- Weekly launch checklist.\n");
           // A bot in a project, or created off, has no brain to onboard into.
           yield* bots.upsert(botInput({ name: "Plain" }));
           yield* bots.upsert({ ...brainInput, name: "Off", enabled: false });
@@ -519,10 +627,523 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             wakeId: "owner-next",
           });
           assert.strictEqual(followUp.threadId, next.threadId);
+          return { botId: bot.id, threadId: bot.latestThreadId! };
+        }),
+        { baseDir },
+      );
+      // After a simulated restart (fresh service layer over the same DB and brain folder),
+      // the edited standing mission and custom brain files still hold without re-greeting.
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const threads = yield* BotThreads.BotThreads;
+          const saved = (yield* bots.list()).bots.find((entry) => entry.id === created.botId)!;
+          assert.strictEqual(saved.instructions, "Be kind.");
+          assert.strictEqual(saved.rulesRev, 2);
+          const policy = yield* threads.forThread(saved.latestThreadId!);
+          assert.strictEqual(policy?.instructions, "Be kind.");
+          const agents = yield* bots.brainFileRead({
+            botId: saved.id,
+            path: "AGENTS.md" as never,
+          });
+          assert.include(agents.content, "Use short bullet summaries.");
+          const memory = yield* bots.brainFileRead({
+            botId: saved.id,
+            path: "MEMORY.md" as never,
+          });
+          assert.include(memory.content, "Weekly launch checklist.");
+          assert.lengthOf(yield* Ref.get(world.launches), 2);
         }),
         { baseDir },
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "recovers failed creation onboarding via edit, re-enable, restart, or partial launch without duplicate greetings",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "t3-bot-onboarding-recovery-",
+        });
+        const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+
+        // 1. Creation fails onboarding before thread creation -> recovers on edit once without duplicates.
+        yield* Ref.set(world.failLaunch, "before-thread");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const created = yield* bots.upsert({ ...brainInput, name: "Sevro", instructions: "" });
+            assert.isUndefined(created.bot.latestThreadId);
+            assert.lengthOf(yield* Ref.get(world.launches), 0);
+
+            yield* Ref.set(world.failLaunch, "none");
+            const recovered = yield* bots.upsert({
+              ...brainInput,
+              id: created.bot.id,
+              name: "Sevro",
+              instructions: "Lead product decisions.",
+            });
+            assert.isDefined(recovered.bot.latestThreadId);
+            const launches = yield* Ref.get(world.launches);
+            assert.lengthOf(launches, 1);
+            assert.include(launches[0]!.initialMessage?.text ?? "", "do not ask what your role is");
+
+            // Further edits or re-enabling never send a duplicate greeting.
+            yield* bots.upsert({
+              ...brainInput,
+              id: created.bot.id,
+              name: "Sevro",
+              instructions: "Lead product and roadmap decisions.",
+            });
+            yield* bots.setEnabled({ id: created.bot.id, enabled: false });
+            yield* bots.setEnabled({ id: created.bot.id, enabled: true });
+            assert.lengthOf(yield* Ref.get(world.launches), 1);
+            assert.lengthOf(
+              (yield* Ref.get(world.commands)).filter((c) => c.type === "message.dispatch"),
+              0,
+            );
+          }),
+          { baseDir },
+        );
+
+        // 2. Failed onboarding recovers on setEnabled(true), and direct owner chat suppresses late onboarding.
+        yield* Ref.set(world.failLaunch, "before-thread");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot: byEnable } = yield* bots.upsert({ ...brainInput, name: "Scout" });
+            const { bot: byMessage } = yield* bots.upsert({ ...brainInput, name: "Echo" });
+            assert.isUndefined(byEnable.latestThreadId);
+            assert.isUndefined(byMessage.latestThreadId);
+
+            yield* Ref.set(world.failLaunch, "none");
+            const enabled = yield* bots.setEnabled({ id: byEnable.id, enabled: true });
+            assert.isDefined(enabled.bot.latestThreadId);
+            const launchesAfterEnable = yield* Ref.get(world.launches);
+            assert.lengthOf(launchesAfterEnable, 2);
+
+            // Owner messages Echo directly before recovery -> later edits/enables do not re-greet.
+            const direct = yield* bots.message({ botId: byMessage.id, text: "Start on Q4." });
+            assert.isDefined(direct.threadId);
+            yield* bots.upsert({ ...brainInput, id: byMessage.id, name: "Echo" });
+            yield* bots.setEnabled({ id: byMessage.id, enabled: true });
+            assert.lengthOf(yield* Ref.get(world.launches), 3);
+            assert.strictEqual(
+              (yield* Ref.get(world.launches))[2]!.initialMessage?.text,
+              "Start on Q4.",
+            );
+          }),
+          { baseDir },
+        );
+
+        // 3. Partial launch failure (thread created, message failed) recovers by dispatching once;
+        //    repeat wake with the same wakeId is a no-op.
+        yield* Ref.set(world.failLaunch, "after-thread");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot: partial } = yield* bots.upsert({ ...brainInput, name: "Nova" });
+            assert.isDefined(partial.latestThreadId);
+            assert.lengthOf(
+              (yield* Ref.get(world.commands)).filter((c) => c.type === "message.dispatch"),
+              0,
+            );
+
+            yield* Ref.set(world.failLaunch, "none");
+            yield* bots.setEnabled({ id: partial.id, enabled: true });
+            const dispatches = (yield* Ref.get(world.commands)).filter(
+              (c) => c.type === "message.dispatch",
+            );
+            assert.lengthOf(dispatches, 1);
+
+            // Re-running enable or repeating the same wakeId never duplicates the greeting.
+            yield* bots.setEnabled({ id: partial.id, enabled: true });
+            yield* bots.wake({
+              botId: partial.id,
+              channel: "t3",
+              conversationKey: "onboarding",
+              wakeId: "onboarding",
+              asker: BotThreads.T3_OWNER_ASKER,
+              text: "duplicate?",
+            });
+            assert.lengthOf(
+              (yield* Ref.get(world.commands)).filter((c) => c.type === "message.dispatch"),
+              1,
+            );
+          }),
+          { baseDir },
+        );
+
+        // 4. Restart (`start()`) recovers pending onboarding once without duplicating on next restart.
+        const takeLaunchFor = (title: string) =>
+          Effect.gen(function* () {
+            for (;;) {
+              const launch = yield* Queue.take(world.launchQueue);
+              if (launch.title === title) return launch;
+            }
+          });
+        yield* Queue.clear(world.launchQueue);
+        yield* Ref.set(world.failLaunch, "before-thread");
+        let restartBotId!: BotId;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert({ ...brainInput, name: "Astra", instructions: "" });
+            restartBotId = bot.id;
+            assert.isUndefined(bot.latestThreadId);
+          }),
+          { baseDir },
+        );
+        yield* Ref.set(world.failLaunch, "none");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            yield* bots.start();
+            const recoveredLaunch = yield* takeLaunchFor("Astra");
+            assert.include(
+              recoveredLaunch.initialMessage?.text ?? "",
+              "has not written standing instructions yet",
+            );
+            const recovered = (yield* bots.list()).bots.find((entry) => entry.id === restartBotId)!;
+            assert.strictEqual(recovered.latestThreadId, recoveredLaunch.threadId);
+            const astraLaunches = (yield* Ref.get(world.launches)).filter(
+              (entry) => entry.title === "Astra",
+            );
+            assert.lengthOf(astraLaunches, 1);
+          }).pipe(Effect.scoped),
+          { baseDir },
+        );
+        // On a second restart with another pending bot, only the new pending bot launches (Astra is skipped).
+        yield* Ref.set(world.failLaunch, "before-thread");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            yield* bots.upsert({ ...brainInput, name: "Vega" });
+          }),
+          { baseDir },
+        );
+        yield* Ref.set(world.failLaunch, "none");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            yield* bots.start();
+            yield* takeLaunchFor("Vega");
+            const astraLaunches = (yield* Ref.get(world.launches)).filter(
+              (entry) => entry.title === "Astra",
+            );
+            const vegaLaunches = (yield* Ref.get(world.launches)).filter(
+              (entry) => entry.title === "Vega",
+            );
+            assert.lengthOf(astraLaunches, 1);
+            assert.lengthOf(vegaLaunches, 1);
+          }).pipe(Effect.scoped),
+          { baseDir },
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "persists pending onboarding atomically across a pre-wake crash, avoids fake failures, and fails closed on read errors",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "t3-bot-onboarding-crash-",
+        });
+        const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+        const takeOnboardingLaunchFor = (title: string) =>
+          Effect.gen(function* () {
+            for (;;) {
+              const launch = yield* Queue.take(world.launchQueue);
+              if (
+                launch.title === title &&
+                (launch.initialMessage?.messageId?.endsWith(":onboarding") ?? false)
+              ) {
+                return launch;
+              }
+            }
+          });
+        const launchesFor = (title: string) =>
+          Ref.get(world.launches).pipe(
+            Effect.map((all) =>
+              all.filter(
+                (entry) =>
+                  entry.title === title &&
+                  !(entry.initialMessage?.messageId?.includes(":behaviour:") ?? false),
+              ),
+            ),
+          );
+        const dispatchesFor = (threadId: ThreadId) =>
+          Ref.get(world.commands).pipe(
+            Effect.map((all) =>
+              all.filter(
+                (command) => command.type === "message.dispatch" && command.threadId === threadId,
+              ),
+            ),
+          );
+
+        // 1. Successful creation records no fake failed audit entry.
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert({ ...brainInput, name: "CleanStart" });
+            const launches = yield* launchesFor("CleanStart");
+            assert.lengthOf(launches, 1);
+            assert.strictEqual(
+              launches[0]!.initialMessage?.messageId,
+              MessageId.make(`bot-wake:${bot.id}:onboarding`),
+            );
+            const audit = yield* auditRows(bot.id);
+            assert.isFalse(audit.some((row) => row.outcome === "failed"));
+            assert.isTrue(
+              audit.some(
+                (row) =>
+                  row.kind === "admin" && row.subject === "onboarding" && row.outcome === "ok",
+              ),
+            );
+          }),
+          { baseDir },
+        );
+
+        // 2. Process exit after creation commit but before first wake recovers exactly once on restart.
+        yield* Queue.clear(world.launchQueue);
+        let crashedBotId!: BotId;
+        yield* Ref.set(world.interruptOnBotSaved, true);
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const exit = yield* bots
+              .upsert({ ...brainInput, name: "CrashRecover", instructions: "" })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+            const persisted = (yield* bots.list()).bots.find(
+              (entry) => entry.name === "CrashRecover",
+            )!;
+            assert.isDefined(persisted);
+            crashedBotId = persisted.id;
+            assert.isUndefined(persisted.latestThreadId);
+            assert.lengthOf(yield* launchesFor("CrashRecover"), 0);
+            const auditBeforeRestart = yield* auditRows(crashedBotId);
+            assert.isFalse(auditBeforeRestart.some((row) => row.outcome === "failed"));
+            assert.isTrue(
+              auditBeforeRestart.some(
+                (row) =>
+                  row.kind === "admin" && row.subject === "onboarding" && row.outcome === "pending",
+              ),
+            );
+          }),
+          { baseDir },
+        );
+        yield* Ref.set(world.interruptOnBotSaved, false);
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            yield* bots.start();
+            const recoveredLaunch = yield* takeOnboardingLaunchFor("CrashRecover");
+            assert.strictEqual(
+              recoveredLaunch.initialMessage?.messageId,
+              MessageId.make(`bot-wake:${crashedBotId}:onboarding`),
+            );
+            const auditAfterRestart = yield* auditRows(crashedBotId);
+            assert.isFalse(auditAfterRestart.some((row) => row.outcome === "failed"));
+            assert.isTrue(
+              auditAfterRestart.some(
+                (row) =>
+                  row.kind === "admin" && row.subject === "onboarding" && row.outcome === "ok",
+              ),
+            );
+            // Follow-up edit and enable never duplicate the greeting.
+            yield* bots.upsert({ ...brainInput, id: crashedBotId, name: "CrashRecover" });
+            yield* bots.setEnabled({ id: crashedBotId, enabled: true });
+            assert.lengthOf(yield* launchesFor("CrashRecover"), 1);
+          }).pipe(Effect.scoped),
+          { baseDir },
+        );
+
+        // 3. Crash before first wake followed by a direct owner message suppresses any late greeting.
+        let messagedBotId!: BotId;
+        yield* Ref.set(world.interruptOnBotSaved, true);
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const exit = yield* bots
+              .upsert({ ...brainInput, name: "CrashMessaged" })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+            messagedBotId = (yield* bots.list()).bots.find(
+              (entry) => entry.name === "CrashMessaged",
+            )!.id;
+          }),
+          { baseDir },
+        );
+        yield* Ref.set(world.interruptOnBotSaved, false);
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            yield* bots.message({ botId: messagedBotId, text: "Owner spoke first." });
+          }),
+          { baseDir },
+        );
+
+        // 4. Disabled / imported-style bots (created disabled with brain files) never onboard on enable or restart.
+        let disabledBotId!: BotId;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert({
+              ...brainInput,
+              name: "ImportedDisabled",
+              enabled: false,
+            });
+            disabledBotId = bot.id;
+            yield* bots.brainFileWrite({
+              botId: bot.id,
+              path: "AGENTS.md" as never,
+              content: "# ImportedDisabled\n\nRestored from bundle.\n",
+            });
+            assert.isFalse((yield* auditRows(bot.id)).some((row) => row.subject === "onboarding"));
+            yield* bots.setEnabled({ id: bot.id, enabled: true });
+            yield* bots.upsert({
+              ...brainInput,
+              id: bot.id,
+              name: "ImportedDisabled",
+              enabled: true,
+            });
+            assert.lengthOf(yield* launchesFor("ImportedDisabled"), 0);
+          }),
+          { baseDir },
+        );
+
+        // Run a restart pass with a sentinel pending bot so we wait deterministically for recovery to finish.
+        yield* Queue.clear(world.launchQueue);
+        yield* Ref.set(world.interruptOnBotSaved, true);
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const exit = yield* bots
+              .upsert({ ...brainInput, name: "SentinelBot" })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+          }),
+          { baseDir },
+        );
+        yield* Ref.set(world.interruptOnBotSaved, false);
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            yield* bots.start();
+            yield* takeOnboardingLaunchFor("SentinelBot");
+            assert.lengthOf(yield* launchesFor("CrashRecover"), 1);
+            assert.lengthOf(yield* launchesFor("ImportedDisabled"), 0);
+            const messagedLaunches = yield* launchesFor("CrashMessaged");
+            assert.lengthOf(messagedLaunches, 1);
+            assert.strictEqual(messagedLaunches[0]!.initialMessage?.text, "Owner spoke first.");
+            const messagedAudit = yield* auditRows(messagedBotId);
+            assert.isFalse(messagedAudit.some((row) => row.outcome === "failed"));
+            assert.isTrue(
+              messagedAudit.some(
+                (row) =>
+                  row.kind === "admin" &&
+                  row.subject === "onboarding" &&
+                  row.outcome === "suppressed",
+              ),
+            );
+            assert.isFalse(
+              (yield* auditRows(disabledBotId)).some((row) => row.subject === "onboarding"),
+            );
+          }).pipe(Effect.scoped),
+          { baseDir },
+        );
+
+        // 5. Failed state reads never masquerade as proof no conversation exists.
+        yield* Ref.set(world.failLaunch, "after-thread");
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot: withOwnerMessage } = yield* bots.upsert({
+              ...brainInput,
+              name: "ReadFailOwner",
+            });
+            const { bot: emptyThread } = yield* bots.upsert({
+              ...brainInput,
+              name: "ReadFailEmpty",
+            });
+            const ownerThreadId = withOwnerMessage.latestThreadId!;
+            const emptyThreadId = emptyThread.latestThreadId!;
+            // Owner wrote directly into the onboarding thread before recovery ran.
+            yield* Ref.update(world.messages, (all) => [
+              ...all,
+              {
+                id: "owner-direct-1",
+                threadId: ownerThreadId,
+                runId: "run-owner",
+                role: "user",
+                streaming: false,
+                text: "Here is my first request.",
+                createdAt: DateTime.makeUnsafe("2026-12-09T00:00:01.000Z"),
+              },
+            ]);
+
+            yield* Ref.set(world.failLaunch, "none");
+            yield* Ref.set(world.failProjectionRead, "messages-by-id");
+            yield* bots.setEnabled({ id: withOwnerMessage.id, enabled: true });
+            yield* bots.upsert({ ...brainInput, id: withOwnerMessage.id, name: "ReadFailOwner" });
+            assert.lengthOf(yield* dispatchesFor(ownerThreadId), 0);
+
+            yield* Ref.set(world.failProjectionRead, "thread-records");
+            yield* bots.setEnabled({ id: withOwnerMessage.id, enabled: true });
+            yield* bots.setEnabled({ id: emptyThread.id, enabled: true });
+            assert.lengthOf(yield* dispatchesFor(ownerThreadId), 0);
+            assert.lengthOf(yield* dispatchesFor(emptyThreadId), 0);
+
+            // Once reads succeed, the thread with an owner message suppresses onboarding,
+            // while the genuinely empty thread recovers once.
+            yield* Ref.set(world.failProjectionRead, "none");
+            yield* bots.setEnabled({ id: withOwnerMessage.id, enabled: true });
+            assert.lengthOf(yield* dispatchesFor(ownerThreadId), 0);
+            assert.isTrue(
+              (yield* auditRows(withOwnerMessage.id)).some(
+                (row) =>
+                  row.kind === "admin" &&
+                  row.subject === "onboarding" &&
+                  row.outcome === "suppressed",
+              ),
+            );
+
+            yield* bots.setEnabled({ id: emptyThread.id, enabled: true });
+            const recoveredDispatches = yield* dispatchesFor(emptyThreadId);
+            assert.lengthOf(recoveredDispatches, 1);
+            assert.strictEqual(
+              recoveredDispatches[0]!.type === "message.dispatch"
+                ? recoveredDispatches[0]!.messageId
+                : undefined,
+              MessageId.make(`bot-wake:${emptyThread.id}:onboarding`),
+            );
+            yield* bots.setEnabled({ id: emptyThread.id, enabled: true });
+            assert.lengthOf(yield* dispatchesFor(emptyThreadId), 1);
+          }),
+          { baseDir },
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("lets the owner audit and edit a brain bot's files, and nothing outside them", () =>
@@ -1819,5 +2440,108 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "runs beforeCreateCommit inside the new bot transaction before tellChannels and wake, rolls back on failure, and skips updates",
+    () =>
+      Effect.gen(function* () {
+        class HookRejected extends Schema.TaggedError<HookRejected>()("HookRejected", {}) {}
+
+        const world = yield* makeWorld;
+        const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "t3-bot-before-create-commit-",
+        });
+        const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const sql = yield* SqlClient.SqlClient;
+            const hookCalls = yield* Ref.make<Array<BotId>>([]);
+
+            // 1. Hook failure rolls back bot, behaviours, audit, and hook writes; skips channels and wake.
+            const failed = yield* bots
+              .upsert(
+                { ...brainInput, name: "RolledBack" },
+                {
+                  beforeCreateCommit: (botId) =>
+                    Effect.gen(function* () {
+                      yield* Ref.update(hookCalls, (all) => [...all, botId]);
+                      const rows = yield* sql<{ readonly bot_id: string }>`
+                        SELECT bot_id FROM bot WHERE bot_id = ${botId}
+                      `;
+                      assert.lengthOf(rows, 1);
+                      yield* sql.withTransaction(
+                        sql`
+                          INSERT INTO fork_seeded_default (key, seeded_at)
+                          VALUES ('hook-rollback-test', '2026-12-15T00:00:00.000Z')
+                        `,
+                      );
+                      return yield* new HookRejected();
+                    }),
+                },
+              )
+              .pipe(Effect.flip);
+            assert.strictEqual(failed._tag, "HookRejected");
+            assert.lengthOf(yield* Ref.get(hookCalls), 1);
+            const rolledBackId = (yield* Ref.get(hookCalls))[0]!;
+            assert.lengthOf(yield* sql`SELECT bot_id FROM bot WHERE bot_id = ${rolledBackId}`, 0);
+            assert.lengthOf(
+              yield* sql`SELECT bot_id FROM bot_behaviour WHERE bot_id = ${rolledBackId}`,
+              0,
+            );
+            assert.lengthOf(yield* auditRows(rolledBackId), 0);
+            assert.lengthOf(
+              yield* sql`SELECT key FROM fork_seeded_default WHERE key = 'hook-rollback-test'`,
+              0,
+            );
+            assert.lengthOf(yield* Ref.get(world.told), 0);
+            assert.lengthOf(yield* Ref.get(world.launches), 0);
+
+            // 2. Hook success commits nested SQL atomically with the new bot before tellChannels/wake.
+            const { bot } = yield* bots.upsert(
+              { ...brainInput, name: "CommittedHook" },
+              {
+                beforeCreateCommit: (botId) =>
+                  Effect.gen(function* () {
+                    yield* Ref.update(hookCalls, (all) => [...all, botId]);
+                    // Neither channel notification nor onboarding launch has fired yet.
+                    assert.lengthOf(yield* Ref.get(world.told), 0);
+                    assert.lengthOf(yield* Ref.get(world.launches), 0);
+                    yield* sql.withTransaction(
+                      sql`
+                        INSERT INTO fork_seeded_default (key, seeded_at)
+                        VALUES ('hook-commit-test', '2026-12-15T00:00:00.000Z')
+                      `,
+                    );
+                  }),
+              },
+            );
+            assert.lengthOf(yield* Ref.get(hookCalls), 2);
+            assert.strictEqual((yield* Ref.get(hookCalls))[1], bot.id);
+            assert.lengthOf(
+              yield* sql`SELECT key FROM fork_seeded_default WHERE key = 'hook-commit-test'`,
+              1,
+            );
+            assert.deepStrictEqual(yield* Ref.get(world.told), ["saved:on"]);
+            assert.lengthOf(yield* Ref.get(world.launches), 1);
+
+            // 3. Updating an existing bot never runs beforeCreateCommit.
+            yield* bots.upsert(
+              { ...brainInput, id: bot.id, name: "CommittedHookRenamed" },
+              {
+                beforeCreateCommit: (botId) =>
+                  Ref.update(hookCalls, (all) => [...all, botId]).pipe(
+                    Effect.andThen(Effect.fail(new HookRejected())),
+                  ),
+              },
+            );
+            assert.lengthOf(yield* Ref.get(hookCalls), 2);
+          }),
+          { baseDir },
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

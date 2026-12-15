@@ -27,11 +27,17 @@ export function isUndeliveredMailboxSteer(
   const message = projection.messages.find((candidate) => candidate.id === messageId);
   if (message?.delegatedCompletion === undefined) return false;
   const run = projection.runs.find((candidate) => candidate.id === message.runId);
+  const turnStatus =
+    run === undefined
+      ? undefined
+      : latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status;
   return (
     run !== undefined &&
     run.userMessageId !== message.id &&
     (["completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(run.status) ||
-      latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status ===
-        "completed")
+      turnStatus === "completed" ||
+      turnStatus === "failed" ||
+      turnStatus === "interrupted" ||
+      turnStatus === "cancelled")
   );
 }

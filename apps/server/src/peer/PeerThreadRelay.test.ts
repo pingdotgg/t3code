@@ -8,6 +8,7 @@ import {
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
+  TeamRelayError,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -35,8 +36,10 @@ import * as ServerHttp from "../http.ts";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -90,30 +93,36 @@ const serveBox = Effect.gen(function* () {
 });
 
 /** A, holding the link and relaying B's threads to its own clients. */
-const makeLaptop = Effect.gen(function* () {
-  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-  const answered = yield* Queue.unbounded<number>();
-  const relay = yield* PeerThreadRelay.layer.pipe(
-    Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(
-      Layer.effect(
-        HttpClient.HttpClient,
-        Effect.map(
+const makeLaptopWith = <E = never>(
+  extra: Layer.Layer<ManagedPolicy.ManagedPolicy | TeamRelay.TeamRelay, E> = Layer.empty as never,
+) =>
+  Effect.gen(function* () {
+    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const answered = yield* Queue.unbounded<number>();
+    const relay = yield* PeerThreadRelay.layer.pipe(
+      Layer.provide(extra),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(
+        Layer.effect(
           HttpClient.HttpClient,
-          HttpClient.tap((response) => Queue.offer(answered, response.status)),
-        ),
-      ).pipe(Layer.provide(FetchHttpClient.layer)),
-    ),
-    Layer.build,
-  );
-  return {
-    links: Context.get(linking, PeerLinks.PeerLinks),
-    settings: Context.get(linking, ServerSettings.ServerSettingsService),
-    relay: Context.get(relay, PeerThreadRelay.PeerThreadRelay),
-    /** The status of each answer the relay got, once its headers arrived. */
-    answered,
-  };
-});
+          Effect.map(
+            HttpClient.HttpClient,
+            HttpClient.tap((response) => Queue.offer(answered, response.status)),
+          ),
+        ).pipe(Layer.provide(FetchHttpClient.layer)),
+      ),
+      Layer.build,
+    );
+    return {
+      links: Context.get(linking, PeerLinks.PeerLinks),
+      settings: Context.get(linking, ServerSettings.ServerSettingsService),
+      relay: Context.get(relay, PeerThreadRelay.PeerThreadRelay),
+      /** The status of each answer the relay got, once its headers arrived. */
+      answered,
+    };
+  });
+
+const makeLaptop = makeLaptopWith();
 
 const encodeStreamItem = Schema.encodeSync(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
@@ -428,4 +437,186 @@ it.effect(
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+type OwnershipState =
+  | { readonly kind: "signed_in"; readonly personId: string }
+  | { readonly kind: "signed_out" };
+
+const makePrivateOwnershipLayer = (
+  privateEnvironmentId: EnvironmentId,
+  relayState: Ref.Ref<OwnershipState>,
+  whoamiCalls: Ref.Ref<number>,
+) =>
+  Layer.merge(
+    ManagedPolicy.layerTest({
+      schemaVersion: 1,
+      organization: "Acme",
+      privateBotEnvironment: {
+        environmentId: privateEnvironmentId,
+        ownerPersonId: "owner-1",
+      },
+    }),
+    Layer.mock(TeamRelay.TeamRelay)({
+      call: (method) => {
+        if (method !== "teamrelay.whoami") {
+          return Effect.fail(new TeamRelayError({ reason: "refused", detail: "unexpected" }));
+        }
+        return Ref.update(whoamiCalls, (count) => count + 1).pipe(
+          Effect.andThen(Ref.get(relayState)),
+          Effect.flatMap((state) =>
+            state.kind === "signed_out"
+              ? Effect.fail(
+                  new TeamRelayError({ reason: "refused", status: 403, detail: "signed out" }),
+                )
+              : Effect.succeed({
+                  personId: state.personId,
+                  email: "owner@example.com",
+                  displayName: "Owner",
+                  orgRole: "member",
+                }),
+          ),
+        );
+      },
+    }),
+  );
+
+it.effect(
+  "closes an active idle private thread subscription on sign-out or account change and delivers no later updates",
+  () =>
+    Effect.forEach(
+      [{ kind: "signed_out" } as const, { kind: "signed_in", personId: "owner-2" } as const],
+      (nextState) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const relayState = yield* Ref.make<OwnershipState>({
+              kind: "signed_in",
+              personId: "owner-1",
+            });
+            const whoamiCalls = yield* Ref.make(0);
+            const b = yield* serveBox;
+            const a = yield* makeLaptopWith(
+              makePrivateOwnershipLayer(box.environmentId, relayState, whoamiCalls),
+            );
+            yield* linkTo(a.links, b, "read-only");
+
+            const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+            const subscription = yield* a.relay.subscribe(input).pipe(
+              Stream.runForEach((item) => Queue.offer(received, item)),
+              Effect.flip,
+              Effect.forkScoped,
+            );
+
+            expect((yield* Queue.take(received)).kind).toBe("snapshot");
+            expect(yield* Ref.get(whoamiCalls)).toBe(1);
+
+            // Live updates do not trigger per-event ownership checks.
+            yield* Queue.offer(b.live, archived(8));
+            yield* Queue.offer(b.live, archived(9));
+            expect(yield* Queue.take(received)).toMatchObject({ kind: "event", sequence: 8 });
+            expect(yield* Queue.take(received)).toMatchObject({ kind: "event", sequence: 9 });
+            expect(yield* Ref.get(whoamiCalls)).toBe(1);
+
+            // Lose ownership while the stream is completely idle.
+            yield* Ref.set(relayState, nextState);
+            yield* TestClock.adjust(Duration.seconds(30));
+
+            const failure = yield* Fiber.join(subscription);
+            expect(failure).toMatchObject({ reason: "rejected", label: "Box" });
+            expect(failure.message).toContain("Unable to verify the owner of this private machine");
+            expect(failure.message).not.toContain("owner-1");
+            yield* Deferred.await(b.closed);
+
+            // Later updates on the peer cannot reach the closed subscription.
+            yield* Queue.offer(b.live, archived(10));
+            expect(yield* Queue.size(received)).toBe(0);
+
+            const callsAfterClose = yield* Ref.get(whoamiCalls);
+            expect(callsAfterClose).toBe(2);
+            yield* TestClock.adjust(Duration.minutes(2));
+            expect(yield* Ref.get(whoamiCalls)).toBe(callsAfterClose);
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+      { discard: true },
+    ),
+);
+
+it.effect(
+  "keeps a private thread subscription alive while the owner stays valid and cancels checks cleanly on unsubscribe",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const relayState = yield* Ref.make<OwnershipState>({
+          kind: "signed_in",
+          personId: "owner-1",
+        });
+        const whoamiCalls = yield* Ref.make(0);
+        const b = yield* serveBox;
+        const a = yield* makeLaptopWith(
+          makePrivateOwnershipLayer(box.environmentId, relayState, whoamiCalls),
+        );
+        yield* linkTo(a.links, b, "read-only");
+
+        const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const subscription = yield* a.relay.subscribe(input).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+
+        expect((yield* Queue.take(received)).kind).toBe("snapshot");
+        expect(yield* Ref.get(whoamiCalls)).toBe(1);
+
+        yield* TestClock.adjust(Duration.seconds(30));
+        expect(yield* Ref.get(whoamiCalls)).toBe(2);
+        yield* TestClock.adjust(Duration.seconds(30));
+        expect(yield* Ref.get(whoamiCalls)).toBe(3);
+
+        yield* Queue.offer(b.live, archived(11));
+        expect(yield* Queue.take(received)).toMatchObject({ kind: "event", sequence: 11 });
+
+        yield* Fiber.interrupt(subscription);
+        yield* Deferred.await(b.closed);
+
+        const callsAfterCancel = yield* Ref.get(whoamiCalls);
+        yield* TestClock.adjust(Duration.minutes(5));
+        expect(yield* Ref.get(whoamiCalls)).toBe(callsAfterCancel);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("does not run ownership checks or interrupt ordinary shared link subscriptions", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const relayState = yield* Ref.make<OwnershipState>({ kind: "signed_out" });
+      const whoamiCalls = yield* Ref.make(0);
+      const b = yield* serveBox;
+      const a = yield* makeLaptopWith(
+        makePrivateOwnershipLayer(
+          EnvironmentId.make("environment-private-vm"),
+          relayState,
+          whoamiCalls,
+        ),
+      );
+      yield* linkTo(a.links, b, "read-only");
+
+      const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const subscription = yield* a.relay.subscribe(input).pipe(
+        Stream.runForEach((item) => Queue.offer(received, item)),
+        Effect.forkScoped,
+      );
+
+      expect((yield* Queue.take(received)).kind).toBe("snapshot");
+      expect(yield* Ref.get(whoamiCalls)).toBe(0);
+
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(yield* Ref.get(whoamiCalls)).toBe(0);
+
+      yield* Queue.offer(b.live, archived(12));
+      expect(yield* Queue.take(received)).toMatchObject({ kind: "event", sequence: 12 });
+
+      yield* Fiber.interrupt(subscription);
+      yield* Deferred.await(b.closed);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

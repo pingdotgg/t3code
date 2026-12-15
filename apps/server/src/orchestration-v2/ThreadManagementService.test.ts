@@ -215,6 +215,42 @@ it.effect("a bot helper respects the destination project's provider restriction"
 });
 
 it.effect(
+  "a bot helper dispatches when the destination project enables the provider even if the parent project disabled it",
+  () => {
+    const parentProjectId = ProjectId.make("project:thread-management:chokepoint");
+    const destinationProjectId = ProjectId.make("project:destination-enabled");
+    const instanceId = ProviderInstanceId.make("codex_work");
+    const dispatched: Array<string> = [];
+    const layerTest = layerDispatchChokepointTest(
+      ServerSettings.layerTest({
+        providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+        projectSettingsOverrides: {
+          [parentProjectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+        },
+      }),
+    )(dispatched);
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* threads.dispatch({
+        type: "delegated_task.project.request",
+        projectId: destinationProjectId,
+        commandId: CommandId.make("command:project-helper-enabled"),
+        parentThreadId: ThreadId.make("thread:thread-management:chokepoint"),
+        parentRunId: RunId.make("run:owner"),
+        parentNodeId: NodeId.make("node:owner"),
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        task: "Inspect the destination repository.",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      expect(dispatched).toEqual(["delegated_task.project.request"]);
+    }).pipe(Effect.provide(layerTest));
+  },
+);
+
+it.effect(
   "a replay of an already-accepted command id dispatches despite the instance now being disabled",
   () => {
     const projectId = ProjectId.make("project:thread-management:chokepoint");

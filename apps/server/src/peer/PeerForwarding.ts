@@ -9,6 +9,8 @@ import {
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
+  type Project,
+  ProjectId,
   RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -21,12 +23,28 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
-import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import {
+  assertRemoteBotProjectAllowed,
+  isHiddenBotProject,
+  isRemoteBotListUnavailable,
+  RemoteBotListTool,
+  remoteBrainRootsFromBotPaths,
+  RemoteProjectReadTool,
+  resolveEffectiveCallerRuntimeMode,
+} from "../mcp/botOrchestrationAccess.ts";
+import { resolveRuntimeMode, runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { privateBotBinding, privateEnvironment } from "./privateBotEnvironment.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import {
+  assertPrivateEnvironmentOwner,
+  capturePrivateBotOwnershipDeps,
+  checkPrivateEnvironmentAccess,
+  privateBotBindingWith,
+} from "./privateBotEnvironment.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
@@ -116,6 +134,9 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const crypto = yield* Digest.Digest;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const ownershipDeps = yield* capturePrivateBotOwnershipDeps;
+  const constructedBots = yield* Effect.serviceOption(BotThreads.BotThreads);
+  const constructedPolicy = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
 
   /**
    * The caller's own limits and thread, which travel with every forwarded call: the peer sees only the
@@ -129,6 +150,26 @@ const make = Effect.gen(function* () {
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
     );
+
+  const isBotCaller = Effect.fnUntraced(function* (scope: Scope) {
+    if (scope.capabilities.has("bot")) return true;
+    if (scope.thread === undefined) return false;
+    const bots = Option.orElse(
+      yield* Effect.serviceOption(BotThreads.BotThreads),
+      () => constructedBots,
+    );
+    if (Option.isNone(bots)) return false;
+    const bot = yield* bots.value
+      .forThread(scope.thread.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (bot === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "Unable to verify bot permissions for this thread.",
+      });
+    }
+    return bot !== undefined;
+  });
 
   /**
    * Every caller here reaches the peer as the one link session, so a retry
@@ -164,20 +205,31 @@ const make = Effect.gen(function* () {
   });
 
   /** Tool and contract schemas are plain data: they encode and decode without services. */
-  const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
+  const prepareForward = Effect.fn("PeerForwarding.prepareForward")(function* (
     scope: Scope,
-    toolName: string,
     parameters: Schema.Top,
-    success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
   ) {
-    const { caller, limits } = yield* forwardingCaller(scope);
+    const { caller, limits: rawLimits } = yield* forwardingCaller(scope);
+    const effective = yield* resolveEffectiveCallerRuntimeMode({
+      scope,
+      fallbackRuntimeMode: rawLimits.runtimeMode,
+      botThreads: constructedBots,
+      managedPolicy: constructedPolicy,
+    });
+    const limits = { ...rawLimits, runtimeMode: effective.runtimeMode };
+    // Recheck private-machine ownership on every forwarded call (discovery, execution, read, wait,
+    // and interrupt), so a sign-out or account switch invalidates stale listings and active sessions.
+    yield* assertPrivateEnvironmentOwner(environmentId, ownershipDeps);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
+    if (isRuntimeMode(args.runtimeMode)) {
+      yield* resolveRuntimeMode(limits.runtimeMode, args.runtimeMode);
+    }
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
       return yield* new OrchestratorMcpFailure({
@@ -197,6 +249,90 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    const isBot = scope.capabilities.has("bot") || effective.bot !== undefined;
+    return { args, limits, sender, isBot };
+  });
+
+  const forwardDirect = Effect.fn("PeerForwarding.forwardDirect")(function* <A>(
+    scope: Scope,
+    toolName: string,
+    parameters: Schema.Top,
+    success: Schema.Top,
+    environmentId: EnvironmentId,
+    params: unknown,
+  ) {
+    const { args, limits, sender } = yield* prepareForward(
+      scope,
+      parameters,
+      environmentId,
+      params,
+    );
+    return yield* peers.call({
+      environmentId,
+      tool: toolName,
+      arguments: args,
+      limits,
+      ...(sender === undefined ? {} : { sender }),
+      success: success as Schema.Decoder<A>,
+    });
+  });
+
+  const loadRemoteBrainRoots = Effect.fn("PeerForwarding.loadRemoteBrainRoots")(function* (
+    scope: Scope,
+    environmentId: EnvironmentId,
+  ) {
+    return yield* forwardDirect<{ readonly bots: ReadonlyArray<{ readonly brainPath?: string }> }>(
+      scope,
+      RemoteBotListTool.name,
+      RemoteBotListTool.parametersSchema,
+      RemoteBotListTool.successSchema,
+      environmentId,
+      { includeDisabled: true },
+    ).pipe(
+      Effect.map((listed) => remoteBrainRootsFromBotPaths(listed.bots.map((bot) => bot.brainPath))),
+      Effect.catchIf(isRemoteBotListUnavailable, () => Effect.succeed<ReadonlyArray<string>>([])),
+    );
+  });
+
+  const validateRemoteBotProjectId = Effect.fn("PeerForwarding.validateRemoteBotProjectId")(
+    function* (scope: Scope, environmentId: EnvironmentId, projectId: ProjectId) {
+      const project = yield* forwardDirect<Project>(
+        scope,
+        RemoteProjectReadTool.name,
+        RemoteProjectReadTool.parametersSchema,
+        RemoteProjectReadTool.successSchema,
+        environmentId,
+        { projectId },
+      );
+      yield* assertRemoteBotProjectAllowed(project);
+      const remoteBrainRoots = yield* loadRemoteBrainRoots(scope, environmentId);
+      if (remoteBrainRoots.length > 0) {
+        yield* assertRemoteBotProjectAllowed(project, remoteBrainRoots);
+      }
+    },
+  );
+
+  const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
+    scope: Scope,
+    toolName: string,
+    parameters: Schema.Top,
+    success: Schema.Top,
+    environmentId: EnvironmentId,
+    params: unknown,
+  ) {
+    const { args, limits, sender, isBot } = yield* prepareForward(
+      scope,
+      parameters,
+      environmentId,
+      params,
+    );
+    if (
+      isBot &&
+      (toolName === "t3_thread_launch" || toolName === "orchestrator_capabilities") &&
+      typeof args.projectId === "string"
+    ) {
+      yield* validateRemoteBotProjectId(scope, environmentId, ProjectId.make(args.projectId));
+    }
     return yield* peers.call({
       environmentId,
       tool: toolName,
@@ -267,36 +403,68 @@ const make = Effect.gen(function* () {
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
     const newest = newestPage(tool.name, params);
-    const forwarded: Effect.Effect<
-      Tool.Success<typeof tool>,
-      OrchestratorMcpFailure
-    > = tool.name === "t3_thread_wait"
-      ? (waitForThread(
-          scope,
-          environmentId,
-          params as OrchestratorMcpThreadWaitInput,
-        ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
-      : newest === undefined
-        ? forwardTool(params)
-        : readNewestOrRetry(forwardTool, newest, params);
-    if (!scope.capabilities.has("bot")) return Effect.andThen(requireEnabled, forwarded);
-    return Effect.gen(function* () {
-      yield* requireEnabled;
-      // Recheck at dispatch, including after provider and project discovery.
-      // A different sign-in cannot use a stale listing to send work to this machine.
-      const binding = yield* privateBotBinding;
-      if (
-        binding?.environmentId === environmentId &&
-        (yield* privateEnvironment) !== environmentId
-      ) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "Unable to verify the owner of this private machine. Check your TruSphere sign-in in TruCode.",
-        });
-      }
-      return yield* forwarded;
-    });
+    const forwarded: Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> = Effect.gen(
+      function* () {
+        const result =
+          tool.name === "t3_thread_wait"
+            ? ((yield* waitForThread(
+                scope,
+                environmentId,
+                params as OrchestratorMcpThreadWaitInput,
+              )) as Tool.Success<typeof tool>)
+            : newest === undefined
+              ? yield* forwardTool(params)
+              : yield* readNewestOrRetry(forwardTool, newest, params);
+        if (tool.name !== "t3_project_read" && tool.name !== "t3_project_list") return result;
+        if (!(yield* isBotCaller(scope))) return result;
+        if (tool.name === "t3_project_read") {
+          const project = result as unknown as Project;
+          if (yield* isHiddenBotProject(project, true)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "The project was not found.",
+            });
+          }
+          const remoteBrainRoots = yield* loadRemoteBrainRoots(scope, environmentId);
+          if (
+            remoteBrainRoots.length > 0 &&
+            (yield* isHiddenBotProject(project, true, remoteBrainRoots))
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "The project was not found.",
+            });
+          }
+          return result;
+        }
+        if (tool.name === "t3_project_list") {
+          const page = result as unknown as {
+            readonly projects: ReadonlyArray<Project>;
+            readonly nextCursor: number | null;
+          };
+          const nonBuiltin: Array<Project> = [];
+          for (const project of page.projects) {
+            if (yield* isHiddenBotProject(project, true)) continue;
+            nonBuiltin.push(project);
+          }
+          if (nonBuiltin.length === 0) {
+            return { ...page, projects: nonBuiltin } as Tool.Success<typeof tool>;
+          }
+          const remoteBrainRoots = yield* loadRemoteBrainRoots(scope, environmentId);
+          if (remoteBrainRoots.length === 0) {
+            return { ...page, projects: nonBuiltin } as Tool.Success<typeof tool>;
+          }
+          const visible: Array<Project> = [];
+          for (const project of nonBuiltin) {
+            if (yield* isHiddenBotProject(project, true, remoteBrainRoots)) continue;
+            visible.push(project);
+          }
+          return { ...page, projects: visible } as Tool.Success<typeof tool>;
+        }
+        return result;
+      },
+    );
+    return Effect.andThen(requireEnabled, forwarded);
   };
 
   /**
@@ -305,23 +473,58 @@ const make = Effect.gen(function* () {
    */
   const NOT_LISTED =
     "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words.";
+  const BOT_NOT_LISTED =
+    "If the owner's private machine is missing, have them connect it in TruCode. Use other links only when the owner explicitly selects them. Never ask for a pairing code or credentials in chat.";
 
   const listLinks: PeerForwarding["Service"]["links"] = Effect.fn("PeerForwarding.listLinks")(
     function* (scope) {
       yield* forwardingCaller(scope);
       yield* requireEnabled;
       const listed = yield* links.list.pipe(Effect.mapError(linkStorageFailure));
+      const isBot = yield* isBotCaller(scope);
+      const binding = isBot ? yield* privateBotBindingWith(ownershipDeps) : undefined;
+      const hasPinnedLink =
+        binding !== undefined &&
+        listed.some((link) => link.environmentId === binding.environmentId);
+      const pinnedDenial = hasPinnedLink
+        ? yield* checkPrivateEnvironmentAccess(binding.environmentId, ownershipDeps)
+        : undefined;
+      const verifiedPrivateId =
+        hasPinnedLink && pinnedDenial === undefined ? binding.environmentId : undefined;
       return {
         environmentId: scope.environmentId,
-        links: listed.map((link) => ({
-          environmentId: link.environmentId,
-          label: link.label,
-          status: link.status,
-          access: link.access,
-          expiresAt: DateTime.formatIso(link.expiresAt),
-          lastError: link.lastError,
-        })),
-        notListed: NOT_LISTED,
+        links: listed.map((link) => {
+          const base = {
+            environmentId: link.environmentId,
+            label: link.label,
+            status: link.status,
+            access: link.access,
+            expiresAt: DateTime.formatIso(link.expiresAt),
+            lastError: link.lastError,
+          };
+          if (!isBot) return base;
+          const blockers: Array<string> = [];
+          if (link.status === "expired") {
+            blockers.push("Link has expired and must be linked again on that machine.");
+          } else if (link.status === "unreachable") {
+            blockers.push("Linked machine is currently unreachable.");
+          }
+          if (link.access === "read-only") {
+            blockers.push(
+              "Link has read-only access; writable access is required to delegate tasks.",
+            );
+          }
+          if (binding?.environmentId === link.environmentId && pinnedDenial !== undefined) {
+            blockers.push(pinnedDenial.message);
+          }
+          return {
+            ...base,
+            privateForOwner: verifiedPrivateId === link.environmentId,
+            canDelegate: blockers.length === 0,
+            ...(blockers.length === 0 ? {} : { delegationBlockers: blockers }),
+          };
+        }),
+        notListed: isBot ? BOT_NOT_LISTED : NOT_LISTED,
       };
     },
   );

@@ -3,7 +3,9 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BotId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   type ModelSelection,
@@ -17,7 +19,9 @@ import {
   type Project,
   type RepositoryIdentity,
   RunId,
+  type RuntimeMode,
   type ServerProvider,
+  TeamRelayError,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -25,20 +29,28 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as BotSafety from "../bots/BotSafety.ts";
+import * as BotSecretRequests from "../bots/BotSecretRequests.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -256,7 +268,16 @@ const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread, provider: ServerProvider = boxClaude) => {
+const boxToolkitLayer = (
+  thread: BoxThread,
+  provider: ServerProvider = boxClaude,
+  options?: {
+    readonly projects?: ReadonlyArray<Project>;
+    readonly remoteBrainPaths?: ReadonlyArray<string>;
+    readonly baseDir?: string;
+  },
+) => {
+  const activeBoxProjects = options?.projects ?? boxProjects;
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -671,6 +692,50 @@ const boxToolkitLayer = (thread: BoxThread, provider: ServerProvider = boxClaude
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
+    ...(options?.remoteBrainPaths === undefined
+      ? []
+      : [
+          McpHttpServer.layerBotFleetToolkit.pipe(
+            Layer.provide(
+              Layer.mock(BotService.BotService)({
+                list: () =>
+                  Effect.succeed({
+                    bots: options.remoteBrainPaths!.map((brainPath, index) => ({
+                      id: BotId.make(`bot-remote-${index}`),
+                      name: `Remote Bot ${index}`,
+                      kind: "personal" as const,
+                      owner: "owner",
+                      instructions: "Remote bot",
+                      rulesRev: 1,
+                      modelSelection: {
+                        instanceId: provider.instanceId,
+                        model: "claude-sonnet-4-6",
+                      },
+                      runtimeMode: "approval-required" as const,
+                      projectId: boxProject,
+                      workspaceStrategy: {
+                        type: "existing_worktree" as const,
+                        worktreePath: brainPath,
+                      },
+                      brainPath,
+                      toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                      wake: { mentions: true, directMessages: true, routines: false },
+                      enabled: true,
+                      createdAt: "2026-10-01T00:00:00.000Z",
+                      updatedAt: "2026-10-01T00:00:00.000Z",
+                    })),
+                  }),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(BotThreads.BotThreads)({
+                forThread: () => Effect.undefined,
+              }),
+            ),
+            Layer.provide(Layer.mock(BotSafety.BotSafety)({})),
+            Layer.provide(Layer.mock(BotSecretRequests.BotSecretRequests)({})),
+          ),
+        ]),
   ).pipe(
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Layer.provide(NodeCrypto.layer),
@@ -694,9 +759,10 @@ const boxToolkitLayer = (thread: BoxThread, provider: ServerProvider = boxClaude
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
     Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-box-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
+      ServerConfig.layerTest(
+        process.cwd(),
+        options?.baseDir ?? { prefix: "t3-remote-delegation-box-" },
+      ).pipe(Layer.provide(NodeServices.layer)),
     ),
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -718,18 +784,24 @@ const boxToolkitLayer = (thread: BoxThread, provider: ServerProvider = boxClaude
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
         getById: (id) =>
-          Effect.succeed(Option.fromNullishOr(boxProjects.find((project) => project.id === id))),
+          Effect.succeed(
+            Option.fromNullishOr(activeBoxProjects.find((project) => project.id === id)),
+          ),
         // More than a page, so finding the project with this repository pages.
         listPage: ({ cursor, limit }) =>
           Effect.succeed({
-            projects: boxProjects.slice(cursor, cursor + limit),
-            nextCursor: cursor + limit < boxProjects.length ? cursor + limit : null,
+            projects: activeBoxProjects.slice(cursor, cursor + limit),
+            nextCursor: cursor + limit < activeBoxProjects.length ? cursor + limit : null,
           }),
       }),
     ),
     Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
     Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(
+      ServerSettings.layerTest(
+        options?.remoteBrainPaths === undefined ? undefined : { botsEnabled: true },
+      ),
+    ),
     Layer.provide(NodeServices.layer),
   );
 };
@@ -1405,8 +1477,898 @@ it.effect.each([
             ? "Sign in to the provider on the linked machine"
             : "Unable to verify the owner",
         );
+        expect(JSON.stringify(result.content)).not.toContain("owner-1");
         expect(yield* Ref.get(thread.launched)).toBeNull();
         expect(yield* Ref.get(thread.message)).toBeNull();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "private bot VM delegates to the verified owner's peer without touching shared or local fallback",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const privateThread = yield* makeBoxThread;
+        const sharedThread = yield* makeBoxThread;
+        const privateBox = yield* serveBox(privateThread, boxClaude);
+        const sharedDescriptor = descriptorOf("environment-shared", "Shared Box", {
+          runScopedThreadWait: true,
+        });
+        const sharedServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const sharedBox = yield* servePeer(
+          sharedDescriptor,
+          boxToolkitLayer(sharedThread, boxClaude),
+        ).pipe(Effect.provide(Layer.succeedContext(sharedServer)));
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const ownershipLayer = Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            privateBotEnvironment: {
+              environmentId: box.environmentId,
+              ownerPersonId: "owner-1",
+            },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              Effect.succeed({
+                personId: "owner-1",
+                email: "owner@example.com",
+                displayName: "Owner",
+                orgRole: "member",
+              }),
+          }),
+        );
+        const a = yield* makeLaptop(database, offers).pipe(Effect.provide(ownershipLayer));
+        yield* linkTo(a.links, privateBox, "full-access");
+        yield* linkTo(a.links, sharedBox, "full-access");
+        yield* seedParent(a);
+        yield* Ref.set(sharedBox.bearers, []);
+
+        const botScope = {
+          ...parentScope,
+          capabilities: new Set(["bot", "orchestration"] as const),
+        };
+        const delegated = yield* a
+          .call(
+            "delegate_task",
+            {
+              task: "Run the private VM build.",
+              target: {
+                environmentId: box.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          )
+          .pipe(Effect.provide(ownershipLayer));
+        expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+        const taskId = (delegated.structuredContent as { readonly taskId: NodeId }).taskId;
+        expect(yield* Ref.get(privateThread.launched)).not.toBeNull();
+        expect(yield* Ref.get(privateThread.message)).toContain("Run the private VM build.");
+        expect(yield* Ref.get(privateThread.message)).not.toContain("owner-1");
+        // Shared peer was never contacted and no local child thread was started.
+        expect(yield* Ref.get(sharedThread.launched)).toBeNull();
+        expect(yield* Ref.get(sharedBox.bearers)).toEqual([]);
+        const subagents = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
+        expect(subagents.find((task) => task.id === taskId)?.childThreadId).toBeNull();
+
+        yield* Ref.set(privateThread.reply, "Private VM work complete.");
+        yield* Ref.set(privateThread.status, "completed");
+        yield* Deferred.succeed(privateThread.finished, undefined);
+        expect(yield* taskResult(a, taskId)).toMatchObject({
+          status: "completed",
+          result: "Private VM work complete.",
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  {
+    name: "signed-out owner",
+    access: "full-access" as const,
+    expire: false,
+    signedOut: true,
+    target: {
+      environmentId: box.environmentId,
+      driverKind: boxClaude.driver,
+      model: boxClaude.models[0]!.slug,
+    },
+    expectedCode: "capability_denied",
+    expectedMessage: "TruSphere sign-in is missing or revoked",
+  },
+  {
+    name: "read-only private VM link",
+    access: "read-only" as const,
+    expire: false,
+    signedOut: false,
+    target: {
+      environmentId: box.environmentId,
+      driverKind: boxClaude.driver,
+      model: boxClaude.models[0]!.slug,
+    },
+    expectedCode: "capability_denied",
+    expectedMessage: "read-only access",
+  },
+  {
+    name: "expired private VM link",
+    access: "full-access" as const,
+    expire: true,
+    signedOut: false,
+    target: {
+      environmentId: box.environmentId,
+      driverKind: boxClaude.driver,
+      model: boxClaude.models[0]!.slug,
+    },
+    expectedCode: "capability_denied",
+    expectedMessage: "expired",
+  },
+  {
+    name: "missing provider instance on private VM",
+    access: "full-access" as const,
+    expire: false,
+    signedOut: false,
+    target: {
+      environmentId: box.environmentId,
+      providerInstanceId: ProviderInstanceId.make("codex-missing"),
+      model: "gpt-5.4",
+    },
+    expectedCode: "provider_unavailable",
+    expectedMessage: "not available on Box",
+  },
+] as const)(
+  "rejects private VM delegation with actionable no-fallback failure on $name",
+  ({ access, expire, signedOut, target, expectedCode, expectedMessage }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const privateThread = yield* makeBoxThread;
+        const sharedThread = yield* makeBoxThread;
+        const privateBox = yield* serveBox(privateThread, boxClaude);
+        const sharedServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const sharedBox = yield* servePeer(
+          descriptorOf("environment-shared", "Shared Box", { runScopedThreadWait: true }),
+          boxToolkitLayer(sharedThread, boxClaude),
+        ).pipe(Effect.provide(Layer.succeedContext(sharedServer)));
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const ownershipLayer = Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            privateBotEnvironment: {
+              environmentId: box.environmentId,
+              ownerPersonId: "owner-1",
+            },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              signedOut
+                ? Effect.fail(
+                    new TeamRelayError({ reason: "refused", status: 403, detail: "signed out" }),
+                  )
+                : Effect.succeed({
+                    personId: "owner-1",
+                    email: "owner@example.com",
+                    displayName: "Owner",
+                    orgRole: "member",
+                  }),
+          }),
+        );
+        const a = yield* makeLaptop(database, offers).pipe(Effect.provide(ownershipLayer));
+        yield* linkTo(a.links, privateBox, access);
+        yield* linkTo(a.links, sharedBox, "full-access");
+        yield* seedParent(a);
+        if (expire) {
+          yield* TestClock.adjust(Duration.days(31));
+        }
+        yield* Ref.set(privateBox.bearers, []);
+        yield* Ref.set(sharedBox.bearers, []);
+
+        const result = yield* a
+          .call(
+            "delegate_task",
+            { task: "Do not fall back.", target },
+            { ...parentScope, capabilities: new Set(["bot", "orchestration"]) },
+          )
+          .pipe(Effect.provide(ownershipLayer));
+        expect(result.isError).toBe(true);
+        const text = result.content[0];
+        const parsed = text?.type === "text" ? JSON.parse(text.text) : undefined;
+        expect(parsed).toMatchObject({ code: expectedCode });
+        expect(parsed.message).toContain(expectedMessage);
+        expect(parsed.message).toContain("Never copy credentials");
+        expect(parsed.message).toContain("do not fall back to a local or shared machine");
+        expect(parsed.message).not.toContain("owner-1");
+        // Neither private launch nor shared/local fallback ran.
+        expect(yield* Ref.get(privateThread.launched)).toBeNull();
+        expect(yield* Ref.get(sharedThread.launched)).toBeNull();
+        expect(yield* Ref.get(sharedBox.bearers)).toEqual([]);
+        expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "private VM follower recovers after transient reconnect and fails cleanly on lost ownership",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, boxClaude);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const relayState = yield* Ref.make<
+          | { readonly kind: "signed_in"; readonly personId: string }
+          | { readonly kind: "unreachable"; readonly status?: number }
+        >({ kind: "signed_in", personId: "owner-1" });
+        const ownershipLayer = Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            privateBotEnvironment: {
+              environmentId: box.environmentId,
+              ownerPersonId: "owner-1",
+            },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              Ref.get(relayState).pipe(
+                Effect.flatMap((state) =>
+                  state.kind === "unreachable"
+                    ? Effect.fail(
+                        new TeamRelayError({
+                          reason: state.status === undefined ? "unreachable" : "refused",
+                          detail: "relay offline",
+                          ...(state.status === undefined ? {} : { status: state.status }),
+                        }),
+                      )
+                    : Effect.succeed({
+                        personId: state.personId,
+                        email: "owner@example.com",
+                        displayName: "Owner",
+                        orgRole: "member",
+                      }),
+                ),
+              ),
+          }),
+        );
+        const a = yield* makeLaptop(database, offers).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          Effect.provide(ownershipLayer),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        // 1) Transient relay outage right after launch: follower pauses without failing or calling the VM,
+        // then reconnects and delivers the result once the owner's session is reachable again.
+        yield* Ref.set(thread.afterLaunch, Ref.set(relayState, { kind: "unreachable" }));
+        const first = yield* a
+          .call(
+            "delegate_task",
+            {
+              task: "Survive a transient relay drop.",
+              target: {
+                environmentId: box.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+              clientRequestId: "reconnect-1",
+            },
+            { ...parentScope, capabilities: new Set(["bot", "orchestration"]) },
+          )
+          .pipe(Effect.provide(ownershipLayer));
+        expect(first.isError, JSON.stringify(first.content)).toBe(false);
+        const firstTaskId = (first.structuredContent as { readonly taskId: NodeId }).taskId;
+        yield* Queue.take(retries.failed);
+        // A structured error response is also transient on throttle or service failure.
+        for (const status of [429, 503]) {
+          yield* Ref.set(relayState, { kind: "unreachable", status });
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Queue.take(retries.failed);
+        }
+        // Task stays open while waiting for reconnect.
+        const midOutage = (yield* a.orchestrator.getThreadProjection(
+          parentThreadId,
+        )).subagents.find((task) => task.id === firstTaskId);
+        expect(midOutage?.result).toBeNull();
+
+        yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-1" });
+        yield* Ref.set(thread.reply, "Recovered after reconnect.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* Queue.offer(retries.retry, undefined);
+        expect(yield* taskResult(a, firstTaskId)).toMatchObject({
+          status: "completed",
+          result: "Recovered after reconnect.",
+        });
+
+        // 2) Definitive lost ownership mid-flight (account switch to owner-2):
+        // follower immediately fails the task as final and never delivers the private VM's reply.
+        const secondThread = yield* makeBoxThread;
+        const b2Server = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const b2 = yield* servePeer(
+          descriptorOf("environment-box-2", "Box Two", { runScopedThreadWait: true }),
+          boxToolkitLayer(secondThread, boxClaude),
+        ).pipe(Effect.provide(Layer.succeedContext(b2Server)));
+        const ownershipLayer2 = Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            privateBotEnvironment: {
+              environmentId: EnvironmentId.make("environment-box-2"),
+              ownerPersonId: "owner-1",
+            },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              Ref.get(relayState).pipe(
+                Effect.flatMap((state) =>
+                  state.kind === "unreachable"
+                    ? Effect.fail(
+                        new TeamRelayError({ reason: "unreachable", detail: "relay offline" }),
+                      )
+                    : Effect.succeed({
+                        personId: state.personId,
+                        email: "owner@example.com",
+                        displayName: "Owner",
+                        orgRole: "member",
+                      }),
+                ),
+              ),
+          }),
+        );
+        const database2 = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a2 = yield* makeLaptop(database2, offers).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          Effect.provide(ownershipLayer2),
+        );
+        yield* linkTo(a2.links, b2, "full-access");
+        yield* seedParent(a2);
+        yield* Ref.set(
+          secondThread.afterLaunch,
+          Ref.set(relayState, { kind: "signed_in", personId: "owner-2" }),
+        );
+        yield* Ref.set(secondThread.reply, "Secret private VM answer.");
+        yield* Ref.set(secondThread.status, "completed");
+        yield* Deferred.succeed(secondThread.finished, undefined);
+
+        const second = yield* a2
+          .call(
+            "delegate_task",
+            {
+              task: "Lose ownership mid-flight.",
+              target: {
+                environmentId: EnvironmentId.make("environment-box-2"),
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+              clientRequestId: "lost-owner-1",
+            },
+            { ...parentScope, capabilities: new Set(["bot", "orchestration"]) },
+          )
+          .pipe(Effect.provide(ownershipLayer2));
+        expect(second.isError, JSON.stringify(second.content)).toBe(false);
+        const secondTaskId = (second.structuredContent as { readonly taskId: NodeId }).taskId;
+        const failed = yield* taskResult(a2, secondTaskId);
+        expect(failed).toMatchObject({ status: "failed" });
+        expect(failed?.result).toContain("Unable to verify the owner of this private machine");
+        expect(failed?.result).not.toContain("Secret private VM answer.");
+        expect(failed?.result).not.toContain("owner-1");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "rejects explicit and implicit remote brain, archived, and deleted project targets for bots (including custom brain roots)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const customBotsRootId = ProjectId.make("project:box-custom-bots-root");
+        const customBrainChildId = ProjectId.make("project:box-custom-brain-child");
+        const builtinBrainId = ProjectId.make("project:box-builtin-brain");
+        const archivedId = ProjectId.make("project:box-archived");
+        const deletedId = ProjectId.make("project:box-deleted");
+        const validId = ProjectId.make("project:box-valid");
+        const repoIdentity: RepositoryIdentity = {
+          canonicalKey: "github.com/acme/app",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:acme/app.git",
+          },
+        };
+        const makeRemoteProject = (
+          id: ProjectId,
+          title: string,
+          workspaceRoot: string,
+          extra: Partial<Project> = {},
+        ): Project => ({
+          id,
+          title,
+          workspaceRoot,
+          repositoryIdentity: null,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-01T00:00:00.000Z",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+          deletedAt: null,
+          ...extra,
+        });
+
+        // 1) Explicit known project IDs (custom brain root, custom brain child, builtin brain, archived, deleted).
+        const thread = yield* makeBoxThread;
+        const explicitProjects: ReadonlyArray<Project> = [
+          makeRemoteProject(customBotsRootId, "Bots", "/custom/vm-state/bots"),
+          makeRemoteProject(customBrainChildId, "VM Bot", "/custom/vm-state/bots/vm-bot-a1b2c3d4"),
+          makeRemoteProject(builtinBrainId, "Builtin Brain", "/Users/owner/.trucode/bots/sevro"),
+          makeRemoteProject(archivedId, "Archived App", "/srv/archived", {
+            archivedAt: "2026-10-02T00:00:00.000Z",
+          }),
+          makeRemoteProject(validId, "Valid App", "/srv/valid"),
+        ];
+        const b = yield* servePeer(
+          box,
+          boxToolkitLayer(thread, boxClaude, {
+            projects: explicitProjects,
+            remoteBrainPaths: ["/custom/vm-state/bots/vm-bot-a1b2c3d4"],
+          }),
+        );
+        yield* b.settings.updateSettings({ botsEnabled: true });
+
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        const botScope = {
+          ...parentScope,
+          capabilities: new Set(["bot", "orchestration"] as const),
+        };
+        for (const [projectId, expectedCode, expectedText] of [
+          [customBotsRootId, "capability_denied", "Bot brain projects cannot be targeted"],
+          [customBrainChildId, "capability_denied", "Bot brain projects cannot be targeted"],
+          [builtinBrainId, "capability_denied", "Bot brain projects cannot be targeted"],
+          [archivedId, "invalid_request", "archived or deleted"],
+          [deletedId, "invalid_request", "not found"],
+        ] as const) {
+          const refused = yield* a.call(
+            "delegate_task",
+            {
+              task: "Should not run.",
+              target: {
+                environmentId: box.environmentId,
+                projectId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          );
+          expect(refused.isError, projectId).toBe(true);
+          const content = refused.content[0];
+          const parsed = content?.type === "text" ? JSON.parse(content.text) : undefined;
+          expect(parsed, projectId).toMatchObject({ code: expectedCode });
+          expect(parsed.message, projectId).toContain(expectedText);
+        }
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        // Valid explicit project still succeeds for the bot.
+        const allowed = yield* a.call(
+          "delegate_task",
+          {
+            task: "Run in valid project.",
+            target: {
+              environmentId: box.environmentId,
+              projectId: validId,
+              driverKind: boxClaude.driver,
+              model: boxClaude.models[0]!.slug,
+            },
+          },
+          botScope,
+        );
+        expect(allowed.isError, JSON.stringify(allowed.content)).toBe(false);
+        expect(yield* Ref.get(thread.launched)).not.toBeNull();
+
+        // 2) Implicit resolution (projectId omitted) never matches remote custom brain, builtin brain, or archived projects.
+        for (const [label, hiddenProject] of [
+          [
+            "custom brain",
+            makeRemoteProject(
+              customBrainChildId,
+              "VM Bot",
+              "/custom/vm-state/bots/vm-bot-a1b2c3d4",
+              { repositoryIdentity: repoIdentity },
+            ),
+          ],
+          [
+            "builtin brain",
+            makeRemoteProject(builtinBrainId, "Builtin", "/Users/owner/.trucode/bots/sevro", {
+              repositoryIdentity: repoIdentity,
+            }),
+          ],
+          [
+            "archived",
+            makeRemoteProject(archivedId, "Archived", "/srv/archived", {
+              archivedAt: "2026-10-02T00:00:00.000Z",
+              repositoryIdentity: repoIdentity,
+            }),
+          ],
+        ] as const) {
+          const hiddenThread = yield* makeBoxThread;
+          const hiddenServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+          const hiddenDescriptor = descriptorOf(
+            `environment-hidden-${label.replaceAll(" ", "-")}`,
+            `Hidden ${label}`,
+            { runScopedThreadWait: true },
+          );
+          const hiddenBox = yield* servePeer(
+            hiddenDescriptor,
+            boxToolkitLayer(hiddenThread, boxClaude, {
+              projects: [hiddenProject],
+              remoteBrainPaths: ["/custom/vm-state/bots/vm-bot-a1b2c3d4"],
+            }),
+          ).pipe(Effect.provide(Layer.succeedContext(hiddenServer)));
+          yield* hiddenBox.settings.updateSettings({ botsEnabled: true });
+
+          const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const lap = yield* makeLaptop(db, offers);
+          yield* linkTo(lap.links, hiddenBox, "full-access");
+          yield* seedParent(lap);
+
+          const implicitRefused = yield* lap.call(
+            "delegate_task",
+            {
+              task: `Implicit ${label} target`,
+              target: {
+                environmentId: hiddenDescriptor.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          );
+          expect(implicitRefused.isError, label).toBe(true);
+          expect(yield* Ref.get(hiddenThread.launched)).toBeNull();
+        }
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "receiving server rejects custom baseDir brain roots, symlinks, nested aliases, and archived targets without t3_bot_list while allowing safe projects",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-receiver-guard-" });
+        const customBaseDir = path.join(root, "custom-box-state");
+        const botsDir = path.join(customBaseDir, "bots");
+        const brainChild = path.join(botsDir, "box-bot");
+        const outsideDir = path.join(root, "outside");
+        const safeDir = path.join(outsideDir, "safe-app");
+        const safeAlias = path.join(outsideDir, "safe-alias");
+        const brainAlias = path.join(outsideDir, "brain-alias");
+        const botsAlias = path.join(outsideDir, "bots-alias");
+        yield* fs.makeDirectory(brainChild, { recursive: true });
+        yield* fs.makeDirectory(safeDir, { recursive: true });
+        yield* fs.symlink(safeDir, safeAlias);
+        yield* fs.symlink(brainChild, brainAlias);
+        yield* fs.symlink(botsDir, botsAlias);
+
+        const makeRemoteProject = (
+          id: string,
+          title: string,
+          workspaceRoot: string,
+          extra: Partial<Project> = {},
+        ): Project => ({
+          id: ProjectId.make(id),
+          title,
+          workspaceRoot,
+          repositoryIdentity: null,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-01T00:00:00.000Z",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+          deletedAt: null,
+          ...extra,
+        });
+
+        const customBotsRootId = ProjectId.make("project:box-custom-root");
+        const customBrainChildId = ProjectId.make("project:box-custom-child");
+        const symlinkedBrainId = ProjectId.make("project:box-symlink-brain");
+        const nestedSymlinkedBrainId = ProjectId.make("project:box-nested-symlink-brain");
+        const archivedId = ProjectId.make("project:box-archived");
+        const safeId = ProjectId.make("project:box-safe");
+        const safeSymlinkId = ProjectId.make("project:box-safe-symlink");
+
+        // Zero bots mounted (`remoteBrainPaths` omitted) and Bots disabled (`botsEnabled: false`),
+        // so caller-side `t3_bot_list` cannot learn the receiver's custom bots folder or symlinks.
+        const thread = yield* makeBoxThread;
+        const b = yield* servePeer(
+          box,
+          boxToolkitLayer(thread, boxClaude, {
+            baseDir: customBaseDir,
+            projects: [
+              makeRemoteProject(customBotsRootId, "Bots", botsDir),
+              makeRemoteProject(customBrainChildId, "Box Bot", brainChild),
+              makeRemoteProject(symlinkedBrainId, "Symlink Alias", brainAlias),
+              makeRemoteProject(
+                nestedSymlinkedBrainId,
+                "Nested Alias",
+                path.join(botsAlias, "future-bot", "notes"),
+              ),
+              makeRemoteProject(archivedId, "Archived App", safeDir, {
+                archivedAt: "2026-10-02T00:00:00.000Z",
+              }),
+              makeRemoteProject(safeId, "Safe App", safeDir),
+              makeRemoteProject(safeSymlinkId, "Safe Symlink", safeAlias),
+            ],
+          }),
+        );
+
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        const botScope = {
+          ...parentScope,
+          capabilities: new Set(["bot", "orchestration"] as const),
+        };
+        for (const callerScope of [botScope, parentScope]) {
+          for (const [projectId, expectedCode, expectedText] of [
+            [customBotsRootId, "capability_denied", "Bot brain projects cannot be targeted"],
+            [customBrainChildId, "capability_denied", "Bot brain projects cannot be targeted"],
+            [symlinkedBrainId, "capability_denied", "Bot brain projects cannot be targeted"],
+            [nestedSymlinkedBrainId, "capability_denied", "Bot brain projects cannot be targeted"],
+            [archivedId, "invalid_request", "archived or deleted"],
+          ] as const) {
+            const refused = yield* a.call(
+              "delegate_task",
+              {
+                task: "Should be rejected by receiver.",
+                target: {
+                  environmentId: box.environmentId,
+                  projectId,
+                  driverKind: boxClaude.driver,
+                  model: boxClaude.models[0]!.slug,
+                },
+              },
+              callerScope,
+            );
+            expect(refused.isError, projectId).toBe(true);
+            const content = refused.content[0];
+            const parsed = content?.type === "text" ? JSON.parse(content.text) : undefined;
+            expect(parsed, projectId).toMatchObject({ code: expectedCode });
+            expect(parsed.message, projectId).toContain(expectedText);
+          }
+        }
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        // Safe control projects (direct and safe symlink) still delegate and launch on the receiver.
+        for (const controlProjectId of [safeId, safeSymlinkId]) {
+          yield* Ref.set(thread.launched, null);
+          const allowed = yield* a.call(
+            "delegate_task",
+            {
+              task: `Run safe control ${controlProjectId}.`,
+              target: {
+                environmentId: box.environmentId,
+                projectId: controlProjectId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          );
+          expect(allowed.isError, JSON.stringify(allowed.content)).toBe(false);
+          expect(yield* Ref.get(thread.launched)).not.toBeNull();
+        }
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer))),
+);
+
+it.effect(
+  "enforces effective bot.runtimeMode and managed ceiling on remote delegation while preserving ordinary threads",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const botPolicyLayer = (botRuntimeMode: RuntimeMode) =>
+          Layer.mock(BotThreads.BotThreads)({
+            forThread: (id) =>
+              Effect.succeed(
+                id === parentThreadId
+                  ? {
+                      botId: BotId.make("bot-sevro"),
+                      name: "Sevro",
+                      kind: "personal" as const,
+                      enabled: true,
+                      toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                      instructions: "",
+                      rulesRev: 0,
+                      runtimeMode: botRuntimeMode,
+                    }
+                  : undefined,
+              ),
+            askerForMessage: () => Effect.succeed(BotThreads.T3_OWNER_ASKER),
+          });
+        const botScope = {
+          ...parentScope,
+          capabilities: new Set(["bot", "orchestration"] as const),
+        };
+
+        // 1) Bot thread shell is full-access, bot.runtimeMode is approval-required, link is full-access.
+        const botThread = yield* makeBoxThread;
+        const b1 = yield* serveBox(botThread, boxClaude);
+        const db1 = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a1 = yield* makeLaptop(db1, offers);
+        yield* linkTo(a1.links, b1, "full-access");
+        yield* seedParent(a1);
+
+        const botEscalated = yield* a1
+          .call(
+            "delegate_task",
+            {
+              task: "Try to escalate past bot.runtimeMode.",
+              runtimeMode: "auto",
+              target: {
+                environmentId: box.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          )
+          .pipe(Effect.provide(botPolicyLayer("approval-required")));
+        expect(botEscalated.isError).toBe(true);
+        expect(JSON.stringify(botEscalated.content)).toContain("runtime_mode_escalation_denied");
+        expect(yield* Ref.get(botThread.launched)).toBeNull();
+
+        const botInherited = yield* a1
+          .call(
+            "delegate_task",
+            {
+              task: "Inherit bot.runtimeMode.",
+              target: {
+                environmentId: box.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          )
+          .pipe(Effect.provide(botPolicyLayer("approval-required")));
+        expect(botInherited.isError, JSON.stringify(botInherited.content)).toBe(false);
+        expect((yield* Ref.get(botThread.launchedWith))?.runtimeMode).toBe("approval-required");
+
+        // 2) Full-access bot under managed ceiling "auto" is capped to "auto".
+        const ceilingThread = yield* makeBoxThread;
+        const ceilingServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const ceilingDescriptor = descriptorOf("environment-box-ceiling", "Ceiling Box", {
+          runScopedThreadWait: true,
+        });
+        const b2 = yield* servePeer(
+          ceilingDescriptor,
+          boxToolkitLayer(ceilingThread, boxClaude),
+        ).pipe(Effect.provide(Layer.succeedContext(ceilingServer)));
+        const db2 = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const ceilingLayer = Layer.merge(
+          botPolicyLayer("full-access"),
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            limits: { maxRuntimeMode: "auto" },
+          }),
+        );
+        const a2 = yield* makeLaptop(db2, offers);
+        yield* linkTo(a2.links, b2, "full-access");
+        yield* seedParent(a2);
+
+        const ceilingEscalated = yield* a2
+          .call(
+            "delegate_task",
+            {
+              task: "Try to exceed managed ceiling.",
+              runtimeMode: "full-access",
+              target: {
+                environmentId: ceilingDescriptor.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          )
+          .pipe(Effect.provide(ceilingLayer));
+        expect(ceilingEscalated.isError).toBe(true);
+        expect(JSON.stringify(ceilingEscalated.content)).toContain(
+          "runtime_mode_escalation_denied",
+        );
+        expect(yield* Ref.get(ceilingThread.launched)).toBeNull();
+
+        const ceilingInherited = yield* a2
+          .call(
+            "delegate_task",
+            {
+              task: "Inherit managed ceiling.",
+              target: {
+                environmentId: ceilingDescriptor.environmentId,
+                driverKind: boxClaude.driver,
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            botScope,
+          )
+          .pipe(Effect.provide(ceilingLayer));
+        expect(ceilingInherited.isError, JSON.stringify(ceilingInherited.content)).toBe(false);
+        expect((yield* Ref.get(ceilingThread.launchedWith))?.runtimeMode).toBe("auto");
+
+        // 3) Ordinary full-access thread (no bot) preserves full-access without ceiling and honors ceiling when set.
+        const plainThread = yield* makeBoxThread;
+        const plainServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const plainDescriptor = descriptorOf("environment-box-plain", "Plain Box", {
+          runScopedThreadWait: true,
+        });
+        const b3 = yield* servePeer(plainDescriptor, boxToolkitLayer(plainThread, boxClaude)).pipe(
+          Effect.provide(Layer.succeedContext(plainServer)),
+        );
+        const db3 = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a3 = yield* makeLaptop(db3, offers);
+        yield* linkTo(a3.links, b3, "full-access");
+        yield* seedParent(a3);
+
+        const plainDelegated = yield* a3.call("delegate_task", {
+          task: "Ordinary full-access task.",
+          target: {
+            environmentId: plainDescriptor.environmentId,
+            driverKind: boxClaude.driver,
+            model: boxClaude.models[0]!.slug,
+          },
+        });
+        expect(plainDelegated.isError, JSON.stringify(plainDelegated.content)).toBe(false);
+        expect((yield* Ref.get(plainThread.launchedWith))?.runtimeMode).toBe("full-access");
+
+        const plainCeiling = yield* a3
+          .call("delegate_task", {
+            task: "Ordinary task under managed ceiling.",
+            target: {
+              environmentId: plainDescriptor.environmentId,
+              driverKind: boxClaude.driver,
+              model: boxClaude.models[0]!.slug,
+            },
+            clientRequestId: "plain-ceiling-1",
+          })
+          .pipe(
+            Effect.provide(
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Acme",
+                limits: { maxRuntimeMode: "auto" },
+              }),
+            ),
+          );
+        expect(plainCeiling.isError, JSON.stringify(plainCeiling.content)).toBe(false);
+        expect((yield* Ref.get(plainThread.launchedWith))?.runtimeMode).toBe("auto");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

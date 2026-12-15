@@ -1,13 +1,22 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { isRuntimeModeAbove, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
-import { privateEnvironment } from "../../../peer/privateBotEnvironment.ts";
+import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
+import {
+  checkPrivateEnvironmentAccess,
+  privateBotBindingWith,
+} from "../../../peer/privateBotEnvironment.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
+import {
+  assertBotPersonalOwnerAccess,
+  resolveEffectiveCallerRuntimeMode,
+} from "../../botOrchestrationAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -22,12 +31,99 @@ const groupsHidden = Effect.map(
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
 
 const handlers = {
-  orchestrator_capabilities: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.capabilities(scope, input);
-    }),
+  orchestrator_capabilities: McpToolAccess.afterForwarding(
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.capabilities(scope, input);
+      }),
+    ),
+    (_input, environmentId, capabilities) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const effective = yield* resolveEffectiveCallerRuntimeMode({
+          scope,
+          fallbackRuntimeMode: capabilities.runtimeMode,
+        });
+        const isBot = scope.capabilities.has("bot") || effective.bot !== undefined;
+        if (!isBot) {
+          return effective.ceiling !== undefined &&
+            isRuntimeModeAbove(capabilities.runtimeMode, effective.ceiling)
+            ? { ...capabilities, runtimeMode: effective.ceiling }
+            : capabilities;
+        }
+        const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+        const link = Option.isSome(peerLinks)
+          ? yield* peerLinks.value.get(environmentId).pipe(
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
+        const binding = yield* privateBotBindingWith();
+        const isPinnedPrivate = binding?.environmentId === environmentId;
+        const privateDenial = isPinnedPrivate
+          ? yield* checkPrivateEnvironmentAccess(environmentId)
+          : undefined;
+        const privateOwnerMismatch = privateDenial !== undefined;
+        const bot = effective.bot;
+        const sharedBlockers: Array<string> = [];
+        if (bot !== undefined && !bot.enabled) {
+          sharedBlockers.push("This bot is disabled.");
+        }
+        if (
+          bot !== undefined &&
+          !botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"))
+        ) {
+          sharedBlockers.push("This bot's tool policy does not allow delegate_task.");
+        }
+        if (link?.access === "read-only") {
+          sharedBlockers.push(
+            "Linked environment has read-only access and cannot run delegated tasks.",
+          );
+        }
+        if (privateDenial !== undefined) {
+          sharedBlockers.push(privateDenial.message);
+        }
+        const providers = capabilities.providers.map((provider) => {
+          const constraints = [...provider.constraints, ...sharedBlockers];
+          if (!privateOwnerMismatch) {
+            if (isPinnedPrivate && provider.authStatus !== "authenticated") {
+              if (!constraints.some((entry) => /auth|sign in/iu.test(entry))) {
+                constraints.push(
+                  "Provider sign-in is not confirmed on this private machine. Sign in under Settings → Providers on that machine.",
+                );
+              }
+            } else if (provider.authStatus === "unauthenticated") {
+              if (!constraints.some((entry) => /auth|sign in/iu.test(entry))) {
+                constraints.push("Provider is not authenticated.");
+              }
+            }
+          }
+          const canRun = constraints.length === 0;
+          return {
+            ...provider,
+            canRunChildTask: canRun,
+            canRunCrossProviderChildTask: canRun,
+            constraints,
+          };
+        });
+        const runtimeMode = isRuntimeModeAbove(capabilities.runtimeMode, effective.runtimeMode)
+          ? effective.runtimeMode
+          : capabilities.runtimeMode;
+        return {
+          ...capabilities,
+          runtimeMode,
+          providers,
+          features: {
+            ...capabilities.features,
+            appOwnedSubagents: providers.some((provider) => provider.canRunChildTask),
+            batchThreadCreation: false,
+            scheduledTasks: false,
+            maxBatchThreads: 0,
+          },
+        };
+      }),
   ),
   delegate_task: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
@@ -263,19 +359,9 @@ const handlers = {
   t3_environment_links: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      yield* assertBotPersonalOwnerAccess(scope);
       const forwarding = yield* PeerForwarding.PeerForwarding;
-      const listed = yield* forwarding.links(scope);
-      if (!scope.capabilities.has("bot")) return listed;
-      const privateId = yield* privateEnvironment;
-      return {
-        ...listed,
-        links: listed.links.map((link) => ({
-          ...link,
-          privateForOwner: privateId === link.environmentId,
-        })),
-        notListed:
-          "If the owner's private machine is missing, have them connect it in TruCode. Use other links only when the owner explicitly selects them. Never ask for a pairing code or credentials in chat.",
-      };
+      return yield* forwarding.links(scope);
     }),
   ),
   // A link lets every agent here reach the other environment, so it is an

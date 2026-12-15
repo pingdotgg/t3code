@@ -6,23 +6,34 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  type BotAsker,
+  BotId,
   DeviceId,
   EnvironmentId,
+  MessageId,
+  type OrchestrationV2ThreadShell,
+  type OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
   PreviewTabId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RunId,
   RuntimeMode,
+  TeamRelayError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -31,6 +42,14 @@ import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import * as BotThreads from "../bots/BotThreads.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -63,6 +82,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
+import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
@@ -2093,4 +2114,739 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "bot tool fence gates discovery, project reads, cross-project capabilities, and remote environment calls to personal owner turns",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const localEnv = EnvironmentId.make("env:local-fence");
+        const remoteEnv = EnvironmentId.make("env:remote-fence");
+        const ownProject = ProjectId.make("project:bots-fence");
+        const otherProject = ProjectId.make("project:other-fence");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const activeRunId = RunId.make("run:fence-1");
+        const userMessageId = MessageId.make("msg:fence-1");
+
+        const ownerThread = ThreadId.make("thread:fence-owner");
+        const guestThread = ThreadId.make("thread:fence-guest");
+        const siblingThread = ThreadId.make("thread:fence-sibling");
+        const teamThread = ThreadId.make("thread:fence-team");
+        const subagentThread = ThreadId.make("thread:fence-subagent");
+
+        const scopeFor = (
+          threadId: ThreadId,
+          subagent?: boolean,
+        ): McpInvocationContext.McpThreadInvocationScope => ({
+          environmentId: localEnv,
+          capabilities: new Set(["orchestration", "bot"] as const),
+          issuedAt: 0,
+          requestNamespace: `ns:${threadId}`,
+          thread: {
+            threadId,
+            providerSessionId: `session:${threadId}`,
+            providerInstanceId,
+            ...(subagent ? { subagent: true } : {}),
+          },
+          client: undefined,
+        });
+
+        const scopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
+          ["tok-owner", scopeFor(ownerThread)],
+          ["tok-guest", scopeFor(guestThread)],
+          ["tok-sibling", scopeFor(siblingThread)],
+          ["tok-team", scopeFor(teamThread)],
+          ["tok-subagent", scopeFor(subagentThread, true)],
+        ]);
+
+        const okSchema = Schema.Struct({ ok: Schema.Boolean });
+        const envParams = Schema.Struct({
+          environmentId: Schema.optional(Schema.String),
+          projectId: Schema.optional(Schema.String),
+        });
+        const FenceToolkit = Toolkit.make(
+          Tool.make("bot_routines", {
+            description: "Manage routines.",
+            success: okSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("t3_environment_links", {
+            description: "List links.",
+            success: okSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("t3_project_list", {
+            description: "List projects.",
+            parameters: envParams,
+            success: okSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("t3_project_read", {
+            description: "Read project.",
+            parameters: envParams,
+            success: okSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("orchestrator_capabilities", {
+            description: "Get capabilities.",
+            parameters: envParams,
+            success: okSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("t3_thread_list", {
+            description: "List threads.",
+            parameters: envParams,
+            success: okSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+        );
+        const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+
+        const askers = new Map<ThreadId, BotAsker>([
+          [ownerThread, BotThreads.T3_OWNER_ASKER],
+          [guestThread, { channel: "slack", id: "guest-1", displayName: "Guest" }],
+          [
+            siblingThread,
+            {
+              channel: BotThreads.BOT_CHANNEL,
+              id: BotThreads.formatBotAskerId("bot-other", 1),
+              displayName: "Sibling",
+              ownerRooted: true,
+            },
+          ],
+          [teamThread, BotThreads.T3_OWNER_ASKER],
+          [subagentThread, BotThreads.T3_OWNER_ASKER],
+        ]);
+
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(
+            McpHttpServer.toolkitRegistration(
+              FenceToolkit,
+              McpToolAccess.toLayer(FenceToolkit, {
+                bot_routines: reads,
+                t3_environment_links: reads,
+                t3_project_list: reads,
+                t3_project_read: reads,
+                orchestrator_capabilities: reads,
+                t3_thread_list: reads,
+              }),
+            ),
+            McpHttpServer.layerToolSearch,
+          ),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (tid) =>
+                Effect.succeed({
+                  ...McpToolAccessTestkit.liveThreadShell(tid, { activeRunId }),
+                  projectId: ownProject,
+                  providerInstanceId,
+                  lineage: {
+                    parentThreadId: tid === subagentThread ? ownerThread : null,
+                    relationshipToParent: tid === subagentThread ? "subagent" : null,
+                    rootThreadId: tid === subagentThread ? ownerThread : tid,
+                  },
+                }),
+              getThreadRecords: () =>
+                Effect.succeed({
+                  runs: [{ id: activeRunId, providerInstanceId, userMessageId }],
+                } as never),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(BotThreads.BotThreads)({
+              forThread: (tid) =>
+                Effect.succeed({
+                  botId: BotId.make("bot-sevro"),
+                  name: "Sevro",
+                  kind: tid === teamThread ? ("team" as const) : ("personal" as const),
+                  enabled: true,
+                  toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                  instructions: "",
+                  rulesRev: 0,
+                  runtimeMode: "approval-required" as const,
+                }),
+              askerForMessage: (tid) =>
+                Effect.succeed(askers.get(tid) ?? BotThreads.T3_OWNER_ASKER),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(scopes.get(token)),
+            }),
+          ),
+        );
+
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const session = (token: string) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const init = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "initialize",
+                  params: {
+                    protocolVersion: "2025-03-26",
+                    capabilities: {},
+                    clientInfo: { name: "test", version: "1.0.0" },
+                  },
+                }),
+                "application/json",
+              ),
+            });
+            const sessionId = init.headers["mcp-session-id"]!;
+            const rpc = (body: object) =>
+              httpClient
+                .post("/mcp", {
+                  headers: { ...headers, "mcp-session-id": sessionId },
+                  body: HttpBody.text(JSON.stringify(body), "application/json"),
+                })
+                .pipe(Effect.flatMap((response) => response.json));
+            return {
+              listed: rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }).pipe(
+                Effect.map((body) =>
+                  (
+                    (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools ??
+                    []
+                  )
+                    .map((tool) => tool.name)
+                    .toSorted(),
+                ),
+              ),
+              call: (name: string, args: Record<string, unknown>) =>
+                rpc({
+                  jsonrpc: "2.0",
+                  id: 3,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                }).pipe(
+                  Effect.map(
+                    (body) =>
+                      body as {
+                        readonly result?: {
+                          readonly isError?: boolean;
+                          readonly structuredContent?: unknown;
+                        };
+                        readonly error?: { readonly message: string };
+                      },
+                  ),
+                ),
+            };
+          });
+
+        const owner = yield* session("tok-owner");
+        const guest = yield* session("tok-guest");
+        const sibling = yield* session("tok-sibling");
+        const team = yield* session("tok-team");
+        const subagent = yield* session("tok-subagent");
+
+        // Team bots and helper subagents do not even list private discovery tools.
+        expect(yield* owner.listed).toEqual([
+          "bot_routines",
+          "orchestrator_capabilities",
+          "t3_environment_links",
+          "t3_project_list",
+          "t3_project_read",
+          "t3_thread_list",
+        ]);
+        expect(yield* team.listed).toEqual([
+          "bot_routines",
+          "orchestrator_capabilities",
+          "t3_thread_list",
+        ]);
+        expect((yield* owner.call("bot_routines", {})).result?.structuredContent).toEqual({
+          ok: true,
+        });
+        const denied = yield* subagent.call("bot_routines", {});
+        expect(denied.error !== undefined || denied.result?.isError === true).toBe(true);
+        expect(yield* subagent.listed).toEqual(["orchestrator_capabilities", "t3_thread_list"]);
+
+        // Owner calls succeed across discovery, cross-project capabilities, and remote environment targets.
+        for (const [name, args] of [
+          ["t3_environment_links", {}],
+          ["t3_project_list", {}],
+          ["t3_project_read", { projectId: otherProject }],
+          ["orchestrator_capabilities", { environmentId: remoteEnv }],
+          ["orchestrator_capabilities", { projectId: otherProject }],
+          ["t3_thread_list", { environmentId: remoteEnv }],
+        ] as const) {
+          const ok = yield* owner.call(name, args);
+          expect(ok.error, name).toBeUndefined();
+          expect(ok.result?.structuredContent, name).toEqual({ ok: true });
+        }
+
+        // Guest, owner-rooted sibling bot, team bot, and helper subagent are blocked on every private/remote call,
+        // while local capabilities on the bot's own project remain callable.
+        for (const [label, caller] of [
+          ["guest", guest],
+          ["sibling", sibling],
+          ["team", team],
+          ["subagent", subagent],
+        ] as const) {
+          const ownCaps = yield* caller.call("orchestrator_capabilities", {
+            projectId: ownProject,
+          });
+          expect(ownCaps.error, `${label} own caps`).toBeUndefined();
+          expect(ownCaps.result?.structuredContent, `${label} own caps`).toEqual({ ok: true });
+          for (const [name, args] of [
+            ["t3_environment_links", {}],
+            ["t3_project_list", {}],
+            ["t3_project_read", { projectId: otherProject }],
+            ["orchestrator_capabilities", { environmentId: remoteEnv }],
+            ["orchestrator_capabilities", { projectId: otherProject }],
+            ["t3_thread_list", { environmentId: remoteEnv }],
+          ] as const) {
+            const blocked = yield* caller.call(name, args);
+            expect(
+              blocked.error !== undefined || blocked.result?.isError === true,
+              `${label} ${name}`,
+            ).toBe(true);
+          }
+        }
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "t3_environment_links and remote orchestrator_capabilities report truthful bot readiness and block non-owner turns",
+  () =>
+    Effect.gen(function* () {
+      const localEnv = EnvironmentId.make("env:local");
+      const privateEnv = EnvironmentId.make("env:private-vm");
+      const readOnlyEnv = EnvironmentId.make("env:readonly-box");
+      const offlineEnv = EnvironmentId.make("env:offline-box");
+      const expiredEnv = EnvironmentId.make("env:expired-box");
+      const threadId = ThreadId.make("thread:bot-owner");
+      const activeRunId = RunId.make("run:bot-1");
+      const userMessageId = MessageId.make("msg:bot-1");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const futureIso = "2030-01-01T00:00:00.000Z";
+      const futureUtc = DateTime.makeUnsafe(futureIso);
+
+      const remoteCaps: OrchestratorMcpCapabilitiesResult = {
+        parentThreadId: null,
+        inheritedProviderInstanceId: null,
+        inheritedModel: null,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providers: [
+          {
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            driverKind: ProviderDriverKind.make("claudeAgent"),
+            displayName: "Claude",
+            models: [{ id: "claude-sonnet-4-6" }],
+            authStatus: "authenticated",
+            canRunChildTask: true,
+            canRunCrossProviderChildTask: true,
+            constraints: [],
+          },
+          {
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            driverKind: ProviderDriverKind.make("codex"),
+            displayName: "Codex",
+            models: [{ id: "gpt-5.4" }],
+            authStatus: "unknown",
+            canRunChildTask: true,
+            canRunCrossProviderChildTask: true,
+            constraints: [],
+          },
+        ],
+        features: {
+          appOwnedSubagents: true,
+          asyncPolling: true,
+          cancellation: true,
+          batchThreadCreation: true,
+          threadManagement: true,
+          incrementalThreadRead: true,
+          scheduledTasks: true,
+          maxBatchThreads: 20,
+        },
+      };
+
+      const buildLayer = (options: {
+        readonly personId?: string | undefined;
+        readonly relayState?: Ref.Ref<
+          | { readonly kind: "signed_in"; readonly personId: string }
+          | { readonly kind: "signed_out" }
+        >;
+        readonly whoamiCalls?: Ref.Ref<number>;
+        readonly forwardedLimits?: Ref.Ref<ReadonlyArray<PeerMcpClient.PeerCallLimits>>;
+        readonly botRuntimeMode?: RuntimeMode;
+        readonly maxRuntimeMode?: RuntimeMode;
+        readonly kind?: "personal" | "team";
+        readonly asker?: BotAsker;
+        readonly subagent?: boolean;
+      }) => {
+        const shell = {
+          id: threadId,
+          projectId: ProjectId.make("project:bots"),
+          providerInstanceId,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          activeRunId,
+          lineage: {
+            parentThreadId: options.subagent ? ThreadId.make("thread:parent") : null,
+            relationshipToParent: options.subagent ? "subagent" : null,
+            rootThreadId: threadId,
+          },
+          deletedAt: null,
+        } as unknown as OrchestrationV2ThreadShell;
+        const baseServices = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: localEnv,
+            capabilities: new Set(["orchestration", "bot"] as const),
+            issuedAt: 0,
+            requestNamespace: "ns:bot-orch",
+            thread: {
+              threadId,
+              providerSessionId: "session:bot-orch",
+              providerInstanceId,
+              ...(options.subagent ? { subagent: true } : {}),
+            },
+            client: undefined,
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getThreadRecords: () =>
+              Effect.succeed({
+                runs: [{ id: activeRunId, providerInstanceId, userMessageId }],
+              } as never),
+          }),
+          Layer.mock(BotThreads.BotThreads)({
+            forThread: () =>
+              Effect.succeed({
+                botId: BotId.make("bot-sevro"),
+                name: "Sevro",
+                kind: options.kind ?? "personal",
+                enabled: true,
+                toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                instructions: "",
+                rulesRev: 0,
+                runtimeMode: options.botRuntimeMode ?? ("approval-required" as const),
+              }),
+            askerForMessage: () => Effect.succeed(options.asker ?? BotThreads.T3_OWNER_ASKER),
+          }),
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Truly Free",
+            ...(options.maxRuntimeMode === undefined
+              ? {}
+              : { limits: { maxRuntimeMode: options.maxRuntimeMode } }),
+            privateBotEnvironment: { environmentId: privateEnv, ownerPersonId: "owner-1" },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              Effect.gen(function* () {
+                if (options.whoamiCalls !== undefined) {
+                  yield* Ref.update(options.whoamiCalls, (count) => count + 1);
+                }
+                const state =
+                  options.relayState !== undefined
+                    ? yield* Ref.get(options.relayState)
+                    : { kind: "signed_in" as const, personId: options.personId ?? "owner-1" };
+                if (state.kind === "signed_out") {
+                  return yield* new TeamRelayError({
+                    reason: "refused",
+                    status: 403,
+                    detail: "signed out",
+                  });
+                }
+                return {
+                  personId: state.personId,
+                  email: "owner@example.test",
+                  displayName: "Owner",
+                  orgRole: "member",
+                };
+              }),
+          }),
+          Layer.mock(PeerLinks.PeerLinks)({
+            disabled: undefined,
+            list: Effect.succeed([
+              {
+                environmentId: privateEnv,
+                label: "Private VM",
+                urls: ["https://vm.example.test"],
+                access: "full-access" as const,
+                linkedAt: futureUtc,
+                expiresAt: futureUtc,
+                lastReachedAt: futureUtc,
+                lastError: null,
+                status: "reachable" as const,
+              },
+              {
+                environmentId: readOnlyEnv,
+                label: "Read-only Box",
+                urls: ["https://ro.example.test"],
+                access: "read-only" as const,
+                linkedAt: futureUtc,
+                expiresAt: futureUtc,
+                lastReachedAt: futureUtc,
+                lastError: null,
+                status: "reachable" as const,
+              },
+              {
+                environmentId: offlineEnv,
+                label: "Offline Box",
+                urls: ["https://offline.example.test"],
+                access: "full-access" as const,
+                linkedAt: futureUtc,
+                expiresAt: futureUtc,
+                lastReachedAt: null,
+                lastError: "timeout",
+                status: "unreachable" as const,
+              },
+              {
+                environmentId: expiredEnv,
+                label: "Expired Box",
+                urls: ["https://expired.example.test"],
+                access: "full-access" as const,
+                linkedAt: futureUtc,
+                expiresAt: futureUtc,
+                lastReachedAt: futureUtc,
+                lastError: null,
+                status: "expired" as const,
+              },
+            ]),
+            get: (environmentId) =>
+              Effect.succeed(
+                environmentId === privateEnv
+                  ? Option.some({
+                      environmentId: privateEnv,
+                      label: "Private VM",
+                      urls: ["https://vm.example.test"],
+                      access: "full-access" as const,
+                      linkedAt: futureUtc,
+                      expiresAt: futureUtc,
+                      lastReachedAt: futureUtc,
+                      lastError: null,
+                    })
+                  : environmentId === readOnlyEnv
+                    ? Option.some({
+                        environmentId: readOnlyEnv,
+                        label: "Read-only Box",
+                        urls: ["https://ro.example.test"],
+                        access: "read-only" as const,
+                        linkedAt: futureUtc,
+                        expiresAt: futureUtc,
+                        lastReachedAt: futureUtc,
+                        lastError: null,
+                      })
+                    : Option.none(),
+              ),
+          }),
+          Layer.mock(PeerMcpClient.PeerMcpClient)({
+            call: (input) =>
+              Effect.gen(function* () {
+                if (options.forwardedLimits !== undefined) {
+                  yield* Ref.update(options.forwardedLimits, (seen) => [...seen, input.limits]);
+                }
+                return remoteCaps as never;
+              }),
+          }),
+          Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+          Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+          Layer.mock(ThreadMetadataMcpService.ThreadMetadataMcpService)({}),
+        );
+        return PeerForwarding.layer.pipe(Layer.provideMerge(baseServices));
+      };
+
+      const callWith = <Name extends "t3_environment_links" | "orchestrator_capabilities">(
+        deps: ReturnType<typeof buildLayer>,
+        name: Name,
+        params: Record<string, unknown>,
+      ) =>
+        Effect.gen(function* () {
+          const toolkit = yield* OrchestratorToolkit.pipe(
+            Effect.provide(
+              McpToolAccess.HandlersLayer.layer(OrchestratorHandlers.layer).pipe(
+                Layer.provide(deps),
+              ),
+            ),
+          );
+          const events = yield* toolkit
+            .handle(name, params as never)
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(deps));
+          return events.at(-1)?.result;
+        });
+
+      const ownerWhoamiCalls = yield* Ref.make(0);
+      const ownerForwardedLimits = yield* Ref.make<ReadonlyArray<PeerMcpClient.PeerCallLimits>>([]);
+      const ownerRelayState = yield* Ref.make<
+        { readonly kind: "signed_in"; readonly personId: string } | { readonly kind: "signed_out" }
+      >({ kind: "signed_in", personId: "owner-1" });
+      const ownerDeps = buildLayer({
+        relayState: ownerRelayState,
+        whoamiCalls: ownerWhoamiCalls,
+        forwardedLimits: ownerForwardedLimits,
+      });
+      const ownerLinks = (yield* callWith(ownerDeps, "t3_environment_links", {})) as {
+        readonly links: ReadonlyArray<{
+          readonly environmentId: EnvironmentId;
+          readonly privateForOwner?: boolean;
+          readonly canDelegate?: boolean;
+          readonly delegationBlockers?: ReadonlyArray<string>;
+        }>;
+      };
+      // One verified whoami decision populates both privateForOwner and delegationBlockers.
+      expect(yield* Ref.get(ownerWhoamiCalls)).toBe(1);
+      expect(ownerLinks.links).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            environmentId: privateEnv,
+            privateForOwner: true,
+            canDelegate: true,
+          }),
+          expect.objectContaining({
+            environmentId: readOnlyEnv,
+            privateForOwner: false,
+            canDelegate: false,
+            delegationBlockers: [expect.stringContaining("read-only")],
+          }),
+          expect.objectContaining({
+            environmentId: offlineEnv,
+            privateForOwner: false,
+            canDelegate: false,
+            delegationBlockers: [expect.stringContaining("unreachable")],
+          }),
+          expect.objectContaining({
+            environmentId: expiredEnv,
+            privateForOwner: false,
+            canDelegate: false,
+            delegationBlockers: [expect.stringContaining("expired")],
+          }),
+        ]),
+      );
+
+      for (const deniedState of [
+        { kind: "signed_in" as const, personId: "owner-2" },
+        { kind: "signed_out" as const },
+      ]) {
+        const deniedWhoamiCalls = yield* Ref.make(0);
+        const deniedRelay = yield* Ref.make<
+          | { readonly kind: "signed_in"; readonly personId: string }
+          | { readonly kind: "signed_out" }
+        >(deniedState);
+        const deniedDeps = buildLayer({
+          relayState: deniedRelay,
+          whoamiCalls: deniedWhoamiCalls,
+        });
+        const deniedLinks = (yield* callWith(deniedDeps, "t3_environment_links", {})) as {
+          readonly links: ReadonlyArray<{
+            readonly environmentId: EnvironmentId;
+            readonly privateForOwner?: boolean;
+            readonly canDelegate?: boolean;
+            readonly delegationBlockers?: ReadonlyArray<string>;
+          }>;
+        };
+        expect(yield* Ref.get(deniedWhoamiCalls)).toBe(1);
+        const privateLink = deniedLinks.links.find((link) => link.environmentId === privateEnv);
+        expect(privateLink).toMatchObject({
+          privateForOwner: false,
+          canDelegate: false,
+        });
+        expect(privateLink?.delegationBlockers?.join(" ")).toContain("Unable to verify the owner");
+        expect(JSON.stringify(deniedLinks)).not.toContain("owner-1");
+      }
+
+      const privateCaps = (yield* callWith(ownerDeps, "orchestrator_capabilities", {
+        environmentId: privateEnv,
+      })) as OrchestratorMcpCapabilitiesResult;
+      expect(privateCaps.runtimeMode).toBe("approval-required");
+      expect(yield* Ref.get(ownerForwardedLimits)).toEqual([
+        { runtimeMode: "approval-required", interactionMode: "default" },
+      ]);
+      expect(privateCaps.features.batchThreadCreation).toBe(false);
+      expect(privateCaps.features.scheduledTasks).toBe(false);
+      expect(privateCaps.features.maxBatchThreads).toBe(0);
+      expect(privateCaps.features.appOwnedSubagents).toBe(true);
+      expect(
+        privateCaps.providers.find((p) => p.providerInstanceId === "claudeAgent")?.canRunChildTask,
+      ).toBe(true);
+      const remoteCodex = privateCaps.providers.find((p) => p.providerInstanceId === "codex");
+      expect(remoteCodex?.canRunChildTask).toBe(false);
+      expect(remoteCodex?.constraints.join(" ")).toContain("sign-in is not confirmed");
+
+      // Account switch after an earlier verified listing rechecks ownership on execution before forwarding.
+      yield* Ref.set(ownerRelayState, { kind: "signed_in", personId: "owner-2" });
+      yield* Ref.set(ownerForwardedLimits, []);
+      const recheckedAfterSwitch = yield* callWith(ownerDeps, "orchestrator_capabilities", {
+        environmentId: privateEnv,
+      });
+      expect(recheckedAfterSwitch).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(yield* Ref.get(ownerForwardedLimits)).toEqual([]);
+      yield* Ref.set(ownerRelayState, { kind: "signed_in", personId: "owner-1" });
+
+      // Managed ceiling caps a full-access bot on both forwarded T3-Mode-Limit and capabilities.
+      const ceilingLimits = yield* Ref.make<ReadonlyArray<PeerMcpClient.PeerCallLimits>>([]);
+      const ceilingDeps = buildLayer({
+        personId: "owner-1",
+        botRuntimeMode: "full-access",
+        maxRuntimeMode: "auto",
+        forwardedLimits: ceilingLimits,
+      });
+      const ceilingCaps = (yield* callWith(ceilingDeps, "orchestrator_capabilities", {
+        environmentId: privateEnv,
+      })) as OrchestratorMcpCapabilitiesResult;
+      expect(ceilingCaps.runtimeMode).toBe("auto");
+      expect(yield* Ref.get(ceilingLimits)).toEqual([
+        { runtimeMode: "auto", interactionMode: "default" },
+      ]);
+
+      const readOnlyCaps = (yield* callWith(ownerDeps, "orchestrator_capabilities", {
+        environmentId: readOnlyEnv,
+      })) as OrchestratorMcpCapabilitiesResult;
+      expect(readOnlyCaps.features.appOwnedSubagents).toBe(false);
+      for (const provider of readOnlyCaps.providers) {
+        expect(provider.canRunChildTask).toBe(false);
+        expect(provider.constraints.join(" ")).toContain("read-only");
+      }
+
+      for (const restricted of [
+        {
+          personId: "owner-1",
+          asker: { channel: "slack", id: "guest-1", displayName: "Guest" },
+        },
+        {
+          personId: "owner-1",
+          asker: {
+            channel: BotThreads.BOT_CHANNEL,
+            id: BotThreads.formatBotAskerId("bot-sibling", 1),
+            displayName: "Sibling",
+            ownerRooted: true as const,
+          },
+        },
+        { personId: "owner-1", kind: "team" as const },
+        { personId: "owner-1", subagent: true },
+      ]) {
+        const deps = buildLayer(restricted);
+        expect(yield* callWith(deps, "t3_environment_links", {})).toMatchObject({
+          code: "capability_denied",
+        });
+        expect(
+          yield* callWith(deps, "orchestrator_capabilities", { environmentId: privateEnv }),
+        ).toMatchObject({ code: "capability_denied" });
+      }
+    }),
 );

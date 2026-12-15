@@ -720,6 +720,12 @@ export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadFo
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  projectId: Schema.optional(
+    ProjectId.annotate({
+      description:
+        "Inspect providers for this project instead of the current thread's project. Locally, only a personal bot working for its owner may name another project.",
+    }),
+  ),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",
@@ -870,6 +876,10 @@ export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   label: Schema.String,
   /** Only true for an operator-assigned private machine matching the signed-in owner. */
   privateForOwner: Schema.optionalKey(Schema.Boolean),
+  /** Whether a bot can delegate to this link right now (reachable, writable, and owner-verified when private). */
+  canDelegate: Schema.optionalKey(Schema.Boolean),
+  /** Reasons this link cannot accept delegated work right now, when `canDelegate` is false. */
+  delegationBlockers: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Whether it answered just now. An expired link must be linked again there. */
   status: Schema.Literals(["reachable", "unreachable", "expired"]),
   /** The most the linked environment lets this one's agents do there. */

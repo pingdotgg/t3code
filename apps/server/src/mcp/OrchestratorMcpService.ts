@@ -66,15 +66,18 @@ import {
   type ServerProviderModel,
   ThreadId,
   isOrchestrationV2WorkActive,
+  isRuntimeModeAbove,
   latestProviderTurnForAttempt,
   orchestratorMcpThreadReadOnly,
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
   BotAsker,
+  type BotToolPolicy,
   type OrchestrationV2AppThread,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -93,15 +96,24 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as BotThreads from "../bots/BotThreads.ts";
-import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
+import { botsFolderRoot } from "../bots/BotWorkspace.ts";
+import {
+  botToolAllowed,
+  mcpToolName,
+  supportsBotToolPolicy,
+  T3_MCP_SERVER_NAME,
+} from "../bots/toolPolicy.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1501,6 +1513,116 @@ function timelineItemsWithinBudget(
 
 const encodeBotAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 
+const BUILTIN_BOTS_ROOT_PATTERN = /(^|[\\/])(?:\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu;
+const MAX_SYMLINK_HOPS = 16;
+
+// Helpers drop BotMemoryScope fencing (RuntimePolicy omits brainPath; ProviderTurnStartService skips
+// scopeTurn), so non-owner helpers cannot safely run when shell or file tools are allowed.
+const HELPER_UNRESTRICTED_SHELL_OR_FILE_TOOLS: ReadonlyArray<string> = [
+  "Bash",
+  "PowerShell",
+  "Shell",
+  "Terminal",
+  "Exec",
+  "Monitor",
+  "bash",
+  "powershell",
+  "shell",
+  "terminal",
+  "exec",
+  "Read",
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "Glob",
+  "Grep",
+  "LSP",
+  "SendUserFile",
+  "EnterWorktree",
+  "ExitWorktree",
+  "read",
+  "write",
+  "edit",
+  "glob",
+  "grep",
+];
+const HELPER_WILDCARD_BUILTIN_PROBE = "__t3_unrestricted_builtin_probe__";
+
+const OWNER_BRAIN_DELEGATE_GUIDANCE =
+  "Bot helpers cannot run in a private brain workspace. Choose an ordinary project from t3_project_list and pass target.projectId.";
+const OWNER_BRAIN_CAPABILITIES_GUIDANCE =
+  "Bot helpers cannot run in a private brain workspace. Choose an ordinary project from t3_project_list and pass projectId (or target.projectId to delegate_task).";
+const OWNER_NO_SAFE_DEFAULT_DELEGATE_GUIDANCE =
+  "No safe default project workspace is available for this bot helper. Choose an ordinary project from t3_project_list and pass target.projectId.";
+const OWNER_NO_SAFE_DEFAULT_CAPABILITIES_GUIDANCE =
+  "No safe default project workspace is available for this bot helper. Choose an ordinary project from t3_project_list and pass projectId (or target.projectId to delegate_task).";
+const NON_OWNER_BRAIN_REFUSAL = "Bot helpers cannot run in a private brain workspace.";
+const NON_OWNER_NO_SAFE_DEFAULT_REFUSAL =
+  "Unable to verify a safe non-brain project workspace for this bot helper.";
+const NON_OWNER_HELPER_UNISOLATED_TOOLS_REFUSAL =
+  "Delegated helpers do not enforce per-asker memory fencing, so non-owner requests cannot delegate when the bot's tool policy allows shell or file tools.";
+
+const helperAllowsUnrestrictedShellOrFileTools = (policy: BotToolPolicy): boolean =>
+  botToolAllowed(policy, HELPER_WILDCARD_BUILTIN_PROBE) ||
+  HELPER_UNRESTRICTED_SHELL_OR_FILE_TOOLS.some((tool) => botToolAllowed(policy, tool));
+
+const isWithinRoot = (
+  path: Path.Path,
+  root: string,
+  candidate: string,
+  caseInsensitive: boolean,
+): boolean => {
+  const resolvedRoot = path.resolve(root);
+  const resolvedCandidate = path.resolve(candidate);
+  const left = caseInsensitive ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const right = caseInsensitive ? resolvedCandidate.toLowerCase() : resolvedCandidate;
+  const relative = path.relative(left, right);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep))
+  );
+};
+
+// Untraced helper under capabilities/delegateTask spans; follows symlinks including non-existent descendants.
+const resolveExistingRealPath = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+): Effect.fn.Return<
+  { readonly status: "resolved"; readonly path: string } | { readonly status: "loop" } | undefined
+> {
+  let ancestor = path.resolve(target);
+  const missing: Array<string> = [];
+  const visitedLinks = new Set<string>();
+  let hops = 0;
+  for (;;) {
+    const real = yield* fileSystem.realPath(ancestor).pipe(Effect.orElseSucceed(() => undefined));
+    if (real !== undefined) {
+      return {
+        status: "resolved",
+        path: missing.length === 0 ? real : path.join(real, ...missing.toReversed()),
+      };
+    }
+    const linkTarget = yield* fileSystem
+      .readLink(ancestor)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (linkTarget !== undefined) {
+      if (visitedLinks.has(ancestor) || hops >= MAX_SYMLINK_HOPS) {
+        return { status: "loop" };
+      }
+      visitedLinks.add(ancestor);
+      hops += 1;
+      ancestor = path.resolve(path.dirname(ancestor), linkTarget);
+      continue;
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return undefined;
+    missing.push(path.basename(ancestor));
+    ancestor = parent;
+  }
+});
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1514,51 +1636,223 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
   const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const capturedServerConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const capturedPath = yield* Effect.serviceOption(Path.Path);
+  const capturedFileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const capturedPlatform = yield* Effect.serviceOption(HostProcess.Platform);
 
   const botFenceFailure = (cause: { readonly message: string }) =>
     failure("orchestration_error", `Unable to fence the bot's helper task: ${cause.message}`);
 
-  // A remote helper runs as an ordinary thread without the local bot's tool policy.
-  const botDelegation = Effect.fn("OrchestratorMcpService.botDelegation")(function* (input: {
-    readonly parent: {
-      readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage">;
+  // Untraced helper under capabilities/delegateTask spans.
+  const isPrivateBrainPath = Effect.fnUntraced(function* (
+    candidate: string,
+    botBrainPath: string | undefined,
+  ) {
+    const config = Option.isSome(capturedServerConfig)
+      ? capturedServerConfig
+      : yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const path = Option.isSome(capturedPath)
+      ? capturedPath
+      : yield* Effect.serviceOption(Path.Path);
+    const fileSystem = Option.isSome(capturedFileSystem)
+      ? capturedFileSystem
+      : yield* Effect.serviceOption(FileSystem.FileSystem);
+    const platform = Option.getOrUndefined(
+      Option.isSome(capturedPlatform)
+        ? capturedPlatform
+        : yield* Effect.serviceOption(HostProcess.Platform),
+    );
+    const lexicalCandidate = Option.isSome(path) ? path.value.resolve(candidate) : candidate;
+    if (BUILTIN_BOTS_ROOT_PATTERN.test(lexicalCandidate)) return true;
+    const roots: Array<string> = [];
+    if (Option.isSome(config) && Option.isSome(path)) {
+      roots.push(botsFolderRoot(config.value.baseDir, path.value));
+    }
+    if (botBrainPath !== undefined && botBrainPath.trim() !== "") {
+      roots.push(botBrainPath);
+    }
+    const caseInsensitive = platform === "darwin" || platform === "win32";
+    if (Option.isSome(path)) {
+      if (roots.some((root) => isWithinRoot(path.value, root, candidate, caseInsensitive))) {
+        return true;
+      }
+      if (Option.isSome(fileSystem)) {
+        const resolvedCandidate = yield* resolveExistingRealPath(
+          fileSystem.value,
+          path.value,
+          candidate,
+        );
+        if (resolvedCandidate?.status === "loop") return true;
+        if (resolvedCandidate !== undefined) {
+          if (BUILTIN_BOTS_ROOT_PATTERN.test(resolvedCandidate.path)) return true;
+          for (const root of roots) {
+            if (isWithinRoot(path.value, root, resolvedCandidate.path, caseInsensitive)) {
+              return true;
+            }
+            const resolvedRoot = yield* resolveExistingRealPath(fileSystem.value, path.value, root);
+            if (
+              resolvedRoot?.status === "resolved" &&
+              isWithinRoot(path.value, resolvedRoot.path, resolvedCandidate.path, caseInsensitive)
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+    const normalize = (value: string) => {
+      const trimmed = value.replaceAll("\\", "/").replace(/\/+$/u, "");
+      return caseInsensitive ? trimmed.toLowerCase() : trimmed;
     };
-    readonly userMessageId: MessageId;
-    readonly targetInstanceId: ProviderInstanceId | null;
-  }) {
-    if (Option.isNone(botThreads)) return undefined;
-    const bot = yield* botThreads.value
-      .forThread(input.parent.thread.id)
-      .pipe(Effect.mapError(botFenceFailure));
-    if (bot === undefined) return undefined;
-    if (!bot.enabled) return yield* failure("capability_denied", "This bot is disabled.");
-    if (input.parent.thread.lineage.relationshipToParent === "subagent") {
+    const normCandidate = normalize(candidate);
+    return roots.some((root) => {
+      const normRoot = normalize(root);
+      return (
+        normRoot !== "" && (normCandidate === normRoot || normCandidate.startsWith(`${normRoot}/`))
+      );
+    });
+  });
+
+  const loadAuthorizedBotCaller = Effect.fn("OrchestratorMcpService.loadAuthorizedBotCaller")(
+    function* (input: {
+      readonly parent: {
+        readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage">;
+      };
+      readonly userMessageId: MessageId;
+      readonly scopeSubagent?: boolean;
+    }) {
+      if (Option.isNone(botThreads)) return undefined;
+      const bot = yield* botThreads.value
+        .forThread(input.parent.thread.id)
+        .pipe(Effect.mapError(botFenceFailure));
+      if (bot === undefined) return undefined;
+      if (!bot.enabled) return yield* failure("capability_denied", "This bot is disabled.");
+      if (
+        input.scopeSubagent === true ||
+        input.parent.thread.lineage.relationshipToParent === "subagent"
+      ) {
+        return yield* failure(
+          "capability_denied",
+          "A bot's helper sub-agent cannot delegate further sub-agents.",
+        );
+      }
+      if (!botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"))) {
+        return yield* failure(
+          "capability_denied",
+          "This bot's tool policy does not allow delegate_task.",
+        );
+      }
+      const asker = yield* botThreads.value
+        .askerForMessage(input.parent.thread.id, input.userMessageId)
+        .pipe(Effect.mapError(botFenceFailure));
+      return {
+        bot,
+        asker,
+        ownerTurn: BotThreads.canRunUnfenced(bot.kind, asker),
+      };
+    },
+  );
+
+  const requireActiveProject = Effect.fn("OrchestratorMcpService.requireActiveProject")(function* (
+    projectId: ProjectId,
+  ) {
+    const project = yield* requireProject(projectId);
+    if (project.deletedAt != null || project.archivedAt != null) {
       return yield* failure(
-        "capability_denied",
-        "A bot's helper sub-agent cannot delegate further sub-agents.",
+        "invalid_request",
+        `Project ${projectId} is archived or deleted and cannot be targeted for delegation.`,
       );
     }
-    const asker = yield* botThreads.value
-      .askerForMessage(input.parent.thread.id, input.userMessageId)
-      .pipe(Effect.mapError(botFenceFailure));
-    const native =
-      input.targetInstanceId !== null &&
-      (yield* providerAdapters.get(input.targetInstanceId).pipe(
-        Effect.flatMap((adapter) => adapter.getCapabilities()),
-        Effect.map(supportsBotToolPolicy),
-        Effect.mapError(botFenceFailure),
-      ));
-    if (!native && !BotThreads.canRunUnfenced(bot.kind, asker)) {
-      return yield* failure("capability_denied", BotThreads.UNFENCED_BOT_REFUSAL);
-    }
-    return {
-      botId: bot.botId,
-      asker,
-      runtimeMode: bot.runtimeMode,
-      brainPath: bot.brainPath,
-      gateway: bot.gateway,
-    };
+    return project;
   });
+
+  const resolveBotLocalWorkspace = Effect.fn("OrchestratorMcpService.resolveBotLocalWorkspace")(
+    function* (input: {
+      readonly bot: BotThreads.BotThreadPolicy;
+      readonly ownerTurn: boolean;
+      readonly parent: {
+        readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+      };
+      readonly requestedProjectId: ProjectId | undefined;
+      readonly mode: "capabilities" | "delegate";
+    }): Effect.fn.Return<
+      | {
+          readonly status: "ok";
+          readonly project: Effect.Success<ReturnType<typeof requireProject>> | undefined;
+          readonly cwd: string;
+        }
+      | {
+          readonly status: "blocked";
+          readonly message: string;
+        },
+      OrchestratorMcpFailure
+    > {
+      const brainMessage = input.ownerTurn
+        ? input.mode === "capabilities"
+          ? OWNER_BRAIN_CAPABILITIES_GUIDANCE
+          : OWNER_BRAIN_DELEGATE_GUIDANCE
+        : NON_OWNER_BRAIN_REFUSAL;
+      const noSafeDefaultMessage = input.ownerTurn
+        ? input.mode === "capabilities"
+          ? OWNER_NO_SAFE_DEFAULT_CAPABILITIES_GUIDANCE
+          : OWNER_NO_SAFE_DEFAULT_DELEGATE_GUIDANCE
+        : NON_OWNER_NO_SAFE_DEFAULT_REFUSAL;
+      const parentWorktree =
+        input.parent.thread.worktreePath !== null &&
+        input.parent.thread.worktreePath !== undefined &&
+        input.parent.thread.worktreePath.trim() !== ""
+          ? input.parent.thread.worktreePath
+          : undefined;
+
+      if (input.requestedProjectId !== undefined) {
+        const project = yield* requireActiveProject(input.requestedProjectId);
+        const crossProject = input.requestedProjectId !== input.parent.thread.projectId;
+        const projectIsBrain = yield* isPrivateBrainPath(
+          project.workspaceRoot,
+          input.bot.brainPath,
+        );
+        const inheritedWorktree = crossProject ? undefined : parentWorktree;
+        const worktreeIsBrain =
+          inheritedWorktree !== undefined &&
+          (yield* isPrivateBrainPath(inheritedWorktree, input.bot.brainPath));
+        if (projectIsBrain || worktreeIsBrain) {
+          return yield* failure("capability_denied", brainMessage);
+        }
+        const resolvedCwd = inheritedWorktree ?? project.workspaceRoot;
+        if (resolvedCwd.trim() === "") {
+          return yield* failure("capability_denied", noSafeDefaultMessage);
+        }
+        return { status: "ok", project, cwd: resolvedCwd };
+      }
+
+      const parentProject = yield* projects.getById(input.parent.thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const worktreeIsBrain =
+        parentWorktree !== undefined &&
+        (yield* isPrivateBrainPath(parentWorktree, input.bot.brainPath));
+      const projectIsBrain =
+        parentProject !== undefined &&
+        (yield* isPrivateBrainPath(parentProject.workspaceRoot, input.bot.brainPath));
+      if (worktreeIsBrain || projectIsBrain) {
+        return { status: "blocked", message: brainMessage };
+      }
+      if (
+        parentProject !== undefined &&
+        (parentProject.deletedAt != null || parentProject.archivedAt != null)
+      ) {
+        return { status: "blocked", message: noSafeDefaultMessage };
+      }
+      const resolvedCwd = parentWorktree ?? parentProject?.workspaceRoot;
+      if (resolvedCwd === undefined || resolvedCwd.trim() === "") {
+        return { status: "blocked", message: noSafeDefaultMessage };
+      }
+      return { status: "ok", project: parentProject, cwd: resolvedCwd };
+    },
+  );
 
   const recordBotFence = Effect.fn("OrchestratorMcpService.recordBotFence")(function* (input: {
     readonly botId: string;
@@ -3096,18 +3390,139 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+      const bot =
+        parent !== undefined && Option.isSome(botThreads)
+          ? yield* botThreads.value
+              .forThread(parent.thread.id)
+              .pipe(Effect.mapError(botFenceFailure))
+          : undefined;
+      const isBotHelper =
+        bot !== undefined &&
+        (scope.thread?.subagent === true ||
+          parent?.thread.lineage.relationshipToParent === "subagent");
+      const botDelegateAllowed =
+        bot !== undefined &&
+        botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"));
+      let botIsOwnerTurn = false;
+      if (bot !== undefined && parent !== undefined && scope.thread !== undefined) {
+        const parentWithRuns = yield* loadCallerRecords(parent.thread.id, ["runs"]).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        const activeRun =
+          parentWithRuns === undefined
+            ? undefined
+            : (ThreadManagementService.latestActiveRun(parentWithRuns) ??
+              (yield* backgroundSubagentRun(scope as McpThreadInvocationScope, parent.thread.id)));
+        const runMatchesCaller =
+          activeRun !== undefined &&
+          (activeRun.providerInstanceId === undefined ||
+            activeRun.providerInstanceId === scope.thread.providerInstanceId);
+        const asker =
+          runMatchesCaller && Option.isSome(botThreads)
+            ? yield* botThreads.value
+                .askerForMessage(parent.thread.id, activeRun.userMessageId)
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
+        botIsOwnerTurn = BotThreads.canRunUnfenced(bot.kind, asker);
+      }
+      const crossProject =
+        parent !== undefined &&
+        input.projectId !== undefined &&
+        input.projectId !== parent.thread.projectId;
+      if (crossProject) {
+        if (bot === undefined) {
+          return yield* failure(
+            "invalid_request",
+            "Only a personal bot working for its owner can inspect or delegate into another local project.",
+          );
+        }
+        if (!bot.enabled) return yield* failure("capability_denied", "This bot is disabled.");
+        if (isBotHelper) {
+          return yield* failure(
+            "capability_denied",
+            "A bot's helper sub-agent cannot delegate to another project.",
+          );
+        }
+        if (!botIsOwnerTurn) {
+          return yield* failure(
+            "capability_denied",
+            "Only the owner of a personal bot can inspect or delegate into another local project.",
+          );
+        }
+      }
+      let destination: Effect.Success<ReturnType<typeof requireProject>> | undefined;
+      let cwd: string | undefined;
+      let implicitWorkspaceBlocker: string | undefined;
+      if (bot !== undefined && parent !== undefined) {
+        if (input.projectId !== undefined || (bot.enabled && !isBotHelper && botDelegateAllowed)) {
+          const workspaceCheck = yield* resolveBotLocalWorkspace({
+            bot,
+            ownerTurn: botIsOwnerTurn,
+            parent,
+            requestedProjectId: input.projectId,
+            mode: "capabilities",
+          });
+          if (workspaceCheck.status === "blocked") {
+            implicitWorkspaceBlocker = workspaceCheck.message;
+          } else {
+            destination = input.projectId !== undefined ? workspaceCheck.project : undefined;
+            cwd = workspaceCheck.cwd;
+          }
+        }
+      } else {
+        destination =
+          input.projectId !== undefined ? yield* requireActiveProject(input.projectId) : undefined;
+        cwd =
+          destination !== undefined
+            ? destination.workspaceRoot
+            : parent === undefined
+              ? undefined
+              : yield* parentWorkspaceCwd(parent);
+      }
+      const targetProjectId = destination?.id ?? parent?.thread.projectId;
+      const nonOwnerUnisolatedTools =
+        bot !== undefined &&
+        bot.enabled &&
+        !isBotHelper &&
+        botDelegateAllowed &&
+        !botIsOwnerTurn &&
+        helperAllowsUnrestrictedShellOrFileTools(bot.toolPolicy);
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const enabledForCaller = (provider: ServerProvider) =>
-        parent === undefined ||
-        resolveProjectProviderInstanceEnabled(
-          settings,
-          parent.thread.projectId,
-          provider.instanceId,
+        targetProjectId === undefined ||
+        resolveProjectProviderInstanceEnabled(settings, targetProjectId, provider.instanceId);
+      const gatewayConflict =
+        bot?.gateway !== undefined &&
+        targetProjectId !== undefined &&
+        Object.hasOwn(
+          settings.projectSettingsOverrides[targetProjectId]?.mcpServers ?? {},
+          bot.gateway.name,
         );
+      const enforcesBotPolicyByInstance = new Map<ProviderInstanceId, boolean>();
+      if (
+        bot !== undefined &&
+        bot.enabled &&
+        !isBotHelper &&
+        botDelegateAllowed &&
+        !botIsOwnerTurn
+      ) {
+        yield* Effect.forEach(
+          [...orchestrationCapableInstanceIds],
+          (instanceId) =>
+            providerAdapters.get(instanceId).pipe(
+              Effect.flatMap((adapter) => adapter.getCapabilities()),
+              Effect.map(supportsBotToolPolicy),
+              Effect.orElseSucceed(() => false),
+              Effect.tap((enforces) =>
+                Effect.sync(() => void enforcesBotPolicyByInstance.set(instanceId, enforces)),
+              ),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+      }
       const cachedProviders = yield* loadProviders;
       // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
       const unhealthy = cachedProviders.filter(
@@ -3145,6 +3560,131 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const mappedProviders = providers.map((provider) => {
+        // Snapshots list instances any project enables; delegate_task checks the target project.
+        const constraints = [
+          ...providerConstraints(
+            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+            orchestrationCapableInstanceIds.has(provider.instanceId),
+          ),
+        ];
+        if (bot !== undefined) {
+          if (!bot.enabled) {
+            constraints.push("This bot is disabled.");
+          } else if (isBotHelper) {
+            constraints.push("A bot's helper sub-agent cannot delegate further sub-agents.");
+          } else if (!botDelegateAllowed) {
+            constraints.push("This bot's tool policy does not allow delegate_task.");
+          } else {
+            if (implicitWorkspaceBlocker !== undefined) {
+              constraints.push(implicitWorkspaceBlocker);
+            }
+            if (nonOwnerUnisolatedTools) {
+              constraints.push(NON_OWNER_HELPER_UNISOLATED_TOOLS_REFUSAL);
+            }
+            if (gatewayConflict) {
+              constraints.push("This project's MCP server conflicts with the bot gateway.");
+            }
+            if (
+              !botIsOwnerTurn &&
+              orchestrationCapableInstanceIds.has(provider.instanceId) &&
+              enforcesBotPolicyByInstance.get(provider.instanceId) !== true
+            ) {
+              constraints.push(BotThreads.UNFENCED_BOT_REFUSAL);
+            }
+          }
+        }
+        const isFavorite = (model: ServerProviderModel) =>
+          (settings.favorites ?? []).some(
+            (favorite) =>
+              favorite.provider === provider.instanceId && favorite.model === model.slug,
+          );
+        const { listed, omitted } = listCapabilityModels({
+          provider,
+          preferences: settings.providerModelPreferences?.[provider.instanceId],
+          searchTerms,
+          isPinned: (model) =>
+            model.isCustom ||
+            (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+            isFavorite(model),
+        });
+        return {
+          providerInstanceId: provider.instanceId,
+          driverKind: provider.driver,
+          displayName: provider.displayName ?? null,
+          models: listed.map((model) => {
+            const options = model.capabilities?.optionDescriptors ?? [];
+            return {
+              id: model.slug,
+              ...(model.name.toLowerCase() === model.slug.toLowerCase()
+                ? {}
+                : { label: model.name }),
+              ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+              ...(isFavorite(model) ? { favorite: true as const } : {}),
+            };
+          }),
+          ...(omitted === 0 ? {} : { omittedModels: omitted }),
+          ...(provider.supportedRuntimeModes === undefined ||
+          provider.supportedRuntimeModes.length === 0
+            ? {}
+            : { runtimeModes: [...provider.supportedRuntimeModes] }),
+          authStatus: provider.auth.status,
+          canRunChildTask: constraints.length === 0,
+          canRunCrossProviderChildTask: constraints.length === 0,
+          constraints,
+        };
+      });
+      const runtimeMode =
+        bot === undefined
+          ? limits.runtimeMode
+          : scope.runtimeModeCeiling !== undefined &&
+              isRuntimeModeAbove(bot.runtimeMode, scope.runtimeModeCeiling)
+            ? scope.runtimeModeCeiling
+            : bot.runtimeMode;
+      const features =
+        bot === undefined
+          ? {
+              appOwnedSubagents: true,
+              asyncPolling: true,
+              cancellation: true,
+              batchThreadCreation: true,
+              threadManagement: true,
+              incrementalThreadRead: true,
+              scheduledTasks: true,
+              maxBatchThreads: 20,
+            }
+          : {
+              appOwnedSubagents:
+                bot.enabled &&
+                !isBotHelper &&
+                botDelegateAllowed &&
+                implicitWorkspaceBlocker === undefined &&
+                !nonOwnerUnisolatedTools &&
+                !gatewayConflict &&
+                mappedProviders.some((provider) => provider.canRunChildTask),
+              asyncPolling:
+                bot.enabled &&
+                botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "task_status")),
+              cancellation:
+                bot.enabled &&
+                botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "task_cancel")),
+              batchThreadCreation: false,
+              threadManagement:
+                bot.enabled &&
+                (botToolAllowed(
+                  bot.toolPolicy,
+                  mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_list"),
+                ) ||
+                  botToolAllowed(
+                    bot.toolPolicy,
+                    mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_read"),
+                  )),
+              incrementalThreadRead:
+                bot.enabled &&
+                botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_read")),
+              scheduledTasks: false,
+              maxBatchThreads: 0,
+            };
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3157,64 +3697,10 @@ const make = Effect.gen(function* () {
               ?.models.find((model) => model.slug === inherited?.model)?.capabilities
               ?.optionDescriptors,
           ) ?? [],
-        runtimeMode: limits.runtimeMode,
+        runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
-          // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
-          const isFavorite = (model: ServerProviderModel) =>
-            (settings.favorites ?? []).some(
-              (favorite) =>
-                favorite.provider === provider.instanceId && favorite.model === model.slug,
-            );
-          const { listed, omitted } = listCapabilityModels({
-            provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
-            searchTerms,
-            isPinned: (model) =>
-              model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
-          });
-          return {
-            providerInstanceId: provider.instanceId,
-            driverKind: provider.driver,
-            displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
-              const options = model.capabilities?.optionDescriptors ?? [];
-              return {
-                id: model.slug,
-                ...(model.name.toLowerCase() === model.slug.toLowerCase()
-                  ? {}
-                  : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
-                ...(isFavorite(model) ? { favorite: true as const } : {}),
-              };
-            }),
-            ...(omitted === 0 ? {} : { omittedModels: omitted }),
-            ...(provider.supportedRuntimeModes === undefined ||
-            provider.supportedRuntimeModes.length === 0
-              ? {}
-              : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            authStatus: provider.auth.status,
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
-          };
-        }),
-        features: {
-          appOwnedSubagents: true,
-          asyncPolling: true,
-          cancellation: true,
-          batchThreadCreation: true,
-          threadManagement: true,
-          incrementalThreadRead: true,
-          scheduledTasks: true,
-          maxBatchThreads: 20,
-        },
+        providers: mappedProviders,
+        features,
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
@@ -3238,11 +3724,17 @@ const make = Effect.gen(function* () {
         );
       }
       if (input.target !== undefined && environmentId !== undefined) {
-        yield* botDelegation({
+        const remoteBot = yield* loadAuthorizedBotCaller({
           parent,
           userMessageId: parentRun.userMessageId,
-          targetInstanceId: null,
+          scopeSubagent: scope.thread.subagent === true,
         });
+        if (remoteBot !== undefined && !remoteBot.ownerTurn) {
+          return yield* failure(
+            "capability_denied",
+            "Only the owner of a personal bot can delegate to a linked machine.",
+          );
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3260,44 +3752,77 @@ const make = Effect.gen(function* () {
       if (crossProject && scope.thread.subagent) {
         return yield* failure("capability_denied", "A helper cannot delegate to another project.");
       }
-      const ownerBot = crossProject
-        ? yield* botDelegation({
-            parent,
-            userMessageId: parentRun.userMessageId,
-            targetInstanceId: null,
-          })
-        : undefined;
-      if (crossProject && ownerBot?.brainPath === undefined) {
+      const callerBot = yield* loadAuthorizedBotCaller({
+        parent,
+        userMessageId: parentRun.userMessageId,
+        scopeSubagent: scope.thread.subagent === true,
+      });
+      if (crossProject && callerBot === undefined) {
         return yield* failure(
           "invalid_request",
-          "Only a personal bot working for its owner can delegate into another local project.",
+          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project. Only a personal bot working for its owner can delegate into another local project.",
         );
       }
-      if (ownerBot?.gateway !== undefined) {
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-        );
-        if (
-          Object.hasOwn(
-            settings.projectSettingsOverrides[projectId]?.mcpServers ?? {},
-            ownerBot.gateway.name,
-          )
-        ) {
+      let destination: Effect.Success<ReturnType<typeof requireProject>> | undefined;
+      let resolvedCwd: string | undefined;
+      if (callerBot !== undefined) {
+        if (crossProject && !callerBot.ownerTurn) {
           return yield* failure(
             "capability_denied",
-            "This project's MCP server conflicts with the bot gateway.",
+            "Only the owner of a personal bot can delegate into another local project.",
           );
         }
+        const workspaceCheck = yield* resolveBotLocalWorkspace({
+          bot: callerBot.bot,
+          ownerTurn: callerBot.ownerTurn,
+          parent,
+          requestedProjectId: input.target?.projectId,
+          mode: "delegate",
+        });
+        if (workspaceCheck.status === "blocked") {
+          return yield* failure("capability_denied", workspaceCheck.message);
+        }
+        if (callerBot.bot.gateway !== undefined) {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read server settings."),
+            ),
+          );
+          if (
+            Object.hasOwn(
+              settings.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+              callerBot.bot.gateway.name,
+            )
+          ) {
+            return yield* failure(
+              "capability_denied",
+              "This project's MCP server conflicts with the bot gateway.",
+            );
+          }
+        }
+        if (
+          !callerBot.ownerTurn &&
+          helperAllowsUnrestrictedShellOrFileTools(callerBot.bot.toolPolicy)
+        ) {
+          return yield* failure("capability_denied", NON_OWNER_HELPER_UNISOLATED_TOOLS_REFUSAL);
+        }
+        destination = crossProject ? workspaceCheck.project : undefined;
+        resolvedCwd = workspaceCheck.cwd;
+      } else {
+        resolvedCwd = yield* parentWorkspaceCwd(parent);
       }
-      const destination = crossProject ? yield* requireProject(projectId) : undefined;
+      const botRuntimeMode = callerBot?.bot.runtimeMode;
       const workspace =
         destination === undefined
-          ? parent.thread
+          ? botRuntimeMode === undefined
+            ? parent.thread
+            : { ...parent.thread, runtimeMode: botRuntimeMode }
           : {
               ...parent.thread,
               projectId,
               branch: null,
               worktreePath: null,
+              ...(botRuntimeMode === undefined ? {} : { runtimeMode: botRuntimeMode }),
             };
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
@@ -3311,20 +3836,23 @@ const make = Effect.gen(function* () {
         parent: { thread: workspace },
         target: input.target,
         providers,
-        cwd: destination?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
+        cwd: resolvedCwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      const bot =
-        ownerBot ??
-        (yield* botDelegation({
-          parent,
-          userMessageId: parentRun.userMessageId,
-          targetInstanceId: target.modelSelection.instanceId,
-        }));
+      if (callerBot !== undefined && !callerBot.ownerTurn) {
+        const native = yield* providerAdapters.get(target.modelSelection.instanceId).pipe(
+          Effect.flatMap((adapter) => adapter.getCapabilities()),
+          Effect.map(supportsBotToolPolicy),
+          Effect.mapError(botFenceFailure),
+        );
+        if (!native) {
+          return yield* failure("capability_denied", BotThreads.UNFENCED_BOT_REFUSAL);
+        }
+      }
       // A bot's helper inherits the bot's own runtimeMode rather than the parent thread's stored mode.
       const runtimeMode = yield* resolveRuntimeMode(
-        bot === undefined ? parent.thread.runtimeMode : bot.runtimeMode,
+        callerBot === undefined ? parent.thread.runtimeMode : callerBot.bot.runtimeMode,
         input.runtimeMode,
         target,
       );
@@ -3404,8 +3932,8 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       // Unfenced helpers also need the bot's MCP server list and the original asker.
-      if (bot !== undefined) {
-        yield* recordBotFence({ botId: bot.botId, asker: bot.asker, commandId });
+      if (callerBot !== undefined) {
+        yield* recordBotFence({ botId: callerBot.bot.botId, asker: callerBot.asker, commandId });
       }
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
@@ -3504,6 +4032,12 @@ const make = Effect.gen(function* () {
       }
       const key = yield* requestKey(input.clientRequestId);
       const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
+      const parentBot = Option.isSome(botThreads)
+        ? yield* botThreads.value
+            .forThread(scope.thread.threadId)
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const parentRuntimeMode = parentBot?.runtimeMode ?? parentProjection.thread.runtimeMode;
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
@@ -3514,7 +4048,7 @@ const make = Effect.gen(function* () {
           .getThreadShell(threadId)
           .pipe(Effect.mapError(threadManagementFailure));
         if (shell !== null && shell.deletedAt === null) {
-          yield* resolveRuntimeMode(parentProjection.thread.runtimeMode, shell.runtimeMode);
+          yield* resolveRuntimeMode(parentRuntimeMode, shell.runtimeMode);
           yield* resolveInteractionMode(
             parentProjection.thread.interactionMode,
             shell.interactionMode,

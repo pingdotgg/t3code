@@ -700,22 +700,23 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+// Turn identity and sign-in share the relay that holds this environment's account binding.
+const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
+
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
 const layerBotThreads = BotThreads.layerWithProjections;
 const layerBotSkills = BotSkills.layer.pipe(Layer.provide(layerBotThreads));
 // Read where present: bots without a project get their own brain folder.
 const layerBotsRuntime = BotRuntime.layerBots.pipe(
+  Layer.provide(layerTeamRelay),
   Layer.provide(BotWorkspace.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
 );
 
-// Turn identity and sign-in share the relay that holds this environment's account binding.
-const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
-
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
-  Layer.provide(layerTeamRelay),
   Layer.provide(layerBotThreads),
   // Read where present: turn start and session preparation give bot turns their gateway.
   Layer.provide(BotGateway.layerLive),
+  Layer.provide(layerTeamRelay),
   // Read where present: turn start loads a bot turn's accepted skills.
   Layer.provide(layerBotSkills),
   Layer.provide(
@@ -976,6 +977,19 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+// Links to other environments, shared by clients (WebSocket) and agents (/mcp).
+// Provided with ManagedPolicy and TeamRelay so WebSocket and other non-MCP paths enforce
+// private-machine ownership on forwarded calls, thread streams, and client pairing.
+export const layerPeerLinks = Layer.mergeAll(
+  PeerForwarding.layer,
+  PeerThreadRelay.layer,
+  PeerClientPairing.layer,
+).pipe(
+  Layer.provide(Layer.merge(ManagedPolicy.layer, layerTeamRelay)),
+  Layer.provideMerge(PeerMcpClient.layer),
+  Layer.provideMerge(PeerLinks.layer),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -1090,12 +1104,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(PreviewBrowser.layer),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
-  Layer.provide(
-    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-      Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
-    ),
-  ),
+  Layer.provide(layerPeerLinks),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
     SpeechSynthesisStreams.layer.pipe(

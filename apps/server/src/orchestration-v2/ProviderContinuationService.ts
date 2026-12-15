@@ -4,18 +4,37 @@ import {
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+
+const isThreadNotFound = Schema.is(ProjectionStore.ProjectionStoreThreadNotFoundError);
+
+const isMissingThreadCause = (cause: Cause.Cause<unknown>): boolean =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists(
+      (error) =>
+        isThreadNotFound(error) ||
+        (typeof error === "object" &&
+          error !== null &&
+          "_tag" in error &&
+          error._tag === "OrchestratorProjectionError" &&
+          "cause" in error &&
+          isThreadNotFound(error.cause)),
+    ),
+  );
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
@@ -65,12 +84,29 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const scheduledRetries = yield* Ref.make(new Set<string>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const clearRetryAttempt = (key: string) =>
       Ref.update(retryAttempts, (current) => {
         if (!current.has(key)) return current;
         const updated = new Map(current);
+        updated.delete(key);
+        return updated;
+      });
+
+    const reserveRetryTimer = (key: string) =>
+      Ref.modify(scheduledRetries, (current) => {
+        if (current.has(key)) return [false, current] as const;
+        const updated = new Set(current);
+        updated.add(key);
+        return [true, updated] as const;
+      });
+
+    const releaseRetryTimer = (key: string) =>
+      Ref.update(scheduledRetries, (current) => {
+        if (!current.has(key)) return current;
+        const updated = new Set(current);
         updated.delete(key);
         return updated;
       });
@@ -174,6 +210,35 @@ export const layer = Layer.effectDiscard(
             fixtureName: "delegated-completion",
             commandName: "dispatch",
           });
+          const disposeDelivery = () =>
+            Effect.forEach(
+              delivery.taskIds,
+              (taskId) =>
+                ids.allocate
+                  .command({
+                    fixtureName: "delegated-completion",
+                    commandName: "dispose-disabled",
+                  })
+                  .pipe(
+                    Effect.flatMap((disposeCommandId) =>
+                      threads.dispatch({
+                        type: "delegated_task.completion-delivery.dispose",
+                        commandId: disposeCommandId,
+                        parentThreadId: request.threadId,
+                        taskId,
+                      }),
+                    ),
+                  ),
+              { discard: true },
+            ).pipe(
+              Effect.andThen(
+                request.clearIfCurrent !== undefined
+                  ? request.clearIfCurrent()
+                  : request.dispatchIfCurrent !== undefined
+                    ? request.dispatchIfCurrent(Effect.void)
+                    : Effect.void,
+              ),
+            );
           yield* threads
             .dispatch({
               type: "message.dispatch",
@@ -201,37 +266,33 @@ export const layer = Layer.effectDiscard(
                       projectId: error.projectId,
                       instanceId: error.instanceId,
                     },
-                  ).pipe(
-                    Effect.andThen(
-                      Effect.forEach(
-                        delivery.taskIds,
-                        (taskId) =>
-                          ids.allocate
-                            .command({
-                              fixtureName: "delegated-completion",
-                              commandName: "dispose-disabled",
-                            })
-                            .pipe(
-                              Effect.flatMap((disposeCommandId) =>
-                                threads.dispatch({
-                                  type: "delegated_task.completion-delivery.dispose",
-                                  commandId: disposeCommandId,
-                                  parentThreadId: request.threadId,
-                                  taskId,
-                                }),
-                              ),
-                            ),
-                        { discard: true },
+                  ).pipe(Effect.andThen(disposeDelivery())),
+                OrchestratorRuntimeModeAboveCeilingError: (error) =>
+                  Effect.logInfo(
+                    "orchestration-v2.provider-continuation.delegated-completion-above-ceiling",
+                    {
+                      threadId: request.threadId,
+                      runtimeMode: error.runtimeMode,
+                      maxRuntimeMode: error.maxRuntimeMode,
+                    },
+                  ).pipe(Effect.andThen(disposeDelivery())),
+                OrchestratorDispatchError: (error) =>
+                  threads
+                    .getThreadRecords(request.threadId, ["messages", "runs", "providerTurns"], {
+                      messageIds: [delivery.messageId],
+                    })
+                    .pipe(
+                      Effect.flatMap((refreshed) =>
+                        refreshed.thread.archivedAt !== null ||
+                        refreshed.thread.deletedAt !== null ||
+                        currentDelegatedCompletionDelivery(
+                          refreshed,
+                          request.delegatedCompletion!,
+                        ) === undefined
+                          ? Effect.void
+                          : Effect.fail(error),
                       ),
                     ),
-                    Effect.andThen(
-                      request.clearIfCurrent !== undefined
-                        ? request.clearIfCurrent()
-                        : request.dispatchIfCurrent !== undefined
-                          ? request.dispatchIfCurrent(Effect.void)
-                          : Effect.void,
-                    ),
-                  ),
               }),
             );
           yield* clearRetryAttempt(retryKey);
@@ -310,32 +371,47 @@ export const layer = Layer.effectDiscard(
               if (request.delegatedCompletion !== undefined) {
                 const completion = request.delegatedCompletion;
                 const retryKey = delegatedCompletionRetryKey(request, completion);
+                if (isMissingThreadCause(cause)) {
+                  yield* clearRetryAttempt(retryKey);
+                  if (request.clearIfCurrent !== undefined) {
+                    yield* request.clearIfCurrent();
+                  }
+                  return;
+                }
+                if (!(yield* reserveRetryTimer(retryKey))) {
+                  return;
+                }
                 const retryDelay = yield* nextRetryDelay(retryKey);
                 yield* Effect.gen(function* () {
                   yield* Effect.sleep(`${retryDelay} millis`);
                   const projection = yield* threads.getThreadRecords(
                     request.threadId,
                     ["messages", "runs", "providerTurns"],
-                    {
-                      messageIds:
-                        request.delegatedCompletion === undefined
-                          ? []
-                          : [request.delegatedCompletion.messageId],
-                    },
+                    { messageIds: [completion.messageId] },
                   );
-                  if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
+                  if (
+                    projection.thread.archivedAt === null &&
+                    projection.thread.deletedAt === null &&
+                    currentDelegatedCompletionDelivery(projection, completion) !== undefined
+                  ) {
                     yield* requests.offer(request);
                   } else {
                     yield* clearRetryAttempt(retryKey);
                   }
                 }).pipe(
                   Effect.catchCause((retryCause) =>
-                    Effect.logWarning("orchestration-v2.provider-continuation.retry-check-failed", {
-                      threadId: request.threadId,
-                      providerThreadId: request.providerThreadId,
-                      cause: retryCause,
-                    }).pipe(Effect.andThen(requests.offer(request))),
+                    isMissingThreadCause(retryCause)
+                      ? clearRetryAttempt(retryKey)
+                      : Effect.logWarning(
+                          "orchestration-v2.provider-continuation.retry-check-failed",
+                          {
+                            threadId: request.threadId,
+                            providerThreadId: request.providerThreadId,
+                            cause: retryCause,
+                          },
+                        ).pipe(Effect.andThen(requests.offer(request))),
                   ),
+                  Effect.ensuring(releaseRetryTimer(retryKey)),
                   Effect.forkScoped,
                 );
               } else if (request.clearIfCurrent !== undefined) {

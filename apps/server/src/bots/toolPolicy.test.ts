@@ -103,6 +103,7 @@ describe("botToolAllowed", () => {
     for (const name of ["t3_project_list", "t3_environment_links"]) {
       const tool = "mcp__t3-code__" + name;
       assert.isFalse(botToolAllowed(policy, tool));
+      assert.isFalse(botToolAllowed({ ...policy, allow: [tool] }, tool));
       assert.isTrue(botToolAllowed({ ...policy, allow: [delegate] }, tool));
       assert.isFalse(botToolAllowed({ ...policy, allow: ["*"], deny: [tool] }, tool));
       assert.isFalse(botToolAllowed({ ...policy, allow: ["*"], deny: [delegate] }, tool));
