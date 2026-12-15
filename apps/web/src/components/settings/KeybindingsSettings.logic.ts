@@ -44,7 +44,8 @@ export interface KeybindingRow {
   readonly isUnassigned: boolean;
   readonly defaultKey: string | null;
   readonly defaultWhen: string;
-  readonly binding: ResolvedKeybindingRule;
+  /** Null for a command that has no shortcut at all. */
+  readonly binding: ResolvedKeybindingRule | null;
   readonly conflicts: ReadonlyArray<string>;
   readonly previewLabels: ReadonlyArray<string>;
 }
@@ -224,6 +225,7 @@ export function keybindingConflictLabels(
   for (const candidate of rows) {
     if (
       candidate.id !== input.rowId &&
+      candidate.binding &&
       shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
       conflictsWithWhen(candidate.when, input.when)
     ) {
@@ -342,6 +344,25 @@ export function buildKeybindingRows(
       previewLabels: [...previewLabels[index]!],
     });
   }
+  // List commands with no shortcut so search finds them and they can be assigned in place.
+  const boundCommands = new Set(keybindings.map((binding) => binding.command));
+  for (const command of STATIC_KEYBINDING_COMMANDS) {
+    if (boundCommands.has(command)) continue;
+    const id = keybindingRowId(command, "", "");
+    rowsById.set(id, {
+      id,
+      command,
+      key: "",
+      when: "",
+      source: "Default",
+      isUnassigned: true,
+      defaultKey: null,
+      defaultWhen: "",
+      binding: null,
+      conflicts: [],
+      previewLabels: [],
+    });
+  }
   const rows = [...rowsById.values()];
 
   const rowsWithConflicts = rows.map((row) => {
@@ -396,7 +417,7 @@ export function filterKeybindingRows(
       commandLabel(row.command, resolve),
       row.key,
       // The row shows the platform label ("Ctrl+K"), not the stored "mod+k".
-      formatShortcutLabel(row.binding.shortcut, platform),
+      row.binding !== null ? formatShortcutLabel(row.binding.shortcut, platform) : "",
       row.when,
       row.source,
     ].some((field) => foldSearchText(field).includes(normalizedQuery)),

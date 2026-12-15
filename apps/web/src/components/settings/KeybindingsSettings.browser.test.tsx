@@ -243,6 +243,27 @@ it("Esc in the keybindings search clears the query without closing Settings", as
   expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
 });
 
+it("finds a command with no shortcut in search and assigns one", async () => {
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(<KeybindingsSettingsPanel />);
+
+      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
+      await screen
+        .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
+        .click();
+      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      await screen.getByRole("button", { name: "Save" }).click();
+      expect(mutate).toHaveBeenLastCalledWith({
+        environmentId: "env",
+        input: { command: "chat.citeSelection", key: expect.any(String) },
+      });
+    },
+  );
+});
+
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
   await using screen = await render(
     <RegistryProvider>
