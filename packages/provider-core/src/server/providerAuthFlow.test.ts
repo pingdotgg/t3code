@@ -103,10 +103,10 @@ it.effect("cancellation rejects late consent and permits another login", () =>
       Stream.runHead,
       Effect.forkChild({ startImmediately: true }),
     );
-    yield* controller.reportExternalChange!;
+    yield* controller.reportExternalChange!("afterTurn");
     assert.notStrictEqual(yield* controller.credentialGeneration!, before);
     yield* controller.cancel("owner", state.flowId!);
-    assert.isTrue(Option.isSome(yield* Fiber.join(external)));
+    assert.strictEqual(Option.getOrThrow(yield* Fiber.join(external)), "afterTurn");
     assert.strictEqual((yield* phase("cancelled")).phase, "cancelled");
     assert.isTrue(
       (yield* controller.respond!("owner", {
@@ -118,6 +118,12 @@ it.effect("cancellation rejects late consent and permits another login", () =>
     );
     const next = yield* controller.start("other");
     assert.notStrictEqual(next.flowId, state.flowId);
+    const signOut = yield* controller.externalChanges!.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* controller.reportExternalChange!("now");
+    assert.strictEqual(Option.getOrThrow(yield* Fiber.join(signOut)), "now");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -477,9 +483,9 @@ it.effect(
         Stream.runHead,
         Effect.forkChild({ startImmediately: true }),
       );
-      yield* controller.reportExternalChange!;
+      yield* controller.reportExternalChange!("afterTurn");
       assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
-      assert.isTrue(Option.isSome(yield* Fiber.join(external)));
+      assert.strictEqual(Option.getOrThrow(yield* Fiber.join(external)), "afterTurn");
       // A started session is the caller's to release after its turn.
       assert.isFalse(closed);
       assert.notStrictEqual(yield* controller.credentialGeneration!, before);

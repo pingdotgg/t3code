@@ -965,22 +965,30 @@ const accountB: CodexAccount = { key: "chatgpt|b@example.com", identity: "ws-b" 
 const apiKey = (identity?: string): CodexAccount => ({ key: "apiKey|", identity });
 
 it.each([
-  ["workspace probe recovers", [accountA(), accountA("ws-1")], 0],
-  ["workspace probe fails once", [accountA("ws-1"), accountA(), accountA("ws-1")], 0],
-  ["workspace changes after a failed probe", [accountA("ws-1"), accountA(), accountA("ws-2")], 1],
-  ["sign out and in to another account", [accountA("ws-1"), null, accountB], 2],
-  ["failed check between the same account", [accountA("ws-1"), undefined, accountA("ws-1")], 0],
-  ["sign out and back in to the same account", [accountA("ws-1"), null, null, accountA("ws-1")], 1],
-  ["rotated API key", [apiKey("one"), apiKey("one"), apiKey("two")], 1],
-  ["unreadable API key", [apiKey("one"), apiKey(), apiKey("one")], 0],
-  ["starting signed out", [null, accountA("ws-1")], 0],
+  ["workspace probe recovers", [accountA(), accountA("ws-1")], []],
+  ["workspace probe fails once", [accountA("ws-1"), accountA(), accountA("ws-1")], []],
+  [
+    "workspace changes after a failed probe",
+    [accountA("ws-1"), accountA(), accountA("ws-2")],
+    ["afterTurn"],
+  ],
+  ["sign out and in to another account", [accountA("ws-1"), null, accountB], ["now", "afterTurn"]],
+  ["failed check between the same account", [accountA("ws-1"), undefined, accountA("ws-1")], []],
+  [
+    "sign out and back in to the same account",
+    [accountA("ws-1"), null, null, accountA("ws-1")],
+    ["now"],
+  ],
+  ["rotated API key", [apiKey("one"), apiKey("one"), apiKey("two")], ["afterTurn"]],
+  ["unreadable API key", [apiKey("one"), apiKey(), apiKey("one")], []],
+  ["starting signed out", [null, accountA("ws-1")], []],
 ] as const)("Codex account checks: %s", (_, checks, reports) => {
   let state = initialCodexAccountState;
-  let changes = 0;
+  const changes: string[] = [];
   for (const account of checks) {
     const next = nextCodexAccountState(state, account);
     state = next.state;
-    if (next.release) changes += 1;
+    if (next.release) changes.push(next.release);
   }
-  expect(changes).toBe(reports);
+  expect(changes).toEqual(reports);
 });

@@ -96,7 +96,8 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   const snapshot = yield* SubscriptionRef.make({ owner: null as string | null, state: empty });
   let active: Flow | undefined;
   let operation: "idle" | "auth" | "stopping" | "closed" = "idle";
-  const externalChanges = yield* PubSub.sliding<void>(1);
+  // A quick sign-in must not displace an unprocessed sign-out.
+  const externalChanges = yield* PubSub.unbounded<ProviderAuth.SessionReleaseTiming>();
   const sessions = new Set<Scope.Closeable>();
   // Admitted sessions whose startup has not returned yet; the caller cannot see them to stop.
   const startingSessions = new Set<Scope.Closeable>();
@@ -115,7 +116,8 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     credentialGeneration += 1;
     return closeAll(startingSessions);
   });
-  const notifyExternalChange = PubSub.publish(externalChanges, undefined).pipe(Effect.asVoid);
+  const notifyExternalChange = (when: ProviderAuth.SessionReleaseTiming) =>
+    PubSub.publish(externalChanges, when).pipe(Effect.asVoid);
   // A successful operation releases sessions itself. A cancelled or failed login must still
   // honor an outside account change observed while waiting for the user.
   let pendingExternalChange = false;
@@ -123,7 +125,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     operation = "idle";
     const notify = pendingExternalChange && !succeeded;
     pendingExternalChange = false;
-    return notify ? notifyExternalChange : Effect.void;
+    return notify ? notifyExternalChange("afterTurn") : Effect.void;
   };
   const publish = (flow: Flow, patch: Partial<ProviderAuthState>) =>
     Effect.suspend(() =>
@@ -245,11 +247,14 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
     credentialGeneration: Effect.sync(() => credentialGeneration),
     externalChanges: Stream.fromPubSub(externalChanges),
-    reportExternalChange: Effect.suspend(() => {
-      if (operation === "idle") return Effect.andThen(stopStartingSessions, notifyExternalChange);
-      pendingExternalChange = true;
-      return stopStartingSessions;
-    }),
+    reportExternalChange: (when) =>
+      Effect.suspend(() => {
+        if (operation === "closed") return Effect.void;
+        pendingExternalChange = when === "afterTurn" && operation !== "idle";
+        return pendingExternalChange
+          ? stopStartingSessions
+          : Effect.andThen(stopStartingSessions, notifyExternalChange(when));
+      }),
     withAccess: (task) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {

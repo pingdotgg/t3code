@@ -50,6 +50,7 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { SessionReleaseTiming } from "@t3tools/provider-core/server/auth";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import {
   mergeProviderInstanceEnvironment,
@@ -113,21 +114,20 @@ export const initialCodexAccountState: CodexAccountState = {
 export function nextCodexAccountState(
   state: CodexAccountState,
   current: CodexAccount | null | undefined,
-): { readonly state: CodexAccountState; readonly release: boolean } {
-  if (current === undefined) return { state, release: false };
+): { readonly state: CodexAccountState; readonly release?: SessionReleaseTiming } {
+  if (current === undefined) return { state };
   if (current === null) {
-    return { state: { ...state, signedIn: false }, release: state.signedIn };
+    return state.signedIn ? { state: { ...state, signedIn: false }, release: "now" } : { state };
   }
   const previous = state.sessionAccount;
   const sameKey = previous?.key === current.key;
   const sessionAccount = sameKey && current.identity === undefined ? previous : current;
-  return {
-    state: { sessionAccount, signedIn: true },
-    release:
-      previous !== undefined &&
-      (!sameKey ||
-        (previous.identity !== undefined && previous.identity !== sessionAccount.identity)),
-  };
+  const changed =
+    previous !== undefined &&
+    (!sameKey ||
+      (previous.identity !== undefined && previous.identity !== sessionAccount.identity));
+  const next = { sessionAccount, signedIn: true };
+  return changed ? { state: next, release: "afterTurn" } : { state: next };
 }
 
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
@@ -609,7 +609,7 @@ export const CodexDriver: ProviderDriver<
           Effect.gen(function* () {
             const next = nextCodexAccountState(accountState, yield* accountOf(provider));
             accountState = next.state;
-            if (next.release) yield* auth.reportExternalChange!;
+            if (next.release) yield* auth.reportExternalChange!(next.release);
           }),
         ),
         Effect.ignoreCause({ log: true }),
