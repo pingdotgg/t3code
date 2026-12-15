@@ -9,10 +9,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   attachedLaunchIssue,
+  buildIssueChatLaunchPlan,
+  canLaunchFromIssue,
   draftIssueOf,
+  issueLaunchSupport,
   issueLinkInput,
+  pipelineRunIssue,
   pipelineWorkspaceStrategy,
   readLaunchProjectChoice,
+  relatedIssueScope,
   resolveIssueLaunchProject,
   resolveLaunchProject,
   writeLaunchProjectChoice,
@@ -34,11 +39,78 @@ describe("issue launch", () => {
   it("links only while the issue chip is still attached", () => {
     const launch = draftIssueOf(detail, "eng/eng-7");
     const legacy = { kind: "linear-issue", issueId: "ENG-7" } as unknown as ComposerContextRecord;
-    const chip = { kind: "issue", key: "ENG-7" } as unknown as ComposerContextRecord;
+    const chip = {
+      kind: "issue",
+      tracker: "linear",
+      host: "linear.app",
+      scope: "ENG",
+      key: "ENG-7",
+    } as unknown as ComposerContextRecord;
     expect(attachedLaunchIssue(launch, [chip])).toBe(launch);
     expect(attachedLaunchIssue(launch, [legacy])).toBe(launch);
     expect(attachedLaunchIssue(launch, [])).toBeNull();
     expect(attachedLaunchIssue(null, [chip])).toBeNull();
+
+    // A git host's key is only the number; the same number in another repository is not it.
+    const github = { ...launch, tracker: "github", host: "github.com", scope: "acme/web" };
+    const otherRepo = { ...chip, ...github, scope: "acme/api", key: "ENG-7" };
+    expect(attachedLaunchIssue(github, [otherRepo as ComposerContextRecord])).toBeNull();
+    expect(attachedLaunchIssue(github, [legacy])).toBeNull();
+  });
+
+  it("reads a related issue through its own team, or a git host issue's repository", () => {
+    expect(
+      [
+        ["github", "acme/api", "ENG-12"],
+        ["linear", "ENG", "OPS-3"],
+        ["linear", "ENG", "not-a-key"],
+      ].map(([tracker, scope, key]) =>
+        relatedIssueScope({ tracker: tracker!, scope: scope! }, key!),
+      ),
+    ).toEqual(["acme/api", "OPS", "ENG"]);
+  });
+
+  it("launches as before on a server without issueLaunch", () => {
+    const full = {
+      ...detail,
+      state: { category: "open", name: "Todo" },
+      assignees: [],
+      labels: [],
+      comments: [],
+      linkedPullRequests: [],
+      body: "",
+    } as unknown as IssueDetail;
+    const plan = (support: ReturnType<typeof issueLaunchSupport>) =>
+      buildIssueChatLaunchPlan({
+        detail: full,
+        workspace: "worktree",
+        support,
+        formatReference: () => "@ENG-7",
+      });
+    const old = plan(issueLaunchSupport(null));
+    expect([old.record.kind, old.branchName, old.record.branchName]).toEqual([
+      "linear-issue",
+      "eng/eng-7",
+      "eng/eng-7",
+    ]);
+    const current = plan(
+      issueLaunchSupport({
+        issueLaunch: true,
+        settings: { issueBranchTemplates: { linear: "{key}" } },
+      } as never),
+    );
+    expect([current.record.kind, current.branchName, current.record.branchName]).toEqual([
+      "issue",
+      "eng-7",
+      "eng-7",
+    ]);
+    expect(pipelineRunIssue(full, "project-1" as ProjectId, { issueLaunch: false })).toBeNull();
+    expect(canLaunchFromIssue({ tracker: "github" } as IssueDetail, { issueLaunch: false })).toBe(
+      false,
+    );
+    expect(canLaunchFromIssue({ tracker: "linear" } as IssueDetail, { issueLaunch: false })).toBe(
+      true,
+    );
   });
 
   it("links the thread through its own project, defaulting to the issue's", () => {

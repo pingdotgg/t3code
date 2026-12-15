@@ -59,6 +59,16 @@ describe("resolveIssueBranchName", () => {
     expect(name).not.toMatch(/\.\.|[~^:?\s]|^-|\.lock$|-$/);
   });
 
+  it("shortens only the title, and leaves unknown variables empty", () => {
+    const resolve = (template: string, overrides: Partial<IssueBranchValues> = {}) =>
+      resolveIssueBranchName({ template, trackerBranchName: null, values: values(overrides) });
+    const scope = "acme-corporation-engineering/very-long-repository-name-for-api";
+    expect(resolve("{scope}/{key}-{title}", { scope })).toBe(
+      "acme-corporation-engineering-very-long-repository-name-for-api/42",
+    );
+    expect(resolve("{Key}/{issue_key}/{ key }/{key}")).toBe("42");
+  });
+
   it("falls back to the default when the template renders empty", () => {
     expect(
       resolveIssueBranchName({ template: "{type}", trackerBranchName: null, values: values() }),

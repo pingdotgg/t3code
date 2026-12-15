@@ -1,4 +1,3 @@
-import { isGitHostTracker } from "@t3tools/client-runtime/issue-launch";
 import type { IssueDetail, IssueRelatedRef } from "@t3tools/contracts";
 import { sortBlockers } from "@t3tools/shared/issueLaunch";
 import { useGT } from "gt-react";
@@ -16,14 +15,7 @@ import type { ReactNode } from "react";
 import { IssueStateGlyph } from "../issue/issuePresentation";
 import { PullRequestMetaRow } from "../pullRequest/PullRequestSummaryTab";
 
-/**
- * The scope a related issue is read through. A git host's sits in the same repository; a Linear
- * or Jira key `ENG-12` names its team or project, which may differ from this issue's.
- */
-export function relatedIssueScope(detail: Pick<IssueDetail, "tracker" | "scope">, key: string) {
-  if (isGitHostTracker(detail.tracker)) return detail.scope;
-  return /^([A-Za-z][A-Za-z0-9_]*)-\d+$/u.exec(key)?.[1] ?? detail.scope;
-}
+// IssueDetailPanel imports it from here.
 
 function RelatedIssue({
   issue,

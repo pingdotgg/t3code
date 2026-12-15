@@ -103,7 +103,14 @@ it("links an issue and names the worktree after it only while its chip is attach
     projectId: "project",
     branchName: "jan/eng-1-fix-it",
   };
-  const record = { kind: "issue", contextId: "ctx", key: "ENG-1" } as never;
+  const record = {
+    kind: "issue",
+    contextId: "ctx",
+    tracker: "linear",
+    host: "linear.app",
+    scope: "acme",
+    key: "ENG-1",
+  } as never;
   updateNewChat({ issue });
   const draft = appAtomRegistry.get(newChatDraftAtom)!;
   const sendWith = (records: ReadonlyArray<never>) =>

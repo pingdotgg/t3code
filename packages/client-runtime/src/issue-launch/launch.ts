@@ -84,6 +84,18 @@ export function isGitHostTracker(tracker: string): boolean {
 }
 
 /**
+ * The scope a related issue (parent, sub-issue, blocker) is read through. A git host's sits in the
+ * same repository; a Linear or Jira key `OPS-3` names its team or project, which may differ.
+ */
+export function relatedIssueScope(
+  issue: { readonly tracker: string; readonly scope: string },
+  key: string,
+): string {
+  if (isGitHostTracker(issue.tracker)) return issue.scope;
+  return /^([A-Za-z][A-Za-z0-9_]*)-\d+$/u.exec(key)?.[1] ?? issue.scope;
+}
+
+/**
  * What a launch from this issue leaves out because the tracker does not report it, as one short
  * sentence, or null when it carries everything.
  */
@@ -135,11 +147,6 @@ function buildIssueLaunchRecord(
     : buildLegacyLinearIssueContextRecord(detail);
 }
 
-/** The issue key a launch record carries, whichever form it has. */
-export function issueLaunchRecordKey(record: IssueLaunchContextRecord): string {
-  return record.kind === "issue" ? record.key : record.issueId;
-}
-
 const isIssueLaunchRecord = (record: ComposerContextRecord): record is IssueLaunchContextRecord =>
   record.kind === "issue" || record.kind === "linear-issue";
 
@@ -186,15 +193,32 @@ export function draftIssueOf(detail: IssueDetail, branchName: string): IssueLaun
   };
 }
 
+type IssueLaunchIdentity = Pick<IssueLaunchDraft, "issueId" | "tracker" | "host" | "scope">;
+
+/**
+ * Whether a record is the launch's issue. A git host's key is only the number, so the repository
+ * must match too. Compared by field, not `contextId`, so drafts saved under an older id still
+ * match. Linear's legacy record names no host or scope.
+ */
+function isLaunchIssueRecord(record: IssueLaunchContextRecord, launch: IssueLaunchIdentity) {
+  if (record.kind === "linear-issue") {
+    return launch.tracker === "linear" && record.issueId === launch.issueId;
+  }
+  return (
+    record.tracker === launch.tracker &&
+    record.host.toLowerCase() === launch.host.toLowerCase() &&
+    record.scope.toLowerCase() === launch.scope.toLowerCase() &&
+    record.key === launch.issueId
+  );
+}
+
 /** A draft's launch counts only while its issue is still attached; removing the chip opts out. */
-export function attachedLaunchIssue<Launch extends Pick<IssueLaunchDraft, "issueId">>(
+export function attachedLaunchIssue<Launch extends IssueLaunchIdentity>(
   launch: Launch | null | undefined,
   records: ReadonlyArray<ComposerContextRecord>,
 ): Launch | null {
   if (!launch) return null;
-  return issueLaunchRecords(records).some(
-    (record) => issueLaunchRecordKey(record) === launch.issueId,
-  )
+  return issueLaunchRecords(records).some((record) => isLaunchIssueRecord(record, launch))
     ? launch
     : null;
 }

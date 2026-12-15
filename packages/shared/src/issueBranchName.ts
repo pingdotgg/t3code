@@ -57,7 +57,7 @@ function sanitizeBranchName(value: string): string {
 }
 
 function render(template: string, values: IssueBranchValues, title: string): string {
-  return template.replace(/\{([a-z]+)\}/g, (_match, variable: string) => {
+  return template.replace(/\{([^}]*)\}/g, (_match, variable: string) => {
     if (variable === "title") return title;
     return (ISSUE_BRANCH_TEMPLATE_VARIABLES as ReadonlyArray<string>).includes(variable)
       ? slug(values[variable as IssueBranchTemplateVariable])
@@ -65,12 +65,18 @@ function render(template: string, values: IssueBranchValues, title: string): str
   });
 }
 
-/** Fills a template, shortening the title at a word break so the name fits the limit. */
+/** Past git's practical ref length, only a pathological scope or user reaches. */
+const ISSUE_BRANCH_NAME_HARD_MAX_CHARS = 255;
+
+/**
+ * Fills a template, shortening only `{title}`, at a word break, so the name fits the limit. The
+ * other variables are never cut: a name already over the limit without its title keeps them whole.
+ */
 function renderIssueBranchTemplate(template: string, values: IssueBranchValues): string {
   const title = slug(values.title);
-  const withoutTitle = sanitizeBranchName(render(template, values, ""));
   const full = sanitizeBranchName(render(template, values, title));
   if (full.length <= ISSUE_BRANCH_NAME_MAX_CHARS) return full;
+  const withoutTitle = sanitizeBranchName(render(template, values, ""));
   const budget = Math.max(0, ISSUE_BRANCH_NAME_MAX_CHARS - withoutTitle.length - 1);
   let short = title.slice(0, budget);
   if (title.length > budget && title[budget] !== "-") {
@@ -78,8 +84,8 @@ function renderIssueBranchTemplate(template: string, values: IssueBranchValues):
     if (lastBreak > 0) short = short.slice(0, lastBreak);
   }
   const fitted = sanitizeBranchName(render(template, values, short));
-  if (fitted.length <= ISSUE_BRANCH_NAME_MAX_CHARS) return fitted;
-  return sanitizeBranchName(fitted.slice(0, ISSUE_BRANCH_NAME_MAX_CHARS));
+  if (fitted.length <= ISSUE_BRANCH_NAME_HARD_MAX_CHARS) return fitted;
+  return sanitizeBranchName(fitted.slice(0, ISSUE_BRANCH_NAME_HARD_MAX_CHARS));
 }
 
 /**

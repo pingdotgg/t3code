@@ -89,7 +89,7 @@ describe("issueBrowseTeams", () => {
         },
         { tracker: "jira", host: "jira.example", connected: true, account: null, scopes: [] },
       ],
-      bindings: { p2: { tracker: "linear", scope: "eng" } },
+      bindings: { p2: { tracker: "linear", scope: "eng", additionalScopes: ["des"] } },
     } as unknown as IssueTrackerConnectionList;
     const projects = [
       { environmentId: "env-a" as EnvironmentId, id: "p1" as ProjectId },
@@ -106,7 +106,7 @@ describe("issueBrowseTeams", () => {
       projects,
     );
     expect(teams.map((team) => `${team.environmentId}/${team.scope}/${team.projectId}`)).toEqual([
-      "env-a/DES/p1",
+      "env-a/DES/p2",
       "env-b/DES/p3",
       "env-a/ENG/p2",
       "env-b/ENG/p3",

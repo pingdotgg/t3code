@@ -139,7 +139,8 @@ export function buildIssueContextRecord(
     kind: "issue",
     contextId: toKindScopedComposerContextId(
       "issue",
-      `${snapshot.tracker}:${snapshot.host}:${snapshot.key}`,
+      // A git host's key is only the number: the repository tells acme/web#12 from acme/api#12.
+      `${snapshot.tracker}:${snapshot.host}:${snapshot.scope}:${snapshot.key}`,
     ),
     label: sanitizeComposerContextLabel(`${snapshot.displayKey} · ${snapshot.title}`, "issue"),
     ...snapshot,

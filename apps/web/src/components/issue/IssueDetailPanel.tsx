@@ -93,7 +93,8 @@ import {
   issueStatePresentation,
 } from "./issuePresentation";
 import { IssueLaunchBar } from "../issueLaunch/IssueLaunchBar";
-import { IssueRelations, relatedIssueScope } from "../issueLaunch/IssueRelations";
+import { relatedIssueScope } from "@t3tools/client-runtime/issue-launch";
+import { IssueRelations } from "../issueLaunch/IssueRelations";
 
 function IssueReactionBar({
   reactions,

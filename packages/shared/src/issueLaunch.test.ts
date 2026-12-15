@@ -126,6 +126,7 @@ describe("issue launch context", () => {
       scope: "acme/api",
       key: "42",
       displayKey: "#42",
+      url: "https://github.com/acme/api/issues/42",
       branchName: undefined,
       priorityLabel: undefined,
       containers: undefined,
@@ -134,18 +135,31 @@ describe("issue launch context", () => {
     expect(isRecord(record)).toBe(true);
     expect("subIssues" in record).toBe(false);
     expect("blockedBy" in record).toBe(false);
+    const sibling = buildIssueContextRecord(
+      { ...github, scope: "acme/web" },
+      { trackerName: "GitHub", branchName: "" },
+    );
+    expect(sibling.contextId).not.toBe(record.contextId);
     const markdown = buildIssueMarkdown(github, { trackerName: "GitHub", branchName: "" });
-    expect(markdown).toContain("- GitHub: https://linear.app/acme/issue/ENG-7");
+    expect(markdown).toContain("- GitHub: https://github.com/acme/api/issues/42");
     expect(markdown).not.toContain("## Sub-issues");
     expect(buildIssuePrompt(github, "GitHub")).toBe(
       "Implement #42: Handshake.\n\nRead the attached issue and its comments first.\n\nWhen done, open a PR.",
     );
 
     const jira = detail({ tracker: "jira" as IssueDetail["tracker"], issueType: "Bug" });
+    const jiraNaming = { trackerName: "Jira", branchName: "bug/eng-7" };
+    const jiraRecord = buildIssueContextRecord(jira, jiraNaming);
+    expect(isRecord(jiraRecord)).toBe(true);
+    expect(jiraRecord).toMatchObject({
+      kind: "issue",
+      tracker: "jira",
+      trackerName: "Jira",
+      issueType: "Bug",
+      branchName: "bug/eng-7",
+    });
     expect(buildIssuePrompt(jira, "Jira")).toContain("Keep the branch name so Jira links it.");
-    expect(buildIssueMarkdown(jira, { trackerName: "Jira", branchName: "" })).toContain(
-      "- Type: Bug",
-    );
+    expect(buildIssueMarkdown(jira, jiraNaming)).toContain("- Type: Bug");
   });
 
   it("renders markdown for a pipeline within the provider's input limit", () => {

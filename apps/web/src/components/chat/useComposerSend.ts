@@ -20,7 +20,7 @@ import {
   withMessageContext,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
-import { issueLaunchRecordKey } from "@t3tools/client-runtime/issue-launch";
+import { attachedLaunchIssue } from "@t3tools/client-runtime/issue-launch";
 import { linkLaunchedIssue } from "../issueLaunch/linkLaunchedIssue";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
@@ -1056,11 +1056,8 @@ export function useComposerSend(input: ComposerSendInput) {
       issueContexts: composerIssueContexts,
     });
     // A launch is recorded only while its issue is still attached; removing the chip opts out.
-    const launchIssueIdAtSend = sendSnapshot.issueContexts.some(
-      (record) => issueLaunchRecordKey(record) === draftThread?.launchIssue?.issueId,
-    )
-      ? (draftThread?.launchIssue?.issueId ?? null)
-      : null;
+    const launchIssueIdAtSend =
+      attachedLaunchIssue(draftThread?.launchIssue, sendSnapshot.issueContexts)?.issueId ?? null;
     const {
       files: composerFilesSnapshot,
       attachments: composerAttachmentsSnapshot,

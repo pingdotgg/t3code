@@ -1,10 +1,11 @@
-import type {
-  EnvironmentId,
-  IssueBrowseEntry,
-  IssueContainer,
-  IssueTrackerConnectionList,
-  IssueTrackerKind,
-  ProjectId,
+import {
+  issueTrackerBindingScopes,
+  type EnvironmentId,
+  type IssueBrowseEntry,
+  type IssueContainer,
+  type IssueTrackerConnectionList,
+  type IssueTrackerKind,
+  type ProjectId,
 } from "@t3tools/contracts";
 
 /**
@@ -28,7 +29,10 @@ export function issueBrowseTeamKey(
   return `${team.environmentId} ${team.tracker} ${(team.host ?? "").toLowerCase()} ${team.scope.toLowerCase()}`;
 }
 
-/** The projects bound to a tracker's scope, which launches from its issues start in. */
+/**
+ * The projects bound to a scope of a tracker's first account, which serve its reads. Only
+ * `bindings`: `accountBindings` read through an added account, whose teams are not listed here.
+ */
 function projectsBoundToScope(
   bindings: IssueTrackerConnectionList["bindings"],
   tracker: IssueTrackerKind,
@@ -36,7 +40,11 @@ function projectsBoundToScope(
 ): ReadonlyArray<ProjectId> {
   const wanted = scope.toLowerCase();
   return Object.entries(bindings)
-    .filter(([, binding]) => binding.tracker === tracker && binding.scope.toLowerCase() === wanted)
+    .filter(
+      ([, binding]) =>
+        binding.tracker === tracker &&
+        issueTrackerBindingScopes(binding).some((entry) => entry.toLowerCase() === wanted),
+    )
     .map(([projectId]) => projectId as ProjectId);
 }
 

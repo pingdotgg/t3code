@@ -5,7 +5,7 @@ import {
   type IssueDetail,
   type IssueRelatedRef,
 } from "@t3tools/contracts";
-import { isGitHostTracker } from "@t3tools/client-runtime/issue-launch";
+import { relatedIssueScope } from "@t3tools/client-runtime/issue-launch";
 import { sortBlockers } from "@t3tools/shared/issueLaunch";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -38,15 +38,6 @@ function RelatedIssueRow(props: {
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
     </Pressable>
   );
-}
-
-/**
- * A Linear or Jira sub-issue or blocker can sit in another team or project, named by its
- * `PREFIX-123` key; a git host's sits in the same repository.
- */
-function relatedIssueScope(params: Pick<IssueParams, "tracker" | "scope">, key: string): string {
-  if (isGitHostTracker(params.tracker)) return params.scope;
-  return /^[A-Za-z][A-Za-z0-9_]*-\d+$/u.test(key) ? key.replace(/-\d+$/u, "") : params.scope;
 }
 
 /** Project, milestone, branch, parent and relations, for trackers that report them. */
