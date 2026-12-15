@@ -94,40 +94,41 @@ const serviceLauncherCommand = Command.make("__service-launcher").pipe(
   ),
 );
 
-// Root and global flags that consume the following argv token as their value.
-const ROOT_VALUE_FLAGS = new Set([
-  "--mode",
-  "--port",
-  "--host",
-  "--base-dir",
-  "--dev-url",
-  "--bootstrap-fd",
-  "--tailscale-serve-port",
-  "--log-level",
-  "--completions",
+// Root and global flag names (without leading dashes) that consume the next argv token.
+const ROOT_VALUE_FLAG_NAMES = new Set([
+  "mode",
+  "port",
+  "host",
+  "base-dir",
+  "dev-url",
+  "bootstrap-fd",
+  "tailscale-serve-port",
+  "log-level",
+  "completions",
 ]);
 
-// Root and global boolean flags that optionally consume a following boolean literal token.
-const ROOT_BOOLEAN_FLAGS = new Set([
-  "--help",
-  "-h",
-  "--no-help",
-  "--version",
-  "-v",
-  "--no-version",
-  "--wizard",
-  "--no-wizard",
-  "--no-browser",
-  "--no-no-browser",
-  "--auto-bootstrap-project-from-cwd",
-  "--no-auto-bootstrap-project-from-cwd",
-  "--log-websocket-events",
-  "--no-log-websocket-events",
-  "--log-ws-events",
-  "--tailscale-serve",
-  "--no-tailscale-serve",
-  "--lan",
-  "--no-lan",
+// Root and global boolean flag names (including aliases and `--no-*` forms) that optionally
+// consume a following boolean literal token in Effect CLI's parser.
+const ROOT_BOOLEAN_FLAG_NAMES = new Set([
+  "help",
+  "h",
+  "no-help",
+  "version",
+  "v",
+  "no-version",
+  "wizard",
+  "no-wizard",
+  "no-browser",
+  "no-no-browser",
+  "auto-bootstrap-project-from-cwd",
+  "no-auto-bootstrap-project-from-cwd",
+  "log-websocket-events",
+  "no-log-websocket-events",
+  "log-ws-events",
+  "tailscale-serve",
+  "no-tailscale-serve",
+  "lan",
+  "no-lan",
 ]);
 
 const BOOLEAN_LITERALS = new Set(["true", "1", "yes", "y", "on", "false", "0", "no", "n", "off"]);
@@ -136,12 +137,18 @@ function isBooleanLiteral(value: string): boolean {
   return BOOLEAN_LITERALS.has(value.toLowerCase());
 }
 
-function isRootBooleanFlag(arg: string): boolean {
-  if (ROOT_BOOLEAN_FLAGS.has(arg)) return true;
-  if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 2) {
-    return ROOT_BOOLEAN_FLAGS.has(`-${arg.at(-1)}`);
+function extractOptionName(arg: string): string | undefined {
+  if (arg.startsWith("--")) {
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+    return name.length > 0 ? name : undefined;
   }
-  return false;
+  if (arg.startsWith("-") && arg.length > 1) {
+    const eq = arg.indexOf("=");
+    const cluster = eq === -1 ? arg.slice(1) : arg.slice(1, eq);
+    return cluster.length > 0 ? cluster.at(-1) : undefined;
+  }
+  return undefined;
 }
 
 function makeSubcommandStub(
@@ -394,22 +401,15 @@ export function inspectCliArgs(args: ReadonlyArray<string>): {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "--") break;
-    if (arg === "--completions" || arg.startsWith("--completions=")) {
-      return { loadAll: true, targetSubcommand: undefined };
-    }
-    if (
-      arg === "--wizard" ||
-      arg.startsWith("--wizard=") ||
-      arg === "--no-wizard" ||
-      arg.startsWith("--no-wizard=")
-    ) {
-      return { loadAll: true, targetSubcommand: undefined };
-    }
-    if (arg.startsWith("-")) {
+    const optionName = extractOptionName(arg);
+    if (optionName !== undefined) {
+      if (optionName === "completions" || optionName === "wizard" || optionName === "no-wizard") {
+        return { loadAll: true, targetSubcommand: undefined };
+      }
       if (!arg.includes("=")) {
-        if (ROOT_VALUE_FLAGS.has(arg)) {
+        if (ROOT_VALUE_FLAG_NAMES.has(optionName)) {
           i++;
-        } else if (isRootBooleanFlag(arg)) {
+        } else if (ROOT_BOOLEAN_FLAG_NAMES.has(optionName)) {
           const next = args[i + 1];
           if (next !== undefined && isBooleanLiteral(next)) {
             i++;

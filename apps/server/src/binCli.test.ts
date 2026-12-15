@@ -36,7 +36,9 @@ it("inspectCliArgs handles wizard flags and separate boolean flag literals", () 
 
   for (const [args, expectedTarget] of [
     [["--help", "true", "service"], "service"],
+    [["--h", "true", "service"], "service"],
     [["-h", "false", "service"], "service"],
+    [["--v", "false", "service"], "service"],
     [["--lan", "false", "project", "add", "/tmp/example"], "project"],
     [["--lan", "project", "add", "/tmp/example"], "project"],
     [["--lan=false", "project", "add", "/tmp/example"], "project"],
