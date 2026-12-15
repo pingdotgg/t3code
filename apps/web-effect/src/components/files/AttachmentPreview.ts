@@ -1,4 +1,5 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
@@ -730,6 +731,7 @@ export const AttachmentPreviewNoDeps = Html.component({
             ),
             h.span
               .attr("aria-current", "page")
+              .attr("dir", textDirection(attachment.name))
               .class("min-w-0 truncate px-0.5 font-medium text-foreground")
               .children(attachment.name),
             attachment.sizeBytes > 0

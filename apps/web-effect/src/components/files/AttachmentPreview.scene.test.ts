@@ -112,3 +112,29 @@ it.effect("a sent video cancels its download when its preview closes, as apps/we
     s.expectMount(CancelDetachedMedia({}));
   }),
 );
+
+it.effect(
+  "a right-to-left file name in the header keeps its opening words, as apps/web (#56327)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AttachmentPreviewNoDeps, {
+        attachment: {
+          attachmentId: "att-rtl",
+          name: "ملاحظات.txt",
+          mimeType: "text/plain",
+          sizeBytes: 4,
+        },
+        theme: "dark",
+        localUrl: "blob:rtl",
+      });
+      s.resolve(
+        ReadAttachmentText,
+        AttachmentPreviewMessage.LoadedText({ content: { text: "نص\n", truncated: false } }),
+      )
+        .expectMount(
+          RenderPierreFile({ fileName: "ملاحظات.txt", contents: "نص\n", theme: "dark", wrap: true }),
+        )
+        .expect(Locator.attr("aria-current", "page"))
+        .toHaveAttribute("dir", "rtl");
+    }),
+);
