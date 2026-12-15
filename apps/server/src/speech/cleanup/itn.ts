@@ -637,7 +637,7 @@ function formatInContext(
     case "url":
       return url(tokens);
     case "code":
-      return code(tokens, prev);
+      return code(tokens, prev, next);
   }
 }
 

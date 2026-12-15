@@ -419,11 +419,14 @@ const isWord = (piece: Piece | undefined) => piece?.sym === false;
 const hasSymbol = (pieces: ReadonlyArray<Piece>, symbols: string) =>
   pieces.some((piece) => piece.sym && symbols.includes(piece.text));
 
+const afterCommandWord = (prev: string | undefined) =>
+  prev !== undefined && COMMAND_WORDS.has(norm(prev));
+
 /**
- * Pieces that start a flag and so follow a space: `build --release`, `build -- --mode`.
- * "build dash dash release" and "btn dash dash active" are the same words, so a pair of dashes
- * between two words is a flag only after a command word or a file path; a name such as
- * `btn--active` stays joined. Four dashes are always the `--` separator and a flag.
+ * Pieces that start a flag and so follow a space. A flag and `btn--active` are the same words, so
+ * a dash pair between two words is a flag only after a file name (`app.tsx --fix`) or, after a
+ * command word, a name without a slash: the branch `feature/build--release` stays joined.
+ * Four dashes are always the `--` separator and a flag (`build -- --mode`).
  */
 function flagStarts(pieces: ReadonlyArray<Piece>, prev: string | undefined): ReadonlySet<number> {
   const runs: Array<{ readonly start: number; readonly length: number }> = [];
@@ -435,11 +438,12 @@ function flagStarts(pieces: ReadonlyArray<Piece>, prev: string | undefined): Rea
       runs.push({ start, length: i + 1 - start });
   }
   const pair = runs.find((run) => run.length === 2);
+  const head = pair === undefined ? [] : pieces.slice(0, pair.start);
   const afterCommand =
     pair !== undefined &&
-    ((prev !== undefined && COMMAND_WORDS.has(norm(prev))) ||
-      (hasSymbol(pieces.slice(0, pair.start), "./") &&
-        !hasSymbol(pieces.slice(pair.start + 2), "./\\")));
+    (hasSymbol(head, ".")
+      ? !hasSymbol(pieces.slice(pair.start + 2), "./\\")
+      : afterCommandWord(prev) && !hasSymbol(head, "/"));
   const starts = new Set<number>();
   for (const run of runs) {
     if (run.length === 4) starts.add(run.start).add(run.start + 2);
@@ -448,8 +452,22 @@ function flagStarts(pieces: ReadonlyArray<Piece>, prev: string | undefined): Rea
   return starts;
 }
 
-function symbolCode(pairs: ReadonlyArray<Word>, prev: string | undefined): string | undefined {
+function symbolCode(
+  pairs: ReadonlyArray<Word>,
+  prev: string | undefined,
+  next: string | undefined,
+): string | undefined {
   const pieces = parsePieces(pairs);
+  // The tagger can end the span inside a flag ("build dash dash", then "watch"). Joined, that is
+  // `build-- watch`, so after a command word the words stay as spoken; `i--` elsewhere still joins.
+  if (
+    next !== undefined &&
+    afterCommandWord(prev) &&
+    isWord(pieces.at(-3)) &&
+    isDash(pieces.at(-2)) &&
+    isDash(pieces.at(-1))
+  )
+    return undefined;
   const symCount = pieces.filter((piece) => piece.sym).length;
   if (symCount === 0 || pieces.length < 2) return undefined;
   for (let i = 0; i + 1 < pieces.length; i += 1) {
@@ -606,13 +624,17 @@ function isUnprefixedCamelIdentifier(words: ReadonlyArray<Word>): boolean {
 }
 
 /** A CODE span: "foo underscore bar" is `foo_bar`, "use state" is `useState`. */
-export function code(tokens: ReadonlyArray<string>, prev: string | undefined): string | undefined {
+export function code(
+  tokens: ReadonlyArray<string>,
+  prev: string | undefined,
+  next: string | undefined,
+): string | undefined {
   const pairs: Word[] = tokens
     .map((raw) => ({ raw, lower: norm(raw) }))
     .filter((word) => word.lower !== "");
   if (pairs.length === 0) return undefined;
   const words = pairs.map((word) => word.lower);
-  const joined = symbolCode(pairs, prev);
+  const joined = symbolCode(pairs, prev, next);
   if (joined !== undefined) return joined;
   if (parsePieces(pairs).some((piece) => piece.sym)) return undefined;
   let rest: Word[] | undefined;
