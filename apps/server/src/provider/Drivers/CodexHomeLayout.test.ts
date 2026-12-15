@@ -5,7 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { CodexSettings } from "@t3tools/contracts";
+import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { resolveManagedCodexHomeLayout } from "../CodexManagedHome.ts";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
@@ -198,6 +199,37 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(memoriesLinkResult._tag).toBe("Failure");
           expect(tmpLinkResult._tag).toBe("Failure");
         }),
+    );
+
+    it.effect("managed homes share the inherited CODEX_HOME instead of ~/.codex", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-env-home-");
+        const stateDir = yield* makeTempDir("t3code-codex-state-");
+        const resolve = (instanceId: string, homePath: string, environment: NodeJS.ProcessEnv) =>
+          resolveManagedCodexHomeLayout(
+            stateDir,
+            ProviderInstanceId.make(instanceId),
+            decodeCodexSettings({ homePath }),
+            environment,
+          );
+
+        expect(yield* resolve("codex", "", { CODEX_HOME: sharedHome })).toMatchObject({
+          mode: "direct",
+          sharedHomePath: sharedHome,
+          effectiveHomePath: sharedHome,
+        });
+        expect(yield* resolve("codex-work", "", { CODEX_HOME: sharedHome })).toMatchObject({
+          mode: "authOverlay",
+          sharedHomePath: sharedHome,
+          effectiveHomePath: path.join(stateDir, "providers", "codex", "codex-work", "shadow"),
+        });
+        // A configured home wins over the environment.
+        expect(
+          (yield* resolve("codex-work", "/configured/home", { CODEX_HOME: sharedHome }))
+            .sharedHomePath,
+        ).toBe("/configured/home");
+      }),
     );
 
     it.effect("rejects shadow homes that point at the shared home", () =>
