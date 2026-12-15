@@ -15,6 +15,7 @@ import {
   type MacProcessAuditToken,
 } from "./MacProcessAuditToken.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
+import { macBackendHelperPath } from "./MacBackendHelper.ts";
 import { ownsPrivateFile, recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -183,6 +184,17 @@ async function canonicalHome(path: string): Promise<string> {
   }
 }
 
+export function matchesBackendExecutable(
+  desktop: string,
+  backend: string | undefined,
+  platform: NodeJS.Platform,
+): boolean {
+  return (
+    backend !== undefined &&
+    (backend === desktop || (platform === "darwin" && backend === macBackendHelperPath(desktop)))
+  );
+}
+
 export function make(input: {
   readonly appDataDirectory: string;
   readonly stateDir: string;
@@ -227,7 +239,7 @@ export function make(input: {
           throw unverified(`its parent is ${parent ?? "unreadable"}, not ${input.launcherPid}`);
         }
         const backendExecutable = native.executable(backendPid);
-        if (backendExecutable !== executable) {
+        if (!matchesBackendExecutable(executable, backendExecutable, NodeProcess.platform)) {
           throw unverified(
             `it runs ${backendExecutable ?? "an unreadable executable"}, not ${executable}`,
           );
