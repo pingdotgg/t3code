@@ -74,6 +74,16 @@ export const MoorageArtifactFile = Schema.Struct({
 });
 export type MoorageArtifactFile = typeof MoorageArtifactFile.Type;
 
+/** A Snap someone marked fixed. Reopening it takes this away. */
+export const MoorageSnapFixed = Schema.Struct({
+  at: IsoDateTime,
+  /** What fixed it, such as a commit or a change; empty when nobody said. */
+  what: Schema.String,
+});
+export type MoorageSnapFixed = typeof MoorageSnapFixed.Type;
+
+const SnapFixedWords = Schema.String.check(Schema.isMaxLength(2_000));
+
 export const MoorageArtifactThread = Schema.Struct({
   id: ThreadId,
   /** The last name this server knew; null when the thread was gone before it was read. */
@@ -104,6 +114,8 @@ const MoorageArtifactSummaryFields = {
   revision: PositiveInt,
   /** When it was put into the bin. */
   removedAt: Schema.NullOr(IsoDateTime),
+  /** Snaps only; null while it is open. Left out by a server from before Snaps could be fixed. */
+  fixed: Schema.optionalKey(Schema.NullOr(MoorageSnapFixed)),
 };
 
 export const MoorageArtifactSummary = Schema.Struct(MoorageArtifactSummaryFields);
@@ -171,6 +183,8 @@ export const MoorageArtifactsListInput = Schema.Struct({
   words: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
   /** Lists what is in the bin instead of what is not. */
   inBin: Schema.optionalKey(Schema.Boolean),
+  /** Only Snaps that are fixed (true) or still open (false). */
+  fixed: Schema.optionalKey(Schema.Boolean),
   /** `next` of the page before. */
   before: Schema.optionalKey(MoorageArtifactNumber),
   limit: Schema.optionalKey(
@@ -243,6 +257,8 @@ export const MoorageArtifactUpdateInput = Schema.Struct({
   words: Schema.optionalKey(ArtifactWords),
   facts: Schema.optionalKey(ArtifactFacts),
   picture: Schema.optionalKey(MoorageArtifactUpload),
+  /** Snaps only: marks it fixed, saying what fixed it, or reopens it with null. */
+  fixed: Schema.optionalKey(Schema.NullOr(Schema.Struct({ what: SnapFixedWords }))),
 });
 export type MoorageArtifactUpdateInput = typeof MoorageArtifactUpdateInput.Type;
 
@@ -301,7 +317,7 @@ export class MoorageArtifactRejectedError extends Schema.TaggedError<MoorageArti
       case "not-a-picture":
         return "This needs a picture.";
       case "not-a-snap":
-        return "Only a Snap has words, facts and a picture that can change.";
+        return "Only a Snap has words, facts and a picture that can change, and can be fixed.";
       case "not-a-note":
         return "Only a note has text and pictures in it.";
       case "note-too-long":
