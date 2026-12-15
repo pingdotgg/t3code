@@ -6,7 +6,18 @@ import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
+const factoryStatusRpc = WsRpcGroup.requests.get(WS_METHODS.factoryStatus);
+if (factoryStatusRpc === undefined) throw new Error("factory.status is not registered");
+const decodeFactoryStatusPayload = Schema.decodeExit(factoryStatusRpc.payloadSchema);
+const decodeFactoryStatusSuccess = Schema.decodeExit(factoryStatusRpc.successSchema);
+
 describe("WebSocket RPC contracts", () => {
+  it("returns raw factory status text or null", () => {
+    expect(Exit.isSuccess(decodeFactoryStatusPayload({}))).toBe(true);
+    expect(Exit.isSuccess(decodeFactoryStatusSuccess('{"schemaVersion":1}'))).toBe(true);
+    expect(Exit.isSuccess(decodeFactoryStatusSuccess(null))).toBe(true);
+  });
+
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

@@ -1,18 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  type ProjectReadFileResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
-import { serverEnvironment } from "../state/server";
-import { useEnvironmentScopeDenied } from "../state/session";
 import { decodeFactoryStatus, type FactoryStatus } from "./types";
 
 const REFRESH_EVERY_MS = 60_000;
@@ -40,24 +33,36 @@ const visibleMinuteAtom = Atom.make((get) => {
   return changes;
 }).pipe(Atom.withLabel("web-factory:visible-minute"));
 
-const statusFile = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "environment-data:factory:status-file",
-  tag: WS_METHODS.projectsReadFile,
+const factoryStatus = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:factory:status",
+  tag: WS_METHODS.factoryStatus,
   staleTimeMs: REFRESH_EVERY_MS,
   refreshTrigger: () => visibleMinuteAtom,
 });
 
 export type FactoryReading =
-  | { readonly state: "waiting" | "no-access" | "empty" | "failed" }
+  | { readonly state: "waiting" | "empty" | "failed" }
   | { readonly state: "unreadable"; readonly paths: ReadonlyArray<string> }
   | { readonly state: "ready"; readonly status: FactoryStatus; readonly refreshFailed: boolean };
 
-const readFile = (file: ProjectReadFileResult): FactoryReading => {
-  if (file.exists === false) return { state: "empty" };
-  return Result.match(decodeFactoryStatus(file.contents), {
+export const readFactoryStatusText = (text: string | null): FactoryReading => {
+  if (text === null) return { state: "empty" };
+  return Result.match(decodeFactoryStatus(text), {
     onFailure: (paths) => ({ state: "unreadable", paths }),
     onSuccess: (status) => ({ state: "ready", status, refreshFailed: false }),
   });
+};
+
+export const resolveFactoryStatusReading = (status: {
+  readonly data: string | null;
+  readonly error: string | null;
+  readonly isSuccess: boolean;
+}): FactoryReading => {
+  if (status.data === null) {
+    if (status.isSuccess) return { state: "empty" };
+    return { state: status.error === null ? "waiting" : "failed" };
+  }
+  return readFactoryStatusText(status.data);
 };
 
 /** The status document on this Mac, or on the connected one where the app has no server of its own. */
@@ -68,29 +73,18 @@ export function useFactoryReading(): {
   const primaryId = usePrimaryEnvironmentId();
   const connectedIds = useConnectedEnvironmentIds();
   const environmentId = primaryId ?? connectedIds[0] ?? null;
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const home = config?.homeDirectory;
-  const denied = useEnvironmentScopeDenied(environmentId, AuthFilesystemReadScope);
-  const file = useEnvironmentQuery(
-    environmentId === null || home === undefined || denied
+  const status = useEnvironmentQuery(
+    environmentId === null
       ? null
-      : statusFile({
+      : factoryStatus({
           environmentId,
-          input: {
-            cwd: `${home}/.infinitearch/factory`,
-            relativePath: "status.json",
-            allowMissing: true,
-          },
+          input: {},
         }),
   );
   const reading = ((): FactoryReading => {
-    if (denied) return { state: "no-access" };
-    if (file.data === null) {
-      const failed = file.error !== null || (config !== null && home === undefined);
-      return { state: failed ? "failed" : "waiting" };
-    }
-    const read = readFile(file.data);
-    return read.state === "ready" ? { ...read, refreshFailed: file.error !== null } : read;
+    if (environmentId === null) return { state: "waiting" };
+    const read = resolveFactoryStatusReading(status);
+    return read.state === "ready" ? { ...read, refreshFailed: status.error !== null } : read;
   })();
-  return { reading, refresh: file.refresh };
+  return { reading, refresh: status.refresh };
 }

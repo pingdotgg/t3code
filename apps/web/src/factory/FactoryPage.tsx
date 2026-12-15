@@ -150,22 +150,10 @@ function FactoryNotice({
           <T>Waiting for this Mac to answer.</T>
         </Notice>
       );
-    case "no-access":
-      return (
-        <Notice title={gt`No access to this Mac's files`}>
-          <T>
-            This device can connect, but it may not read files on the Mac. Pair it again with file
-            access to see the factory.
-          </T>
-        </Notice>
-      );
     case "empty":
       return (
         <Notice title={gt`Nothing written yet`} action="labs">
-          <T>
-            The factory-status workflow writes a reading every two minutes. Install it on this Mac,
-            then turn on Workflows in Labs.
-          </T>
+          <T>The Factory status workflow is not running yet. Turn on Labs &gt; Workflows.</T>
         </Notice>
       );
     case "failed":

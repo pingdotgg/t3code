@@ -518,6 +518,7 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import { FactoryStatusInput, FactoryStatusResult } from "./factory.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -530,6 +531,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  factoryStatus: "factory.status",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -2700,12 +2702,19 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsFactoryStatusRpc = Rpc.make(WS_METHODS.factoryStatus, {
+  payload: FactoryStatusInput,
+  success: FactoryStatusResult,
+  error: EnvironmentAuthorizationError,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  WsFactoryStatusRpc,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,

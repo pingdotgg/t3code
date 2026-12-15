@@ -683,19 +683,3 @@ export const collectStatus = async (options: {
     pullRequests,
   });
 };
-
-/** Puts the document in place whole: a reader sees the old file or the new one. */
-export const writeStatusFile = async (home: string, status: unknown): Promise<void> => {
-  const folder = factoryFolder(home);
-  await NodeFSP.mkdir(folder, { recursive: true, mode: 0o700 });
-  // `mkdir` leaves the mode of a folder that was already there.
-  await NodeFSP.chmod(folder, 0o700);
-  const draft = NodePath.join(folder, `.status.${NodeCrypto.randomUUID()}.tmp`);
-  try {
-    await NodeFSP.writeFile(draft, JSON.stringify(status), { flag: "wx", mode: 0o600 });
-    await NodeFSP.rename(draft, NodePath.join(folder, "status.json"));
-  } catch (error) {
-    await NodeFSP.rm(draft, { force: true });
-    throw error;
-  }
-};

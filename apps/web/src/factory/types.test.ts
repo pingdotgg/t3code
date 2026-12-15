@@ -15,7 +15,6 @@ import {
   type RawWorker,
   scrub,
   type StatusInput,
-  writeStatusFile,
 } from "../../../../factory/workflows/lib/factory-status";
 import { decodeFactoryStatus, type FactoryStatus } from "./types";
 
@@ -598,26 +597,9 @@ describe("collectStatus", () => {
       probeDue: false,
       run: () => Promise.resolve({ ok: false, errorCategory: "failed" }),
     });
-    await writeStatusFile(home, status);
-    const file = NodePath.join(home, ".infinitearch", "factory", "status.json");
-    const written = decoded(JSON.parse(NodeFS.readFileSync(file, "utf8")));
+    const written = decoded(status);
     expect(written.crews).toEqual([kept]);
     expect(written.sources.crews).toEqual({ ok: false, at: NOW, errorCategory: "failed" });
-  });
-});
-
-describe("writeStatusFile", () => {
-  it("replaces the file whole, readable by its owner only", async () => {
-    const home = temporaryHome();
-    const directory = NodePath.join(home, ".infinitearch", "factory");
-    const file = NodePath.join(directory, "status.json");
-    NodeFS.mkdirSync(directory, { recursive: true, mode: 0o755 });
-    NodeFS.writeFileSync(file, "old", { mode: 0o644 });
-    await writeStatusFile(home, { fresh: true });
-    expect(NodeFS.readFileSync(file, "utf8")).toBe('{"fresh":true}');
-    expect(NodeFS.statSync(file).mode & 0o777).toBe(0o600);
-    expect(NodeFS.statSync(directory).mode & 0o777).toBe(0o700);
-    expect(NodeFS.readdirSync(directory)).toEqual(["status.json"]);
   });
 });
 

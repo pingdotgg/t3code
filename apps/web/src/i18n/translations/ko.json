@@ -21293,7 +21293,6 @@
   "5cabe242d6b7daf1": "Answer could not be understood",
   "310586b81f8214e9": "Could not be read",
   "56a64d1bf7b5c39d": "Reading the factory",
-  "56246c9f68ebd4d8": "No access to this Mac's files",
   "07b230fd33f6fa0e": "Nothing written yet",
   "da58558f1ed6d96c": "The reading could not be opened",
   "6e26c16690d83681": "This reading does not fit the app",
@@ -21303,8 +21302,7 @@
   "0c6810486fdc44ef": ["Written ", { "i": 1, "v": "v" }],
   "b4dc6aceef5bb190": "Read again",
   "770cfe9185ecc3a7": "Waiting for this Mac to answer.",
-  "9655755fbe2fb460": "This device can connect, but it may not read files on the Mac. Pair it again with file access to see the factory.",
-  "5a2d554cabbfea89": "The factory-status workflow writes a reading every two minutes. Install it on this Mac, then turn on Workflows in Labs.",
+  "61a6c4fcc0d6791f": "The Factory status workflow is not running yet. Turn on Labs > Workflows.",
   "ce7fe0a54034b4a9": "Check that this Mac is awake and connected. This page tries again every minute while it is in view.",
   "bb8db9c961c74adf": [
     "The workflow and the app may come from different versions. Update both. The first mismatch is at ",
