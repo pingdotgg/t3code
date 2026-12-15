@@ -89,6 +89,7 @@
   "35325225704f953e": "Försök igen eller ta bort den misslyckade bilagan",
   "3b7e9f240a52a34f": "Servern stöder inte bilduppladdning.",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
+  "f18e7c514079a1a3": "Tryck för att ta ett foto eller håll inne för att spela in video med ljud",
   "a8f24103897e078c": ["Du kan bifoga upp till ", ["max"], " bilagor per meddelande."],
   "646d46d0975c2a7b": "Kunde inte klistra in bilder",
   "988da29897defaed": "Försök igen.",
@@ -2214,6 +2215,7 @@
   "3ec5fb24a1d31358": "Rensa",
   "2175b734b4bd7172": "Rapport",
   "8250168b4848d840": "Kameraåtkomst krävs",
+  "48a6fa34da982072": "Tillåt åtkomst till mikrofonen i inställningarna för att spela in video med ljud.",
   "9d66c6d090b00f0d": "Kameraåtkomst nekades för den här appen. Öppna Inställningar för att aktivera den.",
   "82d9625338708d43": "Öppna Inställningar",
   "01b45ad6a6f25940": "Ogiltig QR-kod",
@@ -3491,6 +3493,7 @@
   "9291d0f6e8eeb956": "Bildbibliotek",
   "bff221736dc3a885": "Välj filer",
   "cfa7bb72203c70a8": "Lägg till bilaga",
+  "d6515e16e908a762": "Ta foto eller spela in video",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "fe3bfcfb45f5b2b3": "Välj hur meddelandet ska skickas",
   "58340a699c9ec941": "Sidochatt",
@@ -13880,6 +13883,9 @@
   "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
   "7e2ae05570ad9a39": "Markerar denna tråd.",
   "56ef974c72b05473": "Ta foto",
+  "140118abcfb24271": "Spelar in video",
+  "551ac50634a4b00e": "Spela in video",
+  "3191668c53a48a74": "Stoppa videoinspelning",
   "b3e9819921187846": "Det gick inte att öppna kameran.",
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
   "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
@@ -14074,5 +14080,73 @@
   "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
-  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet."
+  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skrev ", ["count"], " T3-feedbackrapport"],
+        "other": ["Skrev ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skriva ", ["count"], " T3-feedbackrapport"],
+        "other": ["Försökte skriva ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skrev T3-feedback",
+        "declined": "Avböjde att skriva T3-feedback",
+        "failed": "Kunde inte skriva T3-feedback",
+        "inProgress": "Skriver T3-feedback",
+        "other": "Skriver T3-feedback",
+        "stopped": "Slutade skriva T3-feedback"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte bland T3-verktyg",
+        "declined": "Avböjde att söka bland T3-verktyg",
+        "failed": "Kunde inte söka bland T3-verktyg",
+        "inProgress": "Söker bland T3-verktyg",
+        "other": "Söker bland T3-verktyg",
+        "stopped": "Slutade söka bland T3-verktyg"
+      }
+    ]
+  ]
 }
