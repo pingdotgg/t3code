@@ -104,9 +104,9 @@ it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 );
 
 const launch = vi.hoisted(() => vi.fn());
-vi.mock("playwright-core", () => ({
+const mockPlaywright = {
   chromium: { executablePath: () => "mock", launchPersistentContext: launch },
-}));
+} as unknown as typeof import("playwright-core");
 
 const runSend = Effect.fn("MuseAttachments.test.runSend")(function* (options: {
   permissions: boolean[];
@@ -206,6 +206,7 @@ const runSend = Effect.fn("MuseAttachments.test.runSend")(function* (options: {
       attachmentsDir: directory,
       connector: "Test",
       setupChat: "https://muse.ai/thread/setup",
+      loadPlaywright: () => mockPlaywright,
     });
     yield* send(
       options.child ? ThreadId.make("child") : threadId,

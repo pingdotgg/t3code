@@ -142,9 +142,15 @@ export default mergeConfig(
       alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" },
       deps: {
         // alwaysBundle=false has no opinion; neverBundle must retain transitive native acceleration.
-        alwaysBundle: shouldBundleCliDependency,
+        // SEA assets cannot resolve file-backed ESM imports, so inline pure-JS zod when bundling
+        // the SEA payload (while build-cli-archive still stages zod on disk for @cursor/sdk).
+        alwaysBundle: (id: string) =>
+          (packMode === "bundle" && (id === "zod" || id.startsWith("zod/"))) ||
+          shouldBundleCliDependency(id),
         neverBundle: (id: string) =>
-          (packBootstrap && id === "./binMain.ts") || isExternalCliDependency(id),
+          (packBootstrap && id === "./binMain.ts") ||
+          (!(packMode === "bundle" && (id === "zod" || id.startsWith("zod/"))) &&
+            isExternalCliDependency(id)),
         onlyBundle: false,
       },
       banner: {

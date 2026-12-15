@@ -2,6 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Map opaque thread ids to safe filenames.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolve file-backed playwright-core inside Node SEA executables.
+import * as NodeModule from "node:module";
 import type { ChatAttachment, ThreadId } from "@t3tools/contracts";
 import type { DirectTask } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as Effect from "effect/Effect";
@@ -11,6 +13,11 @@ import * as Semaphore from "effect/Semaphore";
 import type { BrowserContext, Page } from "playwright-core";
 
 import { loadMuseAttachments, MuseAttachmentError } from "./MuseAttachments.ts";
+
+// Playwright needs its files on disk. createRequire also resolves it from a Node SEA executable.
+const requirePlaywright = NodeModule.createRequire(import.meta.url);
+const loadPlaywright = () =>
+  requirePlaywright("playwright-core") as typeof import("playwright-core");
 
 const threadUrl = /^https:\/\/muse\.ai\/thread\/[a-f0-9-]{36}$/;
 const Binding = Schema.fromJsonString(
@@ -310,6 +317,7 @@ export const makeSender = Effect.fn("MuseBrowser.makeSender")(function* (config:
   attachmentsDir: string;
   setupChat: string;
   connector: string;
+  loadPlaywright?: () => typeof import("playwright-core");
 }) {
   const path = yield* Path.Path;
   const profile = path.join(config.directory, "profile");
@@ -323,7 +331,7 @@ export const makeSender = Effect.fn("MuseBrowser.makeSender")(function* (config:
   );
   async function browser() {
     if (current) return current;
-    const { chromium } = await import("playwright-core");
+    const { chromium } = (config.loadPlaywright ?? loadPlaywright)();
     const context = await chromium.launchPersistentContext(profile, {
       executablePath: chromium.executablePath(),
       chromiumSandbox: true,
