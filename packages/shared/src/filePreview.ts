@@ -107,10 +107,10 @@ export function filePreviewKind(
     if (media?.startsWith("video/")) return "video";
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
     if (
-      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|prisma|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|rake|gemspec|podspec|erb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|astro|r|lua|ex|exs|erl|hs|clj|dart|nix|diff|patch|srt|lock|properties|gradle|bzl|bazel|ps1|bat|cmd)$/.test(
+      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|prisma|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|rake|gemspec|podspec|erb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|astro|r|lua|ex|exs|erl|hs|clj|dart|nix|pl|pm|zig|jl|nim|cr|gleam|sol|csproj|fsproj|vbproj|props|targets|sln|xaml|resx|vb|xcconfig|pbxproj|entitlements|m|mm|diff|patch|srt|lock|properties|gradle|bzl|bazel|ps1|bat|cmd)$/.test(
         extension,
       ) ||
-      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|codeowners|notice|authors|contributors|changelog)$/.test(
+      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|codeowners|notice|authors|contributors|changelog|build|workspace|meson\.build|snakefile|earthfile|dangerfile|guardfile|capfile|cartfile|berksfile)$/.test(
         basename,
       ) ||
       /^\.(?:profile|bash_(?:profile|login|logout)|zprofile|zshenv|zlog(?:in|out))$/.test(
