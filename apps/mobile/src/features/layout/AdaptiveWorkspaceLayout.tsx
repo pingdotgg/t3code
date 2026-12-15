@@ -554,9 +554,8 @@ function AdaptiveWorkspaceLayoutContent(
   };
   /**
    * The one way to open a workspace tab: replaces the workspace with the tab's list and, when the
-   * window has columns, the page it last showed, keeping any sheet on top. Without columns, iOS
-   * Chats opened from another tab returns to its chat. An overlay sidebar stays open over that
-   * page.
+   * window has columns, the page it last showed, keeping any sheet on top. An overlay sidebar
+   * stays open over that page.
    */
   const openWorkspaceTab = (
     tab: WorkspaceTab | "settings",
@@ -573,11 +572,6 @@ function AdaptiveWorkspaceLayoutContent(
       currentWorkspaceSelections(),
       {
         columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
-        // Chats that is already selected opens on its list, like any selected tab pressed again.
-        fromAnotherTab:
-          Platform.OS === "ios" &&
-          (workspace?.isTabActive("threads") !== true ||
-            routes.some((route) => route.name === "Settings")),
         check: workspaceSelectionCheck,
         overlays,
         seedPullRequest: withKnownPullRequestSummary,
