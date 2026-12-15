@@ -118,6 +118,11 @@ const getStandardScheduledTasksScreen = lazyStandardSettings(
     (require("./ScheduledTasksScreen.tsx") as typeof import("./ScheduledTasksScreen.tsx"))
       .ScheduledTasksScreen,
 );
+const getStandardHomeWidgetsScreen = lazyStandardSettings(
+  () =>
+    (require("./HomeWidgetsScreen.tsx") as typeof import("./HomeWidgetsScreen.tsx"))
+      .HomeWidgetsScreen,
+);
 const getStandardScheduledTaskScreen = lazyStandardSettings(
   () =>
     (require("./ScheduledTasksScreen.tsx") as typeof import("./ScheduledTasksScreen.tsx"))
@@ -320,6 +325,12 @@ export function SettingsTab() {
         getComponent={getStandardScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
+      />
+      <SettingsStack.Screen
+        name="HomeWidgets"
+        getComponent={getStandardHomeWidgetsScreen}
+        getId={() => "HomeWidgets"}
+        options={{ title: m(msg("Home Screen widgets")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTask"

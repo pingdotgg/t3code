@@ -27,6 +27,7 @@ import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKey
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
+import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
@@ -191,12 +192,14 @@ export function App() {
     installAppLinks();
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
+    const stopIntents = installAppIntents();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
     return () => {
       stopAgentRowLayout();
       stopShortcuts();
+      stopIntents();
       stopShares();
       stopSplitSync();
     };
