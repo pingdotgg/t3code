@@ -54,7 +54,7 @@ type Size = VectorSize;
  * A picture as the painter draws it: a bitmap, an SVG that the window rasterizes (a worker has no SVG decoder) with
  * the bitmap it last returned, or nothing when the browser cannot decode it.
  */
-export type Picture =
+type Picture =
   | { readonly kind: "bitmap"; readonly bitmap: ImageBitmap; readonly size: Size }
   | {
       readonly kind: "vector";
@@ -172,7 +172,26 @@ function createDeck(
     return decoded;
   };
 
-  const tileScale = (primitive: SlidePrimitive) => tileScalePrimitive(primitive, picture);
+  const tileScale = async (primitive: SlidePrimitive): Promise<SlidePrimitive> => {
+    if (primitive.kind === "table" || primitive.kind === "chart") {
+      const primitives: SlidePrimitive[] = [];
+      for (const child of primitive.primitives) primitives.push(await tileScale(child));
+      return { ...primitive, primitives };
+    }
+    if (primitive.kind !== "image" || !primitive.tile || !primitive.assetId) return primitive;
+    const found = await picture(primitive.assetId);
+    if (found.kind === "missing") return primitive;
+    const scale = intrinsicTileScale(found.size, found.bitmap);
+    if (!scale) return primitive;
+    return {
+      ...primitive,
+      tile: {
+        ...primitive.tile,
+        scaleX: primitive.tile.scaleX * scale.x,
+        scaleY: primitive.tile.scaleY * scale.y,
+      },
+    };
+  };
 
   return {
     paint: async (index: number, density: number, signal: AbortSignal): Promise<SlidePainted> => {
@@ -322,41 +341,16 @@ function createDeck(
   };
 }
 
-export type VectorNeed = {
+type VectorNeed = {
   readonly size: Size | undefined;
   readonly tile: boolean;
 };
-
-export async function tileScalePrimitive(
-  primitive: SlidePrimitive,
-  lookup: (asset: string) => Promise<Picture>,
-): Promise<SlidePrimitive> {
-  if (primitive.kind === "table" || primitive.kind === "chart") {
-    const primitives: SlidePrimitive[] = [];
-    for (const child of primitive.primitives)
-      primitives.push(await tileScalePrimitive(child, lookup));
-    return { ...primitive, primitives };
-  }
-  if (primitive.kind !== "image" || !primitive.tile || !primitive.assetId) return primitive;
-  const found = await lookup(primitive.assetId);
-  if (found.kind === "missing") return primitive;
-  const scale = intrinsicTileScale(found.size, found.bitmap);
-  if (!scale) return primitive;
-  return {
-    ...primitive,
-    tile: {
-      ...primitive.tile,
-      scaleX: primitive.tile.scaleX * scale.x,
-      scaleY: primitive.tile.scaleY * scale.y,
-    },
-  };
-}
 
 /**
  * The bitmap size each SVG picture on a slide needs at `scale`: its drawn size in device pixels, before cropping and
  * up to `maxImageSide`, plus whether any primitive tiles it (requiring at least its capped natural size).
  */
-export function vectorSizes(primitives: readonly SlidePrimitive[], scale: number) {
+function vectorSizes(primitives: readonly SlidePrimitive[], scale: number) {
   const needs = new Map<string, VectorNeed>();
 
   const visit = (primitive: SlidePrimitive): void => {
@@ -396,7 +390,7 @@ export function vectorSizes(primitives: readonly SlidePrimitive[], scale: number
   return needs;
 }
 
-export function vectorRequestFor(
+function vectorRequestFor(
   asset: string,
   blob: Blob,
   bitmap: Size | undefined,

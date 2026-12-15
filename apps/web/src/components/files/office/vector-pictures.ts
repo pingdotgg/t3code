@@ -31,7 +31,7 @@ export function cappedVectorSize(natural: VectorSize): VectorSize {
   };
 }
 
-export function vectorRasterSize(
+function vectorRasterSize(
   request: Pick<VectorRequest, "size" | "tile">,
   natural: VectorSize | undefined,
 ): VectorSize | undefined {
