@@ -60,6 +60,8 @@ declare global {
   }
 }
 
+const audibleGuests = new Set<string>();
+
 export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
@@ -156,6 +158,17 @@ export function HostedBrowserWebview(props: {
   // PreviewManager automatically mutes hidden server tabs without changing the user's mute setting.
   const audible =
     overlay?.hasWebContents && overlay.audible && !overlay.audioMuted && (!serverDriven || shown);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Thread pop-outs mirror root attributes but don't host the browser guests.
+  useEffect(() => {
+    if (!audible) return;
+    const root = document.documentElement;
+    audibleGuests.add(runtimeTabId);
+    root.toggleAttribute("data-browser-audible", true);
+    return () => {
+      audibleGuests.delete(runtimeTabId);
+      root.toggleAttribute("data-browser-audible", audibleGuests.size > 0);
+    };
+  }, [audible, runtimeTabId]);
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
@@ -412,7 +425,6 @@ export function HostedBrowserWebview(props: {
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
       data-preview-rendering={renderingActive ? "active" : "suspended"}
-      data-audible={audible || undefined}
       data-preview-viewport={runtimeTabId}
     >
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>

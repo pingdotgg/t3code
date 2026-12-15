@@ -1086,12 +1086,6 @@ export const make = Effect.gen(function* () {
       return retryInMs;
     };
 
-    let musicPlaying = false;
-    const stopMusicPlayback = watchMusicPlayback(environment.platform, (playing) => {
-      if (musicPlaying === playing || window.isDestroyed()) return;
-      musicPlaying = playing;
-      window.webContents.send(MUSIC_PLAYBACK_CHANNEL, playing);
-    });
     window.webContents.on("did-finish-load", () => {
       if (
         environment.isDevelopment &&
@@ -1229,7 +1223,6 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
-      stopMusicPlayback?.();
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
@@ -1380,6 +1373,15 @@ export const make = Effect.gen(function* () {
     }
     yield* dispatch;
   });
+
+  // macOS keeps the app alive without a window, and player notifications only report changes.
+  let musicPlaying = false;
+  const stopMusicPlayback = watchMusicPlayback(environment.platform, (playing) => {
+    if (musicPlaying === playing) return;
+    musicPlaying = playing;
+    runFork(dispatchRendererEvent(MUSIC_PLAYBACK_CHANNEL, playing, { reveal: false }));
+  });
+  if (stopMusicPlayback) yield* Effect.addFinalizer(() => Effect.sync(stopMusicPlayback));
 
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   yield* powerMonitor.onSimpleEvent("resume", () => {
