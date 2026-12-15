@@ -1,15 +1,15 @@
 import {
-  attachedLinearDraftIssue,
-  type LinearChatLaunchPlan,
-} from "@t3tools/client-runtime/linear/launch";
+  attachedLaunchIssue,
+  type IssueChatLaunchPlan,
+} from "@t3tools/client-runtime/issue-launch";
 
 import type {
   ComposerDraft,
   ComposerDraftWorkspaceSelection,
 } from "../../state/use-composer-drafts";
 
-export function linearDraftWorkspaceSelection(
-  workspace: LinearChatLaunchPlan["workspace"],
+export function issueDraftWorkspaceSelection(
+  workspace: IssueChatLaunchPlan["workspace"],
 ): ComposerDraftWorkspaceSelection {
   return workspace.envMode === "worktree"
     ? { mode: "worktree", branch: workspace.branch, worktreePath: null }
@@ -20,16 +20,16 @@ export function linearDraftWorkspaceSelection(
  * What a new task sent from a draft carries for its issue: the issue to link and the worktree
  * branch the tracker names. Nothing once the issue's chip is removed.
  */
-export function linearThreadCreationFields(
-  draft: Pick<ComposerDraft, "linearIssue" | "context">,
+export function issueThreadCreationFields(
+  draft: Pick<ComposerDraft, "launchIssue" | "context">,
   workspaceMode: ComposerDraftWorkspaceSelection["mode"],
 ) {
-  const linearIssue = attachedLinearDraftIssue(draft.linearIssue, draft.context?.records ?? []);
-  if (linearIssue === null) return {};
+  const launchIssue = attachedLaunchIssue(draft.launchIssue, draft.context?.records ?? []);
+  if (launchIssue === null) return {};
   return {
-    linearIssue,
-    ...(workspaceMode === "worktree" && linearIssue.branchName.length > 0
-      ? { worktreeBranchName: linearIssue.branchName }
+    launchIssue,
+    ...(workspaceMode === "worktree" && launchIssue.branchName.length > 0
+      ? { worktreeBranchName: launchIssue.branchName }
       : {}),
   };
 }

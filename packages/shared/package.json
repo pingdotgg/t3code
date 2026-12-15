@@ -16,9 +16,13 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
-    "./linearLaunch": {
-      "types": "./src/linearLaunch.ts",
-      "import": "./src/linearLaunch.ts"
+    "./issueLaunch": {
+      "types": "./src/issueLaunch.ts",
+      "import": "./src/issueLaunch.ts"
+    },
+    "./issueBranchName": {
+      "types": "./src/issueBranchName.ts",
+      "import": "./src/issueBranchName.ts"
     },
     "./png": {
       "types": "./src/png.ts",

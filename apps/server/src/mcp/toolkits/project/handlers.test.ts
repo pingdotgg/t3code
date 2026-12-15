@@ -4,6 +4,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  IssueTrackerKind,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -13,6 +14,7 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
+  type IssueContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -36,6 +38,8 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as IssueLaunchService from "../../../issue/IssueLaunchService.ts";
+import * as IssueService from "../../../issue/IssueService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -63,6 +67,7 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly capabilities?: ReadonlyArray<McpInvocationContext.McpCapability>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -126,7 +131,7 @@ const clientLaunchHarness = (input: {
             }
           : undefined,
       issuedAt: 0,
-      capabilities: new Set(["orchestration" as const]),
+      capabilities: new Set(input.capabilities ?? ["orchestration" as const]),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       // A thread exists once a launch started it.
@@ -195,6 +200,8 @@ const clientLaunchHarness = (input: {
       workspaceScanDirectory: Effect.succeed,
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
+    Layer.mock(IssueService.IssueService)({}),
+    Layer.mock(IssueLaunchService.IssueLaunchService)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
@@ -822,6 +829,100 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
     expect((yield* launchFrom("main")).at(-1)?.result).toMatchObject({ projectId });
     expect(launched).toHaveLength(1);
   }),
+);
+
+it.effect(
+  "a launch from an issue runs in its project on its branch, with it attached and linked",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const linked: Array<
+        Parameters<IssueLaunchService.IssueLaunchService["Service"]["linkThread"]>[0]
+      > = [];
+      const harness = clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        capabilities: ["orchestration", "issues"],
+      });
+      const tracker = IssueTrackerKind.make("jira");
+      const plan = {
+        detail: { key: "APP-12", displayKey: "APP-12", url: "https://jira.example/browse/APP-12" },
+        projectId: harness.projectId,
+        branchName: "jan/app-12-fix-the-crash",
+        record: {
+          kind: "issue",
+          contextId: "issue-app-12",
+          label: "APP-12 Fix the crash",
+        } as unknown as IssueContextRecord,
+        markdown: "# APP-12",
+        prompt: "Implement APP-12: Fix the crash.",
+        link: {
+          projectId: harness.projectId,
+          tracker,
+          host: "jira.example",
+          scope: "APP",
+          key: "APP-12",
+          url: "https://jira.example/browse/APP-12",
+          displayKey: "APP-12",
+          title: "Fix the crash",
+        },
+      } as unknown as IssueLaunchService.IssueLaunchPlan;
+      const dependencies = Layer.mergeAll(
+        harness.dependencies,
+        Layer.mock(IssueService.IssueService)({
+          resolveUrl: () =>
+            Effect.succeed({
+              projectId: harness.projectId,
+              tracker,
+              host: "jira.example",
+              scope: "APP",
+              key: "APP-12",
+              writable: true,
+            }),
+        }),
+        Layer.mock(IssueLaunchService.IssueLaunchService)({
+          prepare: () => Effect.succeed(plan),
+          linkThread: (input) => {
+            linked.push(input);
+            return Effect.succeed({ alreadyLinked: false });
+          },
+        }),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+
+      // A client outside a thread passes no projectId: the issue's project stands in.
+      const result = yield* toolkit
+        .handle("t3_thread_launch", {
+          title: "APP-12",
+          issue: { url: "https://jira.example/browse/APP-12" },
+          workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: false },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+      expect(result.at(-1)?.result).toMatchObject({
+        projectId: harness.projectId,
+        issue: { displayKey: "APP-12", branch: "jan/app-12-fix-the-crash" },
+      });
+      const [launch] = launched;
+      expect(launch?.projectId).toBe(harness.projectId);
+      expect(launch?.workspaceStrategy).toEqual({
+        type: "worktree",
+        baseRef: "main",
+        startFromOrigin: false,
+        branch: "jan/app-12-fix-the-crash",
+        freeBranchName: true,
+      });
+      expect(launch?.initialMessage?.context?.records.map((record) => record.kind)).toEqual([
+        "issue",
+      ]);
+      expect(linked).toEqual([{ threadId: launch?.threadId, issue: plan.link, source: "agent" }]);
+    }),
 );
 
 it.effect("a launch that omits its workspace follows the new-threads-in-a-worktree default", () =>

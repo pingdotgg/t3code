@@ -5,15 +5,21 @@ import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { SourceFileSurface } from "../features/files/SourceFileSurface";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
-import type {
-  ComposerContextRecord,
-  ElementContextSource,
-  EnvironmentId,
-  LinearIssueContextRecord,
-  ProjectId,
-  ScopedThreadRef,
+import {
+  IssueTrackerKind,
+  type ComposerContextRecord,
+  type ElementContextSource,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  issueLaunchGapNote,
+  issueTrackerName,
+  type IssueLaunchContextRecord,
+} from "@t3tools/client-runtime/issue-launch";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -97,20 +103,59 @@ function ContextSource(props: { source: ElementContextSource | null }) {
   );
 }
 
-function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord }) {
+const isIssueTrackerKind = Schema.is(IssueTrackerKind);
+
+/** One shape for both record kinds; `linear-issue` is what launches wrote before other trackers. */
+function issueSnapshotView(record: IssueLaunchContextRecord) {
+  if (record.kind === "issue") {
+    return {
+      trackerName: record.trackerName,
+      displayKey: record.displayKey,
+      crumbs: record.containers.map((container) => container.name),
+      subIssues: record.subIssues ?? [],
+      blockedBy: record.blockedBy ?? [],
+    };
+  }
+  const related = (
+    entries: ReadonlyArray<{ readonly identifier: string; readonly title: string }>,
+  ) => entries.map((entry) => ({ displayKey: entry.identifier, title: entry.title }));
+  return {
+    trackerName: issueTrackerName("linear"),
+    displayKey: record.identifier,
+    crumbs: [record.teamName, record.projectName, record.milestoneName].filter(
+      (part): part is string => part !== null && part.length > 0,
+    ),
+    subIssues: related(record.subIssues),
+    blockedBy: related(record.blockedBy ?? []),
+  };
+}
+
+function IssueSnapshot(props: { readonly record: IssueLaunchContextRecord }) {
   const { record } = props;
   const gt = useGT();
-  const breadcrumb = [record.teamName, record.projectName, record.milestoneName].filter(
-    (part): part is string => part !== null && part.length > 0,
-  );
+  const messages = useMessages();
+  const view = issueSnapshotView(record);
   const meta = [record.stateName, record.priorityLabel, record.assigneeName].filter(
     (part): part is string => part !== null && part.length > 0,
   );
   const description = record.description.trim();
   const excerpt = description.slice(0, 600);
+  // Only a generic record can lack these: the tracker does not report them.
+  const gapNote =
+    record.kind === "issue" && isIssueTrackerKind(record.tracker)
+      ? issueLaunchGapNote(
+          {
+            tracker: record.tracker,
+            subIssues: record.subIssues === undefined ? undefined : [],
+            blockedBy: record.blockedBy === undefined ? undefined : [],
+          },
+          messages,
+        )
+      : null;
+  const tracker = view.trackerName;
   return (
     <View className="gap-4">
-      <ContextField label={breadcrumb.join(" › ")} value={`${record.identifier} ${record.title}`} />
+      <ContextField label={view.crumbs.join(" › ")} value={`${view.displayKey} ${record.title}`} />
       <ContextField
         label={gt({ context: "issue workflow state" })`Status`}
         value={meta.join(" · ")}
@@ -123,21 +168,25 @@ function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord 
         label={gt`Description`}
         value={excerpt.length < description.length ? `${excerpt}…` : excerpt}
       />
-      {record.subIssues.length > 0 ? (
+      {view.subIssues.length > 0 ? (
         <ContextField
-          label={gt`Sub-issues (${{ count: record.subIssues.length }})`}
-          value={record.subIssues
+          label={gt`Sub-issues (${{ count: view.subIssues.length }})`}
+          value={view.subIssues
             .slice(0, 5)
-            .map((sub) => `${sub.identifier} ${sub.title}`)
-            .concat(record.subIssues.length > 5 ? [`and ${record.subIssues.length - 5} more`] : [])
+            .map((sub) => `${sub.displayKey} ${sub.title}`)
+            .concat(
+              view.subIssues.length > 5
+                ? [gt`and ${{ count: view.subIssues.length - 5 }} more`]
+                : [],
+            )
             .join("\n")}
         />
       ) : null}
-      {record.blockedBy && record.blockedBy.length > 0 ? (
+      {view.blockedBy.length > 0 ? (
         <ContextField
           label={gt`Blocked by`}
-          value={record.blockedBy
-            .map((blocker) => `${blocker.identifier} ${blocker.title}`)
+          value={view.blockedBy
+            .map((blocker) => `${blocker.displayKey} ${blocker.title}`)
             .join("\n")}
         />
       ) : null}
@@ -147,17 +196,21 @@ function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord 
           value={record.comments
             .slice(-2)
             .map(
-              (comment) => `${comment.author ?? "Unknown"}: ${comment.body.trim().slice(0, 200)}`,
+              (comment) =>
+                `${comment.author ?? gt({ context: "comment author" })`Unknown`}: ${comment.body.trim().slice(0, 200)}`,
             )
             .join("\n")}
         />
       ) : null}
+      {gapNote !== null ? <Text className="text-xs text-foreground-muted">{gapNote}</Text> : null}
       <Text className="text-xs text-foreground-muted">
-        <T>Snapshot taken when attached; later edits in Linear are not included.</T>
+        <T>
+          Snapshot taken when attached; later edits in <Var>{tracker}</Var> are not included.
+        </T>
       </Text>
       {/^https?:\/\//i.test(record.url) ? (
         <Button
-          label={gt`Open in Linear`}
+          label={gt`Open in ${{ tracker }}`}
           tone="secondary"
           onPress={() => void tryOpenExternalUrl(record.url, "markdown-link")}
           fullWidth
@@ -474,7 +527,9 @@ export function ComposerContextSheet(props: {
                 ) : null}
               </View>
             ) : null}
-            {record.kind === "linear-issue" ? <LinearIssueSnapshot record={record} /> : null}
+            {record.kind === "linear-issue" || record.kind === "issue" ? (
+              <IssueSnapshot record={record} />
+            ) : null}
             {record.kind === "environment" ? (
               <ContextField label={gt({ context: "computer" })`Machine`} value={record.label} />
             ) : null}

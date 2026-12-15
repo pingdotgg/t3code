@@ -182,7 +182,7 @@ export interface PipelineRef {
  */
 export function resolvePipelineSelection<P extends PipelineRef>(input: {
   readonly pipelines: ReadonlyArray<P>;
-  /** The list of the machine that serves Linear, which the launch entry point's id belongs to. */
+  /** The list of the machine the issue was read on, which the launch entry point's id belongs to. */
   readonly primaryPipelines: ReadonlyArray<PipelineRef>;
   readonly chosen: PipelineRef | null;
   readonly requestedId: string | null;

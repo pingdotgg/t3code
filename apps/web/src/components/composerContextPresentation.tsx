@@ -12,6 +12,7 @@ import type {
   ComposerContextId,
   EnvironmentContextRecord,
   EnvironmentId,
+  IssueContextRecord,
   LinearIssueContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -55,7 +56,7 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
-import { LinearIssueContextChip } from "./LinearIssueContextChip";
+import { IssueContextChip } from "./IssueContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -101,7 +102,8 @@ export type ComposerDraftContextRecord =
     }
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord }
-  | { kind: "linear-issue"; record: LinearIssueContextRecord };
+  | { kind: "linear-issue"; record: LinearIssueContextRecord }
+  | { kind: "issue"; record: IssueContextRecord };
 
 export {
   ComposerContextActionsContext,
@@ -127,7 +129,7 @@ export function composerContextRecordsFromDraft(input: {
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
-  linearContexts?: ReadonlyArray<LinearIssueContextRecord>;
+  issueContexts?: ReadonlyArray<IssueContextRecord | LinearIssueContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   existingAttachments?:
@@ -202,8 +204,11 @@ export function composerContextRecordsFromDraft(input: {
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
   }
-  for (const record of input.linearContexts ?? []) {
-    records.set(record.contextId, { kind: "linear-issue", record });
+  for (const record of input.issueContexts ?? []) {
+    records.set(
+      record.contextId,
+      record.kind === "issue" ? { kind: "issue", record } : { kind: "linear-issue", record },
+    );
   }
   return records;
 }
@@ -610,6 +615,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "thread",
     "environment",
     "linear-issue",
+    "issue",
   ],
   handlers: [
     {
@@ -715,7 +721,17 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === "linear-issue",
       render: (entry, context) =>
         entry.kind === "linear-issue" ? (
-          <LinearIssueContextChip record={entry.record} />
+          <IssueContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "issue",
+      canRender: (entry) => entry.kind === "issue",
+      render: (entry, context) =>
+        entry.kind === "issue" ? (
+          <IssueContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

@@ -101,6 +101,7 @@ describe("decodePreferences", () => {
           projectEnvironmentId: EnvironmentId.make("env-1"),
         },
       ],
+      issueLaunchProjects: { "env-1 jira app": "proj-1" },
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
       labsWarningAccepted: true,

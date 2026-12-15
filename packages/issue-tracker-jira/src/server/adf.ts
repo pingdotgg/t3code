@@ -33,25 +33,25 @@ const attr = (node: AdfNode, key: string): string | null => {
 };
 
 /** Jira's literal characters that markdown would read as syntax; `_` inside a word is inert. */
-const escape = (text: string) =>
+export const escape = (text: string) =>
   text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
 
 /** Line openers that would make a paragraph a heading, quote, list or setext underline. */
-const escapeLineStarts = (text: string) =>
+export const escapeLineStarts = (text: string) =>
   text.replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2").replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2");
 
 /** A backtick run longer than any inside `code`, so the code cannot close its own fence. */
-const fence = (code: string, least: number) =>
+export const fence = (code: string, least: number) =>
   "`".repeat(Math.max(least, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
 
-function codeSpan(code: string): string {
+export function codeSpan(code: string): string {
   // A space keeps an edge backtick off the fence; markdown strips one from each end.
   const pad = /^`|`$|^ .*[^ ].* $/s.test(code) ? " " : "";
   const ticks = fence(code, 1);
   return `${ticks}${pad}${code}${pad}${ticks}`;
 }
 
-const ATTACHMENT = "_(attachment, open in Jira to view)_";
+export const ATTACHMENT = "_(attachment, open in Jira to view)_";
 
 /** A link destination markdown reads back whole: parentheses escaped, spaces in angle brackets. */
 function linked(text: string, marks: NonNullable<AdfNode["marks"]>): string {

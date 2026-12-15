@@ -9,7 +9,7 @@ import {
   resolvePipelineMachineChoice,
   type PipelineMachine,
   type PipelineMachineChoice,
-} from "@t3tools/client-runtime/linear/pipeline-machines";
+} from "@t3tools/client-runtime/issue-launch/pipeline-machines";
 import {
   createHostResourcesAtom,
   DEFAULT_LOAD_BALANCING_WEIGHT,
@@ -46,7 +46,7 @@ const startableEnvironmentsAtom = Atom.make((get) =>
  * Machines that can run the pipeline for the issue's project. Auto balance is offered with two or
  * more, but the primary stays the default: mobile has no load-balancing preferences.
  */
-export function useLinearPipelineMachines(
+export function useIssuePipelineMachines(
   primaryEnvironmentId: EnvironmentId,
   project: EnvironmentProject | null,
 ) {
@@ -102,7 +102,7 @@ const NO_WEIGHTS: Readonly<Record<string, number>> = {};
  * Auto balance with equal weights: polls host resources only while Auto is unresolved, then keeps
  * the pick until the person chooses Auto again.
  */
-export function useLinearAutoMachine(input: {
+export function useIssueAutoMachine(input: {
   readonly machines: ReadonlyArray<PipelineMachine>;
   readonly active: boolean;
   readonly live: EnvironmentId | null;

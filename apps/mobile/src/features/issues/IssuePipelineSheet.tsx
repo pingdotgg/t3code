@@ -2,16 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   draftIssueOf,
+  issueLaunchBranchName,
+  issueLaunchSupport,
   issueLinkInput,
   pipelineInputSummary,
   pipelineInputText,
+  pipelineRunIssue,
   pipelineWorkspaceStrategy,
-  type LinearLaunchWorkspace,
-} from "@t3tools/client-runtime/linear/launch";
+  type IssueLaunchWorkspace,
+} from "@t3tools/client-runtime/issue-launch";
 import {
   resolvePipelineSelection,
   type PipelineRef,
-} from "@t3tools/client-runtime/linear/pipeline-machines";
+} from "@t3tools/client-runtime/issue-launch/pipeline-machines";
 import { nextPipelineStartAttempt } from "@t3tools/client-runtime/pipeline-start";
 import {
   isAtomCommandInterrupted,
@@ -36,7 +39,7 @@ import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { issueEnvironment } from "../../state/issues";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useEnvironmentQuery } from "../../state/query";
@@ -47,7 +50,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { PullRequestMarkdown } from "../pull-requests/PullRequestMarkdown";
 import { waitForThreadShell } from "../threads/wait-for-thread-shell";
 import { issueTarget, type IssueParams } from "./issueParams";
-import { useLinearAutoMachine, useLinearPipelineMachines } from "./useLinearPipelineMachines";
+import { useIssueAutoMachine, useIssuePipelineMachines } from "./useIssuePipelineMachines";
 
 function PickerRow(props: {
   readonly label: string;
@@ -104,17 +107,16 @@ export function IssuePipelineSheet({
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const lastUsed = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.linearLastPipelineName ?? null)
+    ? (preferences.value.issueLastPipelineName ?? null)
     : null;
   const [pipelineChoice, setPipelineChoice] = useState<PipelineRef | null>(null);
   const [tab, setTab] = useState<"preview" | "edit">("preview");
   const [edited, setEdited] = useState<string | null>(null);
-  const [workspace, setWorkspace] = useState<LinearLaunchWorkspace>("worktree");
+  const [workspace, setWorkspace] = useState<IssueLaunchWorkspace>("worktree");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const branchName = detail?.branchName ?? "";
 
-  const machineState = useLinearPipelineMachines(environmentId, issueProject);
+  const machineState = useIssuePipelineMachines(environmentId, issueProject);
   const { machines } = machineState;
   const primaryPipelinesQuery = useEnvironmentQuery(
     serverEnvironment.pipelinesLive({ environmentId, input: {} }),
@@ -135,7 +137,7 @@ export function IssuePipelineSheet({
     lastUsedName: lastUsed,
   });
 
-  const auto = useLinearAutoMachine({
+  const auto = useIssueAutoMachine({
     machines,
     active: machineState.effective === "auto",
     live: machineState.live,
@@ -169,7 +171,11 @@ export function IssuePipelineSheet({
   );
   const baseRef = projectStatus.data?.refName ?? null;
 
-  const text = detail ? pipelineInputText({ detail, edited }) : "";
+  // The machine that runs it names the branch and decides who links the run to the issue.
+  const serverConfigs = useServerConfigs();
+  const support = issueLaunchSupport(serverConfigs.get(machine?.environmentId ?? environmentId));
+  const branchName = detail ? issueLaunchBranchName(detail, support) : "";
+  const text = detail ? pipelineInputText({ detail, edited, branchName }) : "";
   const messages = useMessages();
   const summary = pipelineInputSummary(text, messages);
   const canStart =
@@ -185,6 +191,7 @@ export function IssuePipelineSheet({
       { pipelineId: pipeline.id, projectId: project.id, input: text, workspace: workspaceStrategy },
       uuidv4,
     ));
+    const runIssue = pipelineRunIssue(detail, project.id, support);
     const result = await startPipelineRun({
       environmentId: machine.environmentId,
       input: {
@@ -194,6 +201,7 @@ export function IssuePipelineSheet({
         input: text,
         workspaceStrategy,
         creationSource: "mobile",
+        ...(runIssue === null ? {} : { issue: runIssue }),
       },
     });
     if (result._tag === "Failure") {
@@ -206,29 +214,32 @@ export function IssuePipelineSheet({
     }
     const run = result.value.run;
     attemptRef.current = null;
-    void savePreferences({ linearLastPipelineName: pipeline.name });
-    // The run exists; linking it is best effort and never delays or blocks the launch.
-    void runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.linkIssue,
-      {
-        environmentId: machine.environmentId,
-        input: issueLinkInput({
-          issue: draftIssueOf(detail),
-          threadId: run.parentThreadId,
-          projectId: project.id,
-        }),
-      },
-      { label: "link launched issue", reportFailure: false, reportDefect: false },
-    ).then((linked) => {
-      if (linked._tag === "Failure") {
-        const failure = squashAtomCommandFailure(linked);
-        Dialog.alert(
-          gt`Could not link ${{ issue: detail.displayKey }} to the run`,
-          failure instanceof Error ? failure.message : gt`The server refused it.`,
-        );
-      }
-    });
+    void savePreferences({ issueLastPipelineName: pipeline.name });
+    // A server with `issueLaunch` links the run itself. Here linking is best effort and never
+    // delays or blocks the launch.
+    if (runIssue === null) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.linkIssue,
+        {
+          environmentId: machine.environmentId,
+          input: issueLinkInput({
+            issue: draftIssueOf(detail, branchName),
+            threadId: run.parentThreadId,
+            projectId: project.id,
+          }),
+        },
+        { label: "link launched issue", reportFailure: false, reportDefect: false },
+      ).then((linked) => {
+        if (linked._tag === "Failure") {
+          const failure = squashAtomCommandFailure(linked);
+          Dialog.alert(
+            gt`Could not link ${{ issue: detail.displayKey }} to the run`,
+            failure instanceof Error ? failure.message : gt`The server refused it.`,
+          );
+        }
+      });
+    }
     // The thread route treats a shell that has not arrived yet as an unavailable thread.
     const shellReady = await waitForThreadShell(
       { environmentId: machine.environmentId, threadId: run.parentThreadId },

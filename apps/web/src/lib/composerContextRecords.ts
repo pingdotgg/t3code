@@ -21,6 +21,7 @@ import type {
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
+  IssueContextRecord,
   KnownComposerContextRecord,
   LinearIssueContextRecord,
   MessageId,
@@ -438,8 +439,10 @@ export function environmentContextReference(
 }
 
 /** One chip per issue: launching from the same issue twice reuses it. */
-export function linearContextReference(record: LinearIssueContextRecord): ComposerContextReference {
-  return { kind: "linear-issue", contextId: record.contextId, label: record.label };
+export function issueContextReference(
+  record: IssueContextRecord | LinearIssueContextRecord,
+): ComposerContextReference {
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
 }
 
 export function environmentContextRecord(
@@ -652,7 +655,7 @@ export function buildMessageContext(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   replyTo?: ResponseContextRecord | null;
-  linearContexts?: ReadonlyArray<LinearIssueContextRecord>;
+  issueContexts?: ReadonlyArray<IssueContextRecord | LinearIssueContextRecord>;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
   const screenshotAttachmentIds = new Set(
@@ -666,7 +669,7 @@ export function buildMessageContext(input: {
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
-    ...(input.linearContexts ?? []),
+    ...(input.issueContexts ?? []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {
         screenshotContextId: screenshotAttachmentIds.has(annotation.id) ? annotation.id : undefined,

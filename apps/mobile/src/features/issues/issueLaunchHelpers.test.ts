@@ -1,7 +1,7 @@
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { linearDraftWorkspaceSelection, linearThreadCreationFields } from "./linearLaunchHelpers";
+import { issueDraftWorkspaceSelection, issueThreadCreationFields } from "./issueLaunchHelpers";
 
 const issue = {
   issueId: "ATT-612",
@@ -17,32 +17,32 @@ const issue = {
 const chip = { kind: "linear-issue", issueId: "ATT-612" } as ComposerContextRecord;
 const other = { kind: "mention", path: "src/index.ts" } as ComposerContextRecord;
 
-describe("linear launch helpers", () => {
+describe("issue launch helpers", () => {
   it("starts a worktree off the project's base and a local task on the current checkout", () => {
     expect(
-      linearDraftWorkspaceSelection({ envMode: "worktree", branch: null, worktreePath: null }),
+      issueDraftWorkspaceSelection({ envMode: "worktree", branch: null, worktreePath: null }),
     ).toEqual({ mode: "worktree", branch: null, worktreePath: null });
     expect(
-      linearDraftWorkspaceSelection({ envMode: "local", branch: null, worktreePath: null }),
+      issueDraftWorkspaceSelection({ envMode: "local", branch: null, worktreePath: null }),
     ).toEqual({ mode: "local", branch: null, worktreePath: null, followsCurrentCheckout: true });
   });
 
   it("links and branches a new task only while its issue chip is attached", () => {
-    const attached = { linearIssue: issue, context: { version: 1 as const, records: [chip] } };
-    expect(linearThreadCreationFields(attached, "worktree")).toEqual({
-      linearIssue: issue,
+    const attached = { launchIssue: issue, context: { version: 1 as const, records: [chip] } };
+    expect(issueThreadCreationFields(attached, "worktree")).toEqual({
+      launchIssue: issue,
       worktreeBranchName: "ada/att-612-add-retry",
     });
-    expect(linearThreadCreationFields(attached, "local")).toEqual({ linearIssue: issue });
+    expect(issueThreadCreationFields(attached, "local")).toEqual({ launchIssue: issue });
     expect(
-      linearThreadCreationFields(
-        { linearIssue: { ...issue, branchName: "" }, context: attached.context },
+      issueThreadCreationFields(
+        { launchIssue: { ...issue, branchName: "" }, context: attached.context },
         "worktree",
       ),
-    ).toEqual({ linearIssue: { ...issue, branchName: "" } });
+    ).toEqual({ launchIssue: { ...issue, branchName: "" } });
     expect(
-      linearThreadCreationFields(
-        { linearIssue: issue, context: { version: 1, records: [other] } },
+      issueThreadCreationFields(
+        { launchIssue: issue, context: { version: 1, records: [other] } },
         "worktree",
       ),
     ).toEqual({});

@@ -31,6 +31,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "environment",
   "response",
   "linear-issue",
+  "issue",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -319,6 +320,57 @@ export const LinearIssueContextRecord = Schema.Struct({
 });
 export type LinearIssueContextRecord = typeof LinearIssueContextRecord.Type;
 
+/**
+ * Snapshot of an issue from any tracker, taken when it was attached; the agent reads this, not
+ * live data. `subIssues` and `blockedBy` are absent where the tracker does not report them, which
+ * differs from an issue that has none. Replaces `linear-issue`, which stays readable for old data.
+ */
+export const IssueContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("issue"),
+  tracker: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** How people name the tracker: "Linear", "GitHub", "Jira". */
+  trackerName: ShortString,
+  host: ShortString,
+  scope: ShortString,
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  displayKey: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  title: ShortString,
+  url: ShortString,
+  stateName: ShortString,
+  stateCategory: ShortString,
+  stateType: ShortString,
+  issueType: Schema.optionalKey(ShortString),
+  priorityLabel: ShortString,
+  assigneeName: NullableShortString,
+  labels: Schema.Array(ShortString).check(Schema.isMaxLength(50)),
+  /** Outermost first: a Linear project, then its milestone. */
+  containers: Schema.Array(Schema.Struct({ kind: ShortString, name: ShortString })).check(
+    Schema.isMaxLength(10),
+  ),
+  branchName: ShortString,
+  description: BoundedString(LINEAR_CONTEXT_TEXT_MAX_CHARS),
+  blockedBy: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ displayKey: ShortString, title: ShortString, stateType: ShortString }),
+    ).check(Schema.isMaxLength(20)),
+  ),
+  subIssues: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ displayKey: ShortString, title: ShortString, stateType: ShortString }),
+    ).check(Schema.isMaxLength(50)),
+  ),
+  comments: Schema.Array(
+    Schema.Struct({
+      author: NullableShortString,
+      createdAt: ShortString,
+      body: BoundedString(2_000),
+    }),
+  ).check(Schema.isMaxLength(10)),
+  linkedPullRequests: Schema.Array(ShortString).check(Schema.isMaxLength(20)),
+});
+export type IssueContextRecord = typeof IssueContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -352,6 +404,7 @@ export const KnownComposerContextRecord = Schema.Union([
   EnvironmentContextRecord,
   ResponseContextRecord,
   LinearIssueContextRecord,
+  IssueContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

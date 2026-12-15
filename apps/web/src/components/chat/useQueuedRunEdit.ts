@@ -16,7 +16,6 @@ import {
   type ComposerContextRecord,
   type EnvironmentContextRecord,
   type ResponseContextRecord,
-  type LinearIssueContextRecord,
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
@@ -27,6 +26,7 @@ import {
   type ThreadContextRecord,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { IssueLaunchContextRecord } from "@t3tools/client-runtime/issue-launch";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   restoreAttachmentOnlyBootstrapPrompt,
@@ -116,7 +116,7 @@ interface QueuedRunEditContent {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
-  readonly linearContexts: ReadonlyArray<LinearIssueContextRecord>;
+  readonly issueContexts: ReadonlyArray<IssueLaunchContextRecord>;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
@@ -185,7 +185,7 @@ async function submitQueuedRunEdit(input: {
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
         replyTo: content.replyTo ?? null,
-        linearContexts: content.linearContexts,
+        issueContexts: content.issueContexts,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,

@@ -7462,15 +7462,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -7487,7 +7478,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "Cet environnement est géré par ",
     {
@@ -24388,5 +24378,32 @@
   "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
-  "6b499328e2821246": "Charger les éléments ignorés"
+  "6b499328e2821246": "Charger les éléments ignorés",
+  "64c6e97b37989c33": [
+    "Les Sub-issues et les blocages ne sont pas disponibles depuis ",
+    ["tracker"],
+    "."
+  ],
+  "c8720b2f4bdbd308": ["Les Sub-issues ne sont pas disponibles depuis ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Les blocages ne sont pas disponibles depuis ", ["tracker"], "."],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": ["Ticket ", ["tracker"], ", ", ["identifier"], " : ", ["title"]],
+  "41bac1a94e190990": [
+    "Instantané pris lors de l’ajout ; les modifications ultérieures dans ",
+    { "i": 1, "v": "v" },
+    " ne sont pas incluses."
+  ],
+  "5c6d2bdababdf950": ["Les variables inconnues sont laissées vides : ", ["variables"]],
+  "7fdf59c4dd32d594": ["Modèle de nom de branche pour ", ["tracker"]],
+  "4841c359c0d32f00": ["Vide : nom de branche propre à ", ["tracker"]],
+  "ec57cbdf4e7a70fd": ["Vide : ", ["template"]],
+  "f1731333328dc006": "Noms de branche issus des tickets",
+  "502afcff4f953ecb": ["Par exemple ", { "i": 1, "v": "v" }],
+  "059ca9b9b1bf48b1": [
+    "La branche que Start chat et Run pipeline créent à partir d’un ticket. Variables :",
+    " ",
+    { "i": 1, "v": "v" }
+  ],
+  "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github"
 }

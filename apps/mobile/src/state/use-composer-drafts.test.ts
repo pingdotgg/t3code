@@ -350,7 +350,7 @@ function modelReconciliationHarness(
   };
 }
 
-const LINEAR_ISSUE = {
+const LAUNCH_ISSUE = {
   issueId: "ATT-612",
   identifier: "ATT-612",
   title: "Fix retries",
@@ -1438,7 +1438,7 @@ describe("mobile composer drafts", () => {
         ...getComposerDraftSnapshot(key),
         runtimeMode: "approval-required",
         workspaceSelection: { mode: "worktree", branch: "feature/a", worktreePath: null },
-        linearIssue: LINEAR_ISSUE,
+        launchIssue: LAUNCH_ISSUE,
       },
     });
     const createdAt = getComposerDraftSnapshot(key).project?.createdAt;
@@ -1451,7 +1451,7 @@ describe("mobile composer drafts", () => {
 
     expect(moved.workspaceSelection).toBeUndefined();
     // The issue link names a project on the machine the draft left.
-    expect(moved.linearIssue).toBeUndefined();
+    expect(moved.launchIssue).toBeUndefined();
     expect(moved.project).toEqual({ ...to, createdAt });
     expect(findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), from)).toEqual([]);
     expect(findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), to)).toEqual([key]);
@@ -1575,13 +1575,55 @@ describe("mobile composer drafts", () => {
     },
   );
 
+  it("reads an issue launch saved under its old name from drafts and queued tasks", () => {
+    const creation = {
+      projectId: "project-1",
+      workspaceMode: "worktree",
+      branch: "main",
+      worktreePath: null,
+    };
+    const decoded = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: {
+        "environment-1:thread-1": { text: "fix", attachments: [], linearIssue: LAUNCH_ISSUE },
+      },
+      signedOutDrafts: {
+        "account-a": {
+          drafts: {},
+          queuedMessages: [
+            {
+              schemaVersion: 4,
+              environmentId: "environment-1",
+              threadId: "thread-2",
+              messageId: "queued-1",
+              commandId: "command-1",
+              text: "Send later",
+              attachments: [],
+              creation: { ...creation, linearIssue: LAUNCH_ISSUE },
+              createdAt: "2026-08-31T12:00:00.000Z",
+            },
+          ],
+        },
+      },
+    });
+    expect(decoded.drafts["environment-1:thread-1"]).toEqual({
+      text: "fix",
+      attachments: [],
+      launchIssue: LAUNCH_ISSUE,
+    });
+    expect(decoded.cloudDrafts.signedOut["account-a"]?.queuedMessages[0]?.creation).toEqual({
+      ...creation,
+      launchIssue: LAUNCH_ISSUE,
+    });
+  });
+
   it("clears sent content without clearing the selected model or workspace", () => {
     const draftKey = "environment-1:thread-1";
     const draft: ComposerDraft = {
       text: "send this",
       attachments: [],
       importedShareIds: ["share-1"],
-      linearIssue: LINEAR_ISSUE,
+      launchIssue: LAUNCH_ISSUE,
       modelSelection: {
         instanceId: ProviderInstanceId.make("codex"),
         model: "gpt-5.4",

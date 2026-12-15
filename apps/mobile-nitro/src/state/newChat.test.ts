@@ -3,9 +3,13 @@ import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { enqueueNewChat } = vi.hoisted(() => ({
-  enqueueNewChat: vi.fn(async (_chat: { readonly pullRequestReference?: string }) => ({
-    queued: true,
-  })),
+  enqueueNewChat: vi.fn(
+    async (_chat: {
+      readonly pullRequestReference?: string;
+      readonly issue?: unknown;
+      readonly worktreeBranchName?: string;
+    }) => ({ queued: true }),
+  ),
 }));
 
 vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
@@ -85,4 +89,46 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("links an issue and names the worktree after it only while its chip is attached", async () => {
+  const issue = {
+    issueId: "ENG-1",
+    identifier: "ENG-1",
+    title: "Fix it",
+    url: "https://linear.app/acme/issue/ENG-1",
+    tracker: "linear",
+    host: "linear.app",
+    scope: "acme",
+    projectId: "project",
+    branchName: "jan/eng-1-fix-it",
+  };
+  const record = {
+    kind: "issue",
+    contextId: "ctx",
+    tracker: "linear",
+    host: "linear.app",
+    scope: "acme",
+    key: "ENG-1",
+  } as never;
+  updateNewChat({ issue });
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const sendWith = (records: ReadonlyArray<never>) =>
+    startNewChat({
+      draft: { ...draft, pullRequestReference: undefined },
+      text: "hello",
+      attachments: [],
+      mentions: { version: 1, records },
+      currentBranch: "main",
+      isGitRepo: true,
+      tracksGitRepositories: false,
+    });
+  await sendWith([record]);
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    issue,
+    worktreeBranchName: "jan/eng-1-fix-it",
+  });
+  await sendWith([]);
+  expect(enqueueNewChat.mock.calls[1]?.[0].issue).toBeUndefined();
+  expect(enqueueNewChat.mock.calls[1]?.[0].worktreeBranchName).toBeUndefined();
 });

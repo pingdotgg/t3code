@@ -1,7 +1,8 @@
 import {
-  buildLinearChatLaunchPlan,
-  type LinearLaunchWorkspace,
-} from "@t3tools/client-runtime/linear/launch";
+  buildIssueChatLaunchPlan,
+  type IssueLaunchSupport,
+  type IssueLaunchWorkspace,
+} from "@t3tools/client-runtime/issue-launch";
 import type { EnvironmentId, IssueDetail } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -12,20 +13,22 @@ import {
   updateComposerDraftSettings,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
-import { linearDraftWorkspaceSelection } from "./linearLaunchHelpers";
+import { issueDraftWorkspaceSelection } from "./issueLaunchHelpers";
 
 /**
  * Creates the new-task draft for an issue in the project it was read through: the issue chip,
  * the prompt, the workspace, and the issue to link once the task is sent.
  */
-export async function createLinearChatDraft(input: {
+export async function createIssueChatDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly detail: IssueDetail;
-  readonly workspace: LinearLaunchWorkspace;
+  readonly workspace: IssueLaunchWorkspace;
+  readonly support: IssueLaunchSupport;
 }): Promise<string> {
-  const plan = buildLinearChatLaunchPlan({
+  const plan = buildIssueChatLaunchPlan({
     detail: input.detail,
     workspace: input.workspace,
+    support: input.support,
     formatReference: formatComposerContextReference,
   });
   await waitForComposerDraftsLoaded();
@@ -37,8 +40,8 @@ export async function createLinearChatDraft(input: {
   setComposerDraftText(draftKey, plan.prompt);
   setComposerDraftContext(draftKey, { version: 1, records: [plan.record] });
   updateComposerDraftSettings(draftKey, {
-    workspaceSelection: linearDraftWorkspaceSelection(plan.workspace),
-    linearIssue: plan.draftIssue,
+    workspaceSelection: issueDraftWorkspaceSelection(plan.workspace),
+    launchIssue: plan.draftIssue,
   });
   return draftKey;
 }

@@ -9,7 +9,7 @@ import {
   resolvePipelineMachineChoice,
   type PipelineMachine,
   type PipelineMachineChoice,
-} from "@t3tools/client-runtime/linear/pipeline-machines";
+} from "@t3tools/client-runtime/issue-launch/pipeline-machines";
 import { DEFAULT_LOAD_BALANCING_WEIGHT } from "@t3tools/client-runtime/state/host-resources-balancing";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
@@ -33,7 +33,7 @@ const startableEnvironmentsAtom = Atom.make((get) =>
     )
     .map(([environmentId]) => environmentId)
     .join("\n"),
-).pipe(Atom.withLabel("web-linear-pipeline-startable-environments"));
+).pipe(Atom.withLabel("web-issue-pipeline-startable-environments"));
 
 interface ReadyMachinesKey {
   readonly instanceIds: ReadonlyArray<string>;
@@ -58,11 +58,11 @@ const readyMachinesAtom = Atom.family((key: string) =>
       })
       .map((machine) => machine.environmentId)
       .join("\n");
-  }).pipe(Atom.withLabel("web-linear-pipeline-ready-machines")),
+  }).pipe(Atom.withLabel("web-issue-pipeline-ready-machines")),
 );
 
 /** Machines that can run the pipeline for the resolved project, and which one the person picked. */
-export function useLinearPipelineMachines(
+export function useIssuePipelineMachines(
   primaryEnvironmentId: EnvironmentId,
   project: EnvironmentProject | null,
 ) {
@@ -115,7 +115,7 @@ export function useLinearPipelineMachines(
  * Auto balance for the dialog: polls host resources only while Auto is unresolved, then keeps the
  * pick until the person chooses Auto again.
  */
-export function useLinearAutoMachine(input: {
+export function useIssueAutoMachine(input: {
   readonly machines: ReadonlyArray<PipelineMachine>;
   readonly active: boolean;
   readonly live: EnvironmentId | null;

@@ -1490,6 +1490,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
   },
   {
+    id: "issue-branch-templates",
+    title: msg("Branch names from issues"),
+    to: "/settings/source-control",
+    scope: "environment-defaults",
+    searchTerms: [msg("issue branch name template start chat run pipeline linear jira github")],
+  },
+  {
     id: "source-control",
     title: msg("Source control"),
     to: "/settings/source-control",

@@ -459,9 +459,9 @@ export function restoreComposerDraft(
       (record) => record.contextId,
     ),
   );
-  store.setLinearContexts(
+  store.setIssueContexts(
     draftTarget,
-    withRestored(current?.linearContexts, snapshot.linearContexts, (record) => record.contextId),
+    withRestored(current?.issueContexts, snapshot.issueContexts, (record) => record.contextId),
   );
   return images;
 }

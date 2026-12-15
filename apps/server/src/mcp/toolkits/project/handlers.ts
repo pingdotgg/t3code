@@ -54,6 +54,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as IssueLaunch from "../../issueLaunch.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -348,7 +349,12 @@ const launchesThread = McpToolAccess.startsThreads(
       const threadId = ThreadId.make(commandId);
       const messageId = MessageId.make(commandId);
       const attachments = input.attachments ?? [];
-      if (input.generateTitle === true && !input.message?.trim() && attachments.length === 0)
+      if (
+        input.generateTitle === true &&
+        !input.message?.trim() &&
+        attachments.length === 0 &&
+        input.issue === undefined
+      )
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "Title generation requires a message or attachments. No thread was created.",
@@ -372,13 +378,22 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       if (
         input.scratch === true &&
-        (input.projectId !== undefined || input.workspaceStrategy !== undefined)
+        (input.projectId !== undefined ||
+          input.workspaceStrategy !== undefined ||
+          input.issue !== undefined)
       )
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
-            "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
+            "scratch:true picks its own project and folder; omit projectId, workspaceStrategy and issue.",
         });
+      const issueLaunch =
+        input.issue === undefined
+          ? undefined
+          : yield* IssueLaunch.prepareMcpIssueLaunch(
+              input.issue,
+              input.projectId ?? caller?.projectId,
+            );
       const projectId =
         input.scratch === true
           ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -391,7 +406,9 @@ const launchesThread = McpToolAccess.startsThreads(
                   }),
               ),
             )).projectId
-          : yield* resolveProjectId(context, input.projectId);
+          : issueLaunch === undefined || input.projectId !== undefined
+            ? yield* resolveProjectId(context, input.projectId)
+            : issueLaunch.projectId;
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
       // may no longer pass, such as a base branch deleted since.
@@ -569,17 +586,18 @@ const launchesThread = McpToolAccess.startsThreads(
               startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
             }
           : requestedStrategy;
+      const launchStrategy = IssueLaunch.withIssueBranch(strategy, issueLaunch?.branchName);
       // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
-      if (!replaying && strategy?.type === "worktree")
+      if (!replaying && launchStrategy?.type === "worktree")
         yield* ThreadLaunch.ThreadLaunchService.pipe(
           Effect.flatMap((launches) =>
-            launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
+            launches.checkWorktreeBase({ projectId, workspaceStrategy: launchStrategy }),
           ),
           Effect.mapError(
             (error) =>
               new OrchestratorMcpFailure({
                 code: "invalid_request",
-                message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
+                message: `${error.message} No thread was created. ${worktreeCheckHint(error, launchStrategy)}`,
               }),
           ),
         );
@@ -637,15 +655,17 @@ const launchesThread = McpToolAccess.startsThreads(
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
-        workspaceStrategy: strategy ?? { type: "root" },
+        workspaceStrategy: launchStrategy ?? { type: "root" },
         // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
+        ...(!input.message?.trim() && attachments.length === 0 && issueLaunch === undefined
           ? {}
           : {
               initialMessage: {
                 messageId,
                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-                text: input.message ?? "",
+                ...(issueLaunch === undefined
+                  ? { text: input.message ?? "" }
+                  : IssueLaunch.issueInitialMessage(issueLaunch, input.message)),
                 attachments,
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
               },
@@ -692,6 +712,7 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
+      if (issueLaunch !== undefined) yield* IssueLaunch.linkIssueLaunchThread(issueLaunch, thread);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
@@ -707,6 +728,9 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(issueLaunch === undefined
+          ? {}
+          : { issue: IssueLaunch.issueLaunchResult(issueLaunch, thread.branch, launchStrategy) }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.

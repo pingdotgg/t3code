@@ -41,6 +41,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueLaunchService from "../issue/IssueLaunchService.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -347,7 +349,13 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       ),
       Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
       Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(PeerForwarding.PeerForwarding)({}),
+          Layer.mock(IssueService.IssueService)({}),
+          Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+        ),
+      ),
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
       Layer.provide(
         Layer.merge(
@@ -434,6 +442,8 @@ const makeLaptop = Effect.gen(function* () {
         Layer.mock(PipelineService.PipelineService)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(IssueService.IssueService)({}),
+        Layer.mock(IssueLaunchService.IssueLaunchService)({}),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         ServerSettings.layerTest(),

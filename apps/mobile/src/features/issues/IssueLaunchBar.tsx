@@ -1,15 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { projectsBoundToScope } from "@t3tools/client-runtime/issue-browse";
 import {
   canLaunchFromIssue,
+  issueLaunchBranchName,
+  issueLaunchGapNote,
+  issueLaunchSupport,
   launchProjectChoiceKey,
-  resolveLaunchProject,
-  type LinearLaunchWorkspace,
-} from "@t3tools/client-runtime/linear/launch";
-import { ProjectId, type EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+  resolveIssueLaunchProject,
+  type IssueLaunchWorkspace,
+} from "@t3tools/client-runtime/issue-launch";
+import {
+  AuthOrchestrationOperateScope,
+  ProjectId,
+  type EnvironmentId,
+  type IssueDetail,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 
@@ -25,27 +32,30 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { createLinearChatDraft } from "./linearChatDraft";
+import { createIssueChatDraft } from "./issueChatDraft";
 import type { IssueParams } from "./issueParams";
 
 /**
- * Start chat and Run pipeline for an issue whose tracker names a branch. Both start in the
- * project bound to its Linear team in Settings; for an unbound team a Project row asks, and the
- * pick is remembered for the team on this device.
+ * Start chat and Run pipeline for an issue. Both start in the project bound to its scope in
+ * Settings, or a git host issue's own project; otherwise a Project row asks, and the pick is
+ * remembered for the scope on this device.
  */
-export function LinearIssueLaunchBar(props: {
+export function IssueLaunchBar(props: {
   readonly environmentId: EnvironmentId;
   readonly identity: Omit<IssueParams, "initialSummary">;
   readonly detail: IssueDetail;
 }) {
   const { environmentId, detail } = props;
   const gt = useGT();
+  const messages = useMessages();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const canStartPipelines = useAtomValue(
     serverEnvironment.startPipelineRun.permissionAtom(environmentId),
   );
+  const canStartChat = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useServerConfigs().get(environmentId);
   const canRunPipeline =
     canStartPipelines && serverConfig?.environment.capabilities.pipelines === true;
@@ -53,34 +63,39 @@ export function LinearIssueLaunchBar(props: {
   const starting = useRef(false);
   const [startingChat, setStartingChat] = useState(false);
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const bindings =
-    useEnvironmentQuery(issueTrackerEnvironment.connections({ environmentId, input: {} })).data
-      ?.bindings ?? {};
+  const connections = useEnvironmentQuery(
+    issueTrackerEnvironment.connections({ environmentId, input: {} }),
+  ).data;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const choices = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.linearLaunchProjects ?? {})
+    ? (preferences.value.issueLaunchProjects ?? {})
     : {};
   const choiceKey = launchProjectChoiceKey(environmentId, detail.tracker, detail.scope);
-  if (!canLaunchFromIssue(detail)) return null;
+  const support = issueLaunchSupport(serverConfig);
+  if (!canLaunchFromIssue(detail, support) || (!canStartChat && !canRunPipeline)) return null;
 
-  const target = resolveLaunchProject({
-    bound: projectsBoundToScope(bindings, detail.tracker, detail.scope),
+  const gapNote = issueLaunchGapNote(detail, messages);
+  const target = resolveIssueLaunchProject({
+    detail,
+    connections,
     remembered: choices[choiceKey],
     available: projects.map((project) => project.id),
   });
   const launchProjectId = target.projectId;
+  const branchName = issueLaunchBranchName(detail, support);
   const pick = (projectId: string) =>
-    void savePreferences({ linearLaunchProjects: { ...choices, [choiceKey]: projectId } });
+    void savePreferences({ issueLaunchProjects: { ...choices, [choiceKey]: projectId } });
 
-  const startChat = (workspace: LinearLaunchWorkspace) => {
+  const startChat = (workspace: IssueLaunchWorkspace) => {
     if (starting.current || launchProjectId === null) return;
     starting.current = true;
     setStartingChat(true);
-    void createLinearChatDraft({
+    void createIssueChatDraft({
       environmentId,
       detail: { ...detail, projectId: launchProjectId },
       workspace,
+      support,
     })
       .then((draftKey) => {
         const destination = {
@@ -133,26 +148,26 @@ export function LinearIssueLaunchBar(props: {
           </Pressable>
         </Menu>
       )}
-      <SplitButton
-        label={gt`Start chat`}
-        icon="plus.bubble"
-        loading={startingChat}
-        disabled={startingChat || launchProjectId === null}
-        onPress={() => startChat("worktree")}
-        menuTitle={gt`Start chat in`}
-        actions={[
-          {
-            id: "worktree",
-            title: detail.branchName
-              ? gt`New worktree · ${{ branch: detail.branchName }}`
-              : gt`New worktree`,
-          },
-          { id: "local", title: gt`Local checkout` },
-        ]}
-        onPressAction={(id) => {
-          if (id === "worktree" || id === "local") startChat(id);
-        }}
-      />
+      {canStartChat ? (
+        <SplitButton
+          label={gt`Start chat`}
+          icon="plus.bubble"
+          loading={startingChat}
+          disabled={startingChat || launchProjectId === null}
+          onPress={() => startChat("worktree")}
+          menuTitle={gt`Start chat in`}
+          actions={[
+            {
+              id: "worktree",
+              title: branchName ? gt`New worktree · ${{ branch: branchName }}` : gt`New worktree`,
+            },
+            { id: "local", title: gt`Local checkout` },
+          ]}
+          onPressAction={(id) => {
+            if (id === "worktree" || id === "local") startChat(id);
+          }}
+        />
+      ) : null}
       {canRunPipeline ? (
         <Button
           label={gt`Run pipeline`}
@@ -169,6 +184,7 @@ export function LinearIssueLaunchBar(props: {
           }
         />
       ) : null}
+      {gapNote === null ? null : <Text className="text-xs text-foreground-muted">{gapNote}</Text>}
     </View>
   );
 }

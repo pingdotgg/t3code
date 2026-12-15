@@ -7415,15 +7415,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -7440,7 +7431,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "Este ambiente é gerenciado por ",
     {
@@ -24289,5 +24279,28 @@
   "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
   "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
   "f2e105ed82b1ed6f": "Carregando itens ignorados…",
-  "6b499328e2821246": "Carregar itens ignorados"
+  "6b499328e2821246": "Carregar itens ignorados",
+  "64c6e97b37989c33": ["Sub-issues e bloqueios não estão disponíveis em ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues não estão disponíveis em ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Bloqueios não estão disponíveis em ", ["tracker"], "."],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
+  "41bac1a94e190990": [
+    "Captura feita no momento do anexo; edições posteriores em ",
+    { "i": 1, "v": "v" },
+    " não são incluídas."
+  ],
+  "5c6d2bdababdf950": ["Variáveis desconhecidas ficam vazias: ", ["variables"]],
+  "7fdf59c4dd32d594": ["Modelo de nome de branch para ", ["tracker"]],
+  "4841c359c0d32f00": ["Vazio: nome de branch nativo de ", ["tracker"]],
+  "ec57cbdf4e7a70fd": ["Vazio: ", ["template"]],
+  "f1731333328dc006": "Nomes de branch a partir de issues",
+  "502afcff4f953ecb": ["Por exemplo ", { "i": 1, "v": "v" }],
+  "059ca9b9b1bf48b1": [
+    "O branch que Start chat e Run pipeline criam a partir de uma issue. Variáveis:",
+    " ",
+    { "i": 1, "v": "v" }
+  ],
+  "d7a973bd7ad555e8": "issue branch nome modelo start chat run pipeline linear jira github"
 }

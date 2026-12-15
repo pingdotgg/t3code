@@ -7482,15 +7482,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -7507,7 +7498,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "Diese Umgebung wird von ",
     {
@@ -24340,5 +24330,28 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "64c6e97b37989c33": ["Sub-issues und Blocker sind bei ", ["tracker"], " nicht verfügbar."],
+  "c8720b2f4bdbd308": ["Sub-issues sind bei ", ["tracker"], " nicht verfügbar."],
+  "1dd3c4e82e402fb8": ["Blocker sind bei ", ["tracker"], " nicht verfügbar."],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": [["tracker"], "-Issue, ", ["identifier"], ": ", ["title"]],
+  "41bac1a94e190990": [
+    "Momentaufnahme beim Anhängen; spätere Änderungen in ",
+    { "i": 1, "v": "v" },
+    " sind nicht enthalten."
+  ],
+  "5c6d2bdababdf950": ["Unbekannte Variablen bleiben leer: ", ["variables"]],
+  "7fdf59c4dd32d594": ["Branch-Namensvorlage für ", ["tracker"]],
+  "4841c359c0d32f00": ["Leer: eigener Branch-Name von ", ["tracker"]],
+  "ec57cbdf4e7a70fd": ["Leer: ", ["template"]],
+  "f1731333328dc006": "Branch-Namen aus Issues",
+  "502afcff4f953ecb": ["Zum Beispiel ", { "i": 1, "v": "v" }],
+  "059ca9b9b1bf48b1": [
+    "Der Branch, den Start chat und Run pipeline aus einem Issue erstellen. Variablen:",
+    " ",
+    { "i": 1, "v": "v" }
+  ],
+  "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github"
 }

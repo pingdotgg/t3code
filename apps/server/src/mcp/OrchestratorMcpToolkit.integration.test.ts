@@ -48,6 +48,8 @@ import {
 } from "@t3tools/provider-testing/replayTranscript";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueLaunchService from "../issue/IssueLaunchService.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -285,7 +287,13 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(layerProviderRegistry),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(layerUnusedScheduledTaskStub),
-        Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(PipelineService.PipelineService)({}),
+            Layer.mock(IssueService.IssueService)({}),
+            Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+          ),
+        ),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),

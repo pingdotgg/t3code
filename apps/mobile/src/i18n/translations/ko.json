@@ -7597,7 +7597,13 @@
   "82aeb2358dc16045": [["groups"], " 대기 중"],
   "1bd9dfcadea4c554": [["groups"], " 실행 중"],
   "5caab9cd43475707": ["사용자 작업 대기 중 · ", ["kind"]],
-  "ece450a743ee54dc": ["사용자 작업 대기 중 · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "사용자 작업 대기 중 · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "조치 필요",
   "94d9357656f20c22": ["사용자 작업 대기 중 · ", ["tasks"]],
   "d0a56145cb89b208": "서브에이전트 대기 중",
@@ -13811,7 +13817,7 @@
   "36adfe55cc6ea6de": "Labels",
   "d79f92e41ff9eb2a": "No pipelines yet. Create one in T3 Code on your computer.",
   "52c1c5355d3ba11a": "The thread was created without the issue link.",
-  "414f7dcf8026a363": "Could not start a chat",
+  "414f7dcf8026a363": "채팅을 시작할 수 없습니다",
   "8d1d5f5c9d1b3766": [
     "\"",
     {
@@ -13852,7 +13858,6 @@
   "763eb654162c0189": [["team"], " has no projects yet."],
   "f87367a001c4edad": "Browse projects",
   "807c762a53c7ce9f": [["size"], " · the first step receives this as text"],
-  "d22b4d6374a64e2a": "Open in Linear",
   "43aa34b36c281a80": "Failed to start the pipeline.",
   "77c0f975e83753fb": "Issues",
   "f7551c16659295e4": ["Comments (", ["count"], ")"],
@@ -13938,7 +13943,6 @@
   "b302c6f4d9ec586a": "Couldn't load pipelines.",
   "bbe587776ce9ef4f": "Couldn't load teams",
   "c28130820438d2c2": ["Could not link ", ["issue"]],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "e7fa4b36cd271dda": "Auto balance",
   "e4e28c517cf1d4c2": "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
   "f2cb766e2d55b749": "host capacity",
@@ -14023,5 +14027,26 @@
   "280f5129804c69ed": [["label"], " (선택 사항)"],
   "025dcc42eb22e58a": "마지막 메시지에서 스레드 열기",
   "3b2d9ef9d4799c03": "스레드 열기",
-  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다."
+  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다.",
+  "773fa227d5e16fb5": "이 이슈에서 채팅을 시작하려면 이 환경에 프로젝트를 추가하세요.",
+  "acc2d4b21c72ac14": "채팅을 시작할 위치",
+  "5d5f7a573ae83135": "이슈를 첨부할 수 없습니다.",
+  "8fafb32f62603e6b": [["issue"], " 연결을 해제할까요?"],
+  "8cf416ac7aba865d": [["thread"], "은(는) 그대로 유지되며, 더 이상 이 이슈에 연결되지 않습니다."],
+  "70788621712023ad": "연결 해제",
+  "85da5e5141fa2893": "이슈 연결을 해제할 수 없습니다",
+  "8430a0bd7decb20e": [["thread"], " 작업"],
+  "64c6e97b37989c33": ["Sub-issues와 차단 항목은 ", ["tracker"], "에서 사용할 수 없습니다."],
+  "c8720b2f4bdbd308": ["Sub-issues는 ", ["tracker"], "에서 사용할 수 없습니다."],
+  "1dd3c4e82e402fb8": ["차단 항목은 ", ["tracker"], "에서 사용할 수 없습니다."],
+  "9bfb06fb47f757bb": ["외 ", ["count"], "개"],
+  "85522ef116d12751": "알 수 없음",
+  "872fc271c93a323a": [["tracker"], "에서 열기"],
+  "41bac1a94e190990": [
+    "첨부 시점의 스냅샷입니다. 이후 ",
+    { "i": 1, "v": "v" },
+    "에서 수정한 내용은 포함되지 않습니다."
+  ],
+  "dc9c09e98f12f93b": "길게 눌러 이 이슈와의 연결 해제",
+  "b73ae841244396dc": "이슈 연결 해제"
 }

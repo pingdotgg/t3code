@@ -30,7 +30,7 @@ import {
 import * as Schema from "effect/Schema";
 import { normalizeQueuedCodexEffort } from "@t3tools/shared/model";
 
-import { LinearDraftIssue } from "@t3tools/client-runtime/linear/launch";
+import { IssueLaunchDraft } from "@t3tools/client-runtime/issue-launch";
 
 export {
   resolveThreadOutboxDeliveryAction,
@@ -60,7 +60,9 @@ const QueuedThreadCreationSchema = Schema.Struct({
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
   worktreeBranchName: Schema.optional(Schema.String),
-  linearIssue: Schema.optional(LinearDraftIssue),
+  launchIssue: Schema.optional(IssueLaunchDraft),
+  /** The same as `launchIssue`, under its name before other trackers; read, never written. */
+  linearIssue: Schema.optional(IssueLaunchDraft),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -102,7 +104,7 @@ export interface QueuedThreadCreation {
   /** Names the new worktree's branch instead of a temporary one. */
   readonly worktreeBranchName?: string;
   /** Linked to the thread once it is created. */
-  readonly linearIssue?: LinearDraftIssue;
+  readonly launchIssue?: IssueLaunchDraft;
 }
 
 export interface QueuedThreadMessage {
@@ -187,8 +189,19 @@ export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown
 }
 
 export function decodeQueuedThreadMessage(value: unknown): QueuedThreadMessage {
-  const { schemaVersion: _, ...message } = decodeStoredQueuedThreadMessage(value);
-  return message;
+  const { schemaVersion: _, creation, ...message } = decodeStoredQueuedThreadMessage(value);
+  return creation === undefined ? message : { ...message, creation: withLaunchIssue(creation) };
+}
+
+/** Moves an issue saved under its old `linearIssue` name to `launchIssue`. */
+export function withLaunchIssue<
+  Saved extends {
+    readonly launchIssue?: IssueLaunchDraft;
+    readonly linearIssue?: IssueLaunchDraft;
+  },
+>({ linearIssue, ...saved }: Saved): Omit<Saved, "linearIssue"> {
+  const launchIssue = saved.launchIssue ?? linearIssue;
+  return launchIssue === undefined ? saved : { ...saved, launchIssue };
 }
 
 export function groupQueuedThreadMessages(

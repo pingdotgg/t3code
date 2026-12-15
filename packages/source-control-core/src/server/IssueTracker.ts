@@ -103,6 +103,7 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
   readonly branchName?: string | undefined;
   readonly priorityLabel?: string | undefined;
+  readonly issueType?: string | undefined;
   readonly containers?: ReadonlyArray<IssueContainerRef> | undefined;
   readonly parent?: IssueRelatedRef | undefined;
   readonly subIssues?: ReadonlyArray<IssueRelatedRef> | undefined;

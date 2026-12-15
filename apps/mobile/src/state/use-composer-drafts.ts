@@ -35,7 +35,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
-import { LinearDraftIssue } from "@t3tools/client-runtime/linear/launch";
+import { IssueLaunchDraft } from "@t3tools/client-runtime/issue-launch";
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
@@ -73,6 +73,7 @@ import {
   decodeQueuedThreadMessage,
   encodeQueuedThreadMessage,
   QueuedThreadMessageSchema,
+  withLaunchIssue,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
@@ -489,8 +490,8 @@ const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError)
 export interface ComposerDraft {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
-  /** Set on a draft started from a Linear issue until it is sent. */
-  readonly linearIssue?: LinearDraftIssue;
+  /** Set on a draft started from an issue until it is sent. */
+  readonly launchIssue?: IssueLaunchDraft;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
@@ -542,7 +543,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "freshContext"
   | "workspaceSelection"
   | "project"
-  | "linearIssue"
+  | "launchIssue"
 >;
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
@@ -570,7 +571,9 @@ const PersistedComposerContextSchema = Schema.Struct({
 const ComposerDraftSchema = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
-  linearIssue: Schema.optional(LinearDraftIssue),
+  launchIssue: Schema.optional(IssueLaunchDraft),
+  /** The same as `launchIssue`, under its name before other trackers; read, never written. */
+  linearIssue: Schema.optional(IssueLaunchDraft),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
@@ -822,6 +825,7 @@ export function decodePersistedComposerState(value: unknown): {
   return {
     drafts: Object.fromEntries(
       Object.entries(parsed.drafts)
+        .map(([key, saved]) => [key, withLaunchIssue(saved)] as const)
         .map(([key, draft]) =>
           migrateLegacyNewTaskDraft(
             key,
@@ -852,7 +856,7 @@ export function decodePersistedComposerState(value: unknown): {
           {
             drafts: Object.fromEntries(
               Object.entries(saved.drafts).map(([key, draft]) =>
-                migrateLegacyNewTaskDraft(key, draft, now),
+                migrateLegacyNewTaskDraft(key, withLaunchIssue(draft), now),
               ),
             ),
             queuedMessages: saved.queuedMessages.map(decodeQueuedThreadMessage),
@@ -1816,7 +1820,7 @@ export function clearComposerDraftContentState(
   const {
     importedShareIds: _importedShareIds,
     context: _context,
-    linearIssue: _linearIssue,
+    launchIssue: _launchIssue,
     modelSelection,
     workspaceSelection,
     project: _project,
@@ -2157,7 +2161,7 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection, linearIssue, ...retained } = normalizeDraft(existing);
+    const { workspaceSelection, launchIssue, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =
@@ -2187,8 +2191,8 @@ export function retargetNewTaskDraft(
         ...retained,
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
         // The issue link names a project on the machine the draft started on.
-        ...(linearIssue !== undefined && stamp?.environmentId === project.environmentId
-          ? { linearIssue }
+        ...(launchIssue !== undefined && stamp?.environmentId === project.environmentId
+          ? { launchIssue }
           : {}),
         attachments,
         project: {

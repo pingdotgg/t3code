@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { attachedLaunchIssue, type IssueLaunchDraft } from "@t3tools/client-runtime/issue-launch";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -51,6 +52,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** The issue it starts from: linked once the thread exists, its branch names the worktree. */
+  readonly issue?: IssueLaunchDraft;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -236,6 +239,7 @@ export async function startNewChat(input: {
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
+  const issue = attachedLaunchIssue(draft.issue, records);
   const title = deriveThreadTitleSeed(
     {
       text,
@@ -271,6 +275,10 @@ export async function startNewChat(input: {
     startFromOrigin,
     ...(workspaceMode === "worktree" && draft.repositories !== null
       ? { repositories: draft.repositories }
+      : {}),
+    ...(issue === null ? {} : { issue }),
+    ...(workspaceMode === "worktree" && issue !== null && issue.branchName.length > 0
+      ? { worktreeBranchName: issue.branchName }
       : {}),
     createdAt: new Date().toISOString(),
   });

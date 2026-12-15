@@ -399,8 +399,8 @@ describe("queued PR checkout", () => {
     ).toBeUndefined();
   });
 });
-describe("queued launch from a Linear issue", () => {
-  const linearIssue = {
+describe("queued launch from an issue", () => {
+  const launchIssue = {
     issueId: "ATT-612",
     identifier: "ATT-612",
     title: "Fix retries",
@@ -421,8 +421,8 @@ describe("queued launch from a Linear issue", () => {
         workspaceMode: "worktree",
         branch: "main",
         worktreePath: null,
-        worktreeBranchName: linearIssue.branchName,
-        linearIssue,
+        worktreeBranchName: launchIssue.branchName,
+        launchIssue,
       },
     });
 

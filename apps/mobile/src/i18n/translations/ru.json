@@ -8832,7 +8832,13 @@
   "82aeb2358dc16045": ["Ожидание: ", ["groups"]],
   "1bd9dfcadea4c554": ["Выполняется: ", ["groups"]],
   "5caab9cd43475707": ["Ждёт вас · ", ["kind"]],
-  "ece450a743ee54dc": ["Ждёт вас · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Ждёт вас · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Ждёт вас",
   "94d9357656f20c22": ["Ждёт вас · ", ["tasks"]],
   "d0a56145cb89b208": "Ожидание субагента",
@@ -15484,7 +15490,7 @@
   "36adfe55cc6ea6de": "Labels",
   "d79f92e41ff9eb2a": "No pipelines yet. Create one in T3 Code on your computer.",
   "52c1c5355d3ba11a": "The thread was created without the issue link.",
-  "414f7dcf8026a363": "Could not start a chat",
+  "414f7dcf8026a363": "Не удалось начать чат",
   "8d1d5f5c9d1b3766": [
     "\"",
     {
@@ -15525,7 +15531,6 @@
   "763eb654162c0189": [["team"], " has no projects yet."],
   "f87367a001c4edad": "Browse projects",
   "807c762a53c7ce9f": [["size"], " · the first step receives this as text"],
-  "d22b4d6374a64e2a": "Open in Linear",
   "43aa34b36c281a80": "Failed to start the pipeline.",
   "77c0f975e83753fb": "Issues",
   "f7551c16659295e4": ["Comments (", ["count"], ")"],
@@ -15611,7 +15616,6 @@
   "b302c6f4d9ec586a": "Couldn't load pipelines.",
   "bbe587776ce9ef4f": "Couldn't load teams",
   "c28130820438d2c2": ["Could not link ", ["issue"]],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "e7fa4b36cd271dda": "Auto balance",
   "e4e28c517cf1d4c2": "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
   "f2cb766e2d55b749": "host capacity",
@@ -15696,5 +15700,29 @@
   "280f5129804c69ed": [["label"], " (необязательно)"],
   "025dcc42eb22e58a": "Открывать треды с последнего сообщения",
   "3b2d9ef9d4799c03": "Открытие тредов",
-  "a4b4399b75cd2179": "Показывает ваше последнее сообщение вверху, а ответ под ним, вместо перехода в конец."
+  "a4b4399b75cd2179": "Показывает ваше последнее сообщение вверху, а ответ под ним, вместо перехода в конец.",
+  "773fa227d5e16fb5": "Добавьте проект в этом окружении, чтобы начать чат из этого issue.",
+  "acc2d4b21c72ac14": "Начать чат в",
+  "5d5f7a573ae83135": "Не удалось прикрепить issue.",
+  "8fafb32f62603e6b": ["Отвязать ", ["issue"], "?"],
+  "8cf416ac7aba865d": [
+    ["thread"],
+    " останется без изменений, но больше не привязан к этому issue."
+  ],
+  "70788621712023ad": "Отвязать",
+  "85da5e5141fa2893": "Не удалось отвязать issue",
+  "8430a0bd7decb20e": ["Действия для ", ["thread"]],
+  "64c6e97b37989c33": ["Sub-issues и блокеры недоступны в ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues недоступны в ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Блокеры недоступны в ", ["tracker"], "."],
+  "9bfb06fb47f757bb": ["и ещё ", ["count"]],
+  "85522ef116d12751": "Неизвестно",
+  "872fc271c93a323a": ["Открыть в ", ["tracker"]],
+  "41bac1a94e190990": [
+    "Снимок сделан при прикреплении; последующие изменения в ",
+    { "i": 1, "v": "v" },
+    " не включены."
+  ],
+  "dc9c09e98f12f93b": "Нажмите и удерживайте, чтобы отвязать от этого issue",
+  "b73ae841244396dc": "Отвязать от issue"
 }

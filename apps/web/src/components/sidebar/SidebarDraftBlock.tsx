@@ -129,8 +129,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
-  /** Set when the draft was started from a Linear issue, e.g. "ATT-612". */
-  linearIdentifier: string | null;
+  /** Set when the draft was started from an issue, e.g. "ATT-612". */
+  launchIssueIdentifier: string | null;
   isActive: boolean;
   jumpLabel: string | null;
   cardHeight: string;
@@ -249,10 +249,10 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             >
               {props.projectDisplayName}
             </span>
-            {props.linearIdentifier ? (
+            {props.launchIssueIdentifier ? (
               <span className="shrink-0 text-2xs text-muted-foreground">
                 <T>
-                  Draft · from <Var>{props.linearIdentifier}</Var>
+                  Draft · from <Var>{props.launchIssueIdentifier}</Var>
                 </T>
               </span>
             ) : null}
@@ -405,7 +405,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
             }
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
-            linearIdentifier={session.linearIssue?.identifier ?? null}
+            launchIssueIdentifier={session.launchIssue?.identifier ?? null}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
             cardHeight={cardHeight}

@@ -1,7 +1,6 @@
 import {
   IssueOperationError,
   threadIssueKeysEqual,
-  type IssueDetail,
   type IssueRef,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -17,25 +16,20 @@ import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueServic
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  requireIssueProjectScope,
+  resolveIssueTarget,
+  type ResolvedIssueTarget,
+} from "./issueTarget.ts";
+import {
   IssueLinkFailedError,
-  IssueProjectNotFoundError,
-  IssueProjectRequiredError,
   IssuesToolkit,
-  IssueTargetIncompleteError,
   type IssueTargetInput,
   IssueThreadNotFoundError,
   IssueThreadRequiredError,
   type ListThreadIssuesResult,
 } from "./tools.ts";
 
-/** A resolved reference, with the host the link stores and whether it may be written. */
-interface ResolvedTarget extends IssueRef {
-  readonly host: string;
-  readonly url: string | null;
-  readonly writable: boolean;
-  /** Present when resolving the URL already read the issue. */
-  readonly issue?: IssueDetail;
-}
+type ResolvedTarget = ResolvedIssueTarget;
 
 /** What the tools report from a thread shell; exported so the shape is testable without a layer. */
 function listThreadIssues(
@@ -88,45 +82,14 @@ const make = Effect.gen(function* () {
     return thread.value;
   });
 
-  /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
-  const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
+  const callerProjectId = Effect.suspend(() => callerThread()).pipe(
+    Effect.map((thread) => thread?.projectId),
+  );
+  const requireProjectScope = (
     requested: ProjectId | undefined,
     select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
-  ) {
-    // A named project skips the caller's thread, so the capability is checked here too.
-    yield* McpInvocationContext.requireMcpCapability("issues");
-    const projectId = requested ?? (yield* callerThread())?.projectId;
-    if (projectId === undefined) return yield* new IssueProjectRequiredError();
-    return yield* issues.projectScope(projectId, select).pipe(
-      Effect.catchTags({
-        IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
-      }),
-    );
-  });
-
-  /**
-   * Turns whichever shape the agent passed into one reference. A URL resolves through whichever
-   * project here is a checkout of its repository; a key is completed with the named project's
-   * binding, or the caller's thread's project.
-   */
-  const resolveTarget = Effect.fn("IssuesToolkit.resolveTarget")(function* (
-    input: IssueTargetInput,
-  ) {
-    yield* McpInvocationContext.requireMcpCapability("issues");
-    if (input.url !== undefined) {
-      const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
-      return { ...resolved, url: input.url } satisfies ResolvedTarget;
-    }
-    if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, { key: input.key });
-    return {
-      ...scope,
-      key: input.key,
-      url: null,
-      writable: true,
-    } satisfies ResolvedTarget;
-  });
+  ) => requireIssueProjectScope(requested, callerProjectId, select);
+  const resolveTarget = (input: IssueTargetInput) => resolveIssueTarget(input, callerProjectId);
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
   const identityOf = (target: ResolvedTarget) => ({

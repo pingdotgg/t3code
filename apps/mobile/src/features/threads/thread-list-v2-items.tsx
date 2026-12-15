@@ -1,7 +1,7 @@
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
-import { attachedLinearDraftIssue } from "@t3tools/client-runtime/linear/launch";
+import { attachedLaunchIssue } from "@t3tools/client-runtime/issue-launch";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
@@ -1217,10 +1217,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const isDraft = pendingTask.kind === "draft";
   const draftIssue =
     pendingTask.kind === "draft"
-      ? attachedLinearDraftIssue(
-          pendingTask.draft.linearIssue,
-          pendingTask.draft.context?.records ?? [],
-        )
+      ? attachedLaunchIssue(pendingTask.draft.launchIssue, pendingTask.draft.context?.records ?? [])
       : null;
   const deleteLabel = isDraft
     ? gt({ context: "verb, thread action" })`Discard`

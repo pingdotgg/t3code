@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { issueLinkInput, type LinearDraftIssue } from "@t3tools/client-runtime/linear/launch";
+import { issueLinkInput, type IssueLaunchDraft } from "@t3tools/client-runtime/issue-launch";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { msg } from "gt-react";
@@ -15,7 +15,7 @@ import { toastManager } from "../ui/toast";
  */
 export async function linkLaunchedIssue(input: {
   readonly environmentId: EnvironmentId;
-  readonly issue: LinearDraftIssue;
+  readonly issue: IssueLaunchDraft;
   readonly threadId: ThreadId;
   /** The thread's project on its machine; defaults to the project the issue was read through. */
   readonly projectId?: ProjectId;

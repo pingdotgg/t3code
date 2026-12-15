@@ -57,6 +57,8 @@ import {
   useIssueConnected,
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
+import { IssueStartChat } from "./IssueStartChat.tsx";
+import { IssueThreadUnlinkMenu } from "./IssueThreadUnlink.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -71,6 +73,7 @@ type Rows = {
   };
   error: { readonly message: string };
   loading: Record<string, never>;
+  launch: { readonly detail: IssueDetail };
   description: { readonly detail: IssueDetail; readonly canReact: boolean };
   linkedPullRequests: { readonly detail: IssueDetail };
   linkedThreads: { readonly detail: IssueDetail };
@@ -485,29 +488,50 @@ function LinkedThreads(props: Rows["linkedThreads"]) {
       {threads.map((thread) => {
         const title = thread.title || m(msg("Untitled thread"));
         return (
-          <LinkCard
-            key={thread.id}
-            icon="bubble.left"
-            iconColor={theme.iconMuted}
-            title={title}
-            subtitle={thread.archivedAt !== null ? m(msg("Archived thread")) : null}
-            onPress={() =>
-              navigation.push("Thread", {
-                environmentId,
-                threadId: thread.id,
-                title,
-                subtitle:
-                  projects.find(
-                    (project) =>
-                      project.environmentId === environmentId && project.id === thread.projectId,
-                  )?.title ?? m(msg("Project")),
-              })
-            }
-          />
+          <View key={thread.id} layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View layout={{ flex: 1 }}>
+              <LinkCard
+                icon="bubble.left"
+                iconColor={theme.iconMuted}
+                title={title}
+                subtitle={thread.archivedAt !== null ? m(msg("Archived thread")) : null}
+                onPress={() =>
+                  navigation.push("Thread", {
+                    environmentId,
+                    threadId: thread.id,
+                    title,
+                    subtitle:
+                      projects.find(
+                        (project) =>
+                          project.environmentId === environmentId &&
+                          project.id === thread.projectId,
+                      )?.title ?? m(msg("Project")),
+                  })
+                }
+              />
+            </View>
+            <IssueThreadUnlinkMenu
+              environmentId={environmentId}
+              threadId={thread.id}
+              threadTitle={title}
+              issue={{
+                tracker: input.tracker,
+                host: props.detail.host,
+                scope: input.scope,
+                key: input.key,
+              }}
+              displayKey={props.detail.displayKey}
+            />
+          </View>
         );
       })}
     </View>
   );
+}
+
+function LaunchRow(props: Rows["launch"]) {
+  const { params } = useIssueContext();
+  return <IssueStartChat environmentId={params.environmentId} detail={props.detail} />;
 }
 
 /** Rendered only for issues whose host lists linked threads. */
@@ -680,6 +704,7 @@ const renderers: ListRenderers<Rows> = {
     />
   ),
   error: ({ item }) => <ErrorRow message={item.data.message} />,
+  launch: ({ item }) => <LaunchRow detail={item.data.detail} />,
   loading: () => <IssueSkeleton />,
   description: ({ item }) => (
     <Description detail={item.data.detail} canReact={item.data.canReact} />
@@ -830,6 +855,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ...(shownError === null
         ? []
         : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
+      { type: "launch", key: "launch", data: { detail } },
       { type: "description", key: "description", data: { detail, canReact } },
       ...(detail.linkedPullRequests.length > 0
         ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]

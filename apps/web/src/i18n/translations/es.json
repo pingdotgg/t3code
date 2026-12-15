@@ -7415,15 +7415,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -7440,7 +7431,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "Este entorno lo gestiona ",
     {
@@ -24280,5 +24270,28 @@
   "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
   "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
   "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
-  "6b499328e2821246": "Cargar elementos omitidos"
+  "6b499328e2821246": "Cargar elementos omitidos",
+  "64c6e97b37989c33": ["Sub-issues y bloqueos no están disponibles en ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues no están disponibles en ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Los bloqueos no están disponibles en ", ["tracker"], "."],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
+  "41bac1a94e190990": [
+    "Instantánea tomada al adjuntar; los cambios posteriores en ",
+    { "i": 1, "v": "v" },
+    " no se incluyen."
+  ],
+  "5c6d2bdababdf950": ["Las variables desconocidas se dejan vacías: ", ["variables"]],
+  "7fdf59c4dd32d594": ["Plantilla de nombre de rama para ", ["tracker"]],
+  "4841c359c0d32f00": ["Vacío: nombre de rama propio de ", ["tracker"]],
+  "ec57cbdf4e7a70fd": ["Vacío: ", ["template"]],
+  "f1731333328dc006": "Nombres de rama a partir de issues",
+  "502afcff4f953ecb": ["Por ejemplo ", { "i": 1, "v": "v" }],
+  "059ca9b9b1bf48b1": [
+    "La rama que Start chat y Run pipeline crean a partir de una issue. Variables:",
+    " ",
+    { "i": 1, "v": "v" }
+  ],
+  "d7a973bd7ad555e8": "issue rama nombre plantilla start chat run pipeline linear jira github"
 }

@@ -22,6 +22,7 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { IssueLaunchDraft } from "@t3tools/client-runtime/issue-launch";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -29,6 +30,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
+import { linkLaunchedIssue } from "../features/issues/linkLaunchedIssue.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
@@ -90,6 +92,10 @@ const QueuedNewChat = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   /** Context chips the first message carries, such as the pull request it is about. */
   context: Schema.optional(OrchestrationMessageContext),
+  /** The issue the thread starts from, linked once it exists. */
+  issue: Schema.optional(IssueLaunchDraft),
+  /** The new worktree's branch, named after the issue; a taken name gets a free `-2` suffix. */
+  worktreeBranchName: Schema.optional(Schema.String),
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
@@ -375,6 +381,9 @@ async function deliver(chat: QueuedNewChat) {
                     projectCwd: chat.projectCwd,
                     baseBranch: chat.branch ?? "HEAD",
                     ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
+                    ...(chat.worktreeBranchName === undefined
+                      ? {}
+                      : { branch: chat.worktreeBranchName, freeBranchName: true }),
                     ...(chat.repositories === undefined
                       ? {}
                       : { repositories: chat.repositories.map((path) => ({ path })) }),
@@ -389,6 +398,7 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
+      if (chat.issue !== undefined) linkLaunchedIssue({ ...chat, issue: chat.issue });
       await finish(chat);
       return;
     }

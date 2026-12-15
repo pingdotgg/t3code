@@ -1061,7 +1061,7 @@ describe("snapshotComposerSend", () => {
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
-    linearContexts: [],
+    issueContexts: [],
     replyTo: null,
   });
 

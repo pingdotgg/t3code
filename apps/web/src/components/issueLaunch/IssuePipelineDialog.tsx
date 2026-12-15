@@ -1,17 +1,20 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   draftIssueOf,
+  issueLaunchBranchName,
+  issueLaunchSupport,
   pipelineInputSummary,
   pipelineInputText,
+  pipelineRunIssue,
   pipelineWorkspaceStrategy,
   readLastUsedPipelineName,
   writeLastUsedPipelineName,
-  type LinearLaunchWorkspace,
-} from "@t3tools/client-runtime/linear/launch";
+  type IssueLaunchWorkspace,
+} from "@t3tools/client-runtime/issue-launch";
 import {
   resolvePipelineSelection,
   type PipelineRef,
-} from "@t3tools/client-runtime/linear/pipeline-machines";
+} from "@t3tools/client-runtime/issue-launch/pipeline-machines";
 import { nextPipelineStartAttempt } from "@t3tools/client-runtime/pipeline-start";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueDetail, PipelineDefinition } from "@t3tools/contracts";
@@ -22,7 +25,7 @@ import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { randomUUID } from "../../lib/utils";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -45,14 +48,14 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { linkLaunchedIssue } from "./linkLaunchedIssue";
-import { useLinearAutoMachine, useLinearPipelineMachines } from "./useLinearPipelineMachines";
+import { useIssueAutoMachine, useIssuePipelineMachines } from "./useIssuePipelineMachines";
 
 /**
  * Starts a pipeline with the issue as its first step's input. The run starts in the project the
  * issue was read through, or that project's counterpart on the machine picked to run it, and its
  * parent thread is linked to the issue there.
  */
-export function LinearPipelineDialog({
+export function IssuePipelineDialog({
   environmentId,
   detail,
   onClose,
@@ -158,13 +161,13 @@ function PipelineDialogBody({
   const [pipelineChoice, setPipelineChoice] = useState<PipelineRef | null>(null);
   const [tab, setTab] = useState<"preview" | "edit">("preview");
   const [edited, setEdited] = useState<string | null>(null);
-  const [workspace, setWorkspace] = useState<LinearLaunchWorkspace>("worktree");
+  const [workspace, setWorkspace] = useState<IssueLaunchWorkspace>("worktree");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const branchName = detail.branchName ?? "";
+  const serverConfigs = useServerConfigs();
 
   const lastUsed = readLastUsedPipelineName(storage);
-  const machineState = useLinearPipelineMachines(environmentId, issueProject);
+  const machineState = useIssuePipelineMachines(environmentId, issueProject);
   const { machines } = machineState;
   const primaryPipelines = useDraftPipelines(environmentId, true);
   const pipelines = useDraftPipelines(machineState.listEnvironmentId, true);
@@ -180,7 +183,7 @@ function PipelineDialogBody({
   });
   const pipelineId = pipeline?.id ?? null;
 
-  const auto = useLinearAutoMachine({
+  const auto = useIssueAutoMachine({
     machines,
     active: machineState.effective === "auto",
     live: machineState.live,
@@ -215,7 +218,12 @@ function PipelineDialogBody({
   );
   const baseRef = projectStatus.data?.refName ?? null;
 
-  const text = pipelineInputText({ detail, edited });
+  // The machine that runs it names the branch and takes the issue, which may not be the issue's.
+  const targetSupport = issueLaunchSupport(
+    serverConfigs.get(machine?.environmentId ?? environmentId),
+  );
+  const branchName = issueLaunchBranchName(detail, targetSupport);
+  const text = pipelineInputText({ detail, edited, branchName });
   const summary = pipelineInputSummary(text, messages);
   const runsInTitle = project?.title ?? issueProject?.title;
   const canStart =
@@ -226,6 +234,7 @@ function PipelineDialogBody({
     setPending(true);
     setError(null);
     const workspaceStrategy = pipelineWorkspaceStrategy({ workspace, baseRef, branchName });
+    const runIssue = pipelineRunIssue(detail, project.id, targetSupport);
     const attempt = (attemptRef.current = nextPipelineStartAttempt(
       attemptRef.current,
       { pipelineId: pipeline.id, projectId: project.id, input: text, workspace: workspaceStrategy },
@@ -240,6 +249,7 @@ function PipelineDialogBody({
         input: text,
         workspaceStrategy,
         creationSource: "web",
+        ...(runIssue === null ? {} : { issue: runIssue }),
       },
     });
     setPending(false);
@@ -252,13 +262,16 @@ function PipelineDialogBody({
     }
     const run = result.value.run;
     writeLastUsedPipelineName(storage, pipeline.name);
-    // The run exists; linking it is best effort and never delays or blocks the launch.
-    void linkLaunchedIssue({
-      environmentId: machine.environmentId,
-      issue: draftIssueOf(detail),
-      threadId: run.parentThreadId,
-      projectId: project.id,
-    });
+    // A server that took `issue` linked the run itself; an older one leaves it to the client,
+    // best effort, never delaying or blocking the launch.
+    if (runIssue === null) {
+      void linkLaunchedIssue({
+        environmentId: machine.environmentId,
+        issue: draftIssueOf(detail, branchName),
+        threadId: run.parentThreadId,
+        projectId: project.id,
+      });
+    }
     onClose();
     const parentRef = scopeThreadRef(machine.environmentId, run.parentThreadId);
     toastManager.add(

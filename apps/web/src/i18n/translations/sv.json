@@ -7354,15 +7354,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -7379,7 +7370,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "Den här miljön hanteras av ",
     {
@@ -24114,5 +24104,28 @@
   "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
   "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
-  "6b499328e2821246": "Läs in överhoppade objekt"
+  "6b499328e2821246": "Läs in överhoppade objekt",
+  "64c6e97b37989c33": ["Sub-issues och blockerare är inte tillgängliga från ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues är inte tillgängliga från ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Blockerare är inte tillgängliga från ", ["tracker"], "."],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": [["tracker"], "-ärende, ", ["identifier"], ": ", ["title"]],
+  "41bac1a94e190990": [
+    "Ögonblicksbild från när det bifogades; senare ändringar i ",
+    { "i": 1, "v": "v" },
+    " ingår inte."
+  ],
+  "5c6d2bdababdf950": ["Okända variabler lämnas tomma: ", ["variables"]],
+  "7fdf59c4dd32d594": ["Mall för grennamn för ", ["tracker"]],
+  "4841c359c0d32f00": ["Tom: ", ["tracker"], "s eget grennamn"],
+  "ec57cbdf4e7a70fd": ["Tom: ", ["template"]],
+  "f1731333328dc006": "Grennamn från ärenden",
+  "502afcff4f953ecb": ["Till exempel ", { "i": 1, "v": "v" }],
+  "059ca9b9b1bf48b1": [
+    "Grenen som Start chat och Run pipeline skapar från ett ärende. Variabler:",
+    " ",
+    { "i": 1, "v": "v" }
+  ],
+  "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github"
 }

@@ -6774,15 +6774,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -6799,7 +6790,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "此环境由 ",
     {
@@ -22672,5 +22662,28 @@
   "1b8cfc667adcf52e": "将在最后一条消息处打开线程重置为默认值",
   "e49e4b1059a2797c": "滚动 位置 锚定 跳转 底部 末尾 最后消息 回复 开头 阅读",
   "f2e105ed82b1ed6f": "正在加载跳过的项目…",
-  "6b499328e2821246": "加载跳过的项目"
+  "6b499328e2821246": "加载跳过的项目",
+  "64c6e97b37989c33": ["Sub-issues 和阻塞项在 ", ["tracker"], " 中不可用。"],
+  "c8720b2f4bdbd308": ["Sub-issues 在 ", ["tracker"], " 中不可用。"],
+  "1dd3c4e82e402fb8": ["阻塞项在 ", ["tracker"], " 中不可用。"],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": [["tracker"], " issue，", ["identifier"], "：", ["title"]],
+  "41bac1a94e190990": [
+    "附加时生成的快照；之后在 ",
+    { "i": 1, "v": "v" },
+    " 中的修改不会包含在内。"
+  ],
+  "5c6d2bdababdf950": ["未知变量会留空：", ["variables"]],
+  "7fdf59c4dd32d594": [["tracker"], " 的分支名称模板"],
+  "4841c359c0d32f00": ["留空：使用 ", ["tracker"], " 自己的分支名称"],
+  "ec57cbdf4e7a70fd": ["留空：", ["template"]],
+  "f1731333328dc006": "来自 issue 的分支名称",
+  "502afcff4f953ecb": ["例如 ", { "i": 1, "v": "v" }],
+  "059ca9b9b1bf48b1": [
+    "Start chat 和 Run pipeline 从 issue 创建的分支。变量：",
+    " ",
+    { "i": 1, "v": "v" }
+  ],
+  "d7a973bd7ad555e8": "issue 分支 名称 模板 start chat run pipeline linear jira github"
 }
