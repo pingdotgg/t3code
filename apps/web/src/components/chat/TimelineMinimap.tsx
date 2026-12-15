@@ -174,7 +174,10 @@ export function TimelineMinimap({
       >
         {hasNavigationRoom ? (
           <span
-            className={cn("pl-(--workspace-gutter-start)", COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)}
+            className={cn(
+              "pl-(--workspace-gutter-start) [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+            )}
           />
         ) : null}
         <div
@@ -259,7 +262,7 @@ export function TimelineMinimap({
               <span
                 aria-hidden="true"
                 ref={observeMinimapWave}
-                className="minimap-wave pointer-events-none absolute -inset-y-px right-0 left-2 max-w-3 overflow-hidden"
+                className="minimap-wave pointer-events-none absolute -inset-y-px right-0 left-[min(0.5rem,33.333%)] max-w-3 overflow-hidden"
                 style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
               />
             ) : null}
@@ -276,7 +279,7 @@ export function TimelineMinimap({
                   aria-hidden="true"
                   className={cn(
                     "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
-                    hasNavigationRoom && activeDistance === 0 && "max-w-full",
+                    hasNavigationRoom && "max-w-full",
                     activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
                     activeDistance === 0
                       ? "scale-x-100"
