@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
@@ -8,6 +8,7 @@ import {
   buildThreadListRowItems,
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
+  partitionThreadList,
   resolveThreadSwipeButtons,
 } from "./threadList.ts";
 
@@ -18,6 +19,29 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
+  const group = { id: "group-a", name: "Alpha" };
+  const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
+  const thread = (id: string, sentAt: string, inGroup: boolean) => ({
+    ...active!,
+    id: ThreadId.make(id),
+    createdAt: at(0),
+    latestUserAuthoredMessageAt: sentAt,
+    group: inGroup ? group : null,
+  });
+  const { activeThreads } = partitionThreadList({
+    threads: [
+      thread("older-grouped", at(1), true),
+      thread("latest", at(3), false),
+      thread("middle-grouped", at(2), true),
+    ],
+    now: NOW,
+    sortActiveBySend: true,
+    isWorking: () => false,
+  });
+  expect(activeThreads.map((row) => row.id)).toEqual(["latest", "middle-grouped", "older-grouped"]);
+});
 
 it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
   const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
