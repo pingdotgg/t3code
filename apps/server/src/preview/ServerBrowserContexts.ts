@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns Playwright resources and their idle timer outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Owns Playwright resources and their idle timer outside the Effect runtime.
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, CDPSession } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, CDPSession } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
@@ -63,9 +63,13 @@ interface Options {
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
   readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
+  /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
+  readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
+  readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
+  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm">;
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -74,12 +78,30 @@ const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
   win32: "Windows",
 };
 
+// Chrome froze its user agent apart from the major version.
+const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "Macintosh; Intel Mac OS X 10_15_7",
+  linux: "X11; Linux x86_64",
+  win32: "Windows NT 10.0; Win64; x64",
+};
+
+const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
+
+const chromeUserAgent = (chrome: Options["chrome"]) => {
+  const major = /^\d+/.exec(chrome.version)?.[0];
+  const system = UA_SYSTEMS[chrome.platform];
+  return major && system
+    ? `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) ${chromeToken(major)} Safari/537.36`
+    : null;
+};
+
 /** Change user agent and Sec-CH-UA together; sites block mismatches. */
 const chromeIdentity = (
-  headlessUserAgent: string,
+  browser: { readonly product: string; readonly userAgent: string },
   host: { readonly platform: NodeJS.Platform; readonly arch: string; readonly release: string },
 ) => {
-  const version = /HeadlessChrome\/((\d+)[\d.]*)/.exec(headlessUserAgent);
+  // A launch that already named Chrome in the user agent still reports the headless product.
+  const version = /^(?:Headless)?Chrome\/((\d+)[\d.]*)/.exec(browser.product);
   const fullVersion = version?.[1];
   const major = version?.[2];
   if (!version || !fullVersion || !major) return null;
@@ -89,7 +111,7 @@ const chromeIdentity = (
     { brand: "Not A(Brand", version: names("99") },
   ];
   return {
-    userAgent: headlessUserAgent.replace(version[0], `Chrome/${major}.0.0.0`),
+    userAgent: browser.userAgent.replace(/HeadlessChrome\/[\d.]+/, chromeToken(major)),
     userAgentMetadata: {
       brands: brands((value) => value),
       fullVersionList: brands((value) => (value === major ? fullVersion : `${value}.0.0.0`)),
@@ -108,8 +130,8 @@ export const presentAsChrome = async (
   cdp: CDPSession,
   host: { readonly platform: NodeJS.Platform; readonly arch: string },
 ) => {
-  const { userAgent } = await cdp.send("Browser.getVersion");
-  const identity = chromeIdentity(userAgent, { ...host, release: NodeOS.release() });
+  const browser = await cdp.send("Browser.getVersion");
+  const identity = chromeIdentity(browser, { ...host, release: NodeOS.release() });
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
@@ -126,9 +148,19 @@ export class ServerBrowserContexts {
     this.options = options;
   }
 
+  private chromium() {
+    return this.options.browserType ?? loadPlaywright().chromium;
+  }
+
+  private fs() {
+    return this.options.fs ?? NodeFSP;
+  }
+
   private async launchOptions() {
     const executable = await this.options.executable();
     const env = this.options.env ?? process.env;
+    // A page's override never reaches its workers, so the browser itself must name Chrome.
+    const userAgent = chromeUserAgent(this.options.chrome);
     return {
       executable,
       env,
@@ -136,6 +168,7 @@ export class ServerBrowserContexts {
         "--disable-gpu",
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
+        ...(userAgent ? [`--user-agent=${userAgent}`] : []),
       ],
       ignoreDefaultArgs: ["--enable-automation"],
       headless: true,
@@ -160,7 +193,7 @@ export class ServerBrowserContexts {
   private sharedBrowser() {
     if (!this.browser) {
       const launched = this.launchOptions().then(async ({ executable, ...options }) => {
-        const { chromium } = loadPlaywright();
+        const chromium = this.chromium();
         const browser = await this.launch(executable, (executablePath) =>
           chromium.launch({ ...options, executablePath }),
         );
@@ -216,7 +249,10 @@ export class ServerBrowserContexts {
     if (cached) return cached;
     const cleared = this.clearing.get(key)?.catch(constVoid) ?? Promise.resolve();
     const pending = cleared
-      .then(() => this.createContext(profileId, isolationKey))
+      .then(() => {
+        if (this.closing) throw new Error("The preview browser is closed.");
+        return this.createContext(profileId, isolationKey);
+      })
       .then(async (context) => {
         context.on("close", () => {
           if (this.contexts.get(key) === pending) this.contexts.delete(key);
@@ -242,9 +278,9 @@ export class ServerBrowserContexts {
       return this.sharedContext(contextOptions);
     }
     const directory = this.profileDirectory(profileId);
-    await NodeFSP.mkdir(directory, { recursive: true });
+    await this.fs().mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
-    const { chromium } = loadPlaywright();
+    const chromium = this.chromium();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
@@ -301,7 +337,7 @@ export class ServerBrowserContexts {
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
-      await NodeFSP.rm(this.profileDirectory(profileId), { recursive: true, force: true });
+      await this.fs().rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
     this.clearing.set(key, clearing);
     try {
@@ -318,9 +354,10 @@ export class ServerBrowserContexts {
 
   private async dispose() {
     clearTimeout(this.idleTimer);
-    await Promise.allSettled(
-      [...this.contexts.values()].map(async (pending) => (await pending).close()),
-    );
+    await Promise.allSettled([
+      ...this.clearing.values(),
+      ...[...this.contexts.values()].map(async (pending) => (await pending).close()),
+    ]);
     const browser = await this.browser?.catch(() => undefined);
     await browser?.close().catch(constVoid);
     this.contexts.clear();

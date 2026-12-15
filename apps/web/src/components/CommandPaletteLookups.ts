@@ -3,12 +3,12 @@ import {
   type EnvironmentId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
-import { useProjects, useVisibleThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
@@ -32,9 +32,9 @@ export function useEnvironmentLookups() {
         {
           kind: isLocal ? "local" : "remote",
           label: isPrimary
-            ? gt("Local", { $context: "machine location" })
+            ? gt({ context: "machine location" })`Local`
             : isLocal
-              ? gt("{label} (Local)", { label: environment.label })
+              ? gt`${{ label: environment.label }} (Local)`
               : environment.label,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
         },
@@ -60,8 +60,9 @@ export const selectCommandPaletteClientSettings = (settings: ClientSettings) => 
 });
 
 export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<EnvironmentId, string>) {
+  const resolve = useMessages();
   const projects = useProjects();
-  const threads = useVisibleThreadShells();
+  const threads = useQuietThreadShells();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -78,12 +79,15 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
       legacyProjectCwdPreferenceKey(project.workspaceRoot),
     ],
   });
-  const unsortedProjectGroups = buildSidebarProjectSnapshots({
-    projects: clientSettings.sidebarProjectSortOrder === "manual" ? orderedProjects : projects,
-    settings: projectGroupingSettings,
-    primaryEnvironmentId,
-    resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
-  });
+  const unsortedProjectGroups = buildSidebarProjectSnapshots(
+    {
+      projects: clientSettings.sidebarProjectSortOrder === "manual" ? orderedProjects : projects,
+      settings: projectGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
+    },
+    resolve,
+  );
   return sortLogicalProjectsForSidebar(
     unsortedProjectGroups,
     threads,

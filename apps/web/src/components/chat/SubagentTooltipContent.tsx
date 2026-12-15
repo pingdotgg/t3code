@@ -11,8 +11,8 @@ import {
   resolveSubagentMetadata,
   subagentDetailPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import { getModelSelectionStringOptionValue, resolveSelectableModel } from "@t3tools/shared/model";
+import { readSelectedEffortValue } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
 import { useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
@@ -79,9 +79,10 @@ export function SubagentTooltipContent(props: {
     childModel === modelSlug && childSelection?.instanceId === props.providerInstanceId
       ? childSelection
       : undefined;
-  const effort = REASONING_EFFORT_OPTION_IDS.map((id) =>
-    getModelSelectionStringOptionValue(matchingSelection, id),
-  ).find(Boolean);
+  const effort = readSelectedEffortValue(
+    matchingSelection,
+    providerModel?.capabilities?.optionDescriptors,
+  );
   const speed = provider
     ? providerModel?.capabilities?.optionDescriptors
         ?.map((descriptor) => {
@@ -177,21 +178,21 @@ export function SubagentTooltipContent(props: {
         >
           <StatusIcon aria-hidden className="size-3 shrink-0" />
           {props.status === "idle"
-            ? gt("idle", { $context: "subagent status" })
+            ? gt({ context: "subagent status" })`idle`
             : props.status === "pending"
-              ? gt("pending", { $context: "subagent status" })
+              ? gt({ context: "subagent status" })`pending`
               : props.status === "running"
-                ? gt("running", { $context: "subagent status" })
+                ? gt({ context: "subagent status" })`running`
                 : props.status === "waiting"
-                  ? gt("waiting", { $context: "subagent status" })
+                  ? gt({ context: "subagent status" })`waiting`
                   : props.status === "completed"
-                    ? gt("completed", { $context: "subagent status" })
+                    ? gt({ context: "subagent status" })`completed`
                     : props.status === "failed"
-                      ? gt("failed", { $context: "subagent status" })
+                      ? gt({ context: "subagent status" })`failed`
                       : props.status === "cancelled"
-                        ? gt("cancelled", { $context: "subagent status" })
+                        ? gt({ context: "subagent status" })`cancelled`
                         : props.status === "interrupted"
-                          ? gt("interrupted", { $context: "subagent status" })
+                          ? gt({ context: "subagent status" })`interrupted`
                           : (props.status as string).replaceAll("_", " ")}
         </span>
         {props.elapsed}

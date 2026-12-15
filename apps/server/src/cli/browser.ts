@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -58,7 +59,14 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
 const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const policy = yield* spawner
-    .string(ChildProcess.make("apt-cache", ["policy", name], { stdin: "ignore", stderr: "ignore" }))
+    .string(
+      ChildProcess.make("apt-cache", ["policy", name], {
+        stdin: "ignore",
+        stderr: "ignore",
+        env: { LC_ALL: "C" },
+        extendEnv: true,
+      }),
+    )
     .pipe(Effect.orElseSucceed(() => ""));
   const candidate = /Candidate:\s*(\S+)/.exec(policy)?.[1];
   return candidate !== undefined && candidate !== "(none)";
@@ -68,10 +76,14 @@ const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (b
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.join(baseDir, "tools", "chrome-headless-shell");
-  for (const platform of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
-    for (const version of yield* fs
-      .readDirectory(path.join(root, platform))
-      .pipe(Effect.orElseSucceed(() => []))) {
+  for (const platform of yield* fs.readDirectoryEntries(root).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed(() => []),
+  )) {
+    for (const version of yield* fs.readDirectoryEntries(path.join(root, platform)).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed(() => []),
+    )) {
       const executable = path.join(root, platform, version, "chrome-headless-shell");
       if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
         return Option.some(executable);

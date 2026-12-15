@@ -6,6 +6,7 @@ import {
   type IssueListTarget,
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
+import { useMessages } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -14,15 +15,19 @@ import { formatEnvironmentQueryError } from "./query";
 
 export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
 
-const mergedIssueLists = createMergedIssueListAtoms(
-  issueEnvironment.list,
-  formatEnvironmentQueryError,
-);
+const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);
 
 /** One listing read across every environment asked. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
-  return { ...view, refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets) };
+  const list = mergedIssueLists.atom(targets);
+  const { failure, ...view } = useAtomValue(list);
+  const m = useMessages();
+  return {
+    ...view,
+    error: failure === null ? null : formatEnvironmentQueryError(failure, m),
+    readAnswers: () => appAtomRegistry.get(list).answers,
+    refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
+  };
 }
 
 /** After a write the list cannot see, such as a new issue filed from a sheet. */
@@ -30,16 +35,16 @@ export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
 }
 
-const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issueEnvironment.candidates,
-  formatEnvironmentQueryError,
-);
+const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issueEnvironment.candidates);
 
 /** The labels and people of every scope a list filter covers; no targets reads nothing. */
 export function useIssueFilterCandidates(targets: ReadonlyArray<IssueCandidatesTarget>) {
-  return useAtomValue(mergedIssueCandidates(targets));
+  const { failure, ...view } = useAtomValue(mergedIssueCandidates.atom(targets));
+  const m = useMessages();
+  return { ...view, error: failure === null ? null : formatEnvironmentQueryError(failure, m) };
 }
 
+/** Asks again only the scopes that failed; the ones that answered keep their answer. */
 export function refreshIssueFilterCandidates(targets: ReadonlyArray<IssueCandidatesTarget>) {
-  for (const target of targets) appAtomRegistry.refresh(issueEnvironment.candidates(target));
+  mergedIssueCandidates.retry(appAtomRegistry, targets);
 }

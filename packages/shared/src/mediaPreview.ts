@@ -26,6 +26,7 @@ export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
   ".ico",
   ".heic",
   ".heif",
+  ".jfif",
   ".jpeg",
   ".jpg",
   ".png",
@@ -42,6 +43,8 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   [".heif", "image/heif"],
   [".gif", "image/gif"],
   [".ico", "image/x-icon"],
+  // Chrome on Windows saves JPEGs from the web as .jfif.
+  [".jfif", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".jpg", "image/jpeg"],
   [".png", "image/png"],
@@ -118,6 +121,17 @@ export function mediaKindFromPath(path: string): "image" | "video" | "audio" | n
 export function isWorkspaceImagePreviewPath(path: string): boolean {
   const literalPath = path.toLowerCase();
   return WORKSPACE_IMAGE_PREVIEW_EXTENSIONS.some((extension) => literalPath.endsWith(extension));
+}
+
+/** The trimmed path a tool's viewed image previews from, when clients can load it. */
+export function viewedImagePreviewPath(path: unknown): string | undefined {
+  const trimmed = typeof path === "string" ? path.trim() : "";
+  return trimmed.length <= 4096 &&
+    !/[\r\n]/.test(trimmed) &&
+    !/^(?!file:)[a-z][a-z\d+.-]+:\/\//i.test(trimmed) &&
+    isWorkspaceImagePreviewPath(trimmed)
+    ? trimmed
+    : undefined;
 }
 
 export function isWorkspaceAudioPreviewPath(path: string): boolean {
