@@ -40,8 +40,8 @@ ${themeRouting ? THEME_ROUTING : ""}- ${
 - T3 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
-- Show files to keep or share by link only. Use \`.png\` images and standalone HTML with its own colors, background and layout.
-- Answer data with a trend or comparison with a chart. Show chat visuals with \`html_preview\` then \`html_render\`. Pass only chat HTML (path or markup), never the file or a copy. No server, screenshot or prose. Local images: absolute paths, unresized. Page tools write only on user request, never for display.
+- Link files to keep or share: \`.png\` or standalone HTML with its own colors, background and layout.
+- Answer data with a trend or comparison with a chart. Show visuals asked for here, even with files, with \`html_preview\` then \`html_render\`. Pass chat HTML only, not the file or a copy. No text, code blocks, ASCII art, screenshots or servers. Local images: absolute paths, unresized. Page tools write only if asked, not to display.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
