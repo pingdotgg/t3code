@@ -317,7 +317,7 @@ export function ScheduledTaskScreen() {
 }
 
 /** apps/mobile's FormField: a caption over an input inside a grouped card. */
-function FormField(props: {
+export function FormField(props: {
   readonly label: string;
   readonly defaultValue: string;
   readonly onChange: (value: string) => void;
@@ -344,7 +344,7 @@ function FormField(props: {
 }
 
 /** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
-function ValueRow(props: {
+export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
   readonly chevron: "down" | "right";
@@ -394,7 +394,7 @@ function ValueRow(props: {
   );
 }
 
-function Caption(props: { readonly children: string; readonly tone?: "danger" }) {
+export function Caption(props: { readonly children: string; readonly tone?: "danger" }) {
   const theme = useTheme();
   return (
     <Text

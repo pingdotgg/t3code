@@ -35,6 +35,7 @@ Upstream changes every day, and each line of its code that we edit can conflict 
 - Don't reformat, rename or move upstream's code.
 - Never give a fork table or column a numbered migration. An upstream migration with the same number would then count as already applied, and the app would refuse to start. Create it in its own schema module, like [`PipelineSchema.ts`](../apps/server/src/persistence/PipelineSchema.ts).
 - If your change has to survive in a particular way when upstream touches the same code, add a short note to [`fork/upstream-update.md`](../fork/upstream-update.md).
+- A fork feature in `apps/mobile` lands 1:1 in `apps/mobile-nitro` in the same pull request; both apps ship in releases. See [J4 Code Nitro](../fork/README.md#j4-code-nitro).
 
 ## Releases
 

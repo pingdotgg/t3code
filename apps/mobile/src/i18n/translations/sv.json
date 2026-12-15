@@ -14734,9 +14734,95 @@
   "872fc271c93a323a": ["Öppna i ", ["tracker"]],
   "41bac1a94e190990": [
     "Ögonblicksbild från när det bifogades; senare ändringar i ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " ingår inte."
   ],
   "dc9c09e98f12f93b": "Håll nedtryckt för att ta bort länken till det här ärendet",
-  "b73ae841244396dc": "Ta bort länk till ärendet"
+  "b73ae841244396dc": "Ta bort länk till ärendet",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tidigare försök"],
+        "other": [["count"], " tidigare försök"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Mål: ", ["date"]],
+  "4f2a710fb2bfebc8": "Milstolpar",
+  "d6104a110fd6ff25": ["Slutförda (", ["count"], ")"],
+  "4a421071315aa466": "Den här servern stöder inte pipelines än. Uppdatera den för att använda dem.",
+  "99c849219b9e1612": "Anslutningen bröts innan pipelines lästes in.",
+  "7b735b770f2a73b5": "Det gick inte att läsa in pipelines.",
+  "ae8203b28bb73939": "Läser in pipelines…",
+  "ce287451460fc92d": "Inga pipelines än.",
+  "fba122e4011173f7": "Den här pipelinen finns inte längre.",
+  "38442a2fb36c6c6e": "Den här anslutningen kan visa pipelines men inte ändra dem.",
+  "0451997e60a86f27": "Miljön är frånkopplad eller stöder inte pipelines. Återanslut innan du sparar.",
+  "61dd2d32e55b0626": [
+    "Alla steg körs efter varandra i samma arbetsyta. Varje promptmall kan använda ",
+    ["input"],
+    " (texten du startar pipelinen med), ",
+    ["previousOutput"],
+    " och ",
+    ["stepOutput"],
+    "."
+  ],
+  "76ff46389a7f67ff": "Promptmall",
+  "747e2f29dc5ac5bc": "Pausa före det här steget",
+  "0b2e78062d858efb": "Komprimera efter överlämning",
+  "e4e13df13256f7e2": "En tråd där bakgrundsarbetet har fortsatt så här länge efter att den senaste omgången avslutades visas under Kan ha fastnat. Bevakningar av pull requests räknas aldrig. 0 stänger av det.",
+  "e31c9644c2ed7106": "Visa trådar under Kan ha fastnat efter",
+  "c5095b1e1cadff38": "arbetsflöde",
+  "fe30f96836f13ad5": "steg",
+  "914e7187c1d89d47": "kedja",
+  "08fd2503b5369881": "flerstegs",
+  "231418ccab4cde99": "sekvens",
+  "df7807d3b2b7abdd": "automatisering",
+  "453d544d0fba9253": "Citerat",
+  "4d70e4c9daa363f7": ["Till steget ", ["targetName"]],
+  "31dcfc9f81de6d70": "Din feedback",
+  "93578cfe5d20a3bc": "Skicka till",
+  "d1f96abbeb55dc15": "Senare steg gör om sitt arbete efter den här feedbacken. Ett senare steg som körs stoppas.",
+  "e3ceecd710c01ef1": ["Kör om från ”", ["name"], "”?"],
+  "f36b50e6fc0f9624": "Det här steget och alla steg efter det körs igen. Tidigare steg behåller sina resultat.",
+  "a6c16751d3df53a9": "Kör om härifrån",
+  "84ad523281a9b0bc": "Det gick inte att köra om steget",
+  "b3c69b7a1a376de3": "Startprompt",
+  "bd180bd46abc4b4b": "Väntar på ditt svar i det här steget",
+  "c167a7c4d01eda3f": "Feedback",
+  "90240d1fab329295": "kan ha fastnat",
+  "7d9e72ac5718b0e7": "Välj ett projekt att köra i",
+  "cbbdd7655522d390": "Kör i projektet",
+  "f7ef377976e09fdd": "Läser in ärendet…",
+  "b2ea03ff7b1fb413": "Det gick inte att läsa in pipelines.",
+  "4b7e4233a0d8b0b8": ["Inga pipelines på ", ["machine"], ". Välj en annan maskin."],
+  "65e40f4f760dc26c": "Inga pipelines än. Skapa en i T3 Code på din dator.",
+  "b6551d916ede3732": [
+    "”",
+    ["unmatched"],
+    "” finns inte på ",
+    ["machine"],
+    ", så ",
+    ["pipeline"],
+    " är vald."
+  ],
+  "4a0418389ec97d5d": [
+    "”",
+    ["unmatched"],
+    "” finns inte på den här maskinen, så ",
+    ["pipeline"],
+    " är vald."
+  ],
+  "fb184d5ab1603ad0": "Återställ ändringar",
+  "79c079135398427e": ["Ingen ansluten maskin kan köra pipelines för ", ["project"], "."],
+  "6a394994e8c69ea5": "Stegen använder sina egna modeller. Körningen tar bara text.",
+  "7974314a8f53c841": "Överordnad",
+  "027aed91f4bf7e21": "Underärenden",
+  "9a6712f830b49d1e": "Blockerar",
+  "a4627c1533e29c7d": "Prioritet"
 }

@@ -3,10 +3,8 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { withPipelineExpanded } from "@t3tools/client-runtime/state/pipeline-nesting";
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
-  getThreadListV2OrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingsEqual,
@@ -15,7 +13,6 @@ import {
   type ProjectFolderDot,
   type ThreadListV2GroupHeading,
   type ThreadListV2ProjectFolders,
-  type ThreadListV2ThreadListItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
@@ -67,6 +64,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectId,
+  type ServerConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
@@ -103,8 +101,10 @@ import {
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import {
   environmentOperateScopesAtom,
+  environmentServerConfigsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -138,6 +138,7 @@ import {
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { HostAdmissionCard, hostAdmissionSignature } from "./HostAdmissionCard.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -179,8 +180,18 @@ import {
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import {
+  buildPipelineThreadListItems,
+  buildPipelineThreadListListItems,
+  getPipelineOrderedSection,
+  possiblyStuckThreadKeys,
+  type PipelineThreadRowListItem,
+} from "./threadListPipelines.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = "working" | "stuck" | "snoozed" | "settled";
+
+// Pipelines start collapsed, so only the latest expansions are worth keeping.
+const MAX_EXPANDED_PIPELINES = 200;
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -193,6 +204,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
+  admission: { readonly signature: string; readonly sidebarPane: boolean };
   group: {
     readonly heading: ThreadListV2GroupHeading;
     readonly sharedWakeLabelText: string | undefined;
@@ -243,6 +255,7 @@ type Rows = {
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",
+  stuck: "threadListStuckShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
 } as const;
@@ -250,6 +263,7 @@ const SHELF_PREFERENCE = {
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
+  admission: ({ item }) => <HostAdmissionCard sidebarPane={item.data.sidebarPane} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
@@ -334,6 +348,7 @@ function measureChatRows(
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
     chips: measured("chips"),
+    admission: measured("admission"),
     group: measured("group"),
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
@@ -360,7 +375,7 @@ const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowDa
   threadRowsEqual(left.data, right.data);
 
 function threadRowCellType(
-  item: ThreadListV2ThreadListItem["item"],
+  item: PipelineThreadRowListItem["item"],
 ): "thread" | "threadGroup" | "threadSlim" {
   if (item.outline !== undefined) return "threadGroup";
   return item.variant === "slim" ? "threadSlim" : "thread";
@@ -369,6 +384,9 @@ function threadRowCellType(
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
+  admission: (left, right) =>
+    left.data.signature === right.data.signature &&
+    left.data.sidebarPane === right.data.sidebarPane,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
@@ -422,6 +440,24 @@ function sameListItem<Key extends keyof Rows & string>(
 }
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
+
+/** Each environment's Possibly stuck threshold as `environmentId=hours` lines; 0 is off. */
+function possiblyStuckHoursKey(configs: ReadonlyMap<EnvironmentId, ServerConfig>): string {
+  return [...configs]
+    .map(([environmentId, config]) => `${environmentId}=${config.settings.possiblyStuckAfterHours}`)
+    .join("\n");
+}
+
+function parsePossiblyStuckHours(key: string): ReadonlyMap<string, number> {
+  return new Map(
+    key === ""
+      ? []
+      : key.split("\n").map((line) => {
+          const separator = line.lastIndexOf("=");
+          return [line.slice(0, separator), Number(line.slice(separator + 1))] as const;
+        }),
+  );
+}
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 const labelCollator = new Intl.Collator();
 
@@ -586,6 +622,7 @@ function ChatsContent() {
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
   const connectionStatus = useConnectionStatus();
+  const admissionSignature = useAtomValue(environmentServerConfigsAtom, hostAdmissionSignature);
   // The native field cannot be filled from here, so a recalled search shows as a chip instead.
   const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
   const changeQuery = useCallback((text: string, recalled = false) => {
@@ -848,7 +885,7 @@ function ChatsContent() {
           reorderableEnvironmentIds:
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
-          ordered: getThreadListV2OrderedSection({
+          ordered: getPipelineOrderedSection({
             threads,
             section,
             pendingOrder,
@@ -873,15 +910,35 @@ function ChatsContent() {
     threadListWorkingShelfExpanded: workingShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
+    threadListStuckShelfExpanded: stuckShelfExpanded,
+    threadListExpandedPipelines: expandedPipelineKeys,
     threadListToggledGroups,
   } = preferences;
   const toggledGroupKeys = useMemo(
     () => new Set(threadListToggledGroups),
     [threadListToggledGroups],
   );
+  const pipelineRuns = useAtomValue(
+    serverEnvironment.pipelineLiveRunsAtom(
+      [...listEnvironments.pipelineEnvironmentIds].sort().join("\n"),
+    ),
+  );
+  // Keyed on the thresholds and the stuck set, not the clock, so a minute tick rebuilds nothing
+  // until a thread crosses the line. 0 turns the indicator off; an unloaded setting never flashes it.
+  const stuckHoursKey = useAtomValue(environmentServerConfigsAtom, possiblyStuckHoursKey);
+  const stuckHours = useMemo(() => parsePossiblyStuckHours(stuckHoursKey), [stuckHoursKey]);
+  const nowMs = Date.parse(now);
+  const stuckKeysKey = possiblyStuckThreadKeys(threads, (environmentId) => {
+    const afterHours = stuckHours.get(environmentId);
+    return afterHours === undefined ? undefined : { nowMs, afterHours };
+  }).join("\n");
+  const stuckThreadKeys = useMemo(
+    () => new Set(stuckKeysKey === "" ? [] : stuckKeysKey.split("\n")),
+    [stuckKeysKey],
+  );
   const layout = useMemo(
     () =>
-      buildThreadListV2Items({
+      buildPipelineThreadListItems({
         pendingOrder,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
@@ -905,6 +962,10 @@ function ChatsContent() {
         settledShelfExpanded,
         selectedThreadKey,
         toggledGroupKeys,
+        stuckThreadKeys,
+        stuckShelfExpanded,
+        pipelineRuns,
+        expandedPipelineKeys,
       }),
     [
       pendingOrder,
@@ -927,6 +988,10 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       toggledGroupKeys,
+      stuckThreadKeys,
+      stuckShelfExpanded,
+      pipelineRuns,
+      expandedPipelineKeys,
     ],
   );
   const pendingTasks = useMemo(() => {
@@ -946,13 +1011,16 @@ function ChatsContent() {
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(
     () =>
-      buildThreadListV2ListItems({
+      buildPipelineThreadListListItems({
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        stuckCount: layout.stuckCount,
+        stuckShelfExpanded,
+        stuckShelfHeaderIndex: layout.stuckShelfHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -969,6 +1037,7 @@ function ChatsContent() {
       layout,
       pendingTasks,
       workingShelfExpanded,
+      stuckShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
@@ -979,7 +1048,10 @@ function ChatsContent() {
   );
 
   const visibleThreads = useMemo(
-    () => items.flatMap((item) => (item.type === "v2-thread" ? [item.item.thread] : [])),
+    () =>
+      items.flatMap((item) =>
+        item.type === "v2-thread" && item.item.earlierFold === undefined ? [item.item.thread] : [],
+      ),
     [items],
   );
   const visibleKeys = useMemo(() => visibleThreads.map(threadSelectionKey), [visibleThreads]);
@@ -1125,8 +1197,19 @@ function ChatsContent() {
     [preferences.threadRowLayout],
   );
   const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
+  const togglePipeline = useCallback((key: string) => {
+    const keys = readPreferences().threadListExpandedPipelines;
+    void savePreferences({
+      threadListExpandedPipelines: withPipelineExpanded(
+        keys,
+        key,
+        !keys.includes(key),
+        MAX_EXPANDED_PIPELINES,
+      ),
+    });
+  }, []);
   const contextFor = useCallback(
-    (item: ThreadListV2ThreadListItem): ThreadRowContext => {
+    (item: PipelineThreadRowListItem): ThreadRowContext => {
       const { thread, pinned } = item.item;
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
@@ -1166,6 +1249,7 @@ function ChatsContent() {
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
         onStartMultiSelect: startMultiSelect,
         onToggleMultiSelect: toggleMultiSelect,
+        onTogglePipeline: togglePipeline,
         sidebarPane: inSidebar,
         syncing: syncingEnvironmentIds.has(environmentId),
       };
@@ -1193,6 +1277,7 @@ function ChatsContent() {
       selectedThreadKeys,
       startMultiSelect,
       toggleMultiSelect,
+      togglePipeline,
       inSidebar,
       syncingEnvironmentIds,
     ],
@@ -1281,7 +1366,10 @@ function ChatsContent() {
   const [shelfGap, setShelfGap] = useState(0);
   const canFit =
     items.length * SHELF_MIN_HEIGHT < listHeight &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    (layout.workingCount > 0 ||
+      layout.stuckCount > 0 ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
@@ -1348,6 +1436,16 @@ function ChatsContent() {
             },
           ]
         : [];
+    const admission =
+      admissionSignature === ""
+        ? []
+        : [
+            {
+              type: "admission" as const,
+              key: "admission",
+              data: { signature: admissionSignature, sidebarPane: inSidebar },
+            },
+          ];
     const listRows: ListItem<Rows>[] = [];
     let includesThread = false;
     for (const entry of items) {
@@ -1429,9 +1527,11 @@ function ChatsContent() {
         const kind: ShelfKind =
           entry.type === "v2-working-shelf"
             ? "working"
-            : entry.type === "v2-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+            : entry.type === "v2-stuck-shelf"
+              ? "stuck"
+              : entry.type === "v2-snoozed-shelf"
+                ? "snoozed"
+                : "settled";
         listRows.push({
           type: "shelf",
           key: entry.key,
@@ -1458,7 +1558,7 @@ function ChatsContent() {
         data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
       });
     }
-    const next: ListItem<Rows>[] = [...chips, ...listRows];
+    const next: ListItem<Rows>[] = [...admission, ...chips, ...listRows];
     if (gap > 0) {
       const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
@@ -1514,6 +1614,7 @@ function ChatsContent() {
     showMoreSettled,
     rows,
     inSidebar,
+    admissionSignature,
   ]);
 
   // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.
@@ -1539,7 +1640,7 @@ function ChatsContent() {
     let index = threadJumpIndex(command);
     if (index < 0) return false;
     for (const entry of items) {
-      if (entry.type !== "v2-thread") continue;
+      if (entry.type !== "v2-thread" || entry.item.earlierFold !== undefined) continue;
       if (index-- === 0) {
         if (selectionMode) cancelSelection();
         rememberActiveThreadSearch();

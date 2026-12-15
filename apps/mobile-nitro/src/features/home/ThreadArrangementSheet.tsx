@@ -6,7 +6,6 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  getThreadListV2OrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
@@ -55,6 +54,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { threadDragGapOffset } from "./threadDragGap.ts";
 import { moveThread } from "./threadListActions.ts";
+import { getPipelineOrderedSection } from "./threadListPipelines.ts";
 
 const ROW_HEIGHT = 60;
 const HEADER_HEIGHT = 44;
@@ -224,8 +224,8 @@ export function ThreadArrangementSheet() {
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
     };
-    const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
-    const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
+    const pinned = getPipelineOrderedSection({ ...shared, section: "pinned" });
+    const active = getPipelineOrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),

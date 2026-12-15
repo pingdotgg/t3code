@@ -23,6 +23,7 @@ import { renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
+  stuck: msg({ context: "thread list section" })`Possibly stuck`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
   settled: msg({ context: "thread list section" })`Settled`,
 } as const;

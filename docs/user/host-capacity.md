@@ -9,7 +9,7 @@ Choose **Settings → Threads → Host capacity**. The settings belong to one en
 - **Pace new turns by host load** holds new turns while the host's memory is critically low. While memory is elevated or the CPU is busy, it starts one new turn every 30 seconds.
 - **Limit running turns** sets a hard limit, from 1 to 64. A new turn waits while that many turns are running.
 
-The section shows how many turns are running and how many are waiting. On mobile, the same controls are on the server's Threads settings page.
+The section shows how many turns are running and how many are waiting. On mobile (both the React Native and the Nitro app), the same controls are on the server's Threads settings page.
 
 ## What waiting looks like
 

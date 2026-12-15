@@ -204,6 +204,8 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
 export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly icon: string;
   readonly iconColor: string;
+  /** Drawn in place of `icon`, for a status mark that is not a symbol (Linear's state glyphs). */
+  readonly leading?: ReactNode;
   /** Drawn over the status glyph's corner, like a pull request's conflict warning. */
   readonly iconBadge?: ReactNode;
   readonly author: PullRequestActor | null;
@@ -238,7 +240,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
       style={props.selected === true ? rowStyles.selectedBg : rowStyles.screenBg}
     >
       <View layout={ICON_WRAP_LAYOUT}>
-        <Icon name={props.icon} size={20} color={props.iconColor} />
+        {props.leading ?? <Icon name={props.icon} size={20} color={props.iconColor} />}
         {props.iconBadge}
       </View>
       <View layout={CONTENT_COL_LAYOUT}>

@@ -14929,9 +14929,99 @@
   "872fc271c93a323a": ["Ouvrir dans ", ["tracker"]],
   "41bac1a94e190990": [
     "Instantané pris lors de l’ajout ; les modifications ultérieures dans ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " ne sont pas incluses."
   ],
   "dc9c09e98f12f93b": "Appui long pour le dissocier de ce ticket",
-  "b73ae841244396dc": "Dissocier du ticket"
+  "b73ae841244396dc": "Dissocier du ticket",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tentative précédente"],
+        "other": [["count"], " tentatives précédentes"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Échéance : ", ["date"]],
+  "4f2a710fb2bfebc8": "Jalons",
+  "d6104a110fd6ff25": ["Terminés (", ["count"], ")"],
+  "4a421071315aa466": "Ce serveur ne prend pas encore en charge les pipelines. Mettez-le à jour pour les utiliser.",
+  "99c849219b9e1612": "La connexion a été interrompue avant le chargement des pipelines.",
+  "7b735b770f2a73b5": "Impossible de charger les pipelines.",
+  "ae8203b28bb73939": "Chargement des pipelines…",
+  "ce287451460fc92d": "Aucun pipeline pour l’instant.",
+  "fba122e4011173f7": "Ce pipeline n’existe plus.",
+  "38442a2fb36c6c6e": "Cette connexion peut consulter les pipelines, mais pas les modifier.",
+  "0451997e60a86f27": "Cet environnement est déconnecté ou ne prend pas en charge les pipelines. Reconnectez-le avant d’enregistrer.",
+  "61dd2d32e55b0626": [
+    "Toutes les étapes s’exécutent l’une après l’autre dans le même espace de travail. Chaque modèle de prompt peut utiliser ",
+    ["input"],
+    " (le texte avec lequel vous lancez le pipeline), ",
+    ["previousOutput"],
+    " et ",
+    ["stepOutput"],
+    "."
+  ],
+  "76ff46389a7f67ff": "Modèle de prompt",
+  "747e2f29dc5ac5bc": "Mettre en pause avant cette étape",
+  "0b2e78062d858efb": "Compacter après le transfert",
+  "e4e13df13256f7e2": "Un fil dont le dernier tour s’est terminé alors que du travail en arrière-plan a continué aussi longtemps est listé sous Peut-être bloqué. La surveillance des pull requests ne compte jamais. 0 désactive cette option.",
+  "e31c9644c2ed7106": "Marquer les fils comme peut-être bloqués après",
+  "c5095b1e1cadff38": "workflow",
+  "fe30f96836f13ad5": "étapes",
+  "914e7187c1d89d47": "chaîne",
+  "08fd2503b5369881": "multi-étapes",
+  "231418ccab4cde99": "séquence",
+  "df7807d3b2b7abdd": "automatisation",
+  "453d544d0fba9253": "Citation",
+  "4d70e4c9daa363f7": ["Vers l’étape ", ["targetName"]],
+  "31dcfc9f81de6d70": "Votre commentaire",
+  "93578cfe5d20a3bc": "Envoyer à",
+  "d1f96abbeb55dc15": "Les étapes suivantes refont leur travail après ce commentaire. Une étape suivante en cours est arrêtée.",
+  "e3ceecd710c01ef1": ["Relancer à partir de « ", ["name"], " » ?"],
+  "f36b50e6fc0f9624": "Cette étape et toutes les suivantes sont relancées. Les étapes précédentes conservent leurs résultats.",
+  "a6c16751d3df53a9": "Relancer à partir d’ici",
+  "84ad523281a9b0bc": "Impossible de relancer l’étape",
+  "b3c69b7a1a376de3": "Prompt de départ",
+  "bd180bd46abc4b4b": "En attente de votre réponse dans cette étape",
+  "c167a7c4d01eda3f": "Commentaire",
+  "90240d1fab329295": "peut-être bloqué",
+  "7d9e72ac5718b0e7": "Choisir un projet où exécuter",
+  "cbbdd7655522d390": "Exécuter dans le projet",
+  "f7ef377976e09fdd": "Chargement de l’issue…",
+  "b2ea03ff7b1fb413": "Impossible de charger les pipelines.",
+  "4b7e4233a0d8b0b8": ["Aucun pipeline sur ", ["machine"], ". Choisissez une autre machine."],
+  "65e40f4f760dc26c": "Aucun pipeline pour l’instant. Créez-en un dans T3 Code sur votre ordinateur.",
+  "b6551d916ede3732": [
+    "« ",
+    ["unmatched"],
+    " » n’existe pas sur ",
+    ["machine"],
+    ", donc ",
+    ["pipeline"],
+    " est sélectionné."
+  ],
+  "4a0418389ec97d5d": [
+    "« ",
+    ["unmatched"],
+    " » n’existe pas sur cette machine, donc ",
+    ["pipeline"],
+    " est sélectionné."
+  ],
+  "fb184d5ab1603ad0": "Annuler les modifications",
+  "79c079135398427e": [
+    "Aucune machine connectée ne peut exécuter de pipelines pour ",
+    ["project"],
+    "."
+  ],
+  "6a394994e8c69ea5": "Les étapes utilisent leurs propres modèles. L’exécution ne prend que du texte.",
+  "7974314a8f53c841": "Fil parent",
+  "027aed91f4bf7e21": "Sous-issues",
+  "9a6712f830b49d1e": "Bloque",
+  "a4627c1533e29c7d": "Priorité"
 }

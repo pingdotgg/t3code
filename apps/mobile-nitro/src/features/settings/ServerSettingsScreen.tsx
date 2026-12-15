@@ -1,10 +1,16 @@
+import { hostAdmissionCounts } from "@t3tools/client-runtime/host-admission-presentation";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   BranchNamingMode,
+  DEFAULT_MAX_RUNNING_TURNS,
+  DEFAULT_POSSIBLY_STUCK_AFTER_HOURS,
   DEFAULT_SERVER_SETTINGS,
+  MAX_MAX_RUNNING_TURNS,
+  MAX_POSSIBLY_STUCK_AFTER_HOURS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_MAX_RUNNING_TURNS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type EnvironmentId,
@@ -50,6 +56,7 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { StepperField, StepperRow } from "./StepperField.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -655,6 +662,25 @@ export function ServerSettingsScreen() {
 
   const firstTarget = selectedTargets[0] ?? null;
   const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
+  const stuckHours =
+    autoSettleRef?.settings.possiblyStuckAfterHours ?? DEFAULT_POSSIBLY_STUCK_AFTER_HOURS;
+  // The cap and pacing belong to one host, so they show only while it alone is selected.
+  const hostCapacity =
+    !projectSelected &&
+    displayTargets.length === 1 &&
+    reference.environment.serverConfig.environment.capabilities.hostAdmission === true
+      ? (() => {
+          const { settings } = reference;
+          const admission = reference.environment.serverConfig.hostAdmission;
+          // The server republishes counts only while a setting is on, so they go stale once both are off.
+          const counts =
+            admission !== undefined &&
+            (settings.paceNewTurnsByHostLoad || settings.maxRunningTurns !== null)
+              ? hostAdmissionCounts(admission, m)
+              : null;
+          return { settings, counts };
+        })()
+      : null;
 
   return (
     <View layout={{ flex: 1 }}>
@@ -737,6 +763,43 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             ) : null}
+            {!projectSelected && autoSettleRef !== null ? (
+              <GroupedSection
+                title={m(msg("Possibly stuck"))}
+                footer={
+                  managed("possiblyStuckAfterHours") ??
+                  m(
+                    msg(
+                      "A thread whose last turn ended while background work kept running this long is listed under Possibly stuck. Pull request watches never count. 0 turns it off.",
+                    ),
+                  )
+                }
+              >
+                <StepperRow title={m(msg("Mark threads as possibly stuck after"))}>
+                  <StepperField
+                    value={stuckHours}
+                    min={0}
+                    max={MAX_POSSIBLY_STUCK_AFTER_HOURS}
+                    label={
+                      stuckHours === 0
+                        ? m(msg({ context: "setting disabled" })`Off`)
+                        : m(
+                            msg`${plural(
+                              { count: stuckHours },
+                              {
+                                one: part`${{ count: stuckHours }} hour`,
+                                other: part`${{ count: stuckHours }} hours`,
+                              },
+                            )}`,
+                          )
+                    }
+                    promptTitle={m(msg("Hours before a thread is marked possibly stuck"))}
+                    disabled={disabledFor("possiblyStuckAfterHours")}
+                    onValueChange={(value) => write({ possiblyStuckAfterHours: value })}
+                  />
+                </StepperRow>
+              </GroupedSection>
+            ) : null}
             {autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Auto-settle"))}>
                 <ToggleRow
@@ -799,13 +862,85 @@ export function ServerSettingsScreen() {
                 </View>
               </GroupedSection>
             ) : null}
+            {hostCapacity !== null ? (
+              <GroupedSection title={m(msg("Host capacity"))}>
+                <ToggleRow
+                  title={m(msg("Pace new turns by host load"))}
+                  description={
+                    managed("paceNewTurnsByHostLoad") ??
+                    m(
+                      msg(
+                        "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
+                      ),
+                    )
+                  }
+                  value={hostCapacity.settings.paceNewTurnsByHostLoad}
+                  disabled={disabledFor("paceNewTurnsByHostLoad")}
+                  onChange={(value) => write({ paceNewTurnsByHostLoad: value })}
+                />
+                <ToggleRow
+                  title={m(msg("Limit running turns"))}
+                  description={
+                    managed("maxRunningTurns") ??
+                    hostCapacity.counts ??
+                    m(
+                      msg(
+                        "Further turns wait until a running one finishes. Running turns are never paused.",
+                      ),
+                    )
+                  }
+                  value={hostCapacity.settings.maxRunningTurns !== null}
+                  disabled={disabledFor("maxRunningTurns")}
+                  onChange={(value) =>
+                    write({ maxRunningTurns: value ? DEFAULT_MAX_RUNNING_TURNS : null })
+                  }
+                />
+                {hostCapacity.settings.maxRunningTurns !== null ? (
+                  <StepperRow title={m(msg("Maximum running turns"))}>
+                    <StepperField
+                      value={hostCapacity.settings.maxRunningTurns}
+                      min={MIN_MAX_RUNNING_TURNS}
+                      max={MAX_MAX_RUNNING_TURNS}
+                      label={m(
+                        msg`${plural(
+                          { count: hostCapacity.settings.maxRunningTurns },
+                          {
+                            one: part`${{ count: hostCapacity.settings.maxRunningTurns }} turn`,
+                            other: part`${{ count: hostCapacity.settings.maxRunningTurns }} turns`,
+                          },
+                        )}`,
+                      )}
+                      promptTitle={m(msg("Maximum running turns"))}
+                      disabled={disabledFor("maxRunningTurns")}
+                      onValueChange={(value) => write({ maxRunningTurns: value })}
+                    />
+                  </StepperRow>
+                ) : null}
+              </GroupedSection>
+            ) : null}
           </>
         ) : null}
 
         {page === "source-control" ? (
           <>
             {!projectSelected && firstTarget !== null ? (
-              <SourceControlSections target={firstTarget} canWrite={canWrite} />
+              <SourceControlSections
+                target={firstTarget}
+                canWrite={canWrite}
+                issues={
+                  <GroupedSection title={m(msg({ context: "settings section heading" })`Issues`)}>
+                    {toggle(
+                      "gitHostIssuesEnabled",
+                      m(msg("Issues from git hosts")),
+                      m(
+                        msg(
+                          "List issues from GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket in Issues. Off, Issues shows only Linear and opens on its teams; those hosts are not queried for the list. Agents can still read them.",
+                        ),
+                      ),
+                    )}
+                  </GroupedSection>
+                }
+              />
             ) : null}
             <GroupedSection title={m(msg("Pull requests"))}>
               {toggle(

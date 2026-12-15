@@ -295,6 +295,8 @@ export interface ForgeEnvironment {
   readonly pullRequestChecks: boolean;
   readonly issues: boolean;
   readonly issueLinkedThreads: boolean;
+  /** False once the server stops listing git hosts' issues, so Issues shows only Linear. */
+  readonly gitHostIssues: boolean;
 }
 
 let lastForgeEnvironments: ReadonlyArray<ForgeEnvironment> = [];
@@ -314,7 +316,8 @@ function sameForgeEnvironments(
       left.pullRequests !== right.pullRequests ||
       left.pullRequestChecks !== right.pullRequestChecks ||
       left.issues !== right.issues ||
-      left.issueLinkedThreads !== right.issueLinkedThreads
+      left.issueLinkedThreads !== right.issueLinkedThreads ||
+      left.gitHostIssues !== right.gitHostIssues
     ) {
       return false;
     }
@@ -331,7 +334,8 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
   const next = [...get(environmentPresentations.presentationsAtom).values()]
     .map((presentation) => {
       const environmentId = presentation.entry.target.environmentId;
-      const capabilities = configs.get(environmentId)?.environment.capabilities;
+      const config = configs.get(environmentId);
+      const capabilities = config?.environment.capabilities;
       return {
         environmentId,
         label: presentation.entry.target.label,
@@ -340,6 +344,7 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
         pullRequestChecks: capabilities?.pullRequestChecks === true,
         issues: capabilities?.issues === true,
         issueLinkedThreads: capabilities?.issueLinkedThreads === true,
+        gitHostIssues: config?.settings.gitHostIssuesEnabled !== false,
       };
     })
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));

@@ -14872,9 +14872,99 @@
   "872fc271c93a323a": ["Abrir en ", ["tracker"]],
   "41bac1a94e190990": [
     "Instantánea tomada al adjuntar; los cambios posteriores en ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " no se incluyen."
   ],
   "dc9c09e98f12f93b": "Mantén pulsado para desvincularlo de esta issue",
-  "b73ae841244396dc": "Desvincular de la issue"
+  "b73ae841244396dc": "Desvincular de la issue",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " intento anterior"],
+        "other": [["count"], " intentos anteriores"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Objetivo: ", ["date"]],
+  "4f2a710fb2bfebc8": "Hitos",
+  "d6104a110fd6ff25": ["Completados (", ["count"], ")"],
+  "4a421071315aa466": "Este servidor aún no admite pipelines. Actualízalo para usarlos.",
+  "99c849219b9e1612": "La conexión se interrumpió antes de que se cargaran los pipelines.",
+  "7b735b770f2a73b5": "No se pudieron cargar los pipelines.",
+  "ae8203b28bb73939": "Cargando pipelines…",
+  "ce287451460fc92d": "Aún no hay pipelines.",
+  "fba122e4011173f7": "Este pipeline ya no existe.",
+  "38442a2fb36c6c6e": "Esta conexión puede ver los pipelines, pero no cambiarlos.",
+  "0451997e60a86f27": "Este entorno está desconectado o no admite pipelines. Vuelve a conectarlo antes de guardar.",
+  "61dd2d32e55b0626": [
+    "Todos los pasos se ejecutan uno tras otro en el mismo espacio de trabajo. Cada plantilla de prompt puede usar ",
+    ["input"],
+    " (el texto con el que inicias el pipeline), ",
+    ["previousOutput"],
+    " y ",
+    ["stepOutput"],
+    "."
+  ],
+  "76ff46389a7f67ff": "Plantilla de prompt",
+  "747e2f29dc5ac5bc": "Pausar antes de este paso",
+  "0b2e78062d858efb": "Compactar tras el traspaso",
+  "e4e13df13256f7e2": "Un hilo cuyo último turno terminó mientras el trabajo en segundo plano seguía en ejecución durante este tiempo aparece en Posiblemente atascado. El seguimiento de pull requests nunca cuenta. 0 lo desactiva.",
+  "e31c9644c2ed7106": "Marcar hilos como posiblemente atascados tras",
+  "c5095b1e1cadff38": "flujo de trabajo",
+  "fe30f96836f13ad5": "pasos",
+  "914e7187c1d89d47": "cadena",
+  "08fd2503b5369881": "varios pasos",
+  "231418ccab4cde99": "secuencia",
+  "df7807d3b2b7abdd": "automatización",
+  "453d544d0fba9253": "Cita",
+  "4d70e4c9daa363f7": ["Al paso ", ["targetName"]],
+  "31dcfc9f81de6d70": "Tus comentarios",
+  "93578cfe5d20a3bc": "Enviar a",
+  "d1f96abbeb55dc15": "Los pasos posteriores rehacen su trabajo tras estos comentarios. Si un paso posterior se está ejecutando, se detiene.",
+  "e3ceecd710c01ef1": ["¿Volver a ejecutar desde «", ["name"], "»?"],
+  "f36b50e6fc0f9624": "Este paso y todos los siguientes se vuelven a ejecutar. Los pasos anteriores conservan sus resultados.",
+  "a6c16751d3df53a9": "Volver a ejecutar desde aquí",
+  "84ad523281a9b0bc": "No se pudo volver a ejecutar el paso",
+  "b3c69b7a1a376de3": "Prompt inicial",
+  "bd180bd46abc4b4b": "Esperando tu respuesta en este paso",
+  "c167a7c4d01eda3f": "Comentarios",
+  "90240d1fab329295": "posiblemente atascado",
+  "7d9e72ac5718b0e7": "Elige un proyecto donde ejecutar",
+  "cbbdd7655522d390": "Ejecutar en el proyecto",
+  "f7ef377976e09fdd": "Cargando la incidencia…",
+  "b2ea03ff7b1fb413": "No se pudieron cargar los pipelines.",
+  "4b7e4233a0d8b0b8": ["No hay pipelines en ", ["machine"], ". Elige otra máquina."],
+  "65e40f4f760dc26c": "Aún no hay pipelines. Crea uno en T3 Code en tu ordenador.",
+  "b6551d916ede3732": [
+    "«",
+    ["unmatched"],
+    "» no está en ",
+    ["machine"],
+    ", así que se selecciona ",
+    ["pipeline"],
+    "."
+  ],
+  "4a0418389ec97d5d": [
+    "«",
+    ["unmatched"],
+    "» no está en esta máquina, así que se selecciona ",
+    ["pipeline"],
+    "."
+  ],
+  "fb184d5ab1603ad0": "Restablecer cambios",
+  "79c079135398427e": [
+    "Ninguna máquina conectada puede ejecutar pipelines para ",
+    ["project"],
+    "."
+  ],
+  "6a394994e8c69ea5": "Los pasos usan sus propios modelos. La ejecución solo admite texto.",
+  "7974314a8f53c841": "Principal",
+  "027aed91f4bf7e21": "Subincidencias",
+  "9a6712f830b49d1e": "Bloquea",
+  "a4627c1533e29c7d": "Prioridad"
 }

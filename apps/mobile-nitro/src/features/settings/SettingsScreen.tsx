@@ -109,6 +109,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "Pipelines":
+    case "Pipeline":
+      return "pipelines";
     case "Projects":
     case "Project":
       return "projects";
@@ -392,6 +395,12 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`response streaming`,
             msg({ context: "settings search keyword" })`browser access`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`host capacity`,
+            msg({ context: "settings search keyword" })`pace new turns`,
+            msg({ context: "settings search keyword" })`host load`,
+            msg({ context: "settings search keyword" })`limit running turns`,
+            msg({ context: "settings search keyword" })`maximum running turns`,
+            msg({ context: "settings search keyword" })`possibly stuck`,
           ],
           open: serverPage("threads"),
         },
@@ -407,6 +416,20 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`webhook`,
           ],
           open: openPage("ScheduledTasks"),
+        },
+        {
+          id: "pipelines",
+          icon: "list.number",
+          title: m(msg("Pipelines")),
+          terms: [
+            msg({ context: "settings search keyword" })`workflow`,
+            msg({ context: "settings search keyword" })`steps`,
+            msg({ context: "settings search keyword" })`chain`,
+            msg({ context: "settings search keyword" })`multi-step`,
+            msg({ context: "settings search keyword" })`sequence`,
+            msg({ context: "settings search keyword" })`automation`,
+          ],
+          open: openPage("Pipelines"),
         },
       ],
     },
@@ -436,6 +459,8 @@ function settingsSections(input: {
             "git",
             msg({ context: "settings search keyword" })`pull requests`,
             msg({ context: "settings search keyword" })`agent credits`,
+            msg({ context: "settings search keyword" })`issues from git hosts`,
+            msg({ context: "settings search keyword" })`linear only`,
             msg({ context: "settings search keyword" })`default branch`,
             msg({ context: "settings search keyword" })`automatically pull`,
           ],

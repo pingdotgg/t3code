@@ -10,6 +10,7 @@ import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
 import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
+import { IssueBrowseScreen } from "../features/issues/IssueBrowseScreen.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
@@ -48,6 +49,9 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { IssuePipelineSheet } from "../features/issues/IssuePipelineSheet.tsx";
+import { PipelineFeedbackSheet } from "../features/thread/PipelineFeedbackSheet.tsx";
+import { PipelineRunSheet } from "../features/thread/PipelineRunSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
@@ -308,6 +312,27 @@ export function detailScreens(m: MessageResolver) {
         options={{ title: m(msg("Continue on another machine")) }}
       />
       <DetailStack.Screen
+        name="PipelineRun"
+        component={PipelineRunSheet}
+        options={{ title: m(msg("Pipeline")) }}
+      />
+      <DetailStack.Screen
+        name="IssuePipeline"
+        component={IssuePipelineSheet}
+        options={{ title: m(msg("Run pipeline from issue")) }}
+      />
+      <DetailStack.Screen
+        name="PipelineFeedback"
+        component={PipelineFeedbackSheet}
+        options={{ title: m(msg("Send feedback")) }}
+      />
+      <DetailStack.Screen
+        name="PipelineCoordinator"
+        component={ThreadScreen}
+        getId={({ params }) => `${params.environmentId}:${params.threadId}`}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
         name="ThreadWorkspace"
         component={ThreadWorkspaceSheet}
         options={({ route }) => ({
@@ -368,6 +393,18 @@ export function detailScreens(m: MessageResolver) {
         name="IssueAssignees"
         component={IssueAssigneesScreen}
         options={{ title: m(msg("Assignees")) }}
+      />
+      <DetailStack.Screen
+        name="IssueBrowse"
+        component={IssueBrowseScreen}
+        options={({ route }) => ({
+          title:
+            route.params.milestone?.name ??
+            route.params.project?.name ??
+            route.params.team?.name ??
+            route.params.team?.scope ??
+            m(msg("Projects")),
+        })}
       />
       <DetailStack.Screen
         name="IssueFilterSearch"

@@ -14856,9 +14856,95 @@
   "872fc271c93a323a": ["Abrir em ", ["tracker"]],
   "41bac1a94e190990": [
     "Captura feita no momento do anexo; edições posteriores em ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " não são incluídas."
   ],
   "dc9c09e98f12f93b": "Pressione e segure para desvincular desta issue",
-  "b73ae841244396dc": "Desvincular da issue"
+  "b73ae841244396dc": "Desvincular da issue",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tentativa anterior"],
+        "other": [["count"], " tentativas anteriores"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Prazo: ", ["date"]],
+  "4f2a710fb2bfebc8": "Marcos",
+  "d6104a110fd6ff25": ["Concluídas (", ["count"], ")"],
+  "4a421071315aa466": "Este servidor ainda não suporta pipelines. Atualize-o para usá-los.",
+  "99c849219b9e1612": "A conexão caiu antes de os pipelines carregarem.",
+  "7b735b770f2a73b5": "Não foi possível carregar os pipelines.",
+  "ae8203b28bb73939": "Carregando pipelines…",
+  "ce287451460fc92d": "Ainda não há pipelines.",
+  "fba122e4011173f7": "Este pipeline não existe mais.",
+  "38442a2fb36c6c6e": "Esta conexão pode ver os pipelines, mas não pode alterá-los.",
+  "0451997e60a86f27": "Este ambiente está desconectado ou não suporta pipelines. Reconecte antes de salvar.",
+  "61dd2d32e55b0626": [
+    "Todas as etapas são executadas uma após a outra no mesmo workspace. Cada modelo de prompt pode usar ",
+    ["input"],
+    " (o texto com que você inicia o pipeline), ",
+    ["previousOutput"],
+    " e ",
+    ["stepOutput"],
+    "."
+  ],
+  "76ff46389a7f67ff": "Template de prompt",
+  "747e2f29dc5ac5bc": "Pausar antes desta etapa",
+  "0b2e78062d858efb": "Compactar após a transferência",
+  "e4e13df13256f7e2": "Uma thread cujo último turno terminou enquanto o trabalho em segundo plano continuou em execução por esse tempo aparece em Possivelmente travada. O acompanhamento de pull requests nunca conta. 0 desativa.",
+  "e31c9644c2ed7106": "Marcar threads como possivelmente travadas após",
+  "c5095b1e1cadff38": "fluxo de trabalho",
+  "fe30f96836f13ad5": "etapas",
+  "914e7187c1d89d47": "cadeia",
+  "08fd2503b5369881": "várias etapas",
+  "231418ccab4cde99": "sequência",
+  "df7807d3b2b7abdd": "automação",
+  "453d544d0fba9253": "Citação",
+  "4d70e4c9daa363f7": ["Para a etapa ", ["targetName"]],
+  "31dcfc9f81de6d70": "Seu feedback",
+  "93578cfe5d20a3bc": "Enviar para",
+  "d1f96abbeb55dc15": "As etapas seguintes refazem o trabalho após este feedback. Uma etapa seguinte em execução é parada.",
+  "e3ceecd710c01ef1": ["Executar novamente a partir de “", ["name"], "”?"],
+  "f36b50e6fc0f9624": "Esta etapa e todas as seguintes são executadas novamente. As etapas anteriores mantêm seus resultados.",
+  "a6c16751d3df53a9": "Executar novamente a partir daqui",
+  "84ad523281a9b0bc": "Não foi possível executar a etapa novamente",
+  "b3c69b7a1a376de3": "Prompt inicial",
+  "bd180bd46abc4b4b": "Aguardando sua resposta nesta etapa",
+  "c167a7c4d01eda3f": "Feedback",
+  "90240d1fab329295": "possivelmente travado",
+  "7d9e72ac5718b0e7": "Escolha um projeto para executar",
+  "cbbdd7655522d390": "Executar no projeto",
+  "f7ef377976e09fdd": "Carregando a issue…",
+  "b2ea03ff7b1fb413": "Não foi possível carregar os pipelines.",
+  "4b7e4233a0d8b0b8": ["Nenhum pipeline em ", ["machine"], ". Escolha outra máquina."],
+  "65e40f4f760dc26c": "Ainda não há pipelines. Crie um no T3 Code no seu computador.",
+  "b6551d916ede3732": [
+    "“",
+    ["unmatched"],
+    "” não está em ",
+    ["machine"],
+    ", então ",
+    ["pipeline"],
+    " foi selecionado."
+  ],
+  "4a0418389ec97d5d": [
+    "“",
+    ["unmatched"],
+    "” não está nesta máquina, então ",
+    ["pipeline"],
+    " foi selecionado."
+  ],
+  "fb184d5ab1603ad0": "Redefinir edições",
+  "79c079135398427e": ["Nenhuma máquina conectada pode executar pipelines para ", ["project"], "."],
+  "6a394994e8c69ea5": "As etapas usam seus próprios modelos. A execução aceita apenas texto.",
+  "7974314a8f53c841": "Pai",
+  "027aed91f4bf7e21": "Sub-issues",
+  "9a6712f830b49d1e": "Bloqueia",
+  "a4627c1533e29c7d": "Prioridade"
 }

@@ -298,6 +298,11 @@ const Preferences = Schema.Struct({
   threadListToggledGroups: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
+  threadListStuckShelfExpanded: Schema.Boolean,
+  /** Pipeline parents, as `environmentId:threadId`, that list all their steps. */
+  threadListExpandedPipelines: Schema.Array(Schema.String),
+  /** The pipeline last started from an issue, by name: ids differ per machine. */
+  issueLastPipelineName: Schema.NullOr(Schema.String),
   /** Accounts that chose "Don't show this again" on the post-sign-in T3 Connect sheet. */
   connectOnboardingOptOutAccounts: Schema.Array(Schema.String),
   /** The chosen question kind filter on the Workflows Needs-you tab. */
@@ -365,6 +370,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
+  threadListStuckShelfExpanded: false,
+  threadListExpandedPipelines: [],
+  issueLastPipelineName: null,
   connectOnboardingOptOutAccounts: [],
   workflowQuestionKind: null,
   hostPressureDismissals: [],
@@ -551,6 +559,20 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.threadListSettledShelfExpanded,
       DEFAULT_PREFERENCES.threadListSettledShelfExpanded,
+    ),
+    threadListStuckShelfExpanded: fieldOr(
+      Schema.Boolean,
+      record.threadListStuckShelfExpanded,
+      DEFAULT_PREFERENCES.threadListStuckShelfExpanded,
+    ),
+    threadListExpandedPipelines: decodeUniqueKeys(
+      record.threadListExpandedPipelines,
+      DEFAULT_PREFERENCES.threadListExpandedPipelines,
+    ),
+    issueLastPipelineName: fieldOr(
+      Schema.NullOr(Schema.String),
+      record.issueLastPipelineName,
+      DEFAULT_PREFERENCES.issueLastPipelineName,
     ),
     connectOnboardingOptOutAccounts: fieldOr(
       Schema.Array(Schema.String),

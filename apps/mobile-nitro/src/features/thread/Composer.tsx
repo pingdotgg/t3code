@@ -576,6 +576,10 @@ export function Composer(props: {
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
   readonly onFocusChange?: (focused: boolean) => void;
+  /** A draft that starts a pipeline: the steps pick their own models. */
+  readonly pipelineDraft?: boolean;
+  /** The server keeps attachments and context on a pipeline start; older ones take text only. */
+  readonly pipelineAttachments?: boolean;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
@@ -1306,14 +1310,15 @@ export function Composer(props: {
     }
   };
 
-  const attachButton = (
-    <AttachButton
-      size={BUTTON}
-      enabled={editable && !dictating}
-      supportsFiles={hasServerConfig}
-      onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
-    />
-  );
+  const attachButton =
+    props.pipelineDraft && props.pipelineAttachments !== true ? null : (
+      <AttachButton
+        size={BUTTON}
+        enabled={editable && !dictating}
+        supportsFiles={hasServerConfig}
+        onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
+      />
+    );
   const compactControl =
     compaction.tokens === null ? null : (
       <CompactBeforeSendControl
@@ -1327,7 +1332,7 @@ export function Composer(props: {
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
-      <ModelChip threadRef={props.threadRef} compact={!expanded} />
+      {props.pipelineDraft ? null : <ModelChip threadRef={props.threadRef} compact={!expanded} />}
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {dictation.isAvailable || dictating ? (
         <RoundButton

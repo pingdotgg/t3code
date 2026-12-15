@@ -14914,9 +14914,95 @@
   "872fc271c93a323a": ["In ", ["tracker"], " öffnen"],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sind nicht enthalten."
   ],
   "dc9c09e98f12f93b": "Lange drücken, um die Verknüpfung mit diesem Issue aufzuheben",
-  "b73ae841244396dc": "Verknüpfung mit Issue aufheben"
+  "b73ae841244396dc": "Verknüpfung mit Issue aufheben",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " früherer Versuch"],
+        "other": [["count"], " frühere Versuche"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Ziel: ", ["date"]],
+  "4f2a710fb2bfebc8": "Meilensteine",
+  "d6104a110fd6ff25": ["Abgeschlossen (", ["count"], ")"],
+  "4a421071315aa466": "Dieser Server unterstützt noch keine Pipelines. Aktualisiere ihn, um sie zu nutzen.",
+  "99c849219b9e1612": "Die Verbindung wurde getrennt, bevor die Pipelines geladen waren.",
+  "7b735b770f2a73b5": "Pipelines konnten nicht geladen werden.",
+  "ae8203b28bb73939": "Pipelines werden geladen…",
+  "ce287451460fc92d": "Noch keine Pipelines.",
+  "fba122e4011173f7": "Diese Pipeline existiert nicht mehr.",
+  "38442a2fb36c6c6e": "Diese Verbindung kann Pipelines ansehen, aber nicht ändern.",
+  "0451997e60a86f27": "Diese Umgebung ist getrennt oder unterstützt keine Pipelines. Verbinde sie vor dem Speichern neu.",
+  "61dd2d32e55b0626": [
+    "Alle Schritte laufen nacheinander im selben Arbeitsbereich. Jede Prompt-Vorlage kann ",
+    ["input"],
+    " (den Text, mit dem du die Pipeline startest), ",
+    ["previousOutput"],
+    " und ",
+    ["stepOutput"],
+    " verwenden."
+  ],
+  "76ff46389a7f67ff": "Prompt-Vorlage",
+  "747e2f29dc5ac5bc": "Vor diesem Schritt pausieren",
+  "0b2e78062d858efb": "Nach der Übergabe komprimieren",
+  "e4e13df13256f7e2": "Ein Thread, dessen letzte Runde endete, während Hintergrundarbeit so lange weiterlief, wird unter „Hängt möglicherweise“ aufgeführt. Pull-Request-Überwachungen zählen nie. 0 schaltet es aus.",
+  "e31c9644c2ed7106": "Threads als „hängt möglicherweise“ markieren nach",
+  "c5095b1e1cadff38": "workflow",
+  "fe30f96836f13ad5": "schritte",
+  "914e7187c1d89d47": "kette",
+  "08fd2503b5369881": "mehrstufig",
+  "231418ccab4cde99": "abfolge",
+  "df7807d3b2b7abdd": "automatisierung",
+  "453d544d0fba9253": "Zitiert",
+  "4d70e4c9daa363f7": ["An Schritt ", ["targetName"]],
+  "31dcfc9f81de6d70": "Dein Feedback",
+  "93578cfe5d20a3bc": "Senden an",
+  "d1f96abbeb55dc15": "Spätere Schritte wiederholen nach diesem Feedback ihre Arbeit. Ein laufender späterer Schritt wird gestoppt.",
+  "e3ceecd710c01ef1": ["Ab „", ["name"], "“ erneut ausführen?"],
+  "f36b50e6fc0f9624": "Dieser Schritt und alle folgenden laufen erneut. Frühere Schritte behalten ihre Ergebnisse.",
+  "a6c16751d3df53a9": "Ab hier erneut ausführen",
+  "84ad523281a9b0bc": "Schritt konnte nicht erneut ausgeführt werden",
+  "b3c69b7a1a376de3": "Start-Prompt",
+  "bd180bd46abc4b4b": "Wartet in diesem Schritt auf deine Eingabe",
+  "c167a7c4d01eda3f": "Feedback",
+  "90240d1fab329295": "möglicherweise festgefahren",
+  "7d9e72ac5718b0e7": "Projekt zum Ausführen wählen",
+  "cbbdd7655522d390": "Im Projekt ausführen",
+  "f7ef377976e09fdd": "Issue wird geladen…",
+  "b2ea03ff7b1fb413": "Pipelines konnten nicht geladen werden.",
+  "4b7e4233a0d8b0b8": ["Keine Pipelines auf ", ["machine"], ". Wähle eine andere Maschine."],
+  "65e40f4f760dc26c": "Noch keine Pipelines. Erstelle eine in T3 Code auf deinem Computer.",
+  "b6551d916ede3732": [
+    "„",
+    ["unmatched"],
+    "“ gibt es auf ",
+    ["machine"],
+    " nicht, daher ist ",
+    ["pipeline"],
+    " ausgewählt."
+  ],
+  "4a0418389ec97d5d": [
+    "„",
+    ["unmatched"],
+    "“ gibt es auf dieser Maschine nicht, daher ist ",
+    ["pipeline"],
+    " ausgewählt."
+  ],
+  "fb184d5ab1603ad0": "Änderungen zurücksetzen",
+  "79c079135398427e": ["Keine verbundene Maschine kann Pipelines für ", ["project"], " ausführen."],
+  "6a394994e8c69ea5": "Die Schritte verwenden ihre eigenen Modelle. Der Lauf nimmt nur Text.",
+  "7974314a8f53c841": "Übergeordnet",
+  "027aed91f4bf7e21": "Unter-Issues",
+  "9a6712f830b49d1e": "Blockiert",
+  "a4627c1533e29c7d": "Priorität"
 }

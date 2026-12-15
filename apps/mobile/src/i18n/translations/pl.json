@@ -15963,9 +15963,101 @@
   "872fc271c93a323a": ["Otwórz w ", ["tracker"]],
   "41bac1a94e190990": [
     "Migawka wykonana przy dołączeniu; późniejsze zmiany w ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " nie są uwzględnione."
   ],
   "dc9c09e98f12f93b": "Przytrzymaj, aby usunąć powiązanie z tym zgłoszeniem",
-  "b73ae841244396dc": "Usuń powiązanie ze zgłoszeniem"
+  "b73ae841244396dc": "Usuń powiązanie ze zgłoszeniem",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wcześniejsza próba"],
+        "few": [["count"], " wcześniejsze próby"],
+        "many": [["count"], " wcześniejszych prób"],
+        "other": [["count"], " wcześniejszej próby"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Termin: ", ["date"]],
+  "4f2a710fb2bfebc8": "Kamienie milowe",
+  "d6104a110fd6ff25": ["Ukończone (", ["count"], ")"],
+  "4a421071315aa466": "Ten serwer nie obsługuje jeszcze potoków. Zaktualizuj go, aby z nich korzystać.",
+  "99c849219b9e1612": "Połączenie zostało przerwane przed wczytaniem potoków.",
+  "7b735b770f2a73b5": "Nie udało się wczytać potoków.",
+  "ae8203b28bb73939": "Ładowanie potoków…",
+  "ce287451460fc92d": "Nie ma jeszcze potoków.",
+  "fba122e4011173f7": "Ten potok już nie istnieje.",
+  "38442a2fb36c6c6e": "To połączenie pozwala wyświetlać potoki, ale nie zmieniać ich.",
+  "0451997e60a86f27": "To środowisko jest rozłączone lub nie obsługuje potoków. Połącz ponownie przed zapisaniem.",
+  "61dd2d32e55b0626": [
+    "Wszystkie kroki są uruchamiane jeden po drugim w tym samym obszarze roboczym. Każdy szablon promptu może używać ",
+    ["input"],
+    " (tekstu, od którego uruchamiasz potok), ",
+    ["previousOutput"],
+    " i ",
+    ["stepOutput"],
+    "."
+  ],
+  "76ff46389a7f67ff": "Szablon promptu",
+  "747e2f29dc5ac5bc": "Wstrzymaj przed tym krokiem",
+  "0b2e78062d858efb": "Kompaktuj po przekazaniu",
+  "e4e13df13256f7e2": "Wątek, w którym po zakończeniu ostatniej tury praca w tle trwa już tak długo, trafia do grupy Potencjalnie zawieszone. Obserwowanie pull requestów nigdy się nie liczy. 0 wyłącza tę funkcję.",
+  "e31c9644c2ed7106": "Oznaczaj wątki jako potencjalnie zawieszone po",
+  "c5095b1e1cadff38": "przepływ pracy",
+  "fe30f96836f13ad5": "kroki",
+  "914e7187c1d89d47": "łańcuch",
+  "08fd2503b5369881": "wieloetapowy",
+  "231418ccab4cde99": "sekwencja",
+  "df7807d3b2b7abdd": "automatyzacja",
+  "453d544d0fba9253": "Cytat",
+  "4d70e4c9daa363f7": ["Do kroku ", ["targetName"]],
+  "31dcfc9f81de6d70": "Twoje uwagi",
+  "93578cfe5d20a3bc": "Wyślij do",
+  "d1f96abbeb55dc15": "Po tych uwagach kolejne kroki wykonają swoją pracę od nowa. Działający późniejszy krok zostanie zatrzymany.",
+  "e3ceecd710c01ef1": ["Uruchomić ponownie od „", ["name"], "”?"],
+  "f36b50e6fc0f9624": "Ten krok i wszystkie kolejne zostaną uruchomione ponownie. Wcześniejsze kroki zachowają swoje wyniki.",
+  "a6c16751d3df53a9": "Uruchom ponownie od tego miejsca",
+  "84ad523281a9b0bc": "Nie udało się ponownie uruchomić kroku",
+  "b3c69b7a1a376de3": "Prompt początkowy",
+  "bd180bd46abc4b4b": "Ten krok czeka na Twoją odpowiedź",
+  "c167a7c4d01eda3f": "Uwagi",
+  "90240d1fab329295": "możliwe, że utknęło",
+  "7d9e72ac5718b0e7": "Wybierz projekt, w którym uruchomić",
+  "cbbdd7655522d390": "Uruchom w projekcie",
+  "f7ef377976e09fdd": "Wczytywanie zgłoszenia…",
+  "b2ea03ff7b1fb413": "Nie udało się wczytać pipeline’ów.",
+  "4b7e4233a0d8b0b8": ["Brak pipeline’ów na ", ["machine"], ". Wybierz inną maszynę."],
+  "65e40f4f760dc26c": "Brak pipeline’ów. Utwórz go w T3 Code na swoim komputerze.",
+  "b6551d916ede3732": [
+    "„",
+    ["unmatched"],
+    "” nie ma na ",
+    ["machine"],
+    ", więc wybrano ",
+    ["pipeline"],
+    "."
+  ],
+  "4a0418389ec97d5d": [
+    "„",
+    ["unmatched"],
+    "” nie ma na tej maszynie, więc wybrano ",
+    ["pipeline"],
+    "."
+  ],
+  "fb184d5ab1603ad0": "Cofnij zmiany",
+  "79c079135398427e": [
+    "Żadna połączona maszyna nie może uruchamiać pipeline’ów dla ",
+    ["project"],
+    "."
+  ],
+  "6a394994e8c69ea5": "Kroki używają własnych modeli. Uruchomienie przyjmuje tylko tekst.",
+  "7974314a8f53c841": "Nadrzędne",
+  "027aed91f4bf7e21": "Podzgłoszenia",
+  "9a6712f830b49d1e": "Blokuje",
+  "a4627c1533e29c7d": "Priorytet"
 }

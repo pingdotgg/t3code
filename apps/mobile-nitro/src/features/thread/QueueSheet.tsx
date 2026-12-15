@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { hostAdmissionWaitReason } from "@t3tools/client-runtime/host-admission-presentation";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -34,7 +35,11 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  useScheduledTaskTitle,
+} from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
   removeQueuedRun,
@@ -121,6 +126,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     m,
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
+  const hostAdmission = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+  )?.hostAdmission;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
@@ -237,7 +245,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, startsOwnTurn, canStartNow } = entry;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
@@ -256,6 +265,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+        const admissionReason = hostAdmissionWaitReason(run.admissionWait, hostAdmission, m);
+        const sendLabel = canStartNow ? m(msg("Start now")) : m(msg("Send now"));
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -290,6 +301,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
+                  {admissionReason === null ? null : (
+                    <Text fontSize={12} color={theme.muted} numberOfLines={2}>
+                      {admissionReason}
+                    </Text>
+                  )}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
@@ -305,7 +321,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       ? [
                           {
                             id: "steer",
-                            title: m(msg("Send now")),
+                            title: sendLabel,
                             systemImage: "arrow.up",
                             disabled: !canSend,
                             group: "",
@@ -366,7 +382,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     <Icon name="arrow.up" size={13} color={theme.primaryForeground} />
                     <Text fontSize={14} fontWeight="medium" color={theme.primaryForeground}>
-                      {m(msg("Send now"))}
+                      {sendLabel}
                     </Text>
                   </View>
                 </Pressable>
