@@ -55,7 +55,9 @@ import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  captureComposerDraftInsertion,
   getComposerDraftSnapshot,
+  rememberComposerDraftSelection,
   setComposerDraftText,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
@@ -498,8 +500,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     readResetGeneration,
     selection: composerMenu.selection,
+    readSelection: () => captureComposerDraftInsertion(composerDraftKey),
     hidden: props.hidden,
-    onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
+    onChangeDraftMessage: (text, selection) => {
+      setComposerDraftText(composerDraftKey, text);
+      rememberComposerDraftSelection(composerDraftKey, text, selection);
+    },
     onChangeSelection: composerMenu.onSelectionChange,
   });
   const startVoiceInput = () => {
@@ -739,7 +745,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendAfterDictation(releasedDictationSend.followUp);
   }, [composerDraftKey, releasedDictationSend, voiceInput.blocksSubmission]);
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
-    if (!canTapSend) return;
+    // Native paste events can precede the render that disables Send.
+    if (
+      !canTapSend ||
+      pendingNativeImagePasteCountRef.current > 0 ||
+      pendingPastedTextAttachmentCountRef.current > 0
+    )
+      return;
     const draftKey = composerDraftKey;
     voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
   };
@@ -908,7 +920,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   triggerKind={composerMenu.trigger.kind}
                   isLoading={composerMenu.isLoading}
                   error={composerMenu.error}
-                  onSelect={composerMenu.onSelect}
+                  onSelect={async (item) => {
+                    if (
+                      !showDictationLevel &&
+                      voiceInput.dictationEdit.idFor(draftMessage) === undefined
+                    ) {
+                      composerMenu.onSelect(item);
+                      return;
+                    }
+                    const generation = readResetGeneration();
+                    await inputRef.current?.flushPendingInput();
+                    if (!inputRef.current || generation !== readResetGeneration()) return;
+                    composerMenu.onSelect(item, captureComposerDraftInsertion(composerDraftKey));
+                  }}
                 />
               ) : null}
               {showDictationLevel ? (
@@ -1047,7 +1071,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   dictationEdit={voiceInput.dictationEdit}
                   onChangeText={(text) => {
                     perfProbe?.key();
-                    if (isEditorLocked) return;
+                    // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
+                    if (composerLocked) return;
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && text === " ") {
                       const end = offeredPromptSuggestion.length;
@@ -1070,11 +1095,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       setPendingNativeImageCount((count) => count - uris.length);
                     });
                   }}
-                  onPasteImagesPending={(delta) =>
-                    setPendingNativeImageCount((count) => count + delta)
-                  }
+                  onPasteImagesPending={(delta) => {
+                    pendingNativeImagePasteCountRef.current += delta;
+                    setPendingNativeImageCount((count) => count + delta);
+                  }}
                   onPasteText={(paste) => {
-                    if (isEditorLocked) return;
+                    if (composerLocked) return;
                     const insertPaste = () => {
                       const insertion = replaceTextSelection({
                         value: paste.value,

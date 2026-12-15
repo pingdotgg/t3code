@@ -93,6 +93,12 @@ export class VoiceInputSession {
   readonly controller: VoiceInputController;
   private readonly dependencies: VoiceInputSessionDependencies;
   private target: VoiceInputTarget | null = null;
+  private nextTranscriptId = 0;
+  private transcript: {
+    id: number;
+    text: string;
+    rebase: NonNullable<Parameters<VoiceInputTarget["commitDraft"]>[2]>;
+  } | null = null;
   private startRevision: string | number | null = null;
   private pendingSend: {
     readonly ownerKey: string;
@@ -127,11 +133,52 @@ export class VoiceInputSession {
         const revision = this.target?.readResetGeneration?.() ?? draft?.text;
         return revision === this.startRevision ? draft : null;
       },
-      commitDraft: (text, selection, rebase) => this.target?.commitDraft(text, selection, rebase),
+      commitDraft: (text, selection, rebase) => {
+        // Native events can outlive the hook that started the recording, including after navigation.
+        if (rebase && this.target?.readResetGeneration) {
+          this.transcript = { id: ++this.nextTranscriptId, text, rebase };
+        }
+        this.target?.commitDraft(text, selection, rebase);
+      },
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
       },
     });
+  }
+
+  dictationEditFor(ownerKey: string | null) {
+    const current = () =>
+      ownerKey !== null &&
+      this.ownerKey === ownerKey &&
+      this.target?.readResetGeneration?.() === this.startRevision
+        ? this.transcript
+        : null;
+    return {
+      idFor: (value: string) => {
+        const pending = current();
+        return pending?.text === value ? pending.id : undefined;
+      },
+      rebase: (event: {
+        value: string;
+        selection: VoiceDraftSnapshot["selection"];
+        dictationId?: number;
+      }) => {
+        const pending = current();
+        if (!pending || !ownerKey) return;
+        if (
+          event.dictationId === undefined ||
+          event.dictationId === pending.id ||
+          pending.text !== this.target?.readDraft()?.text
+        ) {
+          this.transcript = null;
+          return;
+        }
+        const result = pending.rebase({ ownerKey, text: event.value, selection: event.selection });
+        if (result.kind !== "commit") return;
+        pending.text = result.text;
+        return { value: result.text, selection: result.selection };
+      },
+    };
   }
 
   get ownerKey(): string | null {
@@ -211,6 +258,7 @@ export class VoiceInputSession {
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
+    this.transcript = null;
     this.target = target;
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;

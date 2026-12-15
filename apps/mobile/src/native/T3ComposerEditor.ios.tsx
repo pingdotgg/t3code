@@ -63,13 +63,11 @@ interface NativeComposerEditorRef {
   focus: () => Promise<void>;
   blur: () => Promise<void>;
   setSelection: (start: number, end: number) => Promise<void>;
-  readState: () => Promise<{
-    readonly value: string;
-    readonly selection: ComposerEditorSelection;
-    readonly eventCount: number;
-    readonly resetGeneration: number;
-    readonly pasteEventCount: number;
-  }>;
+  readState: () => Promise<
+    NativeEditorEvent["nativeEvent"] & {
+      readonly pasteEventCount: number;
+    }
+  >;
 }
 
 interface NativeComposerEditorProps extends ViewProps {
@@ -235,8 +233,10 @@ export function ComposerEditor({
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
   // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
+  // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
+  const dictationId = props.dictationEdit?.idFor(props.value);
   const controlledEventCount =
-    resetGeneration > nativeResetGenerationRef.current
+    dictationId !== undefined || resetGeneration > nativeResetGenerationRef.current
       ? mostRecentEventCount
       : resolveComposerControlledEventCount(
           props.value,
@@ -252,13 +252,15 @@ export function ComposerEditor({
   );
   /* oxlint-enable react/refs */
   const isNativeEcho =
-    controlledEventCount === mostRecentEventCount && acknowledgesLatestNativeEvent;
+    dictationId === undefined &&
+    controlledEventCount === mostRecentEventCount &&
+    acknowledgesLatestNativeEvent;
   const controlledDocumentJson = JSON.stringify({
     value: props.value,
     selection: isNativeEcho ? null : (selection ?? null),
     tokensJson,
     mostRecentEventCount: controlledEventCount,
-    dictationId: props.dictationEdit?.idFor(props.value),
+    dictationId,
     isNativeEcho,
     resetGeneration,
   });

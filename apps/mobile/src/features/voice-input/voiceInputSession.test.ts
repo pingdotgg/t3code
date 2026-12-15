@@ -231,6 +231,39 @@ describe("global voice input", () => {
     }
   });
 
+  it("reconciles a native edit from the reopened draft until native acknowledges the transcript", async () => {
+    const { session } = createSession();
+    let text = "";
+    session.setOwnerFocused("first", true);
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        (next) => {
+          text = next;
+        },
+        { start: 0, end: 0 },
+      ),
+      readResetGeneration: () => 4,
+    });
+    session.setOwnerFocused("first", false);
+    session.setOwnerFocused("first", true);
+    const editor = session.dictationEditFor("first");
+    text = "typed";
+    await session.controller.stop();
+    expect(text).toBe("typed spoken text");
+    const id = editor.idFor(text);
+    expect(id).toBeDefined();
+    const edit = { value: "typed!", selection: { start: 6, end: 6 }, dictationId: 0 };
+    expect(session.dictationEditFor("other").rebase(edit)).toBeUndefined();
+    const merged = editor.rebase(edit);
+    expect(merged?.value).toBe("typed! spoken text");
+    text = merged!.value;
+    expect(editor.idFor(text)).toBe(id);
+    expect(editor.rebase({ ...edit, value: text + "!", dictationId: id! })).toBeUndefined();
+    expect(editor.idFor(text)).toBeUndefined();
+  });
+
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {
     let enabled = true;
     const releaseRecording = vi.fn(async () => {});

@@ -58,6 +58,9 @@ type NativePasteTextEvent = NativeSyntheticEvent<
 >;
 
 interface NativeComposerEditorRef {
+  readState?: () => Promise<
+    NativeEditorEvent["nativeEvent"] & { readonly pasteEventCount: number }
+  >;
   focus: () => Promise<void>;
   blur: () => Promise<void>;
   setSelection: (start: number, end: number) => Promise<void>;
@@ -155,18 +158,6 @@ export function ComposerEditor({
   const theme = useUniwindTheme();
   const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      focus: () => settleViewCommand(nativeRef.current?.focus()),
-      blur: () => settleViewCommand(nativeRef.current?.blur()),
-      setSelection: (nextSelection) =>
-        settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
-      flushPendingInput: async () => {},
-    }),
-    [],
-  );
-
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
@@ -231,12 +222,17 @@ export function ComposerEditor({
   // the native revision and rejected by the editor instead of re-applying a
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
-  const controlledEventCount = resolveComposerControlledEventCount(
-    props.value,
-    selection ?? null,
-    mostRecentEventCount,
-    nativeEventSnapshotsRef.current,
-  );
+  // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
+  const dictationId = props.dictationEdit?.idFor(props.value);
+  const controlledEventCount =
+    dictationId !== undefined
+      ? mostRecentEventCount
+      : resolveComposerControlledEventCount(
+          props.value,
+          selection ?? null,
+          mostRecentEventCount,
+          nativeEventSnapshotsRef.current,
+        );
   const acknowledgesLatestNativeEvent = isComposerNativeEcho(
     props.value,
     selection ?? null,
@@ -245,13 +241,15 @@ export function ComposerEditor({
   );
   /* oxlint-enable react/refs */
   const isNativeEcho =
-    controlledEventCount === mostRecentEventCount && acknowledgesLatestNativeEvent;
+    dictationId === undefined &&
+    controlledEventCount === mostRecentEventCount &&
+    acknowledgesLatestNativeEvent;
   const controlledDocumentJson = JSON.stringify({
     value: props.value,
     selection: isNativeEcho ? null : (selection ?? null),
     tokensJson,
     mostRecentEventCount: controlledEventCount,
-    dictationId: props.dictationEdit?.idFor(props.value),
+    dictationId,
     isNativeEcho,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
@@ -305,6 +303,18 @@ export function ComposerEditor({
     forceNativeEventRender((sequence) => sequence + 1);
     return edit;
   };
+  useImperativeHandle(ref, () => ({
+    focus: () => settleViewCommand(nativeRef.current?.focus()),
+    blur: () => settleViewCommand(nativeRef.current?.blur()),
+    setSelection: (nextSelection) =>
+      settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
+    flushPendingInput: async () => {
+      const state = await nativeRef.current?.readState?.().catch(() => undefined);
+      if (state && state.pasteEventCount <= mostRecentEventCountRef.current) {
+        applyNativeChange(state);
+      }
+    },
+  }));
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();
   const themeJson = JSON.stringify({
     ...createNativeComposerTheme(theme),

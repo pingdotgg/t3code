@@ -30,6 +30,7 @@ import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request
 import { environmentComposerContext } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
+  type ComposerDraftInsertion,
   getComposerDraftSnapshot,
   setComposerDraftContext,
   useComposerDraftSelection,
@@ -588,10 +589,14 @@ export function useComposerCommandMenu({
     return [];
   })();
 
-  const onSelect = (item: ComposerCommandItem) => {
+  const onSelect = (item: ComposerCommandItem, live?: ComposerDraftInsertion) => {
     if (!trigger) return;
+    const text = live?.text ?? draftMessage;
+    const active =
+      live && text !== draftMessage ? detectComposerMenuTrigger(text, live.end) : trigger;
+    if (!active || active.kind !== trigger.kind) return;
     if (item.type === "environment") {
-      if (!ownerKey || trigger.kind !== "path") return;
+      if (!ownerKey || active.kind !== "path") return;
       const record = environmentComposerContext(item.environmentId, item.label);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
@@ -603,9 +608,9 @@ export function useComposerCommandMenu({
         return;
       }
       const result = replaceTextRange(
-        draftMessage,
-        trigger.rangeStart,
-        trigger.rangeEnd,
+        text,
+        active.rangeStart,
+        active.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
@@ -620,7 +625,7 @@ export function useComposerCommandMenu({
       return;
     }
     if (item.type === "thread") {
-      if (!ownerKey || trigger.kind !== "path") return;
+      if (!ownerKey || active.kind !== "path") return;
       const shell = threadShells.find(
         (candidate) =>
           candidate.environmentId === item.thread.environmentId &&
@@ -638,9 +643,9 @@ export function useComposerCommandMenu({
         return;
       }
       const result = replaceTextRange(
-        draftMessage,
-        trigger.rangeStart,
-        trigger.rangeEnd,
+        text,
+        active.rangeStart,
+        active.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
@@ -657,7 +662,7 @@ export function useComposerCommandMenu({
     if (item.type === "pull-request") {
       if (
         !ownerKey ||
-        trigger.kind !== "pull-request" ||
+        active.kind !== "pull-request" ||
         !items.some((candidate) => candidate.id === item.id)
       )
         return;
@@ -673,9 +678,9 @@ export function useComposerCommandMenu({
         return;
       }
       const result = replaceTextRange(
-        draftMessage,
-        trigger.rangeStart,
-        trigger.rangeEnd,
+        text,
+        active.rangeStart,
+        active.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
@@ -689,7 +694,7 @@ export function useComposerCommandMenu({
     }
 
     const clearTriggerThen = (action: () => void) => {
-      const cleared = replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, "");
+      const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
       action();
@@ -711,7 +716,7 @@ export function useComposerCommandMenu({
       return;
     }
 
-    const result = resolveComposerCommandSelection({ draftMessage, trigger, item });
+    const result = resolveComposerCommandSelection({ draftMessage: text, trigger: active, item });
     setSelection({ start: result.cursor, end: result.cursor });
     onChangeDraftMessage(result.text);
   };
