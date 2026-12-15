@@ -4962,7 +4962,12 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return h.div.attr("data-timeline-row", "worktree-setup").children(
         WorktreeSetupCard(h, {
           key: row.id,
-          props: { threadId: props.threadId, snapshot: row.snapshot, embedded: row.embedded },
+          props: {
+            threadId: props.threadId,
+            snapshot: row.snapshot,
+            embedded: row.embedded,
+            projectRoot: props.cwd,
+          },
           onEmit: (event) =>
             props.readOnly
               ? undefined

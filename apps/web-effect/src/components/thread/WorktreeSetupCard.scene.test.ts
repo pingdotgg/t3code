@@ -80,6 +80,33 @@ it.effect("a running setup shows its script's output and offers Cancel and Open 
   }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
 );
 
+it.effect(
+  "while the server checks the project, the card names the project and offers no Cancel, as apps/web (#54929)",
+  () =>
+    Effect.gen(function* () {
+      const checking = snapshot("running", "pending", []);
+      const s = yield* HtmlScene.make(WorktreeSetupCard, {
+        threadId,
+        snapshot: {
+          ...checking,
+          branch: null,
+          baseRef: null,
+          worktreePath: null,
+          setupScript: null,
+          stages: [stage("check-project", "running"), ...checking.stages],
+        },
+        embedded: false,
+        projectRoot: "/work/demo",
+      });
+      s.expectMount(ObserveVisibleAnimation({}))
+        .expect(button("Cancel"))
+        .toBeAbsent()
+        .click(button("Details"))
+        .expect(Locator.text("/work/demo"))
+        .toExist();
+    }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+);
+
 it.effect("a failed setup script keeps its last output and drops Cancel", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(WorktreeSetupCard, {

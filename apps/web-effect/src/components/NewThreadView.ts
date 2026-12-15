@@ -1985,9 +1985,13 @@ const launchStep = (
     return { patch: { error: msg("Choose a project above to start a thread") }, commands: [] };
   const primary = resolveModel(model, props, facts, now);
   if (!primary) return { patch: { error: msg("No model to start.") }, commands: [] };
-  // apps/web's send: until git status loads the folder counts as a repository, which would refuse
-  // a plain folder's worktree send for want of a base branch, so the send waits for the status.
+  // Until git status loads the folder may or may not be a repository. A server that checks it
+  // itself takes the launch without a base; an older one needs it, so the send waits for status.
+  const baseCheckedByServer =
+    !checkoutStatusSettled(queries) &&
+    facts.config?.environment.capabilities.worktreeLaunchWithoutBaseRef === true;
   if (
+    !baseCheckedByServer &&
     !checkoutStatusSettled(queries) &&
     (model.envMode === "worktree" || extraModelsOf(model, facts).length > 0) &&
     model.selectedBranch === null &&
@@ -1996,7 +2000,8 @@ const launchStep = (
   ) {
     return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
   }
-  const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
+  const needsDefaultBase =
+    !baseCheckedByServer && needsDefaultWorktreeBase(model, project, facts, queries);
   // apps/web writes the default base once the refs load; a send before then waits for them.
   if (needsDefaultBase && listedRefsOf(model, project) === null) {
     return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
@@ -2020,28 +2025,37 @@ const launchStep = (
   const wantsWorktree =
     (model.envMode === "worktree" || extras.length > 0) && model.worktreePath === null;
   // apps/web's missingWorktreeBaseBranch: a chosen New worktree never quietly runs locally.
-  if (model.envMode === "worktree" && isRepo && branch === null && !model.scratch) {
+  if (
+    model.envMode === "worktree" &&
+    isRepo &&
+    branch === null &&
+    !model.scratch &&
+    !baseCheckedByServer
+  ) {
     return {
       patch: { error: msg("Select a base branch before sending in New worktree mode.") },
       commands: [],
     };
   }
   // The launch needs a base; `HEAD` leaves each repository on its own default branch.
-  const baseRef = isRepo
+  const baseRef = baseCheckedByServer
     ? branch
-    : offersWorktree
-      ? rememberedFor(model, project).baseBranch || "HEAD"
-      : null;
+    : isRepo
+      ? branch
+      : offersWorktree
+        ? rememberedFor(model, project).baseBranch || "HEAD"
+        : null;
+  const plainProjectBaseRef = rememberedFor(model, project).baseBranch;
   const strategyRepositories = repositorySelection(
     model,
     project,
     repositories,
   ).strategyRepositories;
   const workspace =
-    wantsWorktree && baseRef !== null
+    wantsWorktree && (baseRef !== null || baseCheckedByServer)
       ? {
           type: "worktree" as const,
-          baseRef,
+          ...(baseRef !== null ? { baseRef } : plainProjectBaseRef ? { plainProjectBaseRef } : {}),
           ...(model.startFromOrigin ? { startFromOrigin: true } : {}),
           ...(strategyRepositories === undefined ? {} : { repositories: strategyRepositories }),
         }

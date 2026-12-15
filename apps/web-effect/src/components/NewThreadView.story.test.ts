@@ -1036,6 +1036,32 @@ describe("NewThreadView", () => {
       }),
   );
 
+  it.effect(
+    "a New worktree send to a server that checks the project itself goes before git status, as apps/web (#54929)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* pendingStatusStory;
+        const base = config({});
+        s.loaded("config", {
+          ...base,
+          environment: {
+            ...base.environment,
+            capabilities: { ...base.environment.capabilities, worktreeLaunchWithoutBaseRef: true },
+          },
+        });
+        s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" })).send(submitted);
+        assert.isNull(s.model.heldSend);
+        s.resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout()).expectExact(
+          LaunchThreads,
+        );
+        assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+          type: "worktree",
+          startFromOrigin: true,
+        });
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+  );
+
   it.effect("a send that needs no base branch goes before git status arrives", () =>
     Effect.gen(function* () {
       const s = yield* pendingStatusStory;

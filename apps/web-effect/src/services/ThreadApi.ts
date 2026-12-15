@@ -1537,7 +1537,9 @@ const make = Effect.gen(function* () {
           );
           // The server drops a finished setup; holding it keeps its result in the timeline.
           const live = rpc
-            .follow((client) => client[WS_METHODS.subscribeWorktreeSetup]({ threadId }))
+            .follow((client) =>
+              client[WS_METHODS.subscribeWorktreeSetup]({ threadId, includeProjectCheck: true }),
+            )
             .pipe(
               Stream.scan(() => null as HeldWorktreeSetup | null, holdWorktreeSetupSnapshot),
               Stream.map((held) => held?.snapshot ?? null),

@@ -283,7 +283,10 @@ export const WorkspaceStrategy = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("worktree"),
-    baseRef: Schema.String,
+    /** Absent while the project's git status is unknown: the server checks it and picks one. */
+    baseRef: Schema.optionalKey(Schema.String),
+    /** The base a plain folder's repositories start from, when the server finds it is one. */
+    plainProjectBaseRef: Schema.optionalKey(Schema.String),
     branch: Schema.optional(Schema.String),
     /** Start from the base branch's remote commit. */
     startFromOrigin: Schema.optional(Schema.Boolean),

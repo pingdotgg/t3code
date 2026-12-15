@@ -46,6 +46,8 @@ export const WorktreeSetupCardProps = Schema.Struct({
   snapshot: WorktreeSetupSnapshot,
   /** The folded form once the agent has started: one summary row, no Cancel. */
   embedded: Schema.Boolean,
+  /** The project folder, named in Details while the server checks it. */
+  projectRoot: Schema.optional(Schema.String),
 });
 
 /**
@@ -226,7 +228,7 @@ function outputTail(h: H, lines: ReadonlyArray<string>, failed: boolean) {
     );
 }
 
-function details(h: H, m: M, snapshot: WorktreeSetupSnapshot) {
+function details(h: H, m: M, snapshot: WorktreeSetupSnapshot, projectRoot: string | undefined) {
   const term = (label: string) => h.dt.class("text-foreground/80").children(label);
   const value = (text: string) =>
     h.dd.class("min-w-0 truncate font-mono").attr("title", text).children(text);
@@ -235,6 +237,7 @@ function details(h: H, m: M, snapshot: WorktreeSetupSnapshot) {
       "mt-1 mb-1.5 ml-8 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground",
     )
     .children(
+      ...(projectRoot ? [term(m(msg("Project"))), value(projectRoot)] : []),
       ...(snapshot.branch ? [term(m(msg("Branch"))), value(snapshot.branch)] : []),
       ...(snapshot.baseRef
         ? [term(m(msg({ context: "git base branch" })`Base`)), value(snapshot.baseRef)]
@@ -317,6 +320,10 @@ export const WorktreeSetupCard = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const { snapshot, embedded } = h.props;
       const running = snapshot.phase === "running";
+      // The server is still checking the project: there is no setup to cancel yet.
+      const checkingProject = snapshot.stages.some(
+        (stage) => stage.id === "check-project" && stage.status === "running",
+      );
       const setupStage = snapshot.stages.find((stage) => stage.id === "setup-script");
       const terminalId = snapshot.setupScript?.terminalId ?? null;
       const showTerminal =
@@ -374,11 +381,13 @@ export const WorktreeSetupCard = Html.component({
                     WorktreeSetupCardMessage.PressedOpenTerminal({ terminalId }),
                   )
                 : null,
-              !embedded && running
+              !embedded && running && !checkingProject
                 ? actionButton(h, m(msg("Cancel")), X, WorktreeSetupCardMessage.PressedCancel())
                 : null,
             ),
-          model.detailsOpen ? details(h, m, snapshot) : null,
+          model.detailsOpen
+            ? details(h, m, snapshot, checkingProject ? h.props.projectRoot : undefined)
+            : null,
         );
     },
   })
