@@ -40,6 +40,30 @@ interface ProviderSetupSectionProps {
   readonly displayName: string;
   // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH.
   readonly managedRuntime?: boolean;
+  // Saves a new Antigravity sign-in method, for the Gemini Enterprise fix-it prompt.
+  readonly onAuthMethodChange?: ((authMethod: AntigravityAuthMethod) => void) | undefined;
+}
+
+// The last runtime confirmed to advertise `oauth-business`; 1.5.30 no longer does.
+const LAST_ANTIGRAVITY_ENTERPRISE_SIGN_IN = [1, 5, 27] as const;
+
+/**
+ * Whether a Gemini Enterprise (`oauth-business`) config needs moving to Google sign-in. An unknown
+ * runtime version counts as new, because the managed runtime updates itself.
+ */
+export function antigravityEnterpriseSignInMoved(
+  authMethod: AntigravityAuthMethod | undefined,
+  runtimeVersion: string | null | undefined,
+): boolean {
+  if (authMethod !== "oauth-business") return false;
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(runtimeVersion ?? "");
+  if (match === null) return true;
+  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (let index = 0; index < 3; index++) {
+    const difference = parsed[index]! - LAST_ANTIGRAVITY_ENTERPRISE_SIGN_IN[index]!;
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
 }
 
 export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMethod {
@@ -78,6 +102,23 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
           </div>
         }
       />
+      {!props.readOnly &&
+      props.onAuthMethodChange !== undefined &&
+      antigravityEnterpriseSignInMoved(props.authMethod, props.provider?.version) ? (
+        <SettingsRow
+          title={gt`Gemini Enterprise sign-in moved`}
+          description={gt`Antigravity 1.5.30 removed the separate Gemini Enterprise sign-in, so sessions can't start. Switch to Google account, sign in with your Workspace account, and choose your Gemini Enterprise plan.`}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => props.onAuthMethodChange?.("oauth-personal")}
+            >
+              {gt`Switch to Google account`}
+            </Button>
+          }
+        />
+      ) : null}
       {props.readOnly ? (
         <SettingsRow title={gt`Setup unavailable`} description={gt`Provider setup is read-only.`} />
       ) : props.provider?.setup === undefined ? (

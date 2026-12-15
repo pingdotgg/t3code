@@ -1,9 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+import { ChildProcessSpawner } from "effect/process";
 import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -16,6 +20,7 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
+  makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
@@ -552,5 +557,83 @@ describe("readAntigravityProfileMcpNames", () => {
 
       expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("Antigravity authentication against the runtime's advertised methods", () => {
+  const startWith = (authMethod: "oauth-business" | "oauth-personal", advertised: string) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-auth-" });
+      const requestLog = path.join(logs, "requests.ndjson");
+      const runtime = yield* makeAntigravityAcpRuntime({
+        cwd: process.cwd(),
+        authMethod,
+        childProcessSpawner,
+        spawn: {
+          command: process.execPath,
+          args: [mockAgentPath],
+          cwd: process.cwd(),
+          env: {
+            T3_ACP_ANTIGRAVITY: "1",
+            T3_ACP_ANTIGRAVITY_AUTH_METHODS: advertised,
+            T3_ACP_REQUEST_LOG_PATH: requestLog,
+          },
+        },
+      });
+      const result = yield* Effect.result(runtime.start());
+      const methods = (yield* fileSystem.readFileString(requestLog))
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as { method?: string; params?: { methodId?: string } });
+      return {
+        result,
+        authenticated: methods
+          // ACP v1 `authenticate`; v2 `auth/login`.
+          .filter((request) => request.method === "authenticate" || request.method === "auth/login")
+          .map((request) => request.params?.methodId),
+      };
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+  // `initialize` authMethods of the managed 1.5.27 and 1.5.30 runtimes.
+  const v1527 = "oauth-personal,oauth-business,gemini-api-key,agent-platform";
+  const v1530 = "oauth-personal,gemini-api-key,agent-platform";
+
+  it.live(
+    "fails a Gemini Enterprise config on 1.5.30 with a Settings fix, not a protocol error",
+    () =>
+      Effect.gen(function* () {
+        const { result, authenticated } = yield* startWith("oauth-business", v1530);
+        expect(authenticated).toEqual([]);
+        expect(Result.isFailure(result)).toBe(true);
+        if (!Result.isFailure(result)) return;
+        expect(result.failure).toBeInstanceOf(EffectAcpErrors.AcpTransportError);
+        if (result.failure._tag !== "AcpTransportError") return;
+        const detail = result.failure.detail;
+        expect(detail).toContain("Settings");
+        expect(detail).toContain("Google account");
+        expect(detail).not.toContain("Unsupported auth method");
+      }),
+  );
+
+  it.live("keeps Gemini Enterprise sign-in on 1.5.27, which still offers it", () =>
+    Effect.gen(function* () {
+      const { result, authenticated } = yield* startWith("oauth-business", v1527);
+      expect(authenticated).toEqual(["oauth-business"]);
+      expect(Result.isSuccess(result)).toBe(true);
+    }),
+  );
+
+  it.live("signs in with Google on 1.5.30", () =>
+    Effect.gen(function* () {
+      const { result, authenticated } = yield* startWith("oauth-personal", v1530);
+      expect(authenticated).toEqual(["oauth-personal"]);
+      expect(Result.isSuccess(result)).toBe(true);
+    }),
   );
 });

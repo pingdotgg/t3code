@@ -139,6 +139,79 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
 }
 
 /**
+ * Antigravity 1.5.30 dropped the `oauth-business` ACP method: Gemini Enterprise accounts now use
+ * the same Google sign-in (`oauth-personal`, "Continue with Google") and then pick their
+ * Enterprise plan in the CLI's plan picker.
+ */
+const ANTIGRAVITY_ENTERPRISE_SIGN_IN_MOVED_MESSAGE =
+  "This Antigravity runtime no longer offers a separate Gemini Enterprise sign-in. " +
+  "In Settings > Providers > Antigravity, set Sign-in method to Google account, " +
+  "then sign in with your Workspace account and choose your Gemini Enterprise plan.";
+
+export type AntigravityAuthenticateMethod =
+  | { readonly _tag: "Use"; readonly methodId: AntigravityAuthMethod }
+  | { readonly _tag: "Unsupported"; readonly detail: string };
+
+/**
+ * Picks the ACP `authenticate` method from what the runtime advertised in `initialize`.
+ * Runtimes that list nothing, and older ones that accept key-based methods without listing them,
+ * keep the configured method.
+ */
+export function resolveAntigravityAuthenticateMethod(
+  configured: AntigravityAuthMethod,
+  advertised: ReadonlyArray<{ readonly id: string; readonly name?: string }> | undefined,
+): AntigravityAuthenticateMethod {
+  if (
+    advertised === undefined ||
+    advertised.length === 0 ||
+    advertised.some((method) => method.id === configured) ||
+    configured === "gemini-api-key" ||
+    configured === "agent-platform"
+  ) {
+    return { _tag: "Use", methodId: configured };
+  }
+  if (configured === "oauth-business" && advertised.some((m) => m.id === "oauth-personal")) {
+    return { _tag: "Unsupported", detail: ANTIGRAVITY_ENTERPRISE_SIGN_IN_MOVED_MESSAGE };
+  }
+  const offered = advertised
+    .map((method) => antigravityAuthMethodLabel(method.id))
+    .filter((label): label is string => label !== undefined);
+  return {
+    _tag: "Unsupported",
+    detail:
+      `This Antigravity runtime does not offer ${antigravityAuthLabel(configured)} sign-in. ` +
+      `In Settings > Providers > Antigravity, choose another Sign-in method` +
+      (offered.length > 0 ? ` (${offered.join(", ")}).` : "."),
+  };
+}
+
+function antigravityAuthMethodLabel(id: string): string | undefined {
+  switch (id) {
+    case "oauth-personal":
+    case "oauth-business":
+    case "gemini-api-key":
+    case "agent-platform":
+      return antigravityAuthLabel(id);
+    default:
+      return undefined;
+  }
+}
+
+/** Turns the runtime's bare `Unsupported auth method` reply into the Settings fix. */
+export function antigravityAuthenticateErrorDetail(
+  configured: AntigravityAuthMethod,
+  error: unknown,
+): string | undefined {
+  if (!isAcpRequestError(error) || !error.errorMessage.startsWith("Unsupported auth method")) {
+    return undefined;
+  }
+  return configured === "oauth-business"
+    ? ANTIGRAVITY_ENTERPRISE_SIGN_IN_MOVED_MESSAGE
+    : `This Antigravity runtime does not offer ${antigravityAuthLabel(configured)} sign-in. ` +
+        "In Settings > Providers > Antigravity, choose another Sign-in method.";
+}
+
+/**
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */

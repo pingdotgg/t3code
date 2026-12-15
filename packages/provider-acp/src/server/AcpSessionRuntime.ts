@@ -140,6 +140,13 @@ export interface AcpSessionRuntimeOptions {
   readonly authMethodId?: string;
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
+  /**
+   * Chooses the eager `authenticate` method from the runtime's `initialize` answer, or fails with an
+   * actionable error when the configured method is gone. Defaults to `authMethodId`.
+   */
+  readonly resolveEagerAuthMethodId?: (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+  ) => Effect.Effect<string, EffectAcpErrors.AcpError>;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
@@ -2551,7 +2558,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       // The configured method is authoritative here: Antigravity accepts
       // methods (API key, Vertex) it does not list in `initialize`.
       const authenticatePayload = {
-        methodId: options.authMethodId ?? "",
+        methodId:
+          options.resolveEagerAuthMethodId === undefined
+            ? (options.authMethodId ?? "")
+            : yield* options.resolveEagerAuthMethodId(initializeResult),
       } satisfies EffectAcpSchema.AuthenticateRequest;
       yield* runLoggedRequest(
         "authenticate",

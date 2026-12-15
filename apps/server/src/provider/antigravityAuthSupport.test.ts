@@ -23,6 +23,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  resolveAntigravityAuthenticateMethod,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -576,4 +577,80 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
     }),
   );
+});
+
+// `initialize` authMethods, captured from the managed runtimes with `antigravity acp`.
+const antigravity1527AuthMethods = [
+  { id: "oauth-personal", name: "Log in with Google" },
+  { id: "oauth-business", name: "Log in with Gemini Enterprise" },
+  { id: "gemini-api-key", name: "Gemini API key" },
+  { id: "agent-platform", name: "Gemini Enterprise Agent Platform" },
+];
+const antigravity1530AuthMethods = [
+  { id: "oauth-personal", name: "Continue with Google" },
+  { id: "gemini-api-key", name: "Gemini API key" },
+  { id: "agent-platform", name: "Gemini Enterprise Agent Platform" },
+];
+
+describe("resolveAntigravityAuthenticateMethod", () => {
+  it("keeps Gemini Enterprise on a runtime that still advertises it", () => {
+    expect(
+      resolveAntigravityAuthenticateMethod("oauth-business", antigravity1527AuthMethods),
+    ).toEqual({ _tag: "Use", methodId: "oauth-business" });
+  });
+
+  it("explains how to switch when the runtime dropped Gemini Enterprise sign-in", () => {
+    const resolved = resolveAntigravityAuthenticateMethod(
+      "oauth-business",
+      antigravity1530AuthMethods,
+    );
+    expect(resolved._tag).toBe("Unsupported");
+    if (resolved._tag !== "Unsupported") return;
+    expect(resolved.detail).toContain("Gemini Enterprise");
+    expect(resolved.detail).toContain("Settings");
+    expect(resolved.detail).toContain("Google account");
+    expect(resolved.detail).not.toContain("Unsupported auth method");
+  });
+
+  it("uses Google sign-in on both runtimes", () => {
+    for (const authMethods of [antigravity1527AuthMethods, antigravity1530AuthMethods]) {
+      expect(resolveAntigravityAuthenticateMethod("oauth-personal", authMethods)).toEqual({
+        _tag: "Use",
+        methodId: "oauth-personal",
+      });
+    }
+  });
+
+  it("trusts the configured method when the runtime lists none", () => {
+    expect(resolveAntigravityAuthenticateMethod("oauth-business", undefined)).toEqual({
+      _tag: "Use",
+      methodId: "oauth-business",
+    });
+    expect(resolveAntigravityAuthenticateMethod("oauth-business", [])).toEqual({
+      _tag: "Use",
+      methodId: "oauth-business",
+    });
+  });
+
+  it("still sends key-based methods an older runtime accepts without listing", () => {
+    const googleOnly = [{ id: "oauth-personal", name: "Log in with Google" }];
+    expect(resolveAntigravityAuthenticateMethod("gemini-api-key", googleOnly)).toEqual({
+      _tag: "Use",
+      methodId: "gemini-api-key",
+    });
+    expect(resolveAntigravityAuthenticateMethod("agent-platform", googleOnly)).toEqual({
+      _tag: "Use",
+      methodId: "agent-platform",
+    });
+  });
+
+  it("names the method and the fix when Google sign-in itself is missing", () => {
+    const resolved = resolveAntigravityAuthenticateMethod("oauth-personal", [
+      { id: "gemini-api-key", name: "Gemini API key" },
+    ]);
+    expect(resolved._tag).toBe("Unsupported");
+    if (resolved._tag !== "Unsupported") return;
+    expect(resolved.detail).toContain("Google account");
+    expect(resolved.detail).toContain("Settings");
+  });
 });

@@ -162,9 +162,9 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     ),
   ],
   [
-    "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+    "Google account uses your existing plan, including Gemini Enterprise: sign in with your Workspace account and choose your Enterprise plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
     msg(
-      "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+      "Google account uses your existing plan, including Gemini Enterprise: sign in with your Workspace account and choose your Enterprise plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
     ),
   ],
   [

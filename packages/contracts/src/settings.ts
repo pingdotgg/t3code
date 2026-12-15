@@ -931,7 +931,8 @@ export type ClaudeSettings = typeof ClaudeSettings.Type;
 
 export const ANTIGRAVITY_AUTH_METHODS = [
   { value: "oauth-personal", label: "Google account" },
-  { value: "oauth-business", label: "Gemini Enterprise" },
+  // Antigravity 1.5.30 dropped this method; Enterprise accounts sign in with Google instead.
+  { value: "oauth-business", label: "Gemini Enterprise (Antigravity 1.5.27 and earlier)" },
   { value: "gemini-api-key", label: "Gemini API key" },
   { value: "agent-platform", label: "Agent Platform (Vertex AI)" },
 ] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
@@ -955,7 +956,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Sign-in method",
         description:
-          "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+          "Google account uses your existing plan, including Gemini Enterprise: sign in with your Workspace account and choose your Enterprise plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
         providerSettingsForm: {
           control: "select",
           options: ANTIGRAVITY_AUTH_METHODS,
