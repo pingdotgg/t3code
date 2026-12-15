@@ -375,9 +375,9 @@ describe("GitHubSourceControlProvider remote web host", () => {
       remotes: remotesOutput(["origin", remoteUrl]),
       fetchedUrl,
       api: {
-        // Signed in to github.com and to one proxy whose name does not say GitHub.
+        // Signed in to github.com and two proxies; not to the mirrors.
         credential: (host) =>
-          host === "github.com" || host === "git.acme.test:8443"
+          ["github.com", "github.proxy.example", "git.acme.test:8443"].includes(host)
             ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` })
             : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
       },
@@ -399,8 +399,9 @@ describe("GitHubSourceControlProvider remote web host", () => {
       for (const [fetched, host] of [
         ["https://github.proxy.example/acme/web.git\n", "github.proxy.example"],
         ["https://git.acme.test:8443/acme/web.git\n", "git.acme.test:8443"],
-        // No credential for an unrecognised host: it is not GitHub's.
+        // A fetch-only mirror without a credential keeps the configured host, whatever its name.
         ["https://mirror.acme.test/acme/web.git\n", "github.com"],
+        ["https://github.mirror.example/acme/web.git\n", "github.com"],
       ] as const) {
         assert.strictEqual(yield* resolveWith(fetched), host, fetched);
       }

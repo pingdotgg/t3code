@@ -1130,13 +1130,13 @@ export const make = Effect.gen(function* () {
       context,
     }) {
       const fetched = yield* Cache.get(fetchedRemoteUrls, `${cwd}\u0000${context.remoteName}`);
+      const configured = gitHubApiHostForRemote(context.remoteUrl);
       const fetchedHost = /^https?:\/\//iu.test(fetched)
         ? URL.parse(fetched)?.host.toLowerCase()
         : undefined;
-      if (fetchedHost) {
-        const recognized = gitHubApiHostForRemote(fetched);
-        if (recognized !== null) return recognized;
-        // A proxy on a custom domain is GitHub when the user holds a credential for it.
+      // A fetch-only mirror must not replace a working API host, whatever its name says: the
+      // rewritten host serves pull requests only when the user holds a credential for it.
+      if (fetchedHost && fetchedHost !== configured) {
         const known = yield* api.credential(fetchedHost).pipe(
           Effect.as(true),
           Effect.catchTags({
@@ -1150,7 +1150,7 @@ export const make = Effect.gen(function* () {
         );
         if (known) return fetchedHost;
       }
-      return gitHubApiHostForRemote(context.remoteUrl);
+      return configured;
     }),
     // GitHub matches bare heads; read a full page to disambiguate forks by owner. A default branch
     // collides with most forks, so its owner-qualified lookup has GitHub filter by owner instead.
