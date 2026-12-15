@@ -99,10 +99,13 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
-  it.each(["photo.heic", "photo.jfif"])("recognizes image preview path %s", (path) => {
-    expect(isWorkspaceImagePreviewPath(path)).toBe(true);
-    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-  });
+  it.each(["photo.heic", "photo.jfif", "spinner.apng"])(
+    "recognizes image preview path %s",
+    (path) => {
+      expect(isWorkspaceImagePreviewPath(path)).toBe(true);
+      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+    },
+  );
 
   it("serves a .jfif photo as JPEG", () => {
     expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");
@@ -166,7 +169,12 @@ describe("attachment preview classification", () => {
     ["t3code.desktop", "application/x-desktop", "text"],
     ["player.gd", "", "text"],
     ["water.gdshader", "", "text"],
+    ["blur.frag", "", "text"],
+    ["compute.wgsl", "application/octet-stream", "text"],
+    ["shade.metal", "", "text"],
     ["project.godot", "application/octet-stream", "text"],
+    ["config.nu", "application/x-nuscript", "text"],
+    ["schema.cue", "application/x-cue", "text"],
     ["api.raml", "application/raml+yaml", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],

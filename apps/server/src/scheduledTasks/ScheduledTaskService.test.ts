@@ -647,6 +647,7 @@ it.effect.each([
     lateFallback: true,
   },
   { status: "interrupted", error: "The run was stopped.", mode: "queue", heldWarning: false },
+  { status: "completed", error: null, mode: "queue", heldWarning: false },
   { status: "completed", error: null, mode: "queue", heldWarning: true },
   // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
   {
@@ -754,6 +755,8 @@ it.effect.each([
       const records = yield* threadManagement.getThreadRecords(threadId, ["runs", "messages"]);
       const taskMessage = records.messages.find((message) => message.scheduledTaskId === task.id)!;
       const trackedRun = records.runs.find((run) => run.id === taskMessage.runId)!;
+
+      assert.isTrue((yield* service.list()).tasks[0]?.lastRunInProgress);
 
       if (outcome.heldWarning) {
         yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed',
@@ -885,7 +888,10 @@ it.effect.each([
       const finalTask = Option.getOrUndefined(
         yield* service.subscribeList().pipe(
           Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-          Stream.filter((current) => current?.lastRunError === outcome.error),
+          Stream.filter(
+            (current) =>
+              current?.lastRunError === outcome.error && current.lastRunInProgress !== true,
+          ),
           Stream.runHead,
         ),
       );

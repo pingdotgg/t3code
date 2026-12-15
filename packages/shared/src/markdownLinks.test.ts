@@ -33,6 +33,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    ["api/Pipfile", "api/Pipfile"],
     // punctuation that names a file in a link destination is syntax in code
     ["!dist/index.js", null],
     ["src/a.ts,src/b.ts", null],
@@ -62,6 +63,10 @@ describe("inlineCodeFilePathCandidate", () => {
 });
 
 describe("parseMarkdownFileLink", () => {
+  it("links a bare extensionless build file name", () => {
+    expect(parseMarkdownFileLink("Pipfile")).toEqual({ path: "Pipfile" });
+  });
+
   it.each([
     ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
@@ -73,6 +78,7 @@ describe("parseMarkdownFileLink", () => {
     ["a,b.md", "a,b.md"],
     ["hi!.md", "hi!.md"],
     ["odd/C%23.md", "odd/C#.md"],
+    [".gitignore:3", ".gitignore"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
@@ -306,12 +312,14 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     "src/routes/{-$locale}/about.tsx",
     "src/routes/{-$locale}.about.tsx:3:5",
     "src/routes/files/{$}.tsx",
+    "posts.{-$category}.tsx:3",
+    "files.{$}.tsx#L10",
   ])("links the param route %s in inline code and markdown", (route) => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test(route)).toBe(true);
     expect(parseMarkdownFileLink(route)).not.toBeNull();
   });
 
-  it.each(["${dir}/file.ts", "${$locale}/file.ts"])(
+  it.each(["${dir}/file.ts", "${$locale}/file.ts", "${dir}.ts:3", "${$locale}.ts:3"])(
     "keeps the template expression %s out of inline code and markdown file links",
     (text) => {
       expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
