@@ -1261,10 +1261,13 @@ export function scriptPunctuationAfterAscii(text: string): number {
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 // A separator right before `/` starts the next path, so `/a.md,/b.md` is two paths.
-const BARE_ABSOLUTE_PATH = new RegExp(
-  `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(\\/(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
-  "gu",
-);
+const bareAbsolutePath = (root: string) =>
+  new RegExp(
+    `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})((?:${root})(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
+    "gu",
+  );
+const BARE_ABSOLUTE_PATH = bareAbsolutePath("\\/");
+const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath("\\/|[A-Za-z]:[\\\\/]");
 
 // Bare prose paths need a filesystem root or a position, so `/api/users.json` stays a route,
 // and a file-shaped last segment.
@@ -1288,7 +1291,9 @@ function bareFilePath(source: string): string | null {
   const path = source.slice(0, end);
   // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
   if (path.endsWith("/") && source.startsWith("...", end)) return null;
+  const drive = isWindowsDrivePath(path);
   if (
+    !drive &&
     !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
     !POSITION_SUFFIX_PATTERN.test(path)
   )
@@ -1296,7 +1301,7 @@ function bareFilePath(source: string): string | null {
   // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
   const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
   const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
-  const basename = filePath.slice(filePath.lastIndexOf("/") + 1);
+  const basename = filePath.slice(nameStart(filePath, drive));
   if (
     !POSITION_SUFFIX_PATTERN.test(path) &&
     !FILE_EXTENSION_PATTERN.test(basename) &&
@@ -1309,22 +1314,33 @@ function bareFilePath(source: string): string | null {
   return path;
 }
 
-export function absoluteFilePathMatches(text: string): Array<{ index: number; path: string }> {
+// A drive path separates with `\` as well as `/`.
+const nameStart = (path: string, drive: boolean) =>
+  Math.max(path.lastIndexOf("/"), drive ? path.lastIndexOf("\\") : -1) + 1;
+
+/** Bare absolute file paths in prose. Drive paths (`C:\x`) count unless the host cannot open
+ * them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
+ * separator and not an escape. */
+export function absoluteFilePathMatches(
+  text: string,
+  windowsDrivePaths?: boolean,
+): Array<{ index: number; path: string }> {
   const paths: Array<{ index: number; path: string }> = [];
-  for (const match of text.matchAll(BARE_ABSOLUTE_PATH)) {
+  const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
+  for (const match of text.matchAll(pattern)) {
     const cut = scriptPunctuationAfterAscii(match[2]!);
     const source = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
     // A file name may hold a dash (`a.md—b.md`), so only a candidate that is not a file
     // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
     // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
     // dashes and the first one are tried so a long run of dashes stays linear.
-    const nameStart = source.lastIndexOf("/") + 1;
+    const start = nameStart(source, isWindowsDrivePath(source));
     let path = bareFilePath(source);
     if (path === null) {
-      const dashes = [...source.slice(nameStart).matchAll(/[\u2013\u2014]/gu)];
+      const dashes = [...source.slice(start).matchAll(/[\u2013\u2014]/gu)];
       const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
       for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
-        path = bareFilePath(source.slice(0, nameStart + tries[i]!.index));
+        path = bareFilePath(source.slice(0, start + tries[i]!.index));
       }
     }
     if (path) paths.push({ index: match.index + match[1]!.length, path });
