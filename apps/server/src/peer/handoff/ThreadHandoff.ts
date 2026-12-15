@@ -518,10 +518,11 @@ const make = Effect.gen(function* () {
           ),
         ),
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "The conversation could not be read.",
+              cause,
             }),
         ),
       );
@@ -551,10 +552,11 @@ const make = Effect.gen(function* () {
       );
     const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ThreadHandoffError({
             reason: "failed",
             message: "The bundle could not be read.",
+            cause,
           }),
       ),
     );
@@ -567,6 +569,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- the request error names the signed upload URL
             new ThreadHandoffError({
               reason: "failed",
               message: "The linked environment stopped answering mid-upload.",
@@ -643,10 +646,11 @@ const make = Effect.gen(function* () {
               : [];
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "No temp space for the move.",
+              cause,
             }),
         ),
       );
@@ -797,14 +801,16 @@ const make = Effect.gen(function* () {
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
   const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
-    const { thread } = yield* threads
-      .getThreadRecords(threadId, [])
-      .pipe(
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-        ),
-      );
+    const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "not_found",
+            message: "The thread was not found.",
+            cause,
+          }),
+      ),
+    );
     const handoff = thread.handoff;
     if (handoff?.state !== "departing") {
       recovering.delete(threadId);
@@ -829,14 +835,16 @@ const make = Effect.gen(function* () {
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
-      const records = yield* threads
-        .getThreadRecords(threadId, [])
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-          ),
-        );
+      const records = yield* threads.getThreadRecords(threadId, []).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "not_found",
+              message: "The thread was not found.",
+              cause,
+            }),
+        ),
+      );
       const listed = yield* links.list.pipe(
         Effect.mapError(
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
@@ -1266,18 +1274,11 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
+        const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
         yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
-          (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
+          Option.getOrUndefined(snapshot)?.threadIds ?? [],
+          (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
         // Turns that ended from the snapshot on, during that sweep included, still settle.

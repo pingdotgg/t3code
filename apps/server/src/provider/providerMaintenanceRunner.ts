@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -31,6 +32,7 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
+  HOMEBREW_UPDATE_LOCK_KEY,
   invalidateLatestProviderVersion,
   makeTargetedProviderUpdateAction,
   resolveLatestProviderUpdateAction,
@@ -105,19 +107,43 @@ const needsOpenCodeServerRestart = (providers: ReadonlyArray<ServerProvider>) =>
 const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceRunner.runCommand")(
   function* (input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly env?: NodeJS.ProcessEnv;
+    readonly homebrew: boolean;
     readonly onProgress?: (line: string) => Effect.Effect<void>;
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
         // Native updaters pass no env or a single variable, so the server's AppImage runtime is
         // removed here rather than trusted to the caller.
-        const env = {
-          env: { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...input.env },
-          extendEnv: true,
+        const environment = {
+          ...stripAppImageRuntimeEnv(yield* HostProcess.Environment),
+          ...input.env,
         };
+        if (input.homebrew && environment.HOMEBREW_CURLRC === undefined) {
+          // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
+          environment.HOMEBREW_CURLRC = yield* Effect.gen(function* () {
+            const path = yield* input.fileSystem.makeTempFileScoped({
+              prefix: "t3-homebrew-curl-",
+            });
+            yield* input.fileSystem.writeFileString(
+              path,
+              "connect-timeout = 30\nspeed-limit = 1\nspeed-time = 120\n",
+            );
+            return path;
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderMaintenanceCommandError({
+                  message: "Could not configure Homebrew download timeouts.",
+                  cause,
+                }),
+            ),
+          );
+        }
+        const env = { env: environment, extendEnv: true };
         // Windows batch shims require shell dispatch through resolveSpawnCommand.
         const resolved = yield* resolveSpawnCommand(input.command, input.args, env);
         const child = yield* input.spawner
@@ -278,6 +304,8 @@ function commandOutput(result: ProviderMaintenanceCommandResult): string | null 
 
 // Updaters report on stderr, but may follow their error with hints (`claude update`
 // ends with "Try running claude doctor"), so prefer the last line naming an error.
+// npm prints the system error (`EACCES: permission denied, rename …`) mid-output and
+// ends every failure with "npm error A complete log of this run can be found in …".
 function failureReason(result: ProviderMaintenanceCommandResult): string | null {
   const streams = [result.stderr, result.stdout].map((output) =>
     output
@@ -285,8 +313,13 @@ function failureReason(result: ProviderMaintenanceCommandResult): string | null 
       .map(toProgressLine)
       .filter((line) => line !== null),
   );
+  const lastMatching = (matches: (line: string) => boolean) =>
+    streams.map((lines) => lines.findLast(matches)).find(Boolean);
   return (
-    streams.map((lines) => lines.findLast((line) => /error|fail/i.test(line))).find(Boolean) ??
+    lastMatching((line) => /\bE(?!RROR\b)[A-Z]{2,}: /.test(line)) ??
+    lastMatching(
+      (line) => /error|fail/i.test(line) && !/A complete log of this run can be found/.test(line),
+    ) ??
     streams.map((lines) => lines.at(-1)).find(Boolean) ??
     null
   );
@@ -328,6 +361,7 @@ function makeUpdateState(input: {
 /** @public */
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const fileSystem = yield* FileSystem.FileSystem;
   const manifestService = yield* ModelManifest.ModelManifest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -340,8 +374,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   ) =>
     runProviderMaintenanceCommandWithSpawner({
       spawner,
+      fileSystem,
       command: update.executable,
       args: update.args,
+      homebrew: update.lockKey === HOMEBREW_UPDATE_LOCK_KEY,
       onProgress,
       ...(update.env ? { env: update.env } : {}),
     });
@@ -375,11 +411,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     instanceId: ProviderInstanceId,
     provider: ProviderDriverKind,
     lockKey: string,
+    installPath: string | undefined,
   ) =>
     siblingInstances(
       instanceId,
       provider,
-      (capabilities) => capabilities.update?.lockKey === lockKey,
+      (capabilities) =>
+        capabilities.update?.lockKey === lockKey ||
+        (installPath !== undefined && capabilities.installPath === installPath),
     );
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
     makeAlreadyRunningError: () =>
@@ -651,7 +690,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             let postDrainFailure: string | null = null;
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
-                  Effect.andThen(instancesSharingInstallation(instanceId, provider, lockKey)),
+                  Effect.andThen(
+                    instancesSharingInstallation(instanceId, provider, lockKey, fresh.installPath),
+                  ),
                   Effect.flatMap((sharingInstances) =>
                     installationGate.update(
                       sharingInstances,

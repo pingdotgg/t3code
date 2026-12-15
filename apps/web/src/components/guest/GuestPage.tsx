@@ -31,15 +31,14 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -139,6 +138,7 @@ async function fetchGuestHistoryPage(
   shareId: string,
   cursor: string,
 ): Promise<OrchestrationV2ThreadHistoryPage | string> {
+  const m = await getMessages();
   const failed = m(msg("Could not load earlier turns. Try again."));
   try {
     const response = await fetch(
@@ -162,6 +162,7 @@ async function postGuest(
   path: "redeem" | `messages?${string}`,
   body: typeof GuestRedeemRequest.Encoded | FormData,
 ): Promise<string | null> {
+  const m = await getMessages();
   try {
     const response = await fetch(
       `${GUEST_ROUTE_PREFIX}/${path}`,
@@ -180,7 +181,7 @@ async function postGuest(
       onSome: ({ message }) => message,
     });
   } catch {
-    return m(msg("Could not reach the server."));
+    return (await getMessages())(msg("Could not reach the server."));
   }
 }
 
@@ -257,6 +258,7 @@ export function GuestPage() {
 }
 
 function GuestSession({ shareId }: { readonly shareId: string }) {
+  const m = useMessages();
   const gt = useGT();
   const [stream, dispatch] = useReducer(applyGuestStreamEvent, null, () => ({
     ...initialGuestStreamState,
@@ -414,6 +416,7 @@ function NameForm({
           id="guest-name"
           autoFocus
           autoComplete="name"
+          dir="auto"
           maxLength={GUEST_NAME_MAX_LENGTH}
           value={name}
           onChange={(event) => setName(event.target.value)}
@@ -738,6 +741,7 @@ function GuestComposer({
         aria-label={gt({ context: "message input" })`Message`}
         placeholder={gt({ context: "message input" })`Message`}
         rows={2}
+        dir={markdownProseDirection(text)}
         maxLength={GUEST_MESSAGE_MAX_LENGTH}
         value={text}
         onChange={(event) => {

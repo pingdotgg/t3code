@@ -682,20 +682,18 @@ function ChoiceRow(props: {
       }}
       style={{ opacity: props.disabled ? 0.5 : 1 }}
     >
-      {props.icon === undefined ? null : (
-        <Icon name={props.icon} size={18} color={theme.secondary} />
-      )}
+      {props.icon === undefined ? null : <Icon name={props.icon} size={18} color={theme.muted} />}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary}>
+          <Text fontSize={14} color={theme.muted}>
             {props.subtitle}
           </Text>
         )}
       </View>
-      {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }

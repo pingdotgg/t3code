@@ -10,8 +10,10 @@ import {
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+  chatMarkdownImageSources,
   remarkAssistantInsights,
 } from "./markdownPipeline.ts";
+import { markdownImageSizeKey } from "./markdownLinks.ts";
 
 it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   "preserves bare URL boundaries (%s)",
@@ -598,6 +600,7 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   // Only the indentation is added: formatting, code, links and alerts render as without it.
   const inline = "Plan\n   **bold** [link](https://example.com) `code` ~/a and ~~gone~~ /tmp/a.ts";
   const alert = ">  [!NOTE]\n>    indented body";
+  expect(shown(">   [!TIP]`code`")).toBe("  [!TIP]code");
   expect(shown(inline)).toBe("Plan\n   bold link code ~/a and gone /tmp/a.ts");
   expect(shown(alert)).toBe("   indented body");
   for (const markdown of [inline, alert]) {
@@ -686,6 +689,13 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "/tmp/b.ts",
     ]);
     expect(links("<a x>see <a> /tmp/a.ts")).toEqual([]);
+    expect(links('<a href="x">outer [inner](https://other.com) /Users/me/app.ts:42')).toEqual([
+      "https://other.com",
+      "/Users/me/app.ts:42",
+    ]);
+    expect(links('<a href="x">outer[^1] /Users/me/app.ts:42\n\n[^1]: note')).toEqual([
+      "/Users/me/app.ts:42",
+    ]);
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);
@@ -723,4 +733,22 @@ it("links each of two absolute paths joined by punctuation without a space", () 
   ]) {
     expect(links(`${first}${separator}${second}`)).toEqual([first, second]);
   }
+});
+
+// Stored media sizes are keyed on the server from this parse and read back by each client's renderer.
+it("keys image sources by the host path the renderer loads", () => {
+  const markdown = [
+    "![one](./shots/one.png)",
+    '![two](</tmp/my shot.png> "Title")',
+    "![three](./shots/screen\\(1\\).png)",
+    "![four](/tmp/a&amp;b.png)",
+    '<img src="/abs/five&amp;six.webp" width="10">',
+  ].join("\n\n");
+  expect(chatMarkdownImageSources(markdown).map(markdownImageSizeKey)).toEqual([
+    "./shots/one.png",
+    "/tmp/my shot.png",
+    "./shots/screen(1).png",
+    "/tmp/a&b.png",
+    "/abs/five&six.webp",
+  ]);
 });

@@ -2,8 +2,10 @@ import type { Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
-import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
+import { markdownMathRanges, mayContainMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -11,7 +13,9 @@ import {
 } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+// Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectives).freeze();
+const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
 const SENTENCE_END = /[.!?؟۔…:;。！？：；]["'”’)\]]*$/u;
@@ -313,7 +317,7 @@ export function readAloudSpeech(
   };
   const push = (run: Run) => {
     text += run.text;
-    sources.push(...run.sources);
+    for (const source of run.sources) sources.push(source);
   };
   const speak = (run: Run, node: Positioned) => {
     let spokenStart: number | null = null;
@@ -426,10 +430,9 @@ export function readAloudSpeech(
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
-  const tree =
-    speakMath && mayContainMath(markdown)
-      ? parseMarkdownWithMath(markdown)
-      : parser.parse(markdown);
+  const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
+  const tree = used.parse(markdown);
+  used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
   block(tree);
   return { text, sources, blocks, formulas, named };
@@ -519,6 +522,8 @@ const occurrences = (text: string, find: string) => {
   return count;
 };
 
+const blockEdges = new WeakMap<ReadAloudBlock, ReadAloudPosition["block"]>();
+
 /** The block and word at a spoken range, or null when the range has no markdown source. */
 export function readAloudPosition(
   speech: ReadAloudSpeech,
@@ -548,23 +553,32 @@ export function readAloudPosition(
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
-  const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
-  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
-    .map((word) =>
-      cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
-    )
-    .filter((entry) => entry !== undefined);
+  let edges = blockEdges.get(block);
+  if (!edges) {
+    const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
+    const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)];
+    const edge = (ordered: typeof words) => {
+      for (const word of ordered) {
+        const start = block.spokenStart + word.index;
+        const found = cue(start, start + word[0].length);
+        if (found) return found;
+      }
+      return null;
+    };
+    edges = {
+      start: block.sourceStart,
+      end: block.sourceEnd,
+      first: edge(words),
+      last: edge([...words].reverse()),
+    };
+    blockEdges.set(block, edges);
+  }
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
   if (wordSources.length === 0) return null;
   return {
-    block: {
-      start: block.sourceStart,
-      end: block.sourceEnd,
-      first: cues[0] ?? null,
-      last: cues.at(-1) ?? null,
-    },
+    block: edges,
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,

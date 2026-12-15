@@ -1,7 +1,19 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
+
+export interface AgentProcess {
+  readonly agent: string;
+  readonly threadId?: string | undefined;
+  readonly registeredAt: number;
+}
 
 export interface AgentScopeShape {
+  /** On macOS the native monitor can only identify an agent tree by its live root PID. */
+  readonly processes?: {
+    readonly roots: ReadonlyMap<number, AgentProcess>;
+    readonly register: (pid: number, agent: string, threadId?: string) => () => void;
+  };
   readonly wrap: (input: {
     readonly command: string;
     readonly args: ReadonlyArray<string>;
@@ -28,6 +40,8 @@ export interface AgentScopeShape {
    * Elsewhere the scope already holds the agent.
    */
   readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
+  /** Windows only: the processes in the unit's job, including workers whose shell has exited. */
+  readonly windowsJobPids?: (unit: string) => ReadonlyArray<number>;
   /**
    * SIGKILLs every process in the thread's own scope, which works even while
    * the kernel throttles them. Shared scopes serve other threads and are never
@@ -45,6 +59,21 @@ export interface AgentScopeShape {
    * it, even when the next session runs without one (Cursor, OpenCode).
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
+}
+
+export function trackAgentProcess(
+  { processes }: AgentScopeShape,
+  scope: Scope.Scope,
+  pid: number,
+  agent: string,
+  threadId?: string,
+) {
+  if (!processes) return Effect.void;
+  return Effect.uninterruptible(
+    Effect.sync(() => processes.register(pid, agent, threadId)).pipe(
+      Effect.flatMap((unregister) => Scope.addFinalizer(scope, Effect.sync(unregister))),
+    ),
+  );
 }
 
 export interface AgentControlGroups {
@@ -145,6 +174,8 @@ export function agentScopeCommand(input: {
       "--user",
       "--scope",
       "--quiet",
+      // systemd < 250 forks pkttyagent when stdin is a tty, and it stays as the command's child.
+      "--no-ask-password",
       `--slice=${scope.slice}`,
       `--unit=${scope.unit}`,
       ...scope.options,

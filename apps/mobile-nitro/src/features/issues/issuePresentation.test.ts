@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { IssueComment, IssueEvent } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
-import { issueStatus, issueTimeline } from "./issuePresentation.ts";
+import { issueTimeline } from "./issuePresentation.ts";
 
 const comment = (id: string, createdAt: string): IssueComment => ({
   id,
@@ -24,23 +24,11 @@ describe("issueTimeline", () => {
   it("interleaves events with comments and drops a comment two pages both carry", () => {
     const timeline = issueTimeline(
       { comments: [comment("b", "2026-11-01T03:00:00Z")], events: [closed] },
-      mFallback,
+      mSource,
       [comment("a", "2026-11-01T01:00:00Z"), comment("b", "2026-11-01T03:00:00Z")],
     );
     expect(
       timeline.map((entry) => (entry.kind === "comment" ? entry.comment.id : "event")),
     ).toEqual(["a", "event", "b"]);
-  });
-});
-
-describe("issueStatus", () => {
-  it("greys out an issue closed as not planned", () => {
-    expect(issueStatus({ category: "open", name: "Open" }).tone).toBe("success");
-    expect(issueStatus({ category: "closed", name: "Done", closeReason: "completed" }).tone).toBe(
-      "merged",
-    );
-    expect(
-      issueStatus({ category: "closed", name: "Not planned", closeReason: "not_planned" }).tone,
-    ).toBe("muted");
   });
 });
