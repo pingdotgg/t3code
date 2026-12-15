@@ -387,6 +387,7 @@ interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
+  readonly activeOperations: number;
 }
 
 interface SessionSubscriber {
@@ -2465,27 +2466,66 @@ export const layerWithOptions = (
           readonly providerSessionId: ProviderSessionId;
           readonly threadId: ThreadId;
           readonly providerThread: OrchestrationV2ProviderThread;
-        }) {
-          const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-          if (
-            entry === undefined ||
-            !entry.supportsMultipleProviderThreads ||
-            entry.exposedRuntime.unloadThread === undefined ||
-            input.providerThread.nativeThreadRef === null
-          ) {
-            return;
-          }
-          const previous = yield* updateIdleThreadUnload(
-            input.providerSessionId,
-            input.providerThread.id,
-            (current) => ({
+          readonly runtime?: ProviderAdapter.ProviderAdapterSessionRuntime;
+          readonly countOperation?: boolean;
+        }): Effect.fn.Return<boolean> {
+          if (input.providerThread.nativeThreadRef === null) return false;
+          const result = yield* Ref.modify(sessions, (current) => {
+            const key = sessionKey(input.providerSessionId);
+            const entry = current.get(key);
+            if (
+              entry === undefined ||
+              (input.runtime !== undefined && entry.runtime !== input.runtime) ||
+              !entry.supportsMultipleProviderThreads ||
+              entry.exposedRuntime.unloadThread === undefined
+            ) {
+              return [undefined, current] as const;
+            }
+            const previous = entry.idleThreadUnloads.get(input.providerThread.id);
+            const idleThreadUnloads = new Map(entry.idleThreadUnloads);
+            idleThreadUnloads.set(input.providerThread.id, {
               threadId: input.threadId,
               providerThread: input.providerThread,
-              generation: (current?.generation ?? 0) + 1,
+              generation: (previous?.generation ?? 0) + 1,
               fiber: null,
-            }),
-          );
-          yield* cancelIdleFiber(previous?.fiber ?? null);
+              activeOperations: (previous?.activeOperations ?? 0) + (input.countOperation ? 1 : 0),
+            });
+            const updated = new Map(current);
+            updated.set(key, { ...entry, idleThreadUnloads });
+            return [{ fiber: previous?.fiber ?? null }, updated] as const;
+          });
+          if (result === undefined) return false;
+          yield* cancelIdleFiber(result.fiber);
+          return true;
+        },
+      );
+
+      const releaseThreadOperation = Effect.fn("ProviderSessionManager.releaseThreadOperation")(
+        function* (
+          providerSessionId: ProviderSessionId,
+          providerThreadId: ProviderThreadId,
+          runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+        ) {
+          const remaining = yield* Ref.modify(sessions, (current) => {
+            const key = sessionKey(providerSessionId);
+            const entry = current.get(key);
+            const pending = entry?.idleThreadUnloads.get(providerThreadId);
+            if (entry === undefined || entry.runtime !== runtime || pending === undefined) {
+              return [undefined, current] as const;
+            }
+            const nextActiveOperations = Math.max(0, pending.activeOperations - 1);
+            const idleThreadUnloads = new Map(entry.idleThreadUnloads);
+            idleThreadUnloads.set(providerThreadId, {
+              ...pending,
+              activeOperations: nextActiveOperations,
+            });
+            const updated = new Map(current);
+            updated.set(key, { ...entry, idleThreadUnloads });
+            return [nextActiveOperations, updated] as const;
+          });
+          if (remaining === 0) {
+            yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+          }
         },
       );
 
@@ -2494,7 +2534,7 @@ export const layerWithOptions = (
           const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
           if (entry === undefined || hasBusyTurn(entry, providerThreadId)) return;
           const pending = entry.idleThreadUnloads.get(providerThreadId);
-          if (pending === undefined) return;
+          if (pending === undefined || pending.activeOperations > 0) return;
           const generation = pending.generation + 1;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
@@ -2510,12 +2550,14 @@ export const layerWithOptions = (
             providerSessionId,
             providerThreadId,
             (current) =>
-              current?.generation === pending.generation
+              current?.generation === pending.generation && current.activeOperations === 0
                 ? { ...current, generation, fiber }
                 : current,
           );
           yield* cancelIdleFiber(
-            previous?.generation === pending.generation ? previous.fiber : fiber,
+            previous?.generation === pending.generation && previous.activeOperations === 0
+              ? previous.fiber
+              : fiber,
           );
         },
       );
@@ -2641,6 +2683,7 @@ export const layerWithOptions = (
                 entry === undefined ||
                 pending === undefined ||
                 pending.generation !== input.generation ||
+                pending.activeOperations > 0 ||
                 unloadThread === undefined ||
                 !entry.attachedThreadIds.has(input.threadId) ||
                 hasBusyTurn(entry, pending.providerThread.id)
@@ -2673,10 +2716,11 @@ export const layerWithOptions = (
                 sessions,
                 (current): readonly [boolean | null, Map<string, LiveSessionEntry>] => {
                   const latest = current.get(key);
+                  const latestPending = latest?.idleThreadUnloads.get(input.providerThreadId);
                   if (
                     latest?.runtime !== entry.runtime ||
-                    latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
-                      input.generation
+                    latestPending?.generation !== input.generation ||
+                    latestPending.activeOperations > 0
                   ) {
                     return [null, current];
                   }
@@ -2939,73 +2983,52 @@ export const layerWithOptions = (
               ),
             ),
           );
-        const activeAttachedOps = new Map<ProviderThreadId, number>();
         // These calls can resume an unloaded native thread, so re-attach first: a detach revoked
         // its MCP gateway routes, and the resumed thread would start its MCP servers without them.
-        const withAttachedThread = <A, E>(
-          providerThread: OrchestrationV2ProviderThread,
-          run: () => Effect.Effect<A, E>,
-        ): Effect.Effect<A, E> => {
-          const threadId = providerThread.appThreadId;
-          const passThrough = observeActivity(
-            providerSessionId,
-            touchActivity(providerSessionId),
-          ).pipe(Effect.andThen(run()));
-          if (threadId === null) return passThrough;
-          // A historical request must not rotate the credential that a live session on another
-          // instance holds; this skips the attach, and prepareMcpSession re-checks under its lock.
-          const attachedToOtherInstance = Ref.get(sessions).pipe(
-            Effect.map((current) =>
-              Array.from(current.values()).some(
+        const withAttachedThread = Effect.fn("ProviderSessionManager.withAttachedThread")(
+          function* <A, E>(
+            providerThread: OrchestrationV2ProviderThread,
+            run: () => Effect.Effect<A, E>,
+          ): Effect.fn.Return<A, E> {
+            const threadId = providerThread.appThreadId;
+            // A historical request must not rotate the credential that a live session on another
+            // instance holds; this skips the attach, and prepareMcpSession re-checks under its lock.
+            const attachedToOtherInstance =
+              threadId !== null &&
+              Array.from((yield* Ref.get(sessions)).values()).some(
                 (entry) =>
                   entry.runtime.instanceId !== runtime.instanceId &&
                   entry.attachedThreadIds.has(threadId),
-              ),
-            ),
-          );
-          const prepared = observeActivity(
-            providerSessionId,
-            ensureThreadAttached({
+              );
+            if (threadId === null || attachedToOtherInstance) {
+              yield* observeActivity(providerSessionId, touchActivity(providerSessionId));
+              return yield* run();
+            }
+            yield* observeActivity(
               providerSessionId,
-              threadId,
-              providerInstanceId: runtime.instanceId,
-              yieldToOtherInstance: true,
-            }),
-          ).pipe(
-            Effect.andThen(
-              Effect.acquireUseRelease(
-                holdThreadLoaded({
-                  providerSessionId,
-                  threadId,
-                  providerThread,
-                }).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      activeAttachedOps.set(
-                        providerThread.id,
-                        (activeAttachedOps.get(providerThread.id) ?? 0) + 1,
-                      );
-                    }),
-                  ),
-                ),
-                run,
-                () =>
-                  Effect.suspend(() => {
-                    const remaining = (activeAttachedOps.get(providerThread.id) ?? 1) - 1;
-                    if (remaining <= 0) {
-                      activeAttachedOps.delete(providerThread.id);
-                      return scheduleThreadUnload(providerSessionId, providerThread.id);
-                    }
-                    activeAttachedOps.set(providerThread.id, remaining);
-                    return Effect.void;
-                  }),
-              ),
-            ),
-          );
-          return attachedToOtherInstance.pipe(
-            Effect.flatMap((elsewhere) => (elsewhere ? passThrough : prepared)),
-          );
-        };
+              ensureThreadAttached({
+                providerSessionId,
+                threadId,
+                providerInstanceId: runtime.instanceId,
+                yieldToOtherInstance: true,
+              }),
+            );
+            return yield* Effect.acquireUseRelease(
+              holdThreadLoaded({
+                providerSessionId,
+                threadId,
+                providerThread,
+                runtime,
+                countOperation: true,
+              }),
+              () => run(),
+              (held) =>
+                held
+                  ? releaseThreadOperation(providerSessionId, providerThread.id, runtime)
+                  : Effect.void,
+            );
+          },
+        );
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
