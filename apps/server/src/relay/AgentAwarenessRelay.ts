@@ -552,8 +552,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
-  // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
-  const heldCompletions = new Set<ThreadId>();
+  const heldOutcomeRunIds = new Map<ThreadId, AgentAwarenessThread["latestRunId"]>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   const publishRetries = new Map<
     ThreadId,
@@ -571,11 +570,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // A not_authorized rejection is permanent for this credential; relinking stores a new one.
   let rejectedEnvironmentCredential: string | undefined;
   let enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
-  let pausedThreads: Set<ThreadId> | undefined;
-  const resumePublishing = Effect.fnUntraced(function* (batch: Set<ThreadId>) {
-    if (pausedThreads !== batch) return;
-    pausedThreads = undefined;
-    yield* Effect.forEach(batch, (id) => enqueueTopLevelPublish(id), { discard: true });
+  type PublishPause = { readonly url: string; readonly threads: Set<ThreadId> };
+  let publishPause: PublishPause | undefined;
+  const resumePublishing = Effect.fnUntraced(function* (pause: PublishPause) {
+    if (publishPause !== pause) return;
+    publishPause = undefined;
+    yield* Effect.forEach(pause.threads, (id) => enqueueTopLevelPublish(id), { discard: true });
   });
   const pausePublishing = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -583,27 +583,23 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     retryAfterSeconds: number,
   ) {
     yield* cancelPublishRetry(threadId);
-    if (pausedThreads !== undefined) {
-      pausedThreads.add(threadId);
-      return;
-    }
-    const batch = new Set([threadId]);
-    pausedThreads = batch;
+    if (publishedRelayConfig === undefined) return;
+    const pause = { url: publishedRelayConfig.url, threads: new Set([threadId]) };
+    publishPause = pause;
     yield* Effect.logWarning("Pausing agent activity publishes for this environment", {
       status,
       retryAfterSeconds,
     });
     yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
-      Effect.andThen(resumePublishing(batch)),
+      Effect.andThen(resumePublishing(pause)),
       Effect.forkIn(scope),
     );
   });
   const resetPublishedConnection = Effect.gen(function* () {
-    if (pausedThreads !== undefined) yield* resumePublishing(pausedThreads);
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
-    heldCompletions.clear();
+    heldOutcomeRunIds.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
@@ -640,6 +636,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       publishedRelayConfig.issuer !== relayConfig.issuer ||
       publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
     ) {
+      if (publishPause !== undefined && publishPause.url !== relayConfig.url) {
+        yield* resumePublishing(publishPause);
+      }
       yield* resetPublishedConnection;
       publishedRelayConfig = relayConfig;
     }
@@ -720,12 +719,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       snapshot.waitRequestId,
       threadShell?.latestRunId,
     );
-    if (
-      (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
-      !relayMayHoldRow
-    ) {
+    const terminal = snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed";
+    if (terminal && !relayMayHoldRow) {
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
+    const hasHeldOutcome = heldOutcomeRunIds.get(threadId) === (threadShell?.latestRunId ?? null);
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
@@ -733,12 +731,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
       !heartbeatDue &&
-      // A held completion settled after an earlier clear still has to alert.
-      !(snapshot.state === null && heldCompletions.has(threadId))
+      !(snapshot.state === null && hasHeldOutcome)
     ) {
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
-      heldCompletions.delete(threadId);
+      heldOutcomeRunIds.delete(threadId);
       yield* setPendingRemoval(threadId, false);
       yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
         environmentId,
@@ -753,13 +750,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // alerts on every move into completed.
     const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
     if (snapshot.state === null && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
-    if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
-    if (!requiresConfirmation) {
-      publishConfirmDeadlines.delete(threadId);
-      heldCompletions.delete(threadId);
-    }
-    if (pausedThreads !== undefined) {
-      pausedThreads.add(threadId);
+    if (!requiresConfirmation) publishConfirmDeadlines.delete(threadId);
+    if (terminal) heldOutcomeRunIds.set(threadId, threadShell?.latestRunId ?? null);
+    else if (snapshot.state !== null) heldOutcomeRunIds.delete(threadId);
+    if (publishPause !== undefined) {
+      publishPause.threads.add(threadId);
       return;
     }
     if (requiresConfirmation) {
@@ -787,11 +782,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         statePhase: snapshot.state?.phase ?? null,
         shell: describeThreadShellForAwareness(thread),
       });
-      // Settled during the hold, not resumed: alert the current completion, then clear the card
-      // on a new window. Only settlement may hide it; queued or silent runs also project to null.
+      // Only settlement can hide a pending alert. Queued and silent runs also project to null.
       const unsettled =
         snapshot.state === null &&
-        heldCompletions.has(threadId) &&
+        hasHeldOutcome &&
         Option.isSome(thread) &&
         thread.value.settledOverride === "settled"
           ? resolveAgentAwarenessRelayPublishSnapshot({
@@ -801,20 +795,20 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               pendingSubagentRequest: null,
             })
           : null;
-      if (unsettled?.state?.phase === "completed") {
-        const completion = unsettled.state;
+      if (unsettled?.state?.phase === "completed" || unsettled?.state?.phase === "failed") {
+        const outcome = unsettled.state;
         yield* publishState({
           projectId: unsettled.projectId,
-          state: completion,
+          state: outcome,
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
-        heldCompletions.delete(threadId);
+        heldOutcomeRunIds.delete(threadId);
         publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(
             threadId,
-            agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
+            agentAwarenessPublishIdentity(outcome, null, threadShell?.latestRunId),
           ),
         );
         yield* schedulePublishConfirm(threadId);
@@ -862,7 +856,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
     }
     publishConfirmDeadlines.delete(threadId);
-    heldCompletions.delete(threadId);
+    heldOutcomeRunIds.delete(threadId);
     if (isHeartbeatPhase(state?.phase)) {
       heartbeatDueByWorkingThread.set(threadId, false);
     } else {

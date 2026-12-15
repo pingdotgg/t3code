@@ -887,22 +887,23 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  const rateLimitResponse = () =>
+    Response.json(
+      {
+        _tag: "RelayAgentActivityPublishRateLimitedError",
+        code: "agent_activity_publish_rate_limited",
+        retryAfterSeconds: 20,
+        traceId: "trace",
+      },
+      { status: 429 },
+    );
+
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
     Effect.gen(function* () {
       let rateLimited = false;
       const { relay, currentShell, publications } = yield* makeTestRelay({
         respond: () =>
-          rateLimited
-            ? Response.json(
-                {
-                  _tag: "RelayAgentActivityPublishRateLimitedError",
-                  code: "agent_activity_publish_rate_limited",
-                  retryAfterSeconds: 60,
-                  traceId: "trace",
-                },
-                { status: 429 },
-              )
-            : Response.json({ ok: true, deliveries: [] }),
+          rateLimited ? rateLimitResponse() : Response.json({ ok: true, deliveries: [] }),
       });
       const completed = (id: string, at: DateTime.Utc) =>
         shell({
@@ -925,13 +926,13 @@ describe("AgentAwarenessRelay", () => {
 
       // The relay never saw the next run start. Its completion still needs to reach the relay.
       rateLimited = false;
-      yield* TestClock.adjust("30 seconds");
-      const next = DateTime.add(first, { seconds: 35 });
+      yield* TestClock.adjust("10 seconds");
+      const next = DateTime.add(first, { seconds: 15 });
       yield* Ref.set(currentShell, completed("next", next));
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
 
-      yield* TestClock.adjust("30 seconds");
+      yield* TestClock.adjust("10 seconds");
       yield* relay.drain;
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
@@ -943,61 +944,92 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("keeps the relay's retry-after when publishing is toggled", () =>
+    Effect.gen(function* () {
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        respond: (attempt) =>
+          attempt === 1 ? rateLimitResponse() : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("false"));
+      yield* relay.publishThread(THREAD_ID);
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("19 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 1);
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }),
+  );
+
   it.effect("a replacement relay does not inherit the previous relay's pause", () =>
     Effect.gen(function* () {
       const { relay, publications, secrets } = yield* makeTestRelay({
+        readShell: (id) => Effect.succeed(shell({ id })),
         respond: (attempt) =>
           attempt === 1
             ? new Response(null, { status: 503 })
             : Response.json({ ok: true, deliveries: [] }),
       });
       yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.equal(publications.length, 1);
       yield* secrets.set(
         RELAY_URL_SECRET,
         new TextEncoder().encode("https://replacement.example.test"),
       );
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 2);
-      assert.isTrue(publications[1]?.url.startsWith("https://replacement.example.test/"));
+      const resumed = publications.slice(1);
+      assert.deepEqual(
+        resumed.map(({ state }) => state?.threadId),
+        [THREAD_ID, SECOND_THREAD_ID],
+      );
+      assert.isTrue(
+        resumed.every(({ url }) => url.startsWith("https://replacement.example.test/")),
+      );
     }),
   );
 
-  it.effect("keeps a completion that settles while the relay is unavailable", () =>
-    Effect.gen(function* () {
-      const { relay, publications, currentShell } = yield* makeTestRelay({
-        respond: (attempt) =>
-          attempt === 2
-            ? new Response(null, { status: 503 })
-            : Response.json({ ok: true, deliveries: [] }),
-      });
-      yield* relay.publishThread(THREAD_ID);
-      yield* Ref.set(currentShell, shell({ title: "Renamed" }));
-      yield* relay.publishThread(THREAD_ID);
-      const completed = shell({ status: "completed" });
-      yield* Ref.set(currentShell, completed);
-      yield* relay.publishThread(THREAD_ID);
-      yield* Ref.set(currentShell, {
-        ...completed,
-        settledOverride: "settled",
-        settledAt: yield* DateTime.now,
-        lastVisitedAt: null,
-      });
-      yield* relay.publishThread(THREAD_ID);
-      yield* TestClock.adjust("59 seconds");
-      yield* relay.drain;
-      assert.equal(publications.length, 2);
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.at(-1)?.state?.phase, "completed");
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.deepEqual(
-        publications.map(({ state }) => state?.phase ?? null),
-        ["running", "running", "completed", null],
-      );
-    }),
+  it.effect.each(["completed", "failed"] as const)(
+    "alerts for a %s run settled during a relay outage",
+    (status) =>
+      Effect.gen(function* () {
+        const { relay, publications, currentShell } = yield* makeTestRelay({
+          respond: (attempt) =>
+            attempt === 2
+              ? new Response(null, { status: 503 })
+              : Response.json({ ok: true, deliveries: [] }),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        yield* Ref.set(currentShell, shell({ title: "Renamed" }));
+        yield* relay.publishThread(THREAD_ID);
+        const terminal = shell({ status });
+        yield* Ref.set(currentShell, terminal);
+        yield* relay.publishThread(THREAD_ID);
+        yield* Ref.set(currentShell, {
+          ...terminal,
+          settledOverride: "settled",
+          settledAt: yield* DateTime.now,
+          lastVisitedAt: null,
+        });
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("59 seconds");
+        yield* relay.drain;
+        assert.equal(publications.length, 2);
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state?.phase, status);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map(({ state }) => state?.phase ?? null),
+          ["running", "running", status, null],
+        );
+      }),
   );
 
   it.effect("pauses all publishing while the relay is unavailable, then publishes once", () =>
@@ -1036,7 +1068,10 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.equal(publications.length, 4);
       unavailable = false;
-      yield* TestClock.adjust("60 seconds");
+      yield* TestClock.adjust("59 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 4);
+      yield* TestClock.adjust("1 second");
       yield* relay.drain;
       assert.deepEqual(publishedTitles(), [
         "Thread",
