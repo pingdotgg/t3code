@@ -1094,14 +1094,15 @@ function latestThoughtHeading(markdown: string): string | undefined {
   return heading;
 }
 
-const THOUGHT_FALLBACK_SOURCE_MAX_LENGTH = 8_192;
+const THOUGHT_SOURCE_MAX_LENGTH = 8_192;
+const THOUGHT_HEADING_MAX_LENGTH = 512;
 
 export function liveThoughtLine(markdown: string): string {
   const heading = latestThoughtHeading(markdown);
-  // The fallback shows one sentence, and its cleanup is slow on a whole long thought.
-  const source =
-    heading ??
-    markdown.slice(0, THOUGHT_FALLBACK_SOURCE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
+  // The line shows one heading or sentence, and the cleanup below is slow on long text.
+  const source = (heading ?? markdown)
+    .slice(0, heading === undefined ? THOUGHT_SOURCE_MAX_LENGTH : THOUGHT_HEADING_MAX_LENGTH)
+    .replace(/[\uD800-\uDBFF]$/, "");
   const text = stripBoldMarkers(
     source
       .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
