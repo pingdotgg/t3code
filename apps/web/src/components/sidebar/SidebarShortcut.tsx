@@ -5,6 +5,8 @@ import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
+export type SidebarShortcutIndicator = "warning" | "primary";
+
 export function SidebarShortcut({
   id,
   label,
@@ -12,13 +14,15 @@ export function SidebarShortcut({
   onClick,
   onIntent,
   current,
+  indicator,
 }: {
   id: string;
   label: string;
   children: ReactNode;
-  onClick?: () => void;
-  onIntent?: () => void;
-  current?: boolean;
+  onClick?: (() => void) | undefined;
+  onIntent?: (() => void) | undefined;
+  current?: boolean | undefined;
+  indicator?: SidebarShortcutIndicator | undefined;
 }) {
   const {
     attributes,
@@ -52,8 +56,18 @@ export function SidebarShortcut({
       className={cn("shrink-0 touch-none select-none", isDragging && "z-10")}
       style={{ transform: CSS.Translate.toString(transform), transition }}
     >
-      <div className={cn("rounded-md", isDragging && "bg-background shadow-sm")}>
+      <div className={cn("relative rounded-md", isDragging && "bg-background shadow-sm")}>
         <SharedTooltipTrigger render={button} label={label} side="top" />
+        {indicator ? (
+          <span
+            aria-hidden="true"
+            data-shortcut-indicator={indicator}
+            className={cn(
+              "pointer-events-none absolute top-1 end-1 size-2 rounded-full ring-2 ring-sidebar",
+              indicator === "warning" ? "bg-warning" : "bg-primary",
+            )}
+          />
+        ) : null}
       </div>
     </SidebarMenuItem>
   );
