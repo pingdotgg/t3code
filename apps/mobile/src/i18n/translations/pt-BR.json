@@ -8071,7 +8071,13 @@
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
   "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
-  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Aguardando você · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Precisa de você",
   "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
@@ -13618,7 +13624,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
@@ -14383,5 +14396,218 @@
     "Toque e segure um espaço vazio da tela inicial, toque em Widgets e adicione o Custom Widget do T3 Code. Depois, escolha “",
     ["title"],
     "”."
+  ],
+  "5afc832c2b411877": "Wrapped 2026",
+  "140af66789b1f777": "WRAPPED 2026",
+  "c06631383e62c445": "See your year across connected machines",
+  "7b0aa21dde485b57": "Open",
+  "c10135774247a3fc": "Early Bird",
+  "ad1c20d8a752b41c": "Morning Person",
+  "f441b552836f6ec6": "Afternoon Ace",
+  "ceb4242ee7f60206": "Sunset Coder",
+  "3d64c0d0d873ab15": "Night Owl",
+  "d1865d9bb397fb7e": "Free Spirit",
+  "f4df21fc7afcaea7": [["count"], " runs from 4–9 AM"],
+  "61311f771a8e3fb7": [["count"], " runs from 9 AM–12 PM"],
+  "5c9fda22f96c4be3": [["count"], " runs from 12–5 PM"],
+  "c911aa82fdd85e96": [["count"], " runs from 5–8 PM"],
+  "2e7976ad287d5007": [["count"], " runs from 8 PM–4 AM"],
+  "221e7a63dd97e5f0": "Active all 24 hours",
+  "1a8ee9bb8444c0a5": "Solo act.",
+  "b22f98a859c1e3cd": "On repeat.",
+  "972c959356d9a04e": "Duet.",
+  "23cdbd9b668303c9": "Shuffle.",
+  "02ae34c0ca4240e6": "Wrapped",
+  "76849f77dcd74b79": "Before",
+  "e5c030bda7493a5c": "Class of",
+  "4c96320e43c1ba0a": "alpha.",
+  "8dcd5584e397cd16": "Alpha.",
+  "0fe76928984ddf63": "Beta.",
+  "cdbf85b47d547b11": "Before the first alpha milestone",
+  "c385de921168cb88": "Alpha era in T3 Code",
+  "4c53a61e8085969e": "T3 Code beta era",
+  "059133726c844881": "YOUR T3 ERA",
+  "98927253bb5ec442": ["First saved thread · ", ["day"]],
+  "350507d11a5d59f6": "You sent",
+  "5ba68b97d107bd1a": "prompts",
+  "874969fd1a336a84": [["threads"], " threads · 1 machine"],
+  "b9cf01ba95562baf": [["threads"], " threads · ", ["count"], " machines"],
+  "7060f3230adc422d": "ACTIVE DAYS",
+  "087d6ff5fa148d12": [["days"], " active days"],
+  "fa943ea4a39887d4": [["days"], "-day streak · ", ["span"]],
+  "3865347da09cc119": "Busiest days",
+  "792aea77c5ad1101": "Busiest day",
+  "6947716a22614b8f": "runs each",
+  "586553dd0e3ad587": "agent runs",
+  "839765ad03647c33": ["You hit the same high twice. ", ["first"], " and ", ["second"], "."],
+  "9a7ebb4e36716794": ["Your biggest day of the year was ", ["day"], "."],
+  "2b40652a58d7ef60": "YOUR CODING PERSONALITY",
+  "2804280b68193240": "No single peak",
+  "1b1d2ee157478e7c": ["Peak hour · ", ["hour"]],
+  "d11bb32e1cf2278a": "Your lineup · tokens",
+  "b200caf821f6f0b3": "Your lineup · model turns",
+  "9ed5508f0bc1e2fa": "Other models",
+  "c2aba98788afb139": ["My ", ["year"]],
+  "d100f3894fe2d2c7": "THREADS",
+  "af5d5f051cbd7966": "TOP MODEL",
+  "933e38e85e8ab39d": "PEAK HOUR",
+  "185b563daa01a0a8": "All 24h",
+  "3a715cdd915d06c5": "Replay",
+  "4f7e1f3e9296823d": "One machine",
+  "8f9fffc1bb483d73": [["count"], " machines"],
+  "c4ce94e6f0c5fabf": "offline.",
+  "00a5977cd881f07f": [["ready"], " of ", ["total"], " machines ready."],
+  "b1fad96627d9947b": "View available stats",
+  "9e63727cbd68a962": "Reading your year...",
+  "84766be232769a8c": "No prompts",
+  "9ebac7dbd2f502bb": "yet.",
+  "c8a3e99799378b96": "Start a thread to get going.",
+  "56157f66f60c21e6": ["WRAPPED ", ["year"]],
+  "5eb8c8980296dbfb": "Next",
+  "edb62033d5bb5ea0": "Get my year",
+  "af55bf1114a96f85": "CONNECT A T3 CODE SERVER TO START",
+  "817d426bbe227e4a": "1 MACHINE READY",
+  "0b0f397ec48fc4a2": [["count"], " MACHINES READY"],
+  "f870e34a14ad3a3c": "Open Wrapped 2026",
+  "8eb93ed98bb2769e": "WRAPPED 2026",
+  "4d820e4ff9ef13b2": "See your year across connected machines",
+  "115c69de3202f664": "Open",
+  "ab54e301106724ea": "Close Wrapped",
+  "80214467bdbfa88b": ["Slide ", ["current"], " of ", ["total"]],
+  "5fc4ddb22bcb7f86": "Wrapped",
+  "eb8992acf5d4544f": "YOUR T3 ERA",
+  "d46104237a557973": [
+    "First saved thread · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9601fa9a2af1ffbf": "You sent",
+  "62e9c1042298d66f": "prompts",
+  "2d98b4013f057ef3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " threads · 1 machine"
+  ],
+  "1b60e25ce4c82be7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " threads · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " machines"
+  ],
+  "ff31b8b586635648": "Active days",
+  "325eecfcb9dcedbb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active days"
+  ],
+  "f83d432c2f599372": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "-day streak ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "fa013e90fb16cac9": "Busiest days",
+  "402f5fd9afd66334": "Busiest day",
+  "1a0947c75e37cd7f": "runs each",
+  "8ca809ab19854b67": "agent runs",
+  "1eef50f727ce45bf": [
+    "You hit the same high twice.",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "98f668a6d38df179": [
+    "Your biggest day of the year was",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "37fffd5020f9803a": "YOUR CODING PERSONALITY",
+  "5d4dc8cc9544efed": "No single peak",
+  "847a9c7d0b8047e9": [
+    "Peak hour · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2a6a1c2a17099239": "Your lineup · tokens",
+  "7cf10e92ea0e160b": "Your lineup · model turns",
+  "1c58e91eaea342d6": "Other models",
+  "5cd51e30c57588d6": "THREADS",
+  "683e4a2c932b85f5": "ACTIVE DAYS",
+  "790531e866cded9a": "TOP MODEL",
+  "4c23296a9177cec5": "PEAK HOUR",
+  "c6fada2b84635768": "All 24h",
+  "0e00b6707f2eeab0": [
+    "WRAPPED ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "16728a3fd4420802": "One machine",
+  "224ba0d341d5ae9e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " machines"
+  ],
+  "f823aa586d2e8151": "offline.",
+  "99e904b521058bea": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " machines ready."
+  ],
+  "fd8a401c71da312e": "Reading your year...",
+  "28de21c5967a60ff": "No prompts",
+  "fe8402d57690f680": "yet.",
+  "f603a12cbb2dadaa": "Start a thread to get going.",
+  "62cdb35bf70914a6": "CONNECT A T3 CODE SERVER TO START",
+  "425eb9c8c953b417": "1 MACHINE READY",
+  "52e393dd3e196f09": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " MACHINES READY"
   ]
 }

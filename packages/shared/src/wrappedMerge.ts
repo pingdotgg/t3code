@@ -1,0 +1,699 @@
+import {
+  type EnvironmentId,
+  type UsageAccessRequest,
+  type UsageDay,
+  type UsageProviderKind,
+  type UsageSource,
+  type UsageSourceFingerprint,
+  type WrappedDailyActivity,
+  type WrappedDailyUsage,
+  type WrappedModelUsage,
+  type WrappedProjectStat,
+  type WrappedProviderUsage,
+  type WrappedSummary,
+  type WrappedUsageStatus,
+} from "@t3tools/contracts";
+
+export interface EnvironmentWrapped {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly summary: WrappedSummary;
+}
+
+export type WrappedArchetypeId =
+  | "swarm-commander"
+  | "night-architect"
+  | "full-access-daredevil"
+  | "model-polyglot"
+  | "deep-thinker"
+  | "cache-whisperer"
+  | "relentless-shipper"
+  | "first-year-builder";
+
+export interface WrappedArchetype {
+  readonly id: WrappedArchetypeId;
+  readonly title: string;
+  readonly tagline: string;
+  readonly evidence: string;
+}
+
+export interface WrappedBusiestDay {
+  readonly day: string;
+  readonly runs: number;
+  readonly tokens: number;
+}
+
+export interface WrappedBusiestMonth {
+  readonly month: string; // YYYY-MM
+  readonly runs: number;
+  readonly tokens: number;
+}
+
+export interface WrappedMergedSummary {
+  readonly year: number;
+  readonly timeZone: string;
+  readonly environmentCount: number;
+  readonly environmentLabels: readonly string[];
+  readonly totalTokens: number;
+  readonly totalInputTokens: number;
+  readonly cacheHitRate: number;
+  readonly reasoningShare: number;
+  readonly totalToolCalls: number;
+  readonly activeAgentHours: number;
+  readonly longestTurnMinutes: number;
+  readonly activeDays: number;
+  readonly longestStreakDays: number;
+  readonly peakHour: number;
+  readonly weekendShare: number;
+  readonly lateNightShare: number;
+  readonly fullAccessShare: number;
+  readonly planModeShare: number;
+  readonly busiestDay: WrappedBusiestDay | null;
+  readonly busiestMonth: WrappedBusiestMonth | null;
+  readonly archetype: WrappedArchetype;
+  readonly orchestration: WrappedSummary["orchestration"];
+  readonly usage: WrappedSummary["usage"];
+  readonly timingsMs: WrappedSummary["timingsMs"];
+}
+
+function sourceFingerprintKey(fp: UsageSourceFingerprint): string {
+  if (fp.physicalSourceId) {
+    return `${fp.provider}\0phys:${fp.physicalSourceId}`;
+  }
+  return `${fp.hostId}\0${fp.provider}\0${fp.resolvedHomePath}\0${fp.volumeId}`;
+}
+
+function dayToUtcEpochDay(day: string): number | null {
+  const parts = day.split("-");
+  if (parts.length !== 3) return null;
+  const y = Number.parseInt(parts[0] ?? "", 10);
+  const m = Number.parseInt(parts[1] ?? "", 10);
+  const d = Number.parseInt(parts[2] ?? "", 10);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
+function computeLongestStreak(sortedDays: readonly string[]): number {
+  let best = 0;
+  let current = 0;
+  let prevEpoch: number | null = null;
+  for (const day of sortedDays) {
+    const epoch = dayToUtcEpochDay(day);
+    if (epoch === null) continue;
+    if (prevEpoch !== null && epoch === prevEpoch + 1) {
+      current += 1;
+    } else if (prevEpoch === null || epoch !== prevEpoch) {
+      current = 1;
+    }
+    if (current > best) best = current;
+    prevEpoch = epoch;
+  }
+  return best;
+}
+
+function isWeekendDay(day: string): boolean {
+  const epoch = dayToUtcEpochDay(day);
+  if (epoch === null) return false;
+  // 1970-01-01 (epoch day 0) was a Thursday (day 4).
+  const weekday = (((epoch + 4) % 7) + 7) % 7;
+  return weekday === 0 || weekday === 6;
+}
+
+function formatHourShort(hour: number): string {
+  const normalized = ((hour % 24) + 24) % 24;
+  if (normalized === 0) return "12 AM";
+  if (normalized < 12) return `${normalized} AM`;
+  if (normalized === 12) return "12 PM";
+  return `${normalized - 12} PM`;
+}
+
+function deriveArchetype(input: {
+  readonly userThreads: number;
+  readonly subagentsSpawned: number;
+  readonly workflowRuns: number;
+  readonly totalToolCalls: number;
+  readonly fullAccessShare: number;
+  readonly planModeShare: number;
+  readonly plans: number;
+  readonly lateNightShare: number;
+  readonly peakHour: number;
+  readonly providers: readonly WrappedProviderUsage[];
+  readonly totalTokens: number;
+  readonly reasoningShare: number;
+  readonly cacheHitRate: number;
+  readonly cacheSavingsUsd: number;
+  readonly longestStreakDays: number;
+  readonly linkedPullRequests: number;
+}): WrappedArchetype {
+  if (input.userThreads < 5 && input.totalTokens < 2_000_000) {
+    return {
+      id: "first-year-builder",
+      title: "First-Year Builder",
+      tagline: "Just warming up your agent fleet for the year ahead.",
+      evidence: `${input.userThreads} threads started in T3 Code`,
+    };
+  }
+
+  const subagentRatio = input.userThreads > 0 ? input.subagentsSpawned / input.userThreads : 0;
+  if (input.subagentsSpawned >= 50 && (subagentRatio >= 0.6 || input.workflowRuns >= 20)) {
+    return {
+      id: "swarm-commander",
+      title: "Swarm Commander",
+      tagline: "You don't prompt one agent. You orchestrate a fleet.",
+      evidence: `${input.subagentsSpawned.toLocaleString()} subagents dispatched across ${input.userThreads.toLocaleString()} threads`,
+    };
+  }
+
+  const significantProviders = input.providers.filter(
+    (p) => input.totalTokens > 0 && p.tokens / input.totalTokens >= 0.08,
+  );
+  const topProviderShare =
+    input.totalTokens > 0 && input.providers[0] ? input.providers[0].tokens / input.totalTokens : 1;
+  if (significantProviders.length >= 3 && topProviderShare <= 0.68) {
+    return {
+      id: "model-polyglot",
+      title: "Model Polyglot",
+      tagline: "Right model for every job, with zero vendor lock-in.",
+      evidence: `${significantProviders.length} active providers · top share ${Math.round(topProviderShare * 100)}%`,
+    };
+  }
+
+  if (input.lateNightShare >= 0.28 || input.peakHour >= 22 || input.peakHour <= 3) {
+    return {
+      id: "night-architect",
+      title: `${formatHourShort(input.peakHour)} Architect`,
+      tagline: "Your best code ships while the rest of the world sleeps.",
+      evidence: `Peak shipping hour at ${formatHourShort(input.peakHour)} · ${Math.round(input.lateNightShare * 100)}% late-night runs`,
+    };
+  }
+
+  if (input.fullAccessShare >= 0.85 && input.totalToolCalls >= 2_500) {
+    return {
+      id: "full-access-daredevil",
+      title: "Full-Access Daredevil",
+      tagline: "Handed the keys to the terminal and never looked back.",
+      evidence: `${Math.round(input.fullAccessShare * 100)}% full-access threads · ${input.totalToolCalls.toLocaleString()} tool calls`,
+    };
+  }
+
+  if (input.reasoningShare >= 0.35) {
+    return {
+      id: "deep-thinker",
+      title: "Deep Thinker",
+      tagline: "Measure twice in reasoning tokens, cut once in code.",
+      evidence: `${Math.round(input.reasoningShare * 100)}% of output tokens spent reasoning`,
+    };
+  }
+
+  if (input.cacheHitRate >= 0.85 && input.cacheSavingsUsd >= 100) {
+    return {
+      id: "cache-whisperer",
+      title: "Cache Whisperer",
+      tagline: "Turning massive context windows into pennies.",
+      evidence: `${Math.round(input.cacheHitRate * 100)}% cache hit rate · $${Math.round(input.cacheSavingsUsd).toLocaleString()} saved`,
+    };
+  }
+
+  return {
+    id: "relentless-shipper",
+    title: "Relentless Shipper",
+    tagline: "Day after day, commit after commit, always moving forward.",
+    evidence: `${input.longestStreakDays}-day streak · ${input.linkedPullRequests.toLocaleString()} linked PRs`,
+  };
+}
+
+export function mergeWrappedSummaries(
+  entries: ReadonlyArray<EnvironmentWrapped>,
+  fallbackYear = 2026,
+  fallbackTimeZone = "UTC",
+): WrappedMergedSummary {
+  const year = entries[0]?.summary.year ?? fallbackYear;
+  const timeZone = entries[0]?.summary.timeZone ?? fallbackTimeZone;
+  const environmentLabels = entries.map((e) => e.label);
+
+  let userThreads = 0;
+  let subagentThreads = 0;
+  let forkThreads = 0;
+  let worktreeThreads = 0;
+  let sharedThreads = 0;
+  let totalRuns = 0;
+  let completedRuns = 0;
+  let interruptedRuns = 0;
+  let userMessages = 0;
+  let activeAgentSeconds = 0;
+  let longestTurnSeconds = 0;
+  let peakConcurrentAgents = 0;
+  let peakConcurrentThreads = 0;
+  let peakConcurrentSubagents = 0;
+  let peakConcurrentAt: string | null = null;
+  let medianPromptMinute: number | null = null;
+  let medianSourceRuns = -1;
+  let firstThreadAt: string | null = null;
+  let lastActivityAt: string | null = null;
+  let deepestThread: WrappedSummary["orchestration"]["deepestThread"] = null;
+
+  const tools = {
+    commandExecutions: 0,
+    dynamicTools: 0,
+    fileChanges: 0,
+    webSearches: 0,
+    fileSearches: 0,
+    subagentsSpawned: 0,
+    compactions: 0,
+    providerHandoffs: 0,
+    plans: 0,
+    approvalsResolved: 0,
+    questionsAnswered: 0,
+    checkpoints: 0,
+    secretRequests: 0,
+  };
+  const shipping = {
+    linkedPullRequests: 0,
+    threadsWithPullRequests: 0,
+    workflowRuns: 0,
+    scheduledTaskRuns: 0,
+  };
+  const modes = {
+    fullAccessThreads: 0,
+    approvalRequiredThreads: 0,
+    autoThreads: 0,
+    planModeThreads: 0,
+  };
+
+  const projectMap = new Map<
+    string,
+    { projectId: string; title: string; threads: number; runs: number }
+  >();
+  const dailyActivityMap = new Map<UsageDay, { runs: number; threads: number }>();
+  const hourlyRuns = Array.from({ length: 24 }, () => 0);
+
+  const usageTotals = {
+    uncachedInputTokens: 0,
+    cachedInputTokens: 0,
+    cacheCreationTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+  };
+  let costUsd = 0;
+  let cacheSavingsUsd = 0;
+  let speedPremiumUsd = 0;
+  let distinctSessions = 0;
+  let records = 0;
+  let unpricedRecords = 0;
+  const providerMap = new Map<UsageProviderKind, WrappedProviderUsage>();
+  const modelMap = new Map<string, WrappedModelUsage>();
+  const dailyUsageMap = new Map<UsageDay, { tokens: number; costUsd: number; records: number }>();
+  const seenSourceKeys = new Set<string>();
+  const mergedSources: UsageSource[] = [];
+  const mergedAccessRequests: UsageAccessRequest[] = [];
+  let pricingStatus: WrappedSummary["usage"]["pricingStatus"] = "unavailable";
+
+  let maxSqliteMs = 0;
+  let maxUsageMs = 0;
+  let maxTotalMs = 0;
+  let anyProvisional = false;
+  let anyOkUsage = false;
+  let anyNeedsAccess = false;
+  let anySkipped = false;
+
+  for (const { summary } of entries) {
+    const o = summary.orchestration;
+    userThreads += o.userThreads;
+    subagentThreads += o.subagentThreads;
+    forkThreads += o.forkThreads;
+    worktreeThreads += o.worktreeThreads;
+    sharedThreads += o.sharedThreads;
+    totalRuns += o.totalRuns;
+    completedRuns += o.completedRuns;
+    interruptedRuns += o.interruptedRuns ?? 0;
+    userMessages += o.userMessages;
+    activeAgentSeconds += o.activeAgentSeconds;
+    if (o.longestTurnSeconds > longestTurnSeconds) longestTurnSeconds = o.longestTurnSeconds;
+    const envPeak = o.peakConcurrentAgents ?? 0;
+    if (envPeak > peakConcurrentAgents) {
+      peakConcurrentAgents = envPeak;
+      peakConcurrentThreads = o.peakConcurrentThreads ?? envPeak;
+      peakConcurrentSubagents = o.peakConcurrentSubagents ?? 0;
+      peakConcurrentAt = o.peakConcurrentAt ?? null;
+    }
+    if (o.medianPromptMinute != null && o.totalRuns > medianSourceRuns) {
+      medianPromptMinute = o.medianPromptMinute;
+      medianSourceRuns = o.totalRuns;
+    }
+    if (o.firstThreadAt !== null && (firstThreadAt === null || o.firstThreadAt < firstThreadAt)) {
+      firstThreadAt = o.firstThreadAt;
+    }
+    if (
+      o.lastActivityAt !== null &&
+      (lastActivityAt === null || o.lastActivityAt > lastActivityAt)
+    ) {
+      lastActivityAt = o.lastActivityAt;
+    }
+    if (
+      o.deepestThread !== null &&
+      (deepestThread === null || o.deepestThread.runs > deepestThread.runs)
+    ) {
+      deepestThread = o.deepestThread;
+    }
+
+    tools.commandExecutions += o.tools.commandExecutions;
+    tools.dynamicTools += o.tools.dynamicTools;
+    tools.fileChanges += o.tools.fileChanges;
+    tools.webSearches += o.tools.webSearches;
+    tools.fileSearches += o.tools.fileSearches;
+    tools.subagentsSpawned += o.tools.subagentsSpawned;
+    tools.compactions += o.tools.compactions;
+    tools.providerHandoffs += o.tools.providerHandoffs;
+    tools.plans += o.tools.plans;
+    tools.approvalsResolved += o.tools.approvalsResolved;
+    tools.questionsAnswered += o.tools.questionsAnswered;
+    tools.checkpoints += o.tools.checkpoints;
+    tools.secretRequests += o.tools.secretRequests;
+
+    shipping.linkedPullRequests += o.shipping.linkedPullRequests;
+    shipping.threadsWithPullRequests += o.shipping.threadsWithPullRequests;
+    shipping.workflowRuns += o.shipping.workflowRuns;
+    shipping.scheduledTaskRuns += o.shipping.scheduledTaskRuns;
+
+    modes.fullAccessThreads += o.modes.fullAccessThreads;
+    modes.approvalRequiredThreads += o.modes.approvalRequiredThreads;
+    modes.autoThreads += o.modes.autoThreads;
+    modes.planModeThreads += o.modes.planModeThreads;
+
+    for (const p of o.topProjects) {
+      const key = p.title.toLowerCase();
+      const existing = projectMap.get(key) ?? {
+        projectId: p.projectId,
+        title: p.title,
+        threads: 0,
+        runs: 0,
+      };
+      existing.threads += p.threads;
+      existing.runs += p.runs;
+      projectMap.set(key, existing);
+    }
+
+    for (const d of o.dailyActivity) {
+      const existing = dailyActivityMap.get(d.day) ?? { runs: 0, threads: 0 };
+      existing.runs += d.runs;
+      existing.threads += d.threads;
+      dailyActivityMap.set(d.day, existing);
+    }
+
+    for (let h = 0; h < 24; h++) {
+      hourlyRuns[h] = (hourlyRuns[h] ?? 0) + (o.hourlyRuns[h] ?? 0);
+    }
+
+    maxSqliteMs = Math.max(maxSqliteMs, summary.timingsMs.sqliteMs);
+    maxUsageMs = Math.max(maxUsageMs, summary.timingsMs.usageMs);
+    maxTotalMs = Math.max(maxTotalMs, summary.timingsMs.totalMs);
+
+    const u = summary.usage;
+    if (u.status === "provisional") anyProvisional = true;
+    else if (u.status === "ok") anyOkUsage = true;
+    else if (u.status === "needs_access") anyNeedsAccess = true;
+    else if (u.status === "skipped") anySkipped = true;
+
+    for (const req of u.accessRequests) {
+      mergedAccessRequests.push(req);
+    }
+
+    // Skip usage merge from an environment whose every source was already counted via a shared volume.
+    let hasDuplicateOnly = u.sources.length > 0;
+    for (const source of u.sources) {
+      const key = sourceFingerprintKey(source.fingerprint);
+      if (!seenSourceKeys.has(key)) {
+        seenSourceKeys.add(key);
+        mergedSources.push(source);
+        hasDuplicateOnly = false;
+      }
+    }
+    if (hasDuplicateOnly) continue;
+
+    if (u.pricingStatus === "fresh") pricingStatus = "fresh";
+    else if (u.pricingStatus === "cached" && pricingStatus === "unavailable")
+      pricingStatus = "cached";
+
+    usageTotals.uncachedInputTokens += u.totals.uncachedInputTokens;
+    usageTotals.cachedInputTokens += u.totals.cachedInputTokens;
+    usageTotals.cacheCreationTokens += u.totals.cacheCreationTokens;
+    usageTotals.outputTokens += u.totals.outputTokens;
+    usageTotals.reasoningTokens += u.totals.reasoningTokens;
+    costUsd += u.costUsd;
+    cacheSavingsUsd += u.cacheSavingsUsd;
+    speedPremiumUsd += u.speedPremiumUsd;
+    distinctSessions += u.distinctSessions;
+    records += u.records;
+    unpricedRecords += u.unpricedRecords;
+
+    for (const p of u.providers) {
+      const existing = providerMap.get(p.provider);
+      providerMap.set(
+        p.provider,
+        existing
+          ? {
+              provider: p.provider,
+              tokens: existing.tokens + p.tokens,
+              reasoningTokens: existing.reasoningTokens + p.reasoningTokens,
+              costUsd: existing.costUsd + p.costUsd,
+              cacheSavingsUsd: existing.cacheSavingsUsd + p.cacheSavingsUsd,
+              sessions: existing.sessions + p.sessions,
+              records: existing.records + p.records,
+            }
+          : p,
+      );
+    }
+
+    for (const m of u.models) {
+      const key = `${m.provider}\0${m.model}`;
+      const existing = modelMap.get(key);
+      modelMap.set(
+        key,
+        existing
+          ? {
+              provider: m.provider,
+              model: m.model,
+              tokens: existing.tokens + m.tokens,
+              costUsd: existing.costUsd + m.costUsd,
+              records: existing.records + m.records,
+            }
+          : m,
+      );
+    }
+
+    for (const d of u.dailyUsage) {
+      const existing = dailyUsageMap.get(d.day) ?? { tokens: 0, costUsd: 0, records: 0 };
+      existing.tokens += d.tokens;
+      existing.costUsd += d.costUsd;
+      existing.records += d.records;
+      dailyUsageMap.set(d.day, existing);
+    }
+  }
+
+  const topProjects: WrappedProjectStat[] = Array.from(projectMap.values())
+    .sort((a, b) => b.runs - a.runs || b.threads - a.threads)
+    .slice(0, 6);
+
+  const dailyActivity: WrappedDailyActivity[] = Array.from(dailyActivityMap.entries())
+    .map(([day, stats]) => ({ day, runs: stats.runs, threads: stats.threads }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+
+  const providers: WrappedProviderUsage[] = Array.from(providerMap.values()).sort(
+    (a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd,
+  );
+  const models: WrappedModelUsage[] = Array.from(modelMap.values())
+    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd)
+    .slice(0, 8);
+  const dailyUsage: WrappedDailyUsage[] = Array.from(dailyUsageMap.entries())
+    .map(([day, stats]) => ({
+      day,
+      tokens: stats.tokens,
+      costUsd: stats.costUsd,
+      records: stats.records,
+    }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+
+  let usageStatus: WrappedUsageStatus = "unavailable";
+  if (anyProvisional) usageStatus = "provisional";
+  else if (anyOkUsage) usageStatus = "ok";
+  else if (anyNeedsAccess) usageStatus = "needs_access";
+  else if (anySkipped) usageStatus = "skipped";
+
+  const totalInputTokens =
+    usageTotals.uncachedInputTokens +
+    usageTotals.cachedInputTokens +
+    usageTotals.cacheCreationTokens;
+  const totalTokens = totalInputTokens + usageTotals.outputTokens;
+  const cacheHitRate = totalInputTokens > 0 ? usageTotals.cachedInputTokens / totalInputTokens : 0;
+  const reasoningShare =
+    usageTotals.outputTokens > 0
+      ? Math.min(1, usageTotals.reasoningTokens / usageTotals.outputTokens)
+      : 0;
+  const totalToolCalls =
+    tools.commandExecutions +
+    tools.dynamicTools +
+    tools.fileChanges +
+    tools.webSearches +
+    tools.fileSearches;
+
+  const combinedDaysSet = new Set<string>();
+  const dayScoreMap = new Map<string, { runs: number; tokens: number }>();
+  for (const d of dailyActivity) {
+    if (d.runs > 0 || d.threads > 0) combinedDaysSet.add(d.day);
+    const cur = dayScoreMap.get(d.day) ?? { runs: 0, tokens: 0 };
+    cur.runs += d.runs;
+    dayScoreMap.set(d.day, cur);
+  }
+  for (const d of dailyUsage) {
+    if (d.tokens > 0 || d.records > 0) combinedDaysSet.add(d.day);
+    const cur = dayScoreMap.get(d.day) ?? { runs: 0, tokens: 0 };
+    cur.tokens += d.tokens;
+    dayScoreMap.set(d.day, cur);
+  }
+  const sortedActiveDays = Array.from(combinedDaysSet).sort((a, b) => a.localeCompare(b));
+  const longestStreakDays = computeLongestStreak(sortedActiveDays);
+
+  let weekendDays = 0;
+  for (const day of sortedActiveDays) {
+    if (isWeekendDay(day)) weekendDays += 1;
+  }
+  const weekendShare = sortedActiveDays.length > 0 ? weekendDays / sortedActiveDays.length : 0;
+
+  let busiestDay: WrappedBusiestDay | null = null;
+  const monthMap = new Map<string, { runs: number; tokens: number }>();
+  for (const [day, stats] of dayScoreMap.entries()) {
+    if (
+      busiestDay === null ||
+      stats.tokens > busiestDay.tokens ||
+      (stats.tokens === busiestDay.tokens && stats.runs > busiestDay.runs)
+    ) {
+      busiestDay = { day, runs: stats.runs, tokens: stats.tokens };
+    }
+    const month = day.slice(0, 7);
+    const curMonth = monthMap.get(month) ?? { runs: 0, tokens: 0 };
+    curMonth.runs += stats.runs;
+    curMonth.tokens += stats.tokens;
+    monthMap.set(month, curMonth);
+  }
+
+  let busiestMonth: WrappedBusiestMonth | null = null;
+  for (const [month, stats] of monthMap.entries()) {
+    if (
+      busiestMonth === null ||
+      stats.tokens > busiestMonth.tokens ||
+      (stats.tokens === busiestMonth.tokens && stats.runs > busiestMonth.runs)
+    ) {
+      busiestMonth = { month, runs: stats.runs, tokens: stats.tokens };
+    }
+  }
+
+  let peakHour = 14;
+  let peakHourRuns = -1;
+  let lateNightRuns = 0;
+  let sumHourlyRuns = 0;
+  for (let h = 0; h < 24; h++) {
+    const count = hourlyRuns[h] ?? 0;
+    sumHourlyRuns += count;
+    if (h >= 22 || h <= 4) lateNightRuns += count;
+    if (count > peakHourRuns) {
+      peakHourRuns = count;
+      peakHour = h;
+    }
+  }
+  const lateNightShare = sumHourlyRuns > 0 ? lateNightRuns / sumHourlyRuns : 0;
+  const modeDenominator =
+    modes.fullAccessThreads + modes.approvalRequiredThreads + modes.autoThreads;
+  const fullAccessShare = modeDenominator > 0 ? modes.fullAccessThreads / modeDenominator : 0;
+  const planModeShare = userThreads > 0 ? modes.planModeThreads / userThreads : 0;
+
+  const archetype = deriveArchetype({
+    userThreads,
+    subagentsSpawned: tools.subagentsSpawned,
+    workflowRuns: shipping.workflowRuns,
+    totalToolCalls,
+    fullAccessShare,
+    planModeShare,
+    plans: tools.plans,
+    lateNightShare,
+    peakHour,
+    providers,
+    totalTokens,
+    reasoningShare,
+    cacheHitRate,
+    cacheSavingsUsd,
+    longestStreakDays,
+    linkedPullRequests: shipping.linkedPullRequests,
+  });
+
+  return {
+    year,
+    timeZone,
+    environmentCount: entries.length,
+    environmentLabels,
+    totalTokens,
+    totalInputTokens,
+    cacheHitRate,
+    reasoningShare,
+    totalToolCalls,
+    activeAgentHours: Math.round((activeAgentSeconds / 3600) * 10) / 10,
+    longestTurnMinutes: Math.round(longestTurnSeconds / 60),
+    activeDays: sortedActiveDays.length,
+    longestStreakDays,
+    peakHour,
+    weekendShare,
+    lateNightShare,
+    fullAccessShare,
+    planModeShare,
+    busiestDay,
+    busiestMonth,
+    archetype,
+    orchestration: {
+      userThreads,
+      subagentThreads,
+      forkThreads,
+      worktreeThreads,
+      sharedThreads,
+      totalRuns,
+      completedRuns,
+      interruptedRuns,
+      userMessages,
+      activeAgentSeconds,
+      longestTurnSeconds,
+      peakConcurrentAgents,
+      peakConcurrentThreads,
+      peakConcurrentSubagents,
+      peakConcurrentAt,
+      medianPromptMinute,
+      firstThreadAt,
+      lastActivityAt,
+      deepestThread,
+      tools,
+      shipping,
+      modes,
+      topProjects,
+      dailyActivity,
+      hourlyRuns,
+    },
+    usage: {
+      status: usageStatus,
+      totals: usageTotals,
+      costUsd,
+      cacheSavingsUsd,
+      speedPremiumUsd,
+      distinctSessions,
+      records,
+      unpricedRecords,
+      providers,
+      models,
+      dailyUsage,
+      sources: mergedSources,
+      accessRequests: mergedAccessRequests,
+      pricingStatus,
+    },
+    timingsMs: {
+      sqliteMs: maxSqliteMs,
+      usageMs: maxUsageMs,
+      totalMs: maxTotalMs,
+    },
+  };
+}
