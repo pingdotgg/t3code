@@ -124,6 +124,7 @@ function makeSession(
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
@@ -273,10 +274,6 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     removed: false,
     pagehideBinding: null as (() => void) | null,
     pagehideWatched: Promise.withResolvers<void>(),
-    exposeFunction: vi.fn(async (_name: string, callback: () => void) => {
-      page.pagehideBinding = callback;
-      page.pagehideWatched.resolve();
-    }),
     close: vi.fn(async (options?: { runBeforeUnload?: boolean }) => {
       if (closed) return;
       const finish = () => {
@@ -316,6 +313,17 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
         target === page ? undefined : (target as ReturnType<typeof makeFrame>),
         cssViewport,
       );
+      const send = session.send.getMockImplementation()!;
+      // A desktop close listens for `pagehide` through a binding on this session.
+      session.send.mockImplementation(async (method, input) => {
+        const binding = (input as { expression?: string } | undefined)?.expression?.match(
+          /pagehide", \(\) => (\w+)\(/,
+        )?.[1];
+        if (method !== "Runtime.evaluate" || !binding) return send(method, input);
+        page.pagehideBinding = () => session.emit("Runtime.bindingCalled", { name: binding });
+        page.pagehideWatched.resolve();
+        return { result: { type: "undefined" } };
+      });
       sessions.push(session);
       return session;
     },
