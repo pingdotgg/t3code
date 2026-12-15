@@ -1,5 +1,6 @@
 import {
   isCompactionCommandMessage,
+  isThreadMoveMessage,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
@@ -251,6 +252,7 @@ export function isCompactionCommandFeedEntry(entry: PendingThreadFeedEntry): boo
   return (
     entry.type === "message" &&
     entry.pendingMessage === undefined &&
-    isCompactionCommandMessage(entry.message)
+    isCompactionCommandMessage(entry.message) &&
+    !isThreadMoveMessage(entry.message)
   );
 }

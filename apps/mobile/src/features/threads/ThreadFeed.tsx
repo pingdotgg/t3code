@@ -2473,10 +2473,17 @@ function renderFeedEntry(
       !assistantTurnStillInProgress &&
       !message.streaming;
 
+    const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
+    const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
+    const bubbleBodyVisible = foldRowId === null || foldExpanded;
     const item = message.projectedItem?.item;
     const note =
       item?.type === "user_message" && item.modelSwitch ? (
-        <ThreadModelSwitchNote environmentId={props.environmentId} modelSwitch={item.modelSwitch} />
+        <ThreadModelSwitchNote
+          environmentId={props.environmentId}
+          modelSwitch={item.modelSwitch}
+          standalone={presentation.attribution === "automation" || !bubbleBodyVisible}
+        />
       ) : null;
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
@@ -2529,15 +2536,12 @@ function renderFeedEntry(
     }
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
-      const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
         message.linkedSender ??
         (message.senderThreadId
           ? scopeThreadRef(props.environmentId, message.senderThreadId)
           : null);
-      const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
-      const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const intentBadge = props.userMessageGrouping.continuesSteer
         ? null
         : resolveUserMessageIntentBadge(

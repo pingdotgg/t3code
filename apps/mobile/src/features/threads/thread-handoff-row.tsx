@@ -31,6 +31,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { environmentThreadDetails } from "../../state/threads";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEnvironments } from "../../state/environments";
+import { cn } from "../../lib/cn";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
 
@@ -113,6 +114,7 @@ export function ThreadMovedDivider(props: {
 export function ThreadModelSwitchNote(props: {
   environmentId: EnvironmentId;
   modelSwitch: OrchestrationV2ModelSwitch;
+  standalone: boolean;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
@@ -128,7 +130,12 @@ export function ThreadModelSwitchNote(props: {
   };
   const { from, to } = props.modelSwitch;
   return (
-    <Text className="min-w-0 shrink text-right text-xs text-foreground-muted">
+    <Text
+      className={cn(
+        "min-w-0 shrink text-right text-xs text-foreground-muted",
+        props.standalone && "mt-1 pr-1",
+      )}
+    >
       {`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
     </Text>
   );

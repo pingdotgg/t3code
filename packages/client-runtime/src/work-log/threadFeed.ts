@@ -2423,15 +2423,16 @@ export function deriveThreadFeedPresentation(
   // A bare `/compact` turn is the compaction itself: its compaction row stands in for the prompt
   // and the live activity row. An answered "compact before continuing?" question folds into the
   // compaction it asked for.
-  const compactionCommandRunIds = new Set<RunId>();
+  let activeCompactCommand: ThreadFeedMessage | undefined;
   const compactionItemRunIds = new Set<RunId>();
   for (const entry of feed) {
     if (
       entry.type === "message" &&
-      entry.message.runId !== null &&
+      activeRunId !== null &&
+      entry.message.runId === activeRunId &&
       isCompactionCommandMessage(entry.message)
     ) {
-      compactionCommandRunIds.add(entry.message.runId);
+      activeCompactCommand = entry.message;
     } else if (
       entry.type === "activity-group" &&
       entry.runId !== null &&
@@ -2440,6 +2441,11 @@ export function deriveThreadFeedPresentation(
       compactionItemRunIds.add(entry.runId);
     }
   }
+  // A move keeps its own notice, so it needs the working indicator until compaction starts.
+  const hasLiveCompactionRow =
+    activeCompactCommand !== undefined &&
+    (!isThreadMoveMessage(activeCompactCommand) ||
+      (activeRunId !== null && compactionItemRunIds.has(activeRunId)));
   const foldsByAnchorId = zen
     ? new Map<string, ThreadFeedRunFold>()
     : deriveThreadFeedRunFolds(
@@ -2466,11 +2472,7 @@ export function deriveThreadFeedPresentation(
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
   let liveFold =
-    !zen &&
-    isWorking &&
-    activeWorkStartedAt !== null &&
-    liveRunId !== null &&
-    !compactionCommandRunIds.has(liveRunId)
+    !zen && isWorking && activeWorkStartedAt !== null && liveRunId !== null && !hasLiveCompactionRow
       ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
       : null;
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
@@ -2671,7 +2673,7 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
-    (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
+    !hasLiveCompactionRow &&
     !result.some(
       (row) =>
         row.id === LIVE_ACTIVITY_ROW_ID ||
