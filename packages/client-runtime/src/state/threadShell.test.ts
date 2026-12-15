@@ -21,7 +21,7 @@ import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
-import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterVisibleThreadListThreads, partitionThreadList } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
@@ -197,6 +197,57 @@ describe("v2 thread shell lists", () => {
       entries.set(remoteEnvironmentId, { ...entries.get(remoteEnvironmentId)!, enabled: false });
       registry.set(catalogValueAtom, { ...catalog, entries });
       expectListed(["thread-left-behind"]);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
+  it("keeps a moved thread's copy out of Active when its continuation is settled below the cut", () => {
+    const { registry, threads, snapshotAtom, threadFamilyAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const continuationId = ThreadId.make("thread-continues");
+    const copy: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-left-behind"),
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: continuationId,
+      },
+    };
+    const continuation: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: continuationId,
+      settledOverride: "settled",
+      settledAt: v2Now,
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [copy] });
+    // The destination's 25 newer settled threads cut the continuation from its snapshot.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [],
+      olderSettled: {
+        before: "2026-01-01T00:00:00.000Z",
+        asOfSequence: v2ShellSnapshot.snapshotSequence,
+        counts: [{ projectId: continuation.projectId, count: 1 }],
+      },
+    });
+    registry.set(
+      threadFamilyAtom(remoteEnvironmentId, continuationId),
+      AsyncResult.success({ snapshotSequence: 1, threads: [continuation] }),
+    );
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      const { activeThreads } = partitionThreadList({
+        threads: registry.get(threads.navigationThreadShellsAtom),
+        now: "2026-06-01T00:00:00.000Z",
+      });
+      expect(activeThreads.map((thread) => thread.id)).toEqual([]);
     } finally {
       dispose();
       registry.dispose();
