@@ -207,16 +207,15 @@ export function AnnotatableCodeView({
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
+    if (reviewComments.length === 0) return;
+    const filesByPath = new Map(files.map((candidate) => [candidate.filePath, candidate] as const));
     let moved = false;
     const next = reviewComments.map((comment) => {
-      const file = files.find((candidate) => candidate.filePath === comment.filePath);
-      if (
-        !file ||
-        comment.sectionId !== sectionId ||
-        (comment.fenceLanguage ?? "diff") !== "diff"
-      ) {
+      if (comment.sectionId !== sectionId || (comment.fenceLanguage ?? "diff") !== "diff") {
         return comment;
       }
+      const file = filesByPath.get(comment.filePath);
+      if (!file) return comment;
       const relocated = relocateDiffReviewComment(file.fileDiff, comment);
       if (!relocated || relocated.diff === comment.diff) return comment;
       moved = true;
@@ -226,27 +225,34 @@ export function AnnotatableCodeView({
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
+  const commentsByFilePath = new Map<string, Array<(typeof reviewComments)[number]>>();
+  for (const comment of reviewComments) {
+    if (
+      comment.sectionId !== sectionId ||
+      (comment.fenceLanguage ?? "diff") !== "diff" ||
+      comment.text.trim().length === 0
+    ) {
+      continue;
+    }
+    const existing = commentsByFilePath.get(comment.filePath);
+    if (existing) existing.push(comment);
+    else commentsByFilePath.set(comment.filePath, [comment]);
+  }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
-      const persisted = reviewComments
-        .filter(
-          (comment) =>
-            comment.sectionId === sectionId &&
-            comment.filePath === filePath &&
-            (comment.fenceLanguage ?? "diff") === "diff" &&
-            comment.text.trim().length > 0,
-        )
-        .reduce<DiffCommentLineAnnotation[]>((annotations, comment) => {
-          const range = restoreDiffReviewCommentRange(fileDiff, comment);
-          if (!range) return annotations;
-          return appendAnnotationEntry(annotations, range, {
-            id: comment.id,
-            kind: "comment",
-            range,
-            rangeLabel: comment.rangeLabel,
-            text: comment.text,
-          });
-        }, []);
+      const persisted = (commentsByFilePath.get(filePath) ?? []).reduce<
+        DiffCommentLineAnnotation[]
+      >((annotations, comment) => {
+        const range = restoreDiffReviewCommentRange(fileDiff, comment);
+        if (!range) return annotations;
+        return appendAnnotationEntry(annotations, range, {
+          id: comment.id,
+          kind: "comment",
+          range,
+          rangeLabel: comment.rangeLabel,
+          text: comment.text,
+        });
+      }, []);
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
       const annotations = [
         ...persisted,

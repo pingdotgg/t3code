@@ -549,7 +549,7 @@ function blockFileLinkSources(
 
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
+const finishedBlockFileLinkSourcesByConfig = new Map<string, Map<string, BlockFileLinkSources>>();
 let cachedBlockChars = 0;
 
 function fileLinkSourcesKey(
@@ -563,23 +563,29 @@ function fileLinkSourcesKey(
     const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000`;
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}`;
+  let configCache = finishedBlockFileLinkSourcesByConfig.get(config);
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
-  for (const [index, block] of streamingBlocks.entries()) {
+  for (let index = 0; index < streamingBlocks.length; index += 1) {
+    const block = streamingBlocks[index]!;
     // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
+    let sources = index === last ? undefined : configCache?.get(block);
     if (!sources) {
       sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
       if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
+        if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
+          finishedBlockFileLinkSourcesByConfig.clear();
+          configCache = undefined;
           cachedBlockChars = 0;
         }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
+        if (configCache === undefined) {
+          configCache = new Map();
+          finishedBlockFileLinkSourcesByConfig.set(config, configCache);
+        }
+        configCache.set(block, sources);
+        cachedBlockChars += block.length;
       }
     }
     for (const href of sources.hrefs) hrefs.add(href);
