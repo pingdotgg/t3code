@@ -91,14 +91,17 @@ const trackedWorkspace = {
   extraRoots: ["/elsewhere/docs"],
 };
 
-const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-  forThread: (input) =>
-    Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
-});
+const layerWorkspaceFoldersTest = (onLookup?: () => void) =>
+  Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+    forThread: (input) => {
+      onLookup?.();
+      return Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace);
+    },
+  });
 
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
-  layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
+  layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest(),
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
@@ -164,6 +167,25 @@ const layerTaskFolderPolicy = layerWithPolicy(
     Layer.orDie,
   ),
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
+
+it.effect("resolves the checkpoint root without walking the workspace until turn start", () => {
+  let lookups = 0;
+  const workspaceFolders = layerWorkspaceFoldersTest(() => {
+    lookups++;
+  });
+  return Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+    assert.equal(lookups, 0);
+    assert.equal(checkpoint.cwd, "/project-root");
+    assert.isUndefined(checkpoint.workspace);
+    const turn = yield* policy.resolve({ thread, modelSelection });
+    assert.equal(lookups, 1);
+    assert.equal(turn.cwd, checkpoint.cwd);
+    assert.deepEqual(turn.workspace, trackedWorkspace);
+  }).pipe(Effect.provide(layerWithPolicy(undefined, workspaceFolders)));
+});
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
   it.effect("asks for Antigravity command approval when a stored Auto thread falls back", () =>

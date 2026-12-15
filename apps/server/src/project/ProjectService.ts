@@ -253,7 +253,7 @@ export const make = Effect.gen(function* () {
   // Clients read `trackedFolders` off the project, so the stored list is brought back in step
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
-  // Listing forks one sync per project: unbounded, a large catalog starves every other request.
+  // A snapshot forks one sync per project. Run them one at a time to bound filesystem work.
   const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
@@ -984,7 +984,10 @@ export const make = Effect.gen(function* () {
       const projects = yield* Effect.forEach(
         rows.slice(cursor, cursor + limit),
         (row) =>
-          hydrate(row).pipe(
+          // A catalog lookup needs repository identities. Refreshing every project's folders
+          // here competes with turn startup for the same filesystem workers.
+          projectEnrichment.getAvailable(row.workspaceRoot).pipe(
+            Effect.map((enrichment) => toProject(row, enrichment)),
             Effect.filterOrElse(
               (project) => project.repositoryIdentity !== null,
               (project) =>
