@@ -544,7 +544,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* rebuilt.provider.onConfigOptionsUpdated([catalog], { fromCatalogProbe: true });
       const authoritative = yield* rebuilt.provider.snapshot.getSnapshot;
       expect(
-        authoritative.models.find((model) => model.slug === "neon")?.capabilities?.optionDescriptors,
+        authoritative.models.find((model) => model.slug === "neon")?.capabilities
+          ?.optionDescriptors,
       ).toEqual([]);
     }),
   );
