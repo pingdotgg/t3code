@@ -3,9 +3,7 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopAppActivationRequest } from "
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { msg, useMessages } from "gt-react";
 
 import {
   resolveDesktopActivationTarget,
@@ -34,6 +32,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 
 export function DesktopAppActivationCoordinator() {
+  const m = useMessages();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
@@ -128,7 +127,9 @@ export function DesktopAppActivationCoordinator() {
           void updateProject({
             environmentId: projectRef.environmentId,
             input: { projectId: projectRef.projectId, archived: false },
-          }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
+          }).then((result) =>
+            reportProjectFailure(m(msg("Failed to unarchive project")), result, m),
+          );
         }
         const opened = await openThread(projectRef);
         if (opened !== null) return opened;

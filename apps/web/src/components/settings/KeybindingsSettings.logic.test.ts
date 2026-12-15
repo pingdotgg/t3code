@@ -5,7 +5,8 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
+import { type MessageResolver } from "../../i18n/messages";
 
 import {
   buildKeybindingRows,
