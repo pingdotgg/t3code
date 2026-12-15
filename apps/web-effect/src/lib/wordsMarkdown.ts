@@ -55,7 +55,7 @@ import {
   OrchestrationV2MessageMediaSizes,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
@@ -204,27 +204,66 @@ const MATH_CANDIDATE = /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/;
 
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
-  let html: string;
-  try {
-    html = decoder.decode(
-      wordsRenderToHtml(text, { math: true, texDelimiters: true, sourcePositions: true }),
+  const render = (source: string) =>
+    decoder.decode(
+      wordsRenderToHtml(source, { math: true, texDelimiters: true, sourcePositions: true }),
     );
+  try {
+    const escaped = escapeFileLinkDollars(text, (links) =>
+      wordsMathRanges(render(text), utf16Offsets(text), links),
+    );
+    if (escaped === null) return wordsMathRanges(render(text), utf16Offsets(text));
+    const offsetOf = utf16Offsets(escaped.source);
+    return wordsMathRanges(render(escaped.source), (byte) => escaped.toOriginal(offsetOf(byte)));
   } catch {
     return [];
   }
+}
+
+/**
+ * apps/web wordsHast's mathRanges over Words' HTML: its formulas, as source offsets, and each
+ * link's start into `linkStarts`, which `escapeFileLinkDollars` reads.
+ */
+function wordsMathRanges(
+  html: string,
+  offsetOf: (byte: number) => number,
+  linkStarts?: Set<number>,
+): Array<{ start: number; end: number }> {
   const template = document.createElement("template");
   template.innerHTML = html;
-  const offsetOf = utf16Offsets(text);
   const ranges: Array<{ start: number; end: number }> = [];
-  for (const svg of template.content.querySelectorAll("svg[data-sourcepos]")) {
-    if (svg.parentElement?.closest("svg")) continue;
-    const [start, end] = (svg.getAttribute("data-sourcepos") ?? "")
+  for (const element of template.content.querySelectorAll(
+    "a[data-sourcepos], svg[data-sourcepos]",
+  )) {
+    const [start, end] = (element.getAttribute("data-sourcepos") ?? "")
       .split("-")
       .map((byte) => offsetOf(Number(byte)));
-    if (start !== undefined && end !== undefined) ranges.push({ start, end });
+    if (start === undefined || end === undefined) continue;
+    if (element.tagName === "A") linkStarts?.add(start);
+    else if (!element.parentElement?.closest("svg")) ranges.push({ start, end });
   }
   return ranges;
 }
+
+/**
+ * Words' positions in `escaped.source` as UTF-8 bytes of the authored Markdown, which editable
+ * task lists read.
+ */
+function originalSourcePositions(
+  html: string,
+  markdown: string,
+  offsetOf: (byte: number) => number,
+): string {
+  const encoder = new TextEncoder();
+  const byteOf = (offset: number) => encoder.encode(markdown.slice(0, offset)).length;
+  return html.replace(
+    SOURCEPOS_ATTRIBUTE,
+    (_, start: string, end: string) =>
+      ` data-sourcepos="${byteOf(offsetOf(Number(start)))}-${byteOf(offsetOf(Number(end)))}"`,
+  );
+}
+
+const SOURCEPOS_ATTRIBUTE = / data-sourcepos="(\d+)-(\d+)"/g;
 
 // Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
 setBareLinkMeasure((text) => {
@@ -389,17 +428,26 @@ function renderUncachedWordsHtml(
         : {}),
     };
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
-    const insight = openInsights ? insightSource(markdown, render) : null;
-    let rawHtml = markBlockquoteAlerts(insight?.html ?? render(markdown), insight?.marker ?? null);
-    const offsetOf = insight?.toOriginal ?? utf16Offsets(markdown);
+    // A file link whose name has a dollar is written with `&#36;`, so math can't take it apart.
+    const escaped = options.math
+      ? escapeFileLinkDollars(markdown, (links) =>
+          wordsMathRanges(render(markdown), utf16Offsets(markdown), links),
+        )
+      : null;
+    const source = escaped?.source ?? markdown;
+    const insight = openInsights ? insightSource(source, render) : null;
+    let rawHtml = markBlockquoteAlerts(insight?.html ?? render(source), insight?.marker ?? null);
+    const sourceOffset = insight?.toOriginal ?? utf16Offsets(source);
+    const offsetOf =
+      escaped === null ? sourceOffset : (byte: number) => escaped.toOriginal(sourceOffset(byte));
     if (directives) rawHtml = codexDirectivesHtml(rawHtml, markdown, offsetOf);
     if (!userMessage) {
-      const renderEscaped = (source: string) =>
-        decoder.decode(wordsRenderToHtml(source, { ...options, escapeHtml: true }));
+      const renderEscaped = (text: string) =>
+        decoder.decode(wordsRenderToHtml(text, { ...options, escapeHtml: true }));
       const generated = /data-sourcepos/i.test(markdown)
         ? openInsights
-          ? (insightSource(markdown, renderEscaped)?.html ?? renderEscaped(markdown))
-          : renderEscaped(markdown)
+          ? (insightSource(source, renderEscaped)?.html ?? renderEscaped(source))
+          : renderEscaped(source)
         : null;
       rawHtml = mathSourceOffsets(
         speechSourceOffsets(rawHtml, offsetOf, generated),
@@ -408,6 +456,9 @@ function renderUncachedWordsHtml(
       );
     } else if (directives) {
       rawHtml = mathSourceOffsets(rawHtml, offsetOf, sourcePositions);
+    }
+    if (escaped !== null && sourcePositions) {
+      rawHtml = originalSourcePositions(rawHtml, markdown, offsetOf);
     }
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },

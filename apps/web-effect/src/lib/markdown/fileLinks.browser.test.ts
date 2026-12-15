@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { renderWordsHtml } from "../wordsMarkdown.ts";
+import { markdownMathRanges, renderWordsHtml } from "../wordsMarkdown.ts";
 import { fileChipLabels, findFileChips } from "./fileLinks.ts";
 
 const rendered = (markdown: string) => {
@@ -57,4 +57,36 @@ it("opens a ~/ link under the host's home folder, as apps/web (#56165)", () => {
     homeDirectory: "/var/lib/agent",
   });
   expect(found?.chip.filePath).toBe("/var/lib/agent/notes/todo.md");
+});
+
+it.each([
+  ["Edit [routes/$id.tsx](/repo/routes/$id.tsx) and [a/$b.ts](/repo/a/$b.ts) then $z$.", 2],
+  [
+    "Pay $10 to edit [\\_app.$id.tsx](/repo/_app.$id.tsx) and [&#91;$slug&#93;.tsx](/repo/%5B$slug%5D.tsx) or $z$.",
+    2,
+  ],
+] as const)(
+  "file links with dollar signs stay links when math is on, as apps/web (#55988, #56342): %s",
+  (markdown, links) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderWordsHtml(markdown);
+    expect(template.content.querySelectorAll("a")).toHaveLength(links);
+    const formula = markdown.lastIndexOf("$z$");
+    expect(markdownMathRanges(markdown)).toEqual([{ start: formula, end: formula + 3 }]);
+    const svg = template.content.querySelector("svg");
+    expect(svg?.getAttribute("data-math-start")).toBe(String(formula));
+    expect(svg?.getAttribute("data-math-end")).toBe(String(formula + 3));
+  },
+);
+
+it("an editable task after a dollar file link keeps its place in the message", () => {
+  const markdown = "- [ ] [$id.ts](/r/$id.ts) then $y$\n- [ ] next";
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown, true);
+  const items = [...template.content.querySelectorAll("li")];
+  expect(items.map((item) => item.getAttribute("data-sourcepos")?.split("-")[0])).toEqual([
+    "0",
+    String(markdown.indexOf("- [ ] next")),
+  ]);
+  expect(template.content.querySelector("a")?.getAttribute("href")).toBe("/r/$id.ts");
 });
