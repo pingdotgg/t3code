@@ -147,12 +147,12 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
-import { QueuedPill } from "./QueueSheet.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
+  ThreadStatusPills,
   useThreadHasSubagents,
 } from "./ThreadAgentsScreen.tsx";
 import {
@@ -1835,7 +1835,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     onClose={accessory === "background" ? hideAccessory : null}
                   />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
-                  <QueuedPill target={threadRef} count={runControls.queuedCount} />
+                  <ThreadStatusPills
+                    threadRef={threadRef}
+                    queuedCount={runControls.queuedCount}
+                    onOpenAgents={
+                      canUseInspectorColumn ? () => toggleInspectorMode("agents") : undefined
+                    }
+                  />
                   <PendingReviewComments
                     threadRef={threadRef}
                     onOpenReview={() =>
