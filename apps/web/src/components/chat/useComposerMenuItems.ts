@@ -438,7 +438,11 @@ export function useComposerMenuItems({
                   pullRequestBaselineLookup.data?.entries ?? [],
                   composerTrigger.query,
                   threadPullRequestKeyOf,
-                ).filter(inPullRequestRepository),
+                ).filter(
+                  (entry) =>
+                    inPullRequestRepository(entry) &&
+                    matchesPullRequestQuery(entry, composerTrigger.query),
+                ),
                 composerTrigger.query,
               ),
             ],
