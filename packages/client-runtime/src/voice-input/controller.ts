@@ -220,11 +220,11 @@ export function resolveTranscriptCommit(
     const left = text.slice(Math.max(0, leftBase - 2), start);
     const right = text.slice(start, start + 2);
     const leftEdge = auto
-      ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
-      : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
+      ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"”»›…।॥؟،؛۔])$/u
+      : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"”»›…।॥؟،؛۔])$/u;
     const rightEdge = auto
-      ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
-      : /^[\p{L}\p{M}\p{N}([{'"]/u;
+      ? /^(?:[([{'"“«‹]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
+      : /^[\p{L}\p{M}\p{N}([{'"“«‹]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
