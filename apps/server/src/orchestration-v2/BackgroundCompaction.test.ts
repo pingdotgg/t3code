@@ -25,6 +25,7 @@ import {
   backgroundCompactionMatches,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
+  shouldPrepareBackgroundCompaction,
   type BackgroundCompactionSource,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
@@ -118,6 +119,18 @@ const event = (
     occurredAt: now,
     payload,
   }) as OrchestrationV2DomainEvent;
+
+it("counts only growth in the space left after adopting a compacted copy", () => {
+  const adopted = { ...usage(56_708, 1), autoCompactThreshold: 87_000 };
+  expect(shouldPrepareBackgroundCompaction(adopted)).toBe(true);
+  expect(shouldPrepareBackgroundCompaction(adopted, undefined, 56_708)).toBe(false);
+  expect(
+    shouldPrepareBackgroundCompaction({ ...adopted, usedTokens: 56_785 }, undefined, 56_708),
+  ).toBe(false);
+  expect(
+    shouldPrepareBackgroundCompaction({ ...adopted, usedTokens: 76_398 }, undefined, 56_708),
+  ).toBe(true);
+});
 
 describe("invalidatesBackgroundCompaction", () => {
   it("drops the compaction once the session moves on", () => {

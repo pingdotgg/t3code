@@ -745,6 +745,8 @@ export const layerWithOptions = (
             if (entry?.runtime !== runtime) return false;
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
+            // A requested update closes this process anyway, so a viewer no longer keeps it warm.
+            if (requestIdleRelease && (yield* Deferred.isDone(requestIdleRelease))) break;
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(

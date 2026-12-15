@@ -1,3 +1,4 @@
+import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -16,7 +17,7 @@ import {
   splitFilePathPosition,
 } from "./fileLinks.ts";
 
-export { decodeString as decodeMarkdownString } from "micromark-util-decode-string";
+export { decodeString as decodeMarkdownString };
 
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
 // Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
@@ -1119,6 +1120,60 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+// Words and remark can pair a dollar in a filename with one in the destination or later text.
+// Escape only links with matching file labels and map parser offsets back to the authored Markdown.
+export function escapeFileLinkDollars(
+  text: string,
+  mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
+) {
+  if (!text.includes("$") || !text.includes("](")) return null;
+  let source = "";
+  let cursor = 0;
+  // Backslash escapes in Windows destinations become path separators in Words.
+  const dollar = "&#36;";
+  const linkStarts = new Set<number>();
+  let needsEscape = false;
+  let delimiters: Set<number> | undefined;
+  const offsets: number[] = [];
+  visitLinkTails(text, (href, from, to, start, image) => {
+    if (image) return;
+    const label = text.slice(start + 1, from - 1);
+    if (!label.includes("$") || label.includes("`")) return;
+    if (!isMarkdownFileLinkLabel(label, href)) {
+      const decoded = decodeString(href);
+      if (decoded === href || !isMarkdownFileLinkLabel(label, decoded)) return;
+    }
+    // A literal link inside math or raw HTML has no math delimiter of its own.
+    delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
+    const markers = delimiters;
+    const link = text.slice(start + 1, to);
+    const dollars = Array.from(
+      link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
+      (match) => start + match.index + match[0].length,
+    );
+    // Reparse can move an earlier closing dollar into a previously intact link.
+    if (dollars.some((index) => markers.has(index))) needsEscape = true;
+    else if (!linkStarts.has(start)) return;
+    for (const index of dollars) {
+      source += text.slice(cursor, index) + dollar;
+      offsets.push(source.length);
+      cursor = index + 1;
+    }
+  });
+  if (!needsEscape) return null;
+  const toOriginal = (offset: number) => {
+    let lo = 0;
+    let hi = offsets.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (offsets[mid]! <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return offset - lo * (dollar.length - 1);
+  };
+  return { source: source + text.slice(cursor), toOriginal };
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
