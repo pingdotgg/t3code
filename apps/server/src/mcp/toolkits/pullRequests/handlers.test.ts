@@ -248,6 +248,31 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       pullRequestDetail: ({ reference }) =>
         options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
         Effect.die("pullRequests.detail is not mocked"),
+      pullRequestRead: ({ reference, diff }) =>
+        Effect.gen(function* () {
+          const detail = yield* (
+            options.pullRequests?.detail?.({
+              ...reference,
+              allowStale: false,
+            }) ?? Effect.die("pullRequests.detail is not mocked")
+          );
+          const activity = yield* (
+            options.pullRequests?.activity?.(reference, "conversation") ??
+            Effect.die("pullRequests.activity is not mocked")
+          );
+          const diffResult =
+            diff === undefined
+              ? Option.none()
+              : Option.some(
+                  yield* (
+                    options.pullRequests?.diff?.({
+                      ...reference,
+                      ...(diff.cursor === undefined ? {} : { cursor: diff.cursor }),
+                    }) ?? Effect.die("pullRequests.diff is not mocked")
+                  ),
+                );
+          return { detail, activity, diff: diffResult };
+        }),
       ...options.git,
     }),
     WorkspaceAccess.layer.pipe(
@@ -986,6 +1011,12 @@ describe("source control tools", () => {
         thread: branchThread,
         pullRequests: { activity: () => Effect.succeed(activity) },
         git: {
+          pullRequestRead: ({ cwd }) =>
+            Effect.succeed({
+              detail: { ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" },
+              activity,
+              diff: Option.none(),
+            }),
           pullRequestDetail: ({ cwd }) =>
             Effect.succeed({ ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" }),
         },

@@ -102,6 +102,8 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
+  type ProviderChangeRequestActivity,
+  type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
@@ -285,7 +287,8 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
-    ) => Effect.Effect<PullRequestActivity, PullRequestError>;
+      mode?: "conversation" | ProviderRemarkCursor,
+    ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
@@ -300,6 +303,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
+      mode?: "conversation",
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
     readonly diff: (
       input: PullRequestDiffInput,
@@ -507,7 +511,12 @@ function nextListCursor(
   cursorAdvance = delivered.length,
   resumeAfter?: string,
 ): string | null {
-  if (fetched.length === 0) return null;
+  if (fetched.length === 0) {
+    // A host that filters rows itself can empty a whole slice and still have a place to resume.
+    if (resumeAfter === undefined) return null;
+    const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
+    return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
+  }
   // Use all fetched rows: a slice containing only duplicates must still advance to older rows.
   const oldest = fetched.reduce((left, right) => (right.updatedAt < left.updatedAt ? right : left));
   return listCursorAt(previous, oldest.updatedAt, fetched, cursorAdvance, resumeAfter);
@@ -543,6 +552,18 @@ function unavailableRequirement(
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
   return error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated;
+}
+
+function repositoryReadError(
+  repository: string,
+  error: PullRequestProviderError | null | undefined,
+): string {
+  if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
+    return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  return error?.accessHint === undefined
+    ? `${repository} could not be read.`
+    : `${repository} could not be read. ${error.accessHint}`;
 }
 
 function providerDetail(
@@ -639,7 +660,7 @@ function withRateLimitBackoff(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
               Effect.tap(() => limits.recordSuccess({ ...key, lease })),
               Effect.tapError((error) =>
-                error.reason === "rate-limited"
+                error.reason === "rate-limited" && error.rateLimitResource === undefined
                   ? limits.recordRateLimit({
                       ...key,
                       lease,
@@ -815,6 +836,7 @@ function withRateLimitBackoff(
 }
 
 const FILTER_OPTIONS_LIMIT = 100;
+const compareFilterOptionKeys = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
 
 /**
  * Exact matches first, then names that begin with the query, then the rest, so a short query
@@ -839,10 +861,10 @@ function rankFilterOptions<A>(
     }
   }
   const rank = (item: A) => {
+    if (query.length === 0) return 0;
     const texts = input
       .textsOf(item)
       .flatMap((text) => (text ? [foldPullRequestCompletionSearch(text)] : []));
-    if (query.length === 0) return 0;
     if (texts.includes(query)) return 0;
     if (texts.some((text) => text.startsWith(query))) return 1;
     if (texts.some((text) => text.includes(query))) return 2;
@@ -856,9 +878,7 @@ function rankFilterOptions<A>(
     .toSorted(
       (left, right) =>
         left.score - right.score ||
-        (input.hostOrder === true
-          ? 0
-          : left.key.localeCompare(right.key, undefined, { sensitivity: "base" })),
+        (input.hostOrder === true ? 0 : compareFilterOptionKeys(left.key, right.key)),
     );
   return {
     items: ranked.slice(0, FILTER_OPTIONS_LIMIT).map(({ item }) => item),
@@ -2105,12 +2125,14 @@ export const make = Effect.gen(function* () {
     const unreadable = selected
       .filter((project) => viewerOfSource(project) === undefined)
       .map((project) => {
-        const meituanSignIn = viewerErrorBySource.get(projectSourceKey(project))?.meituanSignIn;
+        const viewerError = viewerErrorBySource.get(projectSourceKey(project));
         return {
           projectId: project.project.id,
           projectTitle: project.project.title,
-          message: `${project.repository} could not be read.`,
-          ...(meituanSignIn === undefined ? {} : { meituanSignIn }),
+          message: repositoryReadError(project.repository, viewerError),
+          ...(viewerError?.meituanSignIn === undefined
+            ? {}
+            : { meituanSignIn: viewerError.meituanSignIn }),
         };
       });
     if (readable.length === 0) {
@@ -2215,10 +2237,7 @@ export const make = Effect.gen(function* () {
                   ...(error.meituanSignIn === undefined
                     ? {}
                     : { meituanSignIn: error.meituanSignIn }),
-                  message:
-                    error.accessHint === undefined
-                      ? `${project.repository} could not be read.`
-                      : `${project.repository} could not be read. ${error.accessHint}`,
+                  message: repositoryReadError(project.repository, error),
                   ...(error.reason === "failed" ? {} : { reason: error.reason }),
                 },
               ],
@@ -2603,6 +2622,15 @@ export const make = Effect.gen(function* () {
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
+      // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
+      // own copy can be nearly as old again, kept warm by the checks reads that share it.
+      Effect.tap(
+        (project) =>
+          project.api.forgetChangeRequestReads?.({
+            repository: project.repository,
+            number: input.number,
+          }) ?? Effect.void,
+      ),
       Effect.flatMap((project) =>
         Effect.all(
           [
@@ -2725,39 +2753,24 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const activityUncached: PullRequestService["Service"]["activity"] = (input) =>
+  const activityUncached: PullRequestService["Service"]["activity"] = (input, mode) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
         project.api
-          .getChangeRequestActivity({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-          })
-          .pipe(
-            Effect.mapError(toPullRequestError("activity")),
-            Effect.map((activity): PullRequestActivity => ({
-              ...(activity.author === undefined ? {} : { author: activity.author }),
-              ...(activity.reviewers === undefined ? {} : { reviewers: activity.reviewers }),
-              comments: activity.comments,
-              commentCount: activity.commentCount,
-              commentsTruncated: activity.commentsTruncated,
-              ...(activity.reviewThreadsTruncated === undefined
-                ? {}
-                : { reviewThreadsTruncated: activity.reviewThreadsTruncated }),
-              reviewThreads: activity.reviewThreads,
-              ...(activity.overviewThreads === undefined
-                ? {}
-                : { overviewThreads: activity.overviewThreads }),
-              commits: activity.commits,
-              ...(activity.reactions === undefined ? {} : { reactions: activity.reactions }),
-            })),
-          ),
+          .getChangeRequestActivity(
+            {
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+            },
+            mode,
+          )
+          .pipe(Effect.mapError(toPullRequestError("activity"))),
       ),
     );
 
-  const threadComments: PullRequestService["Service"]["threadComments"] = (input) =>
+  const threadComments: PullRequestService["Service"]["threadComments"] = (input, mode) =>
     requireProject(input).pipe(
       Effect.flatMap(
         (project): Effect.Effect<PullRequestThreadCommentsResult, PullRequestError> => {
@@ -2770,14 +2783,17 @@ export const make = Effect.gen(function* () {
               }),
             );
           }
-          return read({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-            threadId: input.threadId,
-            cursor: input.cursor,
-          }).pipe(Effect.mapError(toPullRequestError("threadComments")));
+          return read(
+            {
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+              threadId: input.threadId,
+              cursor: input.cursor,
+            },
+            mode,
+          ).pipe(Effect.mapError(toPullRequestError("threadComments")));
         },
       ),
     );
@@ -4509,16 +4525,15 @@ export const make = Effect.gen(function* () {
       : lastGoodDetail.serveHeld(key, read);
   };
 
-  const activityCache = yield* Cache.makeWith(
-    (key: string) => {
-      return activityUncached(refOfCacheKey(key));
-    },
-    {
+  const makeActivityCache = (mode?: "conversation") =>
+    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    },
-  );
+    });
+
+  const activityCache = yield* makeActivityCache();
+  const conversationCache = yield* makeActivityCache("conversation");
 
   const changeBreakdownCache = yield* Cache.makeWith(
     (key: string) => {
@@ -4567,9 +4582,10 @@ export const make = Effect.gen(function* () {
       ),
     );
   };
-  const activity: PullRequestService["Service"]["activity"] = (input) => {
+  const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
+    if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
-    return Cache.get(activityCache, key);
+    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
   };
 
   const diffCache = yield* Cache.makeWith(
@@ -5046,6 +5062,9 @@ export const make = Effect.gen(function* () {
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
     yield* forgetProviderReads();
+    // The epochs below move only this project's repositories, and the pull request a turn
+    // edited with the host's CLI can be in any other, also one this project has no remote for.
+    yield* Cache.invalidateAll(detailCache);
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
