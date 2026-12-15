@@ -130,6 +130,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
   [WS_METHODS.homeWidgetsDelete]: "homeWidgets",
+  [WS_METHODS.homeWidgetsApplyEdits]: "homeWidgets",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",

@@ -14,6 +14,7 @@ import android.os.Build
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import com.margelo.nitro.app.t3platform.T3AndroidHomeWidgetEdits
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -53,6 +54,12 @@ class HomeWidgetProvider : AppWidgetProvider() {
       return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
         .filter { it.optString("key").isNotBlank() }
     }
+
+    /** A counter's pending value when it was tapped under the same label. */
+    fun counterEdit(counters: JSONObject?, element: Int, label: String): Long? =
+      counters?.optJSONObject("$element")
+        ?.takeIf { it.optString("label") == label && it.has("value") }
+        ?.optLong("value")
 
     fun text(payload: JSONObject?, key: String): String? =
       payload?.optJSONObject("text")?.optString(key)?.takeIf { it.isNotBlank() }
@@ -114,6 +121,7 @@ class HomeWidgetProvider : AppWidgetProvider() {
       views.setTextColor(R.id.home_widget_title, colors.secondary)
 
       val elements = widget.optJSONArray("elements") ?: JSONArray()
+      val target = Target.of(context, widgetId, widget)
       var budget = MAX_ELEMENT_VIEWS
       for (i in 0 until elements.length()) {
         if (budget <= 0) break
@@ -124,7 +132,8 @@ class HomeWidgetProvider : AppWidgetProvider() {
             for (j in 0 until minOf(items.length(), MAX_LIST_ITEMS)) {
               if (budget <= 0) break
               val item = items.optJSONObject(j) ?: continue
-              views.addView(R.id.home_widget_elements, listItem(context, item, colors))
+              val toggle = if (element.optBoolean("toggleable")) i to j else null
+              views.addView(R.id.home_widget_elements, listItem(context, item, colors, target, toggle))
               budget--
             }
           }
@@ -133,7 +142,8 @@ class HomeWidgetProvider : AppWidgetProvider() {
             val row = RemoteViews(context.packageName, R.layout.widget_home_row)
             var added = 0
             for (j in 0 until minOf(cells.length(), 4)) {
-              val view = cells.optJSONObject(j)?.let { leaf(context, it, colors) } ?: continue
+              val view = cells.optJSONObject(j)?.let { leaf(context, it, colors, target, "$i.$j") }
+                ?: continue
               val cell = RemoteViews(context.packageName, R.layout.widget_home_cell)
               cell.addView(R.id.home_cell, view)
               row.addView(R.id.home_row, cell)
@@ -144,8 +154,12 @@ class HomeWidgetProvider : AppWidgetProvider() {
               budget--
             }
           }
+          "counter" -> {
+            views.addView(R.id.home_widget_elements, counter(context, element, colors, target, i))
+            budget--
+          }
           else -> {
-            val view = leaf(context, element, colors) ?: continue
+            val view = leaf(context, element, colors, target, "$i") ?: continue
             views.addView(R.id.home_widget_elements, view)
             budget--
           }
@@ -159,12 +173,118 @@ class HomeWidgetProvider : AppWidgetProvider() {
       manager.updateAppWidget(widgetId, views)
     }
 
-    private fun leaf(context: Context, element: JSONObject, colors: Palette): RemoteViews? =
+    private fun leaf(
+      context: Context,
+      element: JSONObject,
+      colors: Palette,
+      target: Target,
+      path: String,
+    ): RemoteViews? =
       when (element.optString("type")) {
         "text" -> textView(context, element, colors)
         "gauge" -> gauge(context, element, colors)
+        "button" -> button(context, element, colors, target, path)
         else -> null
       }
+
+    private fun button(
+      context: Context,
+      element: JSONObject,
+      colors: Palette,
+      target: Target,
+      path: String,
+    ): RemoteViews {
+      val view = RemoteViews(context.packageName, R.layout.widget_home_button)
+      view.setTextViewText(R.id.home_button, element.optString("label"))
+      val action = element.optJSONObject("action")
+      val pending = action?.let { buttonIntent(context, it, target, path) }
+      val tint = colors.tone(element.optString("tone", "accent"))
+      view.setTextColor(R.id.home_button, if (pending != null) tint else colors.secondary)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        view.setColorStateList(
+          R.id.home_button,
+          "setBackgroundTintList",
+          ColorStateList.valueOf(Color.argb(40, Color.red(tint), Color.green(tint), Color.blue(tint))),
+        )
+      }
+      if (pending != null) view.setOnClickPendingIntent(R.id.home_button, pending)
+      return view
+    }
+
+    /** Null when the action cannot run here, such as a prompt on a widget with no thread. */
+    private fun buttonIntent(
+      context: Context,
+      action: JSONObject,
+      target: Target,
+      path: String,
+    ): PendingIntent? {
+      val requestCode = "${target.widgetId}:button:$path".hashCode()
+      return when (action.optString("type")) {
+        "url" -> {
+          val url = action.optString("url").takeIf { it.startsWith("https://") } ?: return null
+          PendingIntent.getActivity(
+            context,
+            requestCode,
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+          )
+        }
+        "prompt" -> {
+          val threadId = target.threadId ?: return null
+          val text = action.optString("text").takeIf { it.isNotBlank() } ?: return null
+          HomeWidgetActionActivity.pendingIntent(
+            context,
+            requestCode,
+            JSONObject()
+              .put("action", "sendMessage")
+              .put("environmentId", target.environmentId ?: return null)
+              .put("threadId", threadId)
+              .put("text", text),
+          )
+        }
+        "runTask" -> {
+          val taskId = action.optString("scheduledTaskId").takeIf { it.isNotBlank() } ?: return null
+          HomeWidgetActionActivity.pendingIntent(
+            context,
+            requestCode,
+            JSONObject()
+              .put("action", "runScheduledTask")
+              .put("environmentId", target.environmentId ?: return null)
+              .put("taskId", taskId),
+          )
+        }
+        else -> null
+      }
+    }
+
+    private fun counter(
+      context: Context,
+      element: JSONObject,
+      colors: Palette,
+      target: Target,
+      index: Int,
+    ): RemoteViews {
+      val view = RemoteViews(context.packageName, R.layout.widget_home_counter)
+      val stored = element.optLong("value", 0L)
+      val label = element.optString("label")
+      val value = target.counterValue(index, label, stored)
+      val step = element.optLong("step", 1L).coerceAtLeast(1L)
+      view.setTextViewText(R.id.home_counter_label, label)
+      view.setTextColor(R.id.home_counter_label, colors.secondary)
+      view.setTextViewText(R.id.home_counter_value, value.toString())
+      view.setTextColor(R.id.home_counter_value, colors.tone(element.optString("tone", "primary")))
+      view.setTextColor(R.id.home_counter_minus, colors.foreground)
+      view.setTextColor(R.id.home_counter_plus, colors.foreground)
+      view.setOnClickPendingIntent(
+        R.id.home_counter_minus,
+        HomeWidgetEditReceiver.counterIntent(context, target, index, label, stored, -step),
+      )
+      view.setOnClickPendingIntent(
+        R.id.home_counter_plus,
+        HomeWidgetEditReceiver.counterIntent(context, target, index, label, stored, step),
+      )
+      return view
+    }
 
     private fun textView(context: Context, element: JSONObject, colors: Palette): RemoteViews {
       val style = element.optString("style", "body")
@@ -208,15 +328,35 @@ class HomeWidgetProvider : AppWidgetProvider() {
       return view
     }
 
-    private fun listItem(context: Context, item: JSONObject, colors: Palette): RemoteViews {
+    private fun listItem(
+      context: Context,
+      item: JSONObject,
+      colors: Palette,
+      target: Target,
+      toggle: Pair<Int, Int>?,
+    ): RemoteViews {
       val view = RemoteViews(context.packageName, R.layout.widget_home_list_item)
-      val done = if (item.has("done")) item.optBoolean("done") else null
+      val text = item.optString("text")
+      val stored = if (item.has("done")) item.optBoolean("done") else null
+      val done = if (toggle != null) {
+        target.itemDone(toggle.first, toggle.second, text, stored ?: false)
+      } else {
+        stored
+      }
+      if (toggle != null) {
+        view.setOnClickPendingIntent(
+          R.id.home_item_root,
+          HomeWidgetEditReceiver.toggleIntent(
+            context, target, toggle.first, toggle.second, text, done != true,
+          ),
+        )
+      }
       if (done != null) {
         view.setViewVisibility(R.id.home_item_check, View.VISIBLE)
         view.setTextViewText(R.id.home_item_check, if (done) "☑" else "☐")
         view.setTextColor(R.id.home_item_check, if (done) colors.secondary else colors.foreground)
       }
-      view.setTextViewText(R.id.home_item_text, item.optString("text"))
+      view.setTextViewText(R.id.home_item_text, text)
       view.setTextColor(R.id.home_item_text, if (done == true) colors.secondary else colors.foreground)
       val detail = item.optString("detail").takeIf { it.isNotBlank() }
       if (detail != null) {
@@ -253,6 +393,37 @@ class HomeWidgetProvider : AppWidgetProvider() {
         intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
+    }
+  }
+
+  /** The placed widget's entry, with taps the app has not synced yet. */
+  class Target(
+    val widgetId: Int,
+    val key: String,
+    val environmentId: String?,
+    val threadId: String?,
+    private val edits: JSONObject?,
+  ) {
+    fun itemDone(element: Int, item: Int, text: String, stored: Boolean): Boolean =
+      edits?.optJSONObject("items")?.optJSONObject("$element.$item")
+        ?.takeIf { it.optString("text") == text && it.has("done") }
+        ?.optBoolean("done")
+        ?: stored
+
+    fun counterValue(element: Int, label: String, stored: Long): Long =
+      counterEdit(edits?.optJSONObject("counters"), element, label) ?: stored
+
+    companion object {
+      fun of(context: Context, widgetId: Int, widget: JSONObject): Target {
+        val key = widget.optString("key")
+        return Target(
+          widgetId = widgetId,
+          key = key,
+          environmentId = widget.optString("environmentId").takeIf { it.isNotBlank() },
+          threadId = widget.optString("threadId").takeIf { it.isNotBlank() },
+          edits = T3AndroidHomeWidgetEdits.read(context).optJSONObject(key),
+        )
+      }
     }
   }
 

@@ -296,4 +296,16 @@ export declare class T3Platform extends HybridObject {
 
   /** Answers an intent from `setIntentListener` with `{ ok, message? }`. */
   resolveIntent(id: string, replyJson: string): void;
+
+  /**
+   * Taps on interactive Home Screen widgets the server has not seen yet:
+   * `{ [key]: { rev, items: { "element.item": { text, done } }, counters: { element: { label, value } } } }`.
+   */
+  readHomeWidgetEdits(): string;
+
+  /**
+   * Drops the edits of these widget keys after they synced or their widget was deleted, skipping
+   * any whose `rev` moved past the one given because a tap landed meanwhile.
+   */
+  removeHomeWidgetEdits(keys: string[], revs: number[]): void;
 }

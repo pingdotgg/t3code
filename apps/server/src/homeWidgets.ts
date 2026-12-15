@@ -1,6 +1,9 @@
 import {
   HomeWidget,
   HomeWidgetContent,
+  type HomeWidgetApplyEditsInput,
+  type HomeWidgetApplyEditsResult,
+  type HomeWidgetElement,
   HomeWidgetError,
   HomeWidgetId,
   type HomeWidgetListResult,
@@ -34,6 +37,10 @@ export class HomeWidgetService extends Context.Service<
     readonly delete: (
       id: HomeWidgetId,
     ) => Effect.Effect<{ readonly id: HomeWidgetId }, HomeWidgetError>;
+    /** Bakes in the phone's toggles and counters whose elements an agent has not moved since. */
+    readonly applyEdits: (
+      input: HomeWidgetApplyEditsInput,
+    ) => Effect.Effect<HomeWidgetApplyEditsResult, HomeWidgetError>;
   }
 >()("t3/homeWidgets/HomeWidgetService") {}
 
@@ -59,6 +66,53 @@ const toWidget = (row: typeof Row.Type): HomeWidget => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
+
+const hasPromptButton = (elements: ReadonlyArray<HomeWidgetElement>): boolean =>
+  elements.some(
+    (element) =>
+      (element.type === "button" && element.action.type === "prompt") ||
+      (element.type === "row" &&
+        element.items.some((item) => item.type === "button" && item.action.type === "prompt")),
+  );
+
+/** Applies each tap whose element (and list item) still has the label (or text) it was made on. */
+const applyPhoneEdits = (
+  elements: ReadonlyArray<HomeWidgetElement>,
+  { items, counters }: Pick<HomeWidgetApplyEditsInput, "items" | "counters">,
+) => {
+  let applied = 0;
+  const next = elements.map((element, index): HomeWidgetElement => {
+    if (element.type === "list" && element.toggleable === true) {
+      return {
+        ...element,
+        items: element.items.map((item, itemIndex) => {
+          const edit = items.findLast(
+            (edit) => edit.element === index && edit.item === itemIndex && edit.text === item.text,
+          );
+          if (edit === undefined) return item;
+          applied++;
+          return { ...item, done: edit.done };
+        }),
+      };
+    }
+    if (element.type === "counter") {
+      const edit = counters.findLast(
+        (edit) => edit.element === index && edit.label === element.label,
+      );
+      if (edit === undefined) return element;
+      applied++;
+      return { ...element, value: edit.value };
+    }
+    return element;
+  });
+  return { elements: next, applied };
+};
+
+/** `updated_at` is the widget's version, so every change must move it forward. */
+const nextUpdatedAt = (previous: string | undefined, now: string): string => {
+  if (previous === undefined || now > previous) return now;
+  return DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(previous), { milliseconds: 1 }));
+};
 
 const fail = (message: string, extra?: { widgetId?: HomeWidgetId; cause?: unknown }) =>
   new HomeWidgetError({ message, ...extra });
@@ -107,12 +161,30 @@ const make = Effect.gen(function* () {
     const elementsJson = yield* encodeElements(content.elements).pipe(
       Effect.mapError((cause) => fail("Widget content is invalid.", { cause })),
     );
+    const needsThread = hasPromptButton(content.elements);
     const write = Effect.gen(function* () {
+      if (needsThread && threadId === undefined) {
+        const existing =
+          id === undefined
+            ? []
+            : yield* sql<{ threadId: string | null }>`
+                SELECT thread_id AS "threadId" FROM home_widgets WHERE widget_id = ${id}
+              `;
+        if ((existing[0]?.threadId ?? null) === null) {
+          return yield* fail(
+            "A prompt button sends to the thread that set the widget. Set it from a thread, or use another action.",
+          );
+        }
+      }
       if (id !== undefined) {
+        const previous = yield* sql<{ updatedAt: string }>`
+          SELECT updated_at AS "updatedAt" FROM home_widgets WHERE widget_id = ${id}
+        `;
+        const updatedAt = nextUpdatedAt(previous[0]?.updatedAt, now);
         const updated = yield* sql<{ id: string }>`
             UPDATE home_widgets
             SET title = ${content.title}, elements_json = ${elementsJson},
-              thread_id = COALESCE(${threadId ?? null}, thread_id), updated_at = ${now}
+              thread_id = COALESCE(${threadId ?? null}, thread_id), updated_at = ${updatedAt}
             WHERE widget_id = ${id}
             RETURNING widget_id AS "id"
           `;
@@ -174,7 +246,40 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return HomeWidgetService.of({ list, subscribeList, set, delete: remove });
+  const applyEdits: HomeWidgetService["Service"]["applyEdits"] = Effect.fn(
+    "HomeWidgetService.applyEdits",
+  )(function* ({ id, items, counters }) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const write = Effect.gen(function* () {
+      const rows = yield* sql`
+        SELECT widget_id AS "id", title, elements_json AS "elements", thread_id AS "threadId",
+          created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM home_widgets
+        WHERE widget_id = ${id}
+      `;
+      const [row] = yield* decodeRows(rows);
+      if (row === undefined) return { applied: 0 };
+      const { elements, applied } = applyPhoneEdits(row.elements, { items, counters });
+      if (applied === 0) return { applied };
+      const elementsJson = yield* encodeElements(elements);
+      const updatedAt = nextUpdatedAt(row.updatedAt, now);
+      yield* sql`
+        UPDATE home_widgets
+        SET elements_json = ${elementsJson}, updated_at = ${updatedAt}
+        WHERE widget_id = ${id}
+      `;
+      return { applied, updatedAt };
+    });
+    return yield* sql.withTransaction(write).pipe(
+      Effect.mapError((cause) =>
+        fail("Could not save the widget's changes.", { widgetId: id, cause }),
+      ),
+      Effect.tap(({ applied }) => (applied === 0 ? Effect.void : notifyChanged)),
+      Effect.uninterruptible,
+    );
+  });
+
+  return HomeWidgetService.of({ list, subscribeList, set, delete: remove, applyEdits });
 });
 
 export const layer = Layer.effect(HomeWidgetService, make);

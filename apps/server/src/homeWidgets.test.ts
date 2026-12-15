@@ -65,4 +65,58 @@ it.layer(layer)("HomeWidgetService", (it) => {
       assert.include(missing.message, "t3_widget_list");
     }),
   );
+
+  it.effect("bakes in phone edits only on the elements they were made on", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const refusal = yield* widgets
+        .set({
+          content: {
+            title: "Refresh",
+            elements: [
+              { type: "button", label: "Refresh", action: { type: "prompt", text: "go" } },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      assert.include(refusal.message, "prompt button");
+
+      const created = yield* widgets.set({
+        content: {
+          title: "Game",
+          elements: [
+            { type: "counter", label: "Home", value: 1 },
+            { type: "list", toggleable: true, items: [{ text: "Warm up" }, { text: "Play" }] },
+          ],
+        },
+        threadId: ThreadId.make("thread-2"),
+      });
+      const result = yield* widgets.applyEdits({
+        id: created.id,
+        items: [
+          { element: 1, item: 0, text: "Warm up", done: true },
+          // The agent renamed or reordered this item since the tap.
+          { element: 1, item: 1, text: "Stretch", done: true },
+        ],
+        counters: [{ element: 0, label: "Home", value: 4 }],
+      });
+      const [edited] = (yield* widgets.list()).widgets;
+      assert.deepStrictEqual(result, { applied: 2, updatedAt: edited?.updatedAt });
+      assert.isTrue(edited!.updatedAt > created.updatedAt);
+      assert.deepStrictEqual(edited?.elements, [
+        { type: "counter", label: "Home", value: 4 },
+        {
+          type: "list",
+          toggleable: true,
+          items: [{ text: "Warm up", done: true }, { text: "Play" }],
+        },
+      ]);
+      const skipped = yield* widgets.applyEdits({
+        id: created.id,
+        items: [],
+        counters: [{ element: 0, label: "Away", value: 9 }],
+      });
+      assert.deepStrictEqual(skipped, { applied: 0 });
+    }),
+  );
 });

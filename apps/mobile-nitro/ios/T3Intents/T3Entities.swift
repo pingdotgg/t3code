@@ -19,6 +19,14 @@ nonisolated struct ThreadEntity: AppEntity {
     title = thread.title
   }
 
+  /// For a widget button, which knows the thread but not its picker details.
+  init(environmentId: String, threadId: String, title: String) {
+    self.init(
+      T3IntentCatalog.Thread(
+        environmentId: environmentId, threadId: threadId, title: title, projectTitle: nil,
+        environmentLabel: ""))
+  }
+
   var displayRepresentation: DisplayRepresentation {
     DisplayRepresentation(title: "\(title)", subtitle: "\(detail)")
   }
@@ -100,6 +108,12 @@ nonisolated struct ScheduledTaskEntity: AppEntity {
     taskId = task.taskId
     title = task.title
     environmentLabel = task.environmentLabel
+  }
+
+  init(environmentId: String, taskId: String, title: String) {
+    self.init(
+      T3IntentCatalog.ScheduledTask(
+        environmentId: environmentId, taskId: taskId, title: title, environmentLabel: ""))
   }
 
   var displayRepresentation: DisplayRepresentation {

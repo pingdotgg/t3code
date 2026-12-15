@@ -27,6 +27,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -575,12 +576,32 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AndroidAppShortcutsStore.setListener(listener)
   }
 
-  // App Intents are iOS-only.
+  // Android has no App Intents catalog; widget actions still reach JS through the listener.
   override fun setIntentCatalog(json: String) {}
 
-  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {}
+  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {
+    T3AndroidIntentStore.setListener(listener)
+  }
 
-  override fun resolveIntent(id: String, replyJson: String) {}
+  // Widget actions open the app and nothing waits for a reply, but a failure still needs a word.
+  override fun resolveIntent(id: String, replyJson: String) {
+    val reply = runCatching { JSONObject(replyJson) }.getOrNull() ?: return
+    if (reply.optBoolean("ok", true)) return
+    val message = reply.optString("message").takeIf { it.isNotBlank() } ?: return
+    mainHandler.post { Toast.makeText(AndroidHost.context, message, Toast.LENGTH_LONG).show() }
+  }
+
+  override fun readHomeWidgetEdits(): String =
+    T3AndroidHomeWidgetEdits.read(AndroidHost.context).toString()
+
+  override fun removeHomeWidgetEdits(keys: Array<String>, revs: DoubleArray) {
+    T3AndroidHomeWidgetEdits.update(AndroidHost.context) { edits ->
+      keys.forEachIndexed { index, key ->
+        val stored = edits.optJSONObject(key)?.optDouble("rev", 0.0) ?: return@forEachIndexed
+        if (stored == revs.getOrNull(index)) edits.remove(key)
+      }
+    }
+  }
 
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
@@ -621,6 +642,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
     fun handleAppShortcut(href: String) {
       T3AndroidAppShortcutsStore.emitShortcut(href)
+    }
+
+    /** A Home Screen widget action for JS, such as `{ action: "sendMessage", … }`. */
+    fun handleWidgetAction(requestJson: String) {
+      T3AndroidIntentStore.emit(requestJson)
     }
 
     fun handlePushToken(token: String) {

@@ -33,6 +33,13 @@ struct SendMessageIntent: AppIntent {
     Summary("Send \(\.$message) to \(\.$thread)")
   }
 
+  init() {}
+
+  init(thread: ThreadEntity, message: String) {
+    self.thread = thread
+    self.message = message
+  }
+
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let reply = try await T3IntentDispatch.perform([
       "action": "sendMessage",
@@ -81,6 +88,12 @@ struct RunScheduledTaskIntent: AppIntent {
     Summary("Run \(\.$task)")
   }
 
+  init() {}
+
+  init(task: ScheduledTaskEntity) {
+    self.task = task
+  }
+
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let reply = try await T3IntentDispatch.perform([
       "action": "runScheduledTask",
@@ -112,10 +125,12 @@ struct CheckAgentsIntent: AppIntent {
     if agents.running > 0 { parts.append("\(agents.running) running") }
     if agents.failed > 0 { parts.append("\(agents.failed) failed") }
     var text = parts.isEmpty ? "No agents are running." : parts.joined(separator: ". ") + "."
+    // The app republishes only on change, so this is when the status last changed while it ran.
     if let updatedAt, let date = ISO8601DateFormatter.t3.date(from: updatedAt),
       Date().timeIntervalSince(date) > 600
     {
-      text += " This may be out of date; open T3 Code to refresh."
+      let day: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(date) ? .omitted : .abbreviated
+      text += " As of \(date.formatted(date: day, time: .shortened))."
     }
     return text
   }
