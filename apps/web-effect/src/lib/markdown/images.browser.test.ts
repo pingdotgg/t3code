@@ -4,6 +4,7 @@ import { afterEach, expect, it } from "vite-plus/test";
 import { messagesFor } from "../../i18n/messages.ts";
 import { renderWordsHtml } from "../wordsMarkdown.ts";
 import { markdownImageSource, prepareImages } from "./images.ts";
+import { attachZoomableImage } from "./zoomableImage.ts";
 
 afterEach(() => document.body.replaceChildren());
 
@@ -72,4 +73,21 @@ it("sizes a host image's loading frame from the size its message recorded, as ap
   };
   expect(frame()?.style.aspectRatio).toBe("");
   expect(frame({ "shot.png": { width: 800, height: 400 } })?.style.aspectRatio).not.toBe("");
+});
+
+it("leaving a gallery slide cancels its unfinished image download, as apps/web", () => {
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  const node = dialog.appendChild(document.createElement("div"));
+  const detach = attachZoomableImage(
+    node,
+    { src: "/slow-image.png", name: "slow.png", navigable: true },
+    messagesFor("en"),
+    () => undefined,
+  );
+  const image = node.querySelector("img");
+  expect(image?.getAttribute("src")).toBe("/slow-image.png");
+  detach();
+  expect(image?.hasAttribute("src")).toBe(false);
+  dialog.remove();
 });

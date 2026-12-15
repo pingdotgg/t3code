@@ -23,7 +23,8 @@ function viewerSize() {
 
 /**
  * Draws the zoomable image into `node`. Arrow keys anywhere in the dialog pan a zoomed image, and
- * otherwise report `navigate` when `navigable`. Returns what removes the dialog's key listener.
+ * otherwise report `navigate` when `navigable`. Returns what removes the dialog's key listener and
+ * cancels the image's download if it has not finished.
  */
 export function attachZoomableImage(
   node: HTMLElement,
@@ -197,5 +198,9 @@ export function attachZoomableImage(
     report({ _tag: "navigate", direction: event.key === "ArrowLeft" ? -1 : 1 });
   };
   dialog.addEventListener("keydown", onDialogKey);
-  return () => dialog.removeEventListener("keydown", onDialogKey);
+  return () => {
+    dialog.removeEventListener("keydown", onDialogKey);
+    // apps/web: leaving a slide cancels its unfinished download; the next slide replaces the img.
+    if (!img.complete) img.removeAttribute("src");
+  };
 }
