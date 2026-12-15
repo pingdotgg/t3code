@@ -721,30 +721,18 @@ export function mathWrapperOf(element: Element | null): Element | null {
   return element?.closest(MATH_SELECTOR) ?? null;
 }
 
-/** A cell's text on one line, with each formula as its TeX and inline code as written. */
+/** A cell's text on one line, with each formula as its TeX. */
 function csvCellText(cell: Element): string {
   const parts: string[] = [];
-  // Where each inline code element starts and ends in `parts`, kept apart from the text.
-  const codeEdges: number[] = [];
-  collectHtmlCellText(cell, parts, false, codeEdges);
-  // Odd segments are inline code: kept as written, apart from line breaks and block edges.
-  const segments = [0, ...codeEdges].map((start, index) =>
-    parts.slice(start, codeEdges[index]).join(""),
-  );
-  const last = segments.length - 1;
-  return segments
-    .map((segment, index) => {
-      if (index % 2 === 1) return segment.replace(/[\r\n\u0001\u0002]+/g, " ");
-      let prose = segment.replace(/[\s\u0001\u0002]+/g, " ");
-      if (index === 0) prose = prose.trimStart();
-      if (index === last) prose = prose.trimEnd();
-      return prose;
-    })
-    .join("");
+  collectHtmlCellText(cell, parts, false);
+  return parts.join("").replace(/[\u0001\u0002]+/g, " ");
 }
 
 function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  // Edge spaces from inline code are quoted so a CSV reader keeps them.
+  return /[",\n\u2028\u2029]/.test(value) || value !== value.trim()
+    ? `"${value.replaceAll('"', '""')}"`
+    : value;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -812,7 +800,11 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell);
+        // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
+        const text = csvCellText(cell)
+          .replace(COLLAPSIBLE_WHITESPACE, " ")
+          .replace(/^ +| +$/g, "")
+          .replaceAll("\u00a0", " ");
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -927,12 +919,7 @@ function preformattedCellText(text: string): string {
 }
 
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
-function collectHtmlCellText(
-  node: Node,
-  parts: string[],
-  preformatted: boolean,
-  codeEdges?: number[],
-): void {
+function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent ?? "";
@@ -954,12 +941,6 @@ function collectHtmlCellText(
       parts.push(CELL_LINE_BREAK);
       continue;
     }
-    if (codeEdges && !preformatted && element.tagName === "CODE") {
-      codeEdges.push(parts.length);
-      collectHtmlCellText(element, parts, preformatted);
-      codeEdges.push(parts.length);
-      continue;
-    }
     if (element.tagName === "PRE") {
       const code: string[] = [];
       collectHtmlCellText(element, code, true);
@@ -967,11 +948,16 @@ function collectHtmlCellText(
       parts.push(CELL_BLOCK_EDGE, code.join("").replace(/\u0002$/, ""), CELL_BLOCK_EDGE);
       continue;
     }
+    if (element.tagName === "CODE") {
+      // Inline code is verbatim too: repeated spaces can be the value being copied.
+      collectHtmlCellText(element, parts, true);
+      continue;
+    }
     // Cells of a nested table stay apart on their row's line.
     const separator = element.tagName === "TD" || element.tagName === "TH" ? " " : "";
     const boundary = HTML_CELL_BLOCK_TAGS.has(element.tagName) ? CELL_BLOCK_EDGE : separator;
     parts.push(boundary);
-    collectHtmlCellText(element, parts, preformatted, codeEdges);
+    collectHtmlCellText(element, parts, preformatted);
     parts.push(boundary);
   }
 }

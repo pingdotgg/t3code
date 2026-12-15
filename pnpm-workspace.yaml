@@ -67,6 +67,7 @@ catalog:
   "@noble/hashes": 1.8.0
   "@pierre/diffs": 1.7.0-beta.4
   "@pierre/highlights": 0.5.0
+  "@pierre/icons": 2.0.0-beta.6
   "@pierre/trees": 1.0.0
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
@@ -326,15 +327,19 @@ patchedDependencies:
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
-  # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
-  nitro-ui-cli@0.4.0: patches/nitro-ui-cli@0.4.0.patch
-  nitro-ui-renderer@0.4.0: patches/nitro-ui-renderer@0.4.0.patch
-  nitro-ui-navigation@0.4.0: patches/nitro-ui-navigation@0.4.0.patch
-  # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
-  nitro-ui-dev@0.4.0: patches/nitro-ui-dev@0.4.0.patch
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
+  # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
+  nitro-ui-cli@0.6.1: patches/nitro-ui-cli@0.6.1.patch
+  nitro-ui-renderer@0.6.1: patches/nitro-ui-renderer@0.6.1.patch
+  nitro-ui-navigation@0.6.1: patches/nitro-ui-navigation@0.6.1.patch
+  # Dev bundles carried each font as a decimal byte array; the 2.6 MB mono font alone made Hermes run
+  # an Android emulator out of memory compiling it.
+  nitro-ui-bundler@0.6.1: patches/nitro-ui-bundler@0.6.1.patch
+  # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
+  nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
+  nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -433,22 +438,23 @@ minimumReleaseAgeExclude:
   - gt-react@12.0.0-samsara.21
   - gt-remark@12.0.0-samsara.21
   - gt@12.0.0-samsara.21
-  - nitro-hermes@0.4.0
-  - nitro-hermes-darwin-arm64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
-  - nitro-hermes-linux-x64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
-  - nitro-hermes-windows64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
-  - nitro-mmkv@0.4.0
-  - nitro-networking@0.4.0
-  - nitro-ui-bundler@0.4.0
-  - nitro-ui-cli@0.4.0
-  - nitro-ui-core@0.4.0
-  - nitro-ui-dev@0.4.0
-  - nitro-ui-glass@0.4.0
-  - nitro-ui-harness@0.4.0
-  - nitro-ui-layout@0.4.0
-  - nitro-ui-layout-starlight@0.4.0
-  - nitro-ui-navigation@0.4.0
-  - nitro-ui-renderer@0.4.0
-  - nitro-ui-runtime@0.4.0
+  - nitro-hermes@0.6.1
+  - nitro-hermes-darwin-arm64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
+  - nitro-hermes-darwin-x64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
+  - nitro-hermes-linux-x64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
+  - nitro-hermes-windows64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
+  - nitro-mmkv@0.6.1
+  - nitro-networking@0.6.1
+  - nitro-ui-bundler@0.6.1
+  - nitro-ui-cli@0.6.1
+  - nitro-ui-core@0.6.1
+  - nitro-ui-dev@0.6.1
+  - nitro-ui-glass@0.6.1
+  - nitro-ui-harness@0.6.1
+  - nitro-ui-layout@0.6.1
+  - nitro-ui-layout-starlight@0.6.1
+  - nitro-ui-navigation@0.6.1
+  - nitro-ui-renderer@0.6.1
+  - nitro-ui-runtime@0.6.1
   - knip@6.53.0
   - agent-device@0.22.0
