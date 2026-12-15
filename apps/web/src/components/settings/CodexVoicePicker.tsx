@@ -40,41 +40,39 @@ export function CodexVoicePicker({
   const currentName = settings?.voices.find((item) => item.voice === selected)?.name;
   const title = gt`Choose voice`;
 
-  const open = async () => {
+  const run = (action: () => Promise<void>) => {
     if (pending || !canManage) return;
     setPending(true);
+    void action().finally(() => setPending(false));
+  };
+
+  const open = async () => {
     const result = await request({ environmentId, input: { instanceId } });
-    setPending(false);
     if (result._tag !== "Success") return;
     setSettings(result.value);
     setChoice(result.value.source === "runtime" ? runtimeVoice : result.value.selected);
   };
 
   const save = async () => {
-    if (!settings || choice === null || pending || !canManage || choice === selected) return;
-    setPending(true);
-    try {
-      if (settings.source === "runtime") {
-        if (!(await onRuntimeVoiceChange(choice))) return;
-      } else {
-        const result = await request({
-          environmentId,
-          input: {
-            instanceId,
-            change: {
-              accountEmail: settings.accountEmail,
-              previous: settings.selected,
-              voice: choice,
-            },
+    if (!settings || choice === null || choice === selected) return;
+    if (settings.source === "runtime") {
+      if (!(await onRuntimeVoiceChange(choice))) return;
+    } else {
+      const result = await request({
+        environmentId,
+        input: {
+          instanceId,
+          change: {
+            accountEmail: settings.accountEmail,
+            previous: settings.selected,
+            voice: choice,
           },
-        });
-        if (result._tag !== "Success") return;
-        setSettings(result.value);
-      }
-      setChoice(null);
-    } finally {
-      setPending(false);
+        },
+      });
+      if (result._tag !== "Success") return;
+      setSettings(result.value);
     }
+    setChoice(null);
   };
 
   if (!canManage) return null;
@@ -83,7 +81,7 @@ export function CodexVoicePicker({
       <SettingsRow
         title={gt`Voice`}
         control={
-          <Button variant="outline" size="sm" disabled={pending} onClick={() => void open()}>
+          <Button variant="outline" size="sm" disabled={pending} onClick={() => run(open)}>
             {pending && choice === null ? gt`Loading…` : (currentName ?? title)}
           </Button>
         }
@@ -134,7 +132,7 @@ export function CodexVoicePicker({
               >{gt`Cancel`}</Button>
               <Button
                 disabled={pending || choice === selected}
-                onClick={() => void save()}
+                onClick={() => run(save)}
               >{gt`Save`}</Button>
             </DialogFooter>
           </DialogPopup>
