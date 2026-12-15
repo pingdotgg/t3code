@@ -25348,11 +25348,17 @@
   "c9dfe145a351c5d0": "Widżet ekranu głównego",
   "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
   "c10135774247a3fc": "Ranny ptaszek",
+  "710ce7cee5d66e0f": "Ranny ptaszek.",
   "ad1c20d8a752b41c": "Poranny typ",
+  "9671e33927a62ced": "Poranny typ.",
   "f441b552836f6ec6": "Mistrz popołudnia",
+  "6f2ceda87c96cc5e": "Mistrz popołudnia.",
   "ceb4242ee7f60206": "O zmierzchu",
+  "c71653cec38396ae": "O zmierzchu.",
   "3d64c0d0d873ab15": "Nocny marek",
+  "b71d285e300b92e3": "Nocny marek.",
   "d1865d9bb397fb7e": "Wolny duch",
+  "19185cf0ce776b1d": "Wolny duch.",
   "48030b6fcc6c490d": "Rekord serii",
   "1a8ee9bb8444c0a5": "Solo.",
   "b22f98a859c1e3cd": "W pętli.",
@@ -25363,7 +25369,6 @@
   "25c7dc9c08f8363a": "Remis",
   "9064e4d7d19a2d66": "Aktywne dni",
   "a6d33cb1253afcc8": "Top model",
-  "bbbb8ce239c33ce3": "Pierwszy zapisany wątek",
   "e5c030bda7493a5c": "Rocznik",
   "3418dbdf4137ad44": "Brak dostępnych maszyn dla Wrapped.",
   "c07dc824e9f93bc0": "Brak zapisanych promptów w 2026 r.",
@@ -25383,7 +25388,9 @@
       }
     ]
   ],
+  "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " wszystkich promptów"],
+  "aafb22f396fedb07": ["Pierwszy zapisany wątek · ", ["firstDay"]],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -25453,9 +25460,11 @@
     "–",
     ["to"]
   ],
+  "4598c606a81957ee": ["Godzina szczytu · ", ["peakTime"]],
   "2a8bec6347934a1a": "Prealfa.",
   "8dcd5584e397cd16": "Alfa.",
   "0fe76928984ddf63": "Beta.",
+  "16f43d9318f7cac7": ["Rekord serii · ", ["streak"], " · ", ["span"]],
   "769128e154e485ba": [
     [
       "count",

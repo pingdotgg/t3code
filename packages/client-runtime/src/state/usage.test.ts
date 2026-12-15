@@ -216,6 +216,14 @@ describe("Wrapped", () => {
     expect(connected.previous).toBe("Mobile");
     expect(connected.next).toBe("Recap");
     expect(wrappedPosition(after, connected.next).next).toBe("Cover");
+    const withoutMobile = wrappedPosition(before, "Mobile");
+    expect(withoutMobile.page?.id).toBe("Models");
+    expect(withoutMobile.next).toBe("Recap");
+    const shorter = wrappedSlides(base.slice(0, 1), "UTC", "en", mSource);
+    const withoutProfile = wrappedPosition(shorter, "Personality");
+    expect(withoutProfile.page?.id).toBe("Recap");
+    expect(withoutProfile.previous).toBe("Busiest day");
+    expect(withoutProfile.next).toBe("Cover");
   });
   it("skips unsupported breakdowns and escapes provider model names", () => {
     const a = machine(1, 3, [15]),

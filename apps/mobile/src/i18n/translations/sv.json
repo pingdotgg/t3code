@@ -14258,11 +14258,17 @@
   "3a715cdd915d06c5": "Spela igen",
   "5eb8c8980296dbfb": "Nästa",
   "c10135774247a3fc": "Morgonfågel",
+  "710ce7cee5d66e0f": "Morgonfågel.",
   "ad1c20d8a752b41c": "Förmiddagsproffs",
+  "9671e33927a62ced": "Förmiddagsproffs.",
   "f441b552836f6ec6": "Eftermiddagsess",
+  "6f2ceda87c96cc5e": "Eftermiddagsess.",
   "ceb4242ee7f60206": "Kvällskodare",
+  "c71653cec38396ae": "Kvällskodare.",
   "3d64c0d0d873ab15": "Nattuggla",
+  "b71d285e300b92e3": "Nattuggla.",
   "d1865d9bb397fb7e": "Fri själ",
+  "19185cf0ce776b1d": "Fri själ.",
   "48030b6fcc6c490d": "Längsta svit",
   "1a8ee9bb8444c0a5": "Solo.",
   "b22f98a859c1e3cd": "På repeat.",
@@ -14274,7 +14280,6 @@
   "25c7dc9c08f8363a": "Lika",
   "9064e4d7d19a2d66": "Aktiva dagar",
   "a6d33cb1253afcc8": "Toppmodell",
-  "bbbb8ce239c33ce3": "Första sparade tråd",
   "e5c030bda7493a5c": "Årskull",
   "3418dbdf4137ad44": "Inga datorer tillgängliga för Wrapped.",
   "c07dc824e9f93bc0": "Inga sparade promptar under 2026.",
@@ -14288,7 +14293,9 @@
       }
     ]
   ],
+  "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " av alla promptar"],
+  "aafb22f396fedb07": ["Första sparade tråd · ", ["firstDay"]],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -14348,9 +14355,11 @@
     "–",
     ["to"]
   ],
+  "4598c606a81957ee": ["Topptimme · ", ["peakTime"]],
   "2a8bec6347934a1a": "Pre-alfa.",
   "8dcd5584e397cd16": "Alfa.",
   "0fe76928984ddf63": "Beta.",
+  "16f43d9318f7cac7": ["Längsta svit · ", ["streak"], " · ", ["span"]],
   "769128e154e485ba": [
     [
       "count",

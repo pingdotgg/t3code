@@ -14405,11 +14405,17 @@
   "3a715cdd915d06c5": "Repetir",
   "5eb8c8980296dbfb": "Siguiente",
   "c10135774247a3fc": "Madrugador",
+  "710ce7cee5d66e0f": "Madrugador.",
   "ad1c20d8a752b41c": "De mañana",
+  "9671e33927a62ced": "De mañana.",
   "f441b552836f6ec6": "As vespertino",
+  "6f2ceda87c96cc5e": "As vespertino.",
   "ceb4242ee7f60206": "Al atardecer",
+  "c71653cec38396ae": "Al atardecer.",
   "3d64c0d0d873ab15": "Ave nocturna",
+  "b71d285e300b92e3": "Ave nocturna.",
   "d1865d9bb397fb7e": "Espíritu libre",
+  "19185cf0ce776b1d": "Espíritu libre.",
   "48030b6fcc6c490d": "Racha récord",
   "1a8ee9bb8444c0a5": "Solista.",
   "b22f98a859c1e3cd": "En bucle.",
@@ -14421,7 +14427,6 @@
   "25c7dc9c08f8363a": "Empate",
   "9064e4d7d19a2d66": "Días activos",
   "a6d33cb1253afcc8": "Modelo favorito",
-  "bbbb8ce239c33ce3": "Primer hilo guardado",
   "e5c030bda7493a5c": "Generación",
   "3418dbdf4137ad44": "No hay equipos disponibles para Wrapped.",
   "c07dc824e9f93bc0": "No hay prompts guardados en 2026.",
@@ -14435,7 +14440,9 @@
       }
     ]
   ],
+  "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " de los prompts"],
+  "aafb22f396fedb07": ["Primer hilo guardado · ", ["firstDay"]],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -14495,9 +14502,11 @@
     "–",
     ["to"]
   ],
+  "4598c606a81957ee": ["Hora punta · ", ["peakTime"]],
   "2a8bec6347934a1a": "Prealfa.",
   "8dcd5584e397cd16": "Alfa.",
   "0fe76928984ddf63": "Beta.",
+  "16f43d9318f7cac7": ["Racha récord · ", ["streak"], " · ", ["span"]],
   "769128e154e485ba": [
     [
       "count",

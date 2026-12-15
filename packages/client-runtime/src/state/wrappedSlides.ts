@@ -97,7 +97,24 @@ function sky(i: number, bg: string, fg: string) {
   );
 }
 
-type Page = { id: string; bg: string; fg: string; body: string; portrait: string };
+const slideOrder = [
+  "Cover",
+  "Your T3 era",
+  "Prompts",
+  "Calendar",
+  "Busiest day",
+  "Personality",
+  "Mobile",
+  "Models",
+  "Recap",
+] as const;
+type Page = {
+  id: (typeof slideOrder)[number];
+  bg: string;
+  fg: string;
+  body: string;
+  portrait: string;
+};
 function modelName(id: string) {
   const label = formatModelSlugName(id).replace(/^(GPT-[\d.]+)-Astra$/, "$1 Astra");
   return label.length > 24 ? label.slice(0, 23) + "…" : label;
@@ -155,6 +172,7 @@ export function wrappedSlides(
   const machines = m(
     msg`${plural({ count: selected.length }, { one: part`${{ count: selected.length }} machine`, other: part`${{ count: selected.length }} machines` })}`,
   );
+  const coverCaption = m(msg`${{ range }}   /   ${{ machines: machines.toUpperCase() }}`);
   const peaks = dates.filter((_, i) => days[i] === peak),
     multi = peaks.length > 1;
   const best = peaks[0] ?? first;
@@ -164,15 +182,16 @@ export function wrappedSlides(
       ? [...models.slice(0, 3), ["", models.slice(3).reduce((n, item) => n + item[1], 0)]]
       : models;
   const times = [
-    [m(msg("Early Bird")), mint, ink, primary, 4, 9],
-    [m(msg("Morning Person")), lavender, ink, primary, 9, 12],
-    [m(msg("Afternoon Ace")), purple, paper, paper, 12, 17],
-    [m(msg("Sunset Coder")), skyBlue, ink, primary, 17, 20],
-    [m(msg("Night Owl")), ink, paper, skyBlue, 20, 4],
-    [m(msg("Free Spirit")), primary, paper, mint, 0, 24],
+    [msg("Early Bird"), msg("Early Bird."), mint, ink, primary, 4, 9],
+    [msg("Morning Person"), msg("Morning Person."), lavender, ink, primary, 9, 12],
+    [msg("Afternoon Ace"), msg("Afternoon Ace."), purple, paper, paper, 12, 17],
+    [msg("Sunset Coder"), msg("Sunset Coder."), skyBlue, ink, primary, 17, 20],
+    [msg("Night Owl"), msg("Night Owl."), ink, paper, skyBlue, 20, 4],
+    [msg("Free Spirit"), msg("Free Spirit."), primary, paper, mint, 0, 24],
   ] as const;
   const time = pair?.time ?? 5;
-  const [name, bg, fg, accent, from, to] = times[time] ?? times[5];
+  const [profile, heading, bg, fg, accent, from, to] = times[time] ?? times[5];
+  const name = m(heading);
   const mark = time === 2 || time === 4 ? gold : fg;
   const windowTotal = hours
     .filter((_, j) => (from < to ? j >= from && j < to : j >= from || j < to))
@@ -201,7 +220,7 @@ export function wrappedSlides(
           timeZone,
         }).format(at);
   const span = dateLabel(dates[start] ?? first) + " – " + dateLabel(dates[finish] ?? last);
-  const streakText = m(msg("Longest streak")) + " · " + num(streak) + " · " + span;
+  const streakText = m(msg`Longest streak · ${{ streak: num(streak) }} · ${{ span }}`);
   const modelTitle =
     [m(msg("Solo act.")), m(msg("On repeat.")), m(msg("Duet.")), m(msg("Shuffle."))][
       pair?.mix ?? 0
@@ -213,7 +232,7 @@ export function wrappedSlides(
       : m(
           msg`${plural({ windowTotal }, { one: part`${{ value: num(windowTotal) }} prompt`, other: part`${{ value: num(windowTotal) }} prompts` })} · ${{ from: hour(from) }}–${{ to: hour(to) }}`,
         );
-  const peakText = m(msg("Peak hour")) + " · " + (tied > 1 ? m(msg("Tie")) : hour(h));
+  const peakText = m(msg`Peak hour · ${{ peakTime: tied > 1 ? m(msg("Tie")) : hour(h) }}`);
   const stats = [
     m(msg("Threads")),
     m(msg("Active days")),
@@ -241,7 +260,7 @@ export function wrappedSlides(
     maximumFractionDigits: 1,
   }).format(mobile / total);
   const pct = m(msg`${{ percent }} of all prompts`);
-  const datesText = m(msg("First saved thread")) + " · " + firstDay;
+  const datesText = m(msg`First saved thread · ${{ firstDay }}`);
   const promptCaption = (count: number) =>
     m(
       msg`${plural({ count }, { one: part`${{ value: num(count) }} prompt`, other: part`${{ value: num(count) }} prompts` })}`,
@@ -266,7 +285,7 @@ export function wrappedSlides(
   const peakPrompts = countLines(peakCaption, num(peak));
   const maxCount = Math.max(...list.map(([, count]) => count));
   const classOf = m(msg("Class of"));
-  const page = (id: string, bg: string, fg: string, body: string) =>
+  const page = (id: Page["id"], bg: string, fg: string, body: string) =>
     result.push({ id, bg, fg, body, portrait: "" });
   page(
     "Cover",
@@ -276,7 +295,7 @@ export function wrappedSlides(
       t(47, 257, 174, "T3 Code") +
       t(45, 402, 163, "Wrapped") +
       t(49, 577, 171, "2026", gold) +
-      label(60, 616, range + "   /   " + machines.toUpperCase(), paper),
+      label(60, 616, coverCaption, paper),
   );
   if (era)
     page(
@@ -369,7 +388,7 @@ export function wrappedSlides(
       bg,
       fg,
       sky(time, bg, fg) +
-        t(48, 250, fit(147, name + ".", 685), name + ".", accent) +
+        t(48, 250, fit(147, name, 685), name, accent) +
         t(60, 322, 37, timeText, fg, 600, -0.03) +
         line(60, 373, peakText) +
         hours
@@ -434,7 +453,7 @@ export function wrappedSlides(
           )
           .join(""),
     );
-  const title = pair ? name : "2026";
+  const title = pair ? m(profile) : "2026";
   page(
     "Recap",
     skyBlue,
@@ -481,7 +500,7 @@ export function wrappedSlides(
           t(20, 160, 85, "T3 Code") +
           t(18, 238, 81, "Wrapped") +
           t(20, 312, 80, "2026", gold) +
-          tiny(24, 698, range + "   /   " + machines.toUpperCase(), paper);
+          tiny(24, 698, coverCaption, paper);
         break;
       case "Your T3 era":
         p.portrait =
@@ -548,7 +567,7 @@ export function wrappedSlides(
       case "Personality":
         p.portrait =
           art(-556, 2, 0.82, sky(time, bg, fg)) +
-          split(name + ".", 364, 85, accent) +
+          split(name, 364, 85, accent) +
           info(500, timeText, fg) +
           info(533, peakText, fg) +
           hours
@@ -676,9 +695,11 @@ export function wrappedPosition(
   pages: ReturnType<typeof wrappedSlides>,
   current: string | undefined,
 ) {
+  // If a selected slide disappears, continue at the next available slide in story order.
+  const selected = slideOrder.findIndex((id) => id === current);
   const index = Math.max(
     0,
-    pages.findIndex((p) => p.id === current),
+    pages.findIndex((p) => slideOrder.indexOf(p.id) >= selected),
   );
   return {
     index,

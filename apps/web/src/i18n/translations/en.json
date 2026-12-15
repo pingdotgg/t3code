@@ -23343,11 +23343,17 @@
   "c9dfe145a351c5d0": "Home Screen widget",
   "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
   "c10135774247a3fc": "Early Bird",
+  "710ce7cee5d66e0f": "Early Bird.",
   "ad1c20d8a752b41c": "Morning Person",
+  "9671e33927a62ced": "Morning Person.",
   "f441b552836f6ec6": "Afternoon Ace",
+  "6f2ceda87c96cc5e": "Afternoon Ace.",
   "ceb4242ee7f60206": "Sunset Coder",
+  "c71653cec38396ae": "Sunset Coder.",
   "3d64c0d0d873ab15": "Night Owl",
+  "b71d285e300b92e3": "Night Owl.",
   "d1865d9bb397fb7e": "Free Spirit",
+  "19185cf0ce776b1d": "Free Spirit.",
   "48030b6fcc6c490d": "Longest streak",
   "1a8ee9bb8444c0a5": "Solo act.",
   "b22f98a859c1e3cd": "On repeat.",
@@ -23358,7 +23364,6 @@
   "25c7dc9c08f8363a": "Tie",
   "9064e4d7d19a2d66": "Active days",
   "a6d33cb1253afcc8": "Top model",
-  "bbbb8ce239c33ce3": "First saved thread",
   "e5c030bda7493a5c": "Class of",
   "3418dbdf4137ad44": "No machines available for Wrapped.",
   "c07dc824e9f93bc0": "No saved prompts in 2026.",
@@ -23376,7 +23381,9 @@
       }
     ]
   ],
+  "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " of all prompts"],
+  "aafb22f396fedb07": ["First saved thread · ", ["firstDay"]],
   "7212e2c477cdd40f": [
     [
       "days",
@@ -23436,9 +23443,11 @@
     "–",
     ["to"]
   ],
+  "4598c606a81957ee": ["Peak hour · ", ["peakTime"]],
   "2a8bec6347934a1a": "Pre-alpha.",
   "8dcd5584e397cd16": "Alpha.",
   "0fe76928984ddf63": "Beta.",
+  "16f43d9318f7cac7": ["Longest streak · ", ["streak"], " · ", ["span"]],
   "769128e154e485ba": [
     [
       "count",
