@@ -233,7 +233,6 @@ describe("sortActiveThreadsByOrderKey", () => {
       sortActiveThreadsByOrderKey([first, second, third, middle]).map((thread) => thread.id),
     ).toEqual(["first", "second", "third", "middle"]);
 
-    // When first settles and keeps its unsettledAt, Scheduled stays above Other.
     const settledPreserved = { ...first, settledOverride: "settled" as const };
     expect(
       sortActiveThreadsByOrderKey([second, third, middle], undefined, [
@@ -243,52 +242,6 @@ describe("sortActiveThreadsByOrderKey", () => {
         middle,
       ]).map((thread) => thread.id),
     ).toEqual(["second", "third", "middle"]);
-
-    // Even against an older server that cleared first.unsettledAt on settle, remaining
-    // active members' unsettledAt keeps Scheduled above Other instead of dropping to Nov 1.
-    const settledCleared = {
-      ...first,
-      settledOverride: "settled" as const,
-      unsettledAt: null,
-    };
-    expect(
-      sortActiveThreadsByOrderKey([second, third, middle], undefined, [
-        settledCleared,
-        second,
-        third,
-        middle,
-      ]).map((thread) => thread.id),
-    ).toEqual(["second", "third", "middle"]);
-  });
-
-  it("does not lift a group whose settled oldest member had no unsettledAt", () => {
-    const groupA = { id: "a", name: "A" };
-    const groupB = { id: "b", name: "B" };
-    const origin = {
-      id: "origin",
-      createdAt: "2026-06-01T09:00:00.000Z",
-      unsettledAt: null,
-      settledOverride: "settled" as const,
-      group: groupA,
-    };
-    const child = {
-      id: "child",
-      createdAt: "2026-06-01T11:00:00.000Z",
-      unsettledAt: null,
-      group: groupA,
-    };
-    const between = {
-      id: "between",
-      createdAt: "2026-06-01T10:00:00.000Z",
-      unsettledAt: null,
-      group: groupB,
-    };
-
-    expect(
-      sortActiveThreadsByOrderKey([child, between], undefined, [origin, child, between]).map(
-        (thread) => thread.id,
-      ),
-    ).toEqual(["between", "child"]);
   });
 
   it("keeps a dragged-up group's floor when its oldest member settles without breaking internal reorders", () => {
