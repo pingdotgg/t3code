@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native, consent-gated compositor config I/O.
+// oxlint-disable effecttsgo/node-builtin-import -- Native, consent-gated compositor config I/O.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export const CODE_BLOCK_LANGUAGES = [
   { id: "", label: msg("Plain text") },
@@ -86,11 +86,29 @@ export function withInfoStringLanguage(info: string, language: string): string {
 }
 
 export function codeLanguageEntry(language: string): CodeBlockLanguage | null {
-  const id = LANGUAGE_ALIASES[language.toLowerCase()] ?? language;
-  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id.toLowerCase()) ?? null;
+  const key = language.toLowerCase();
+  const id = (Object.hasOwn(LANGUAGE_ALIASES, key) ? LANGUAGE_ALIASES[key] : undefined) ?? key;
+  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id) ?? null;
 }
 
-export function codeLanguageLabel(language: string, resolve: MessageResolver = m): string {
+/** Substring matches on label or id, with the entry an alias names (`ts`, `yml`) first. */
+export function filterCodeLanguages<T extends CodeBlockLanguage>(
+  items: readonly T[],
+  query: string,
+): readonly T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return items;
+  const aliasId = codeLanguageEntry(needle)?.id;
+  const aliased = items.find((entry) => entry.id === aliasId);
+  const matches = items.filter(
+    (entry) =>
+      entry !== aliased &&
+      (entry.label.toLowerCase().includes(needle) || entry.id.includes(needle)),
+  );
+  return aliased ? [aliased, ...matches] : matches;
+}
+
+export function codeLanguageLabel(language: string, resolve: MessageResolver = mSource): string {
   const label = codeLanguageEntry(language)?.label;
   return label === undefined ? language : resolve(label);
 }

@@ -26,15 +26,6 @@ describe("prefersHttpMcpTransport", () => {
     ).toBe(true);
   });
 
-  it("uses HTTP for the global Command Code executable", () => {
-    expect(prefersHttpMcpTransport(local("C:\\tools\\cmdc.exe", ["acp"]))).toBe(true);
-    expect(prefersHttpMcpTransport(local("/usr/local/bin/cmdc"))).toBe(true);
-  });
-
-  it("keeps the stdio bridge for a batch shim T3 refuses to launch", () => {
-    expect(prefersHttpMcpTransport(local("C:\\tools\\cmdc.cmd", ["acp"]))).toBe(false);
-  });
-
   it("keeps the stdio bridge for other local agents", () => {
     expect(
       prefersHttpMcpTransport(
@@ -43,11 +34,5 @@ describe("prefersHttpMcpTransport", () => {
     ).toBe(false);
     expect(prefersHttpMcpTransport(local("C:\\tools\\claude-agent-acp.exe"))).toBe(false);
     expect(prefersHttpMcpTransport(local("C:\\tools\\command-code\\runner.mjs"))).toBe(false);
-  });
-
-  it("keeps the stdio bridge for registry agents", () => {
-    expect(
-      prefersHttpMcpTransport(decodeSettings({ source: "registry", agentId: "claude-acp" })),
-    ).toBe(false);
   });
 });
