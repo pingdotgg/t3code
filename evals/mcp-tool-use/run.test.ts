@@ -179,13 +179,29 @@ it("checks the saved HTML and its link independently of the chat visual", () => 
   });
   const local = write(":root{--card:white}body{background:var(--card)}");
   assert.deepEqual(check([local]), []);
+  const python = {
+    step: 0,
+    tool: "Bash",
+    input: {
+      command: `python -c 'from pathlib import Path; Path("${file}").write_text("${local.input.content}")'`,
+    },
+    failed: false,
+  };
+  assert.deepEqual(check([python]), []);
+  assert.isNotEmpty(check([{ ...python, failed: true }]));
   assert.deepEqual(check([write("body{color:var(--muted-foreground,gray)}")]), []);
   assert.isNotEmpty(check([local, write("body{color:var(--muted-foreground)}")]));
   assert.isNotEmpty(check([local], "other.html"));
   assert.isNotEmpty(check([{ ...local, failed: true }]));
   const preview = (html: string) => ({ step: 1, tool: "html_preview", input: { html } });
-  assert.isNotEmpty(check([local, preview(local.input.content)]));
-  assert.deepEqual(check([local, preview("<p>Diagram</p>")]), []);
+  const copy = preview(local.input.content);
+  const revision = write("body{color:blue}");
+  assert.isNotEmpty(check([local, copy]));
+  assert.deepEqual(check([local, copy, revision]), ["saved HTML stays out of chat"]);
+  assert.deepEqual(check([local, revision, { ...copy, tool: "html_render" }]), [
+    "saved HTML stays out of chat",
+  ]);
+  assert.deepEqual(check([local, preview("<p>Diagram</p>"), revision]), []);
 });
 
 it("passes a good run and names every rule a bad run breaks", () => {
