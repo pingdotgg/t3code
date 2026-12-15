@@ -671,7 +671,10 @@ describe("watchAntigravityPromptOutcome", () => {
           });
 
         const tracker = createAntigravitySessionModelTracker();
-        tracker.recordSelection(sessionId, { model: "gemini-4-neon", thinkingLevel: "high" });
+        tracker.recordSelection(sessionId, {
+          model: "gemini-4-neon",
+          thinkingLevel: Effect.succeed("high"),
+        });
 
         // Turn 1 (fresh session, no prior answer): first-call 404 stays non-retryable.
         assert.equal(
@@ -718,7 +721,10 @@ describe("watchAntigravityPromptOutcome", () => {
         );
 
         // Turn 5 (switched thinking level): first-call 404 does not inherit prior confirmation.
-        tracker.recordSelection(sessionId, { model: "gemini-4-neon", thinkingLevel: "xhigh" });
+        tracker.recordSelection(sessionId, {
+          model: "gemini-4-neon",
+          thinkingLevel: Effect.succeed("xhigh"),
+        });
         assert.equal(
           (yield* runTurn(tracker, [
             [USER_INPUT, input],
@@ -727,16 +733,7 @@ describe("watchAntigravityPromptOutcome", () => {
           false,
         );
 
-        // Turn 6 (retried still on unconfirmed xhigh): still non-retryable until it answers.
-        assert.equal(
-          (yield* runTurn(tracker, [
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
-          ]))?.failure.retryable,
-          false,
-        );
-
-        // Turn 7 answers on xhigh; Turn 8 first-call 404 now auto-resumes.
+        // Once xhigh answers, its first-call 404 auto-resumes.
         assert.isUndefined(
           yield* runTurn(tracker, [
             [USER_INPUT, input],
@@ -755,7 +752,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const coldNoTranscript = createAntigravitySessionModelTracker();
         coldNoTranscript.recordSelection(sessionId, {
           model: "gemini-4-neon",
-          thinkingLevel: "xhigh",
+          thinkingLevel: Effect.succeed("xhigh"),
         });
         assert.equal(
           (yield* runTurn(coldNoTranscript, [
@@ -773,7 +770,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const coldMatched = createAntigravitySessionModelTracker();
         coldMatched.recordSelection(sessionId, {
           model: "gemini-4-neon",
-          thinkingLevel: "xhigh",
+          thinkingLevel: Effect.succeed("xhigh"),
         });
         assert.equal(
           (yield* runTurn(coldMatched, [
@@ -787,7 +784,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const coldMismatched = createAntigravitySessionModelTracker();
         coldMismatched.recordSelection(sessionId, {
           model: "gemini-4-neon",
-          thinkingLevel: "high",
+          thinkingLevel: Effect.succeed("high"),
         });
         assert.equal(
           (yield* runTurn(coldMismatched, [

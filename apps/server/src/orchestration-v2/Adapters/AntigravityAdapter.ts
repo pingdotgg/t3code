@@ -75,7 +75,6 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
-const MAX_TRACKED_SESSION_SELECTIONS = 256;
 
 const AntigravityProviderCapabilities = {
   ...AcpProviderCapabilities,
@@ -171,14 +170,6 @@ export function makeAntigravityAcpAdapterFlavor(
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
   const sessionModelTracker = createAntigravitySessionModelTracker();
-  const sessionSelections = new Map<
-    string,
-    {
-      readonly model: string;
-      readonly legacySuffix: string | undefined;
-      readonly getConfigOptions: AcpSessionRuntime.AcpSessionRuntime["Service"]["getConfigOptions"];
-    }
-  >();
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -370,19 +361,19 @@ export function makeAntigravityAcpAdapterFlavor(
         mapError: (cause) => cause,
       });
       if (applied !== undefined) {
+        // A legacy ID such as `gemini-3.8-flash-high` carries its level in the name.
         const legacySuffix = modelSelection.model.startsWith(`${applied}-`)
           ? modelSelection.model.slice(applied.length + 1)
           : undefined;
-        sessionSelections.delete(startResult.sessionId);
-        sessionSelections.set(startResult.sessionId, {
+        sessionModelTracker.recordSelection(startResult.sessionId, {
           model: applied,
-          legacySuffix,
-          getConfigOptions: runtime.getConfigOptions,
+          thinkingLevel: runtime.getConfigOptions.pipe(
+            Effect.map(
+              (configOptions) =>
+                antigravityThinkingConfig(configOptions)?.currentValue ?? legacySuffix,
+            ),
+          ),
         });
-        if (sessionSelections.size > MAX_TRACKED_SESSION_SELECTIONS) {
-          const oldest = sessionSelections.keys().next().value;
-          if (oldest !== undefined) sessionSelections.delete(oldest);
-        }
       }
       return applied;
     }),
@@ -425,23 +416,10 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-          watchPromptOutcome: Effect.fn("AntigravityAdapter.watchPromptOutcome")(
-            function* (sessionId, turnStart) {
-              const selection = sessionSelections.get(sessionId);
-              if (selection !== undefined) {
-                const configOptions = yield* selection.getConfigOptions;
-                const thinkingLevel =
-                  antigravityThinkingConfig(configOptions)?.currentValue ?? selection.legacySuffix;
-                sessionModelTracker.recordSelection(sessionId, {
-                  model: selection.model,
-                  thinkingLevel,
-                });
-              }
-              return yield* watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, {
-                modelTracker: sessionModelTracker,
-              });
-            },
-          ),
+          watchPromptOutcome: (sessionId, turnStart) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, {
+              modelTracker: sessionModelTracker,
+            }),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,

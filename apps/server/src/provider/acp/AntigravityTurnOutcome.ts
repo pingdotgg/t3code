@@ -114,15 +114,18 @@ interface SessionModelBoundary {
 
 interface TrackedSessionModel {
   readonly model: string;
-  readonly thinkingLevel: string | undefined;
-  readonly selectionKey: string;
+  // Read when the prompt starts: ACP may skip or reject a requested thinking level.
+  readonly thinkingLevel: Effect.Effect<string | undefined>;
   boundary: SessionModelBoundary | undefined;
 }
 
 export interface AntigravitySessionModelTracker {
   readonly recordSelection: (
     sessionId: string,
-    selection: AntigravitySessionModelSelection,
+    selection: {
+      readonly model: string;
+      readonly thinkingLevel: Effect.Effect<string | undefined>;
+    },
   ) => void;
   readonly get: (sessionId: string) => TrackedSessionModel | undefined;
 }
@@ -135,14 +138,11 @@ export function createAntigravitySessionModelTracker(): AntigravitySessionModelT
     recordSelection: (sessionId, selection) => {
       const model = selection.model.trim();
       if (model.length === 0) return;
-      const thinkingLevel = selection.thinkingLevel?.trim() || undefined;
-      const selectionKey = thinkingLevel === undefined ? model : `${model}\0${thinkingLevel}`;
       const existing = sessions.get(sessionId);
       sessions.delete(sessionId);
       sessions.set(sessionId, {
         model,
-        thinkingLevel,
-        selectionKey,
+        thinkingLevel: selection.thinkingLevel,
         boundary: existing?.boundary,
       });
       if (sessions.size > MAX_TRACKED_MODEL_SESSIONS) {
@@ -512,6 +512,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   if (matchedTurnBaseline === undefined) {
     const tracked = watchOptions?.modelTracker?.get(sessionId);
     if (tracked !== undefined) {
+      const thinkingLevel = (yield* tracked.thinkingLevel)?.trim() || undefined;
+      const selection = { model: tracked.model, thinkingLevel };
+      const selectionKey =
+        thinkingLevel === undefined ? tracked.model : `${tracked.model}\0${thinkingLevel}`;
       const boundary = tracked.boundary;
       if (
         boundary !== undefined &&
@@ -519,7 +523,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         boundary.index <= startIndex &&
         sameSessionLogIdentity(boundary.identity, before.identity)
       ) {
-        if (boundary.selectionKey === tracked.selectionKey) {
+        if (boundary.selectionKey === selectionKey) {
           if (boundary.identity === undefined && before.identity !== undefined) {
             boundary.identity = before.identity;
           }
@@ -529,7 +533,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           tracked.boundary = {
             root: before.root,
             identity: before.identity,
-            selectionKey: tracked.selectionKey,
+            selectionKey,
             index: startIndex,
           };
         }
@@ -538,7 +542,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         tracked.boundary = {
           root: before.root,
           identity: before.identity,
-          selectionKey: tracked.selectionKey,
+          selectionKey,
           index: -1,
         };
       } else {
@@ -548,13 +552,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           acrossTurns: true,
         });
         modelBoundaryIndex =
-          priorModel !== undefined && executedModelMatchesSelection(priorModel, tracked)
+          priorModel !== undefined && executedModelMatchesSelection(priorModel, selection)
             ? -1
             : startIndex;
         tracked.boundary = {
           root: before.root,
           identity: before.identity,
-          selectionKey: tracked.selectionKey,
+          selectionKey,
           index: modelBoundaryIndex,
         };
       }
