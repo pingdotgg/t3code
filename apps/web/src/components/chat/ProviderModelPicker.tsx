@@ -388,6 +388,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             aria-label={[
               props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
               props.triggerDetail,
+              ...(selectedEntries ? [] : activeUsageLines.map((line) => line.text)),
             ]
               .filter(Boolean)
               .join(", ")}

@@ -69,6 +69,17 @@ describe("providerUsageBars", () => {
     expect(providerUsageBars(antigravity, true)).toBeNull();
   });
 
+  it("skips OpenCode's Go plan windows, which apply only to Go models", () => {
+    const opencode: ServerProviderUsageLimits = {
+      checkedAt,
+      windows: [
+        { id: "go_rolling", kind: "session", label: "Go session", usedPercent: 70 },
+        { id: "go_weekly", kind: "weekly", label: "Go weekly", usedPercent: 20 },
+      ],
+    };
+    expect(providerUsageBars(opencode, true)).toBeNull();
+  });
+
   it("shows what is left when the setting displays remaining", () => {
     expect(providerUsageBars(claude, false)?.session?.percent).toBe(95);
   });

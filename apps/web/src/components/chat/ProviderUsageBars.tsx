@@ -30,8 +30,8 @@ export function useUsageBarsTooltipLines(
     const label = bar.label;
     const percent = bar.percent;
     const reading = showUsed
-      ? gt`${{ label }}: ${{ percent }}% used`
-      : gt`${{ label }}: ${{ percent }}% left`;
+      ? gt`${{ label }}: ${{ used: percent }}% used`
+      : gt`${{ label }}: ${{ remaining: percent }}% left`;
     if (!bar.resetsAt) return [{ key: bar.kind, text: reading }];
     const resetsAt = formatUpcomingTimestamp(
       bar.resetsAt,
@@ -46,9 +46,12 @@ export function useUsageBarsTooltipLines(
 
 function Track(props: { readonly bar: ProviderUsageBar; readonly weekly?: boolean }) {
   return (
-    <span className="h-[3px] overflow-hidden rounded-full bg-foreground/12">
+    <span className="h-[3px] overflow-hidden rounded-full bg-foreground/12 forced-colors:outline">
       <span
-        className={cn("block h-full rounded-full bg-primary", props.weekly && "opacity-45")}
+        className={cn(
+          "block h-full rounded-full bg-primary forced-colors:bg-[Highlight]",
+          props.weekly && "opacity-45",
+        )}
         // A nonzero reading stays visible on a short track.
         style={{ width: `${props.bar.percent}%`, minWidth: props.bar.percent > 0 ? 1 : 0 }}
       />

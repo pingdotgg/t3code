@@ -14,15 +14,19 @@ export interface ProviderUsageBars {
   readonly weekly: ProviderUsageBar | null;
 }
 
-// Claude's per-model weekly windows ("seven_day_<model>") and Antigravity's per-family buckets
-// ("gemini-5h", "3p-weekly") each cover only part of the account. The bars stand for the whole
+// Claude's per-model weekly windows ("seven_day_<model>"), Antigravity's per-family buckets
+// ("gemini-5h", "3p-weekly") and OpenCode's Go plan windows ("go_rolling") each cover only part of
+// the account. The bars stand for the whole
 // account, so they skip those and show nothing when no account-wide window exists.
-const SCOPED_WINDOW_ID = /^(seven_day_|gemini-|3p-)/;
+const SCOPED_WINDOW_ID = /^(seven_day_|gemini-|3p-|go_)/;
 
 function accountWindow(windows: readonly ServerProviderUsageWindow[], kind: "session" | "weekly") {
   return windows.find(
     (window) =>
-      window.kind === kind && window.modelIds === undefined && !SCOPED_WINDOW_ID.test(window.id),
+      window.kind === kind &&
+      window.modelIds === undefined &&
+      window.providerIds === undefined &&
+      !SCOPED_WINDOW_ID.test(window.id),
   );
 }
 

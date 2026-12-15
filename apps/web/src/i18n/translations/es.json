@@ -10319,8 +10319,6 @@
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",
-  "5334795807ac90a7": [["label"], ": ", ["percent"], "% usado"],
-  "50f11ab6570cf200": [["label"], ": ", ["percent"], "% restante"],
   "4220637fbb1e1c11": [["reading"], " · se restablece ", ["resetsAt"]],
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
   "c2d2854c41d42826": [
