@@ -739,6 +739,37 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
+  it.effect("renaming a finished thread reaches its card without a fresh completion time", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      const completed = publications.at(-1)?.state;
+      assert.equal(completed?.phase, "completed");
+      const before = publications.length;
+
+      // A title-only rename moves the thread's time; the relay alerts on a fresh terminal time.
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "completed",
+          title: "Renamed thread",
+          updatedAt: DateTime.makeUnsafe("2026-09-04T12:30:00.000Z"),
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, before + 1);
+      assert.equal(publications.at(-1)?.state?.threadTitle, "Renamed thread");
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+      assert.equal(publications.at(-1)?.state?.updatedAt, completed?.updatedAt);
+    }),
+  );
+
   it.effect("publishes a tombstone when a completed thread is settled through a domain event", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
