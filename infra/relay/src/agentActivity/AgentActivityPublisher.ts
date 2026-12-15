@@ -1,4 +1,6 @@
+import { parsePreferences } from "./agentActivityAlerts.ts";
 import {
+  isMutedForDevice,
   makeAggregateState,
   TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
 } from "./agentActivityAggregate.ts";
@@ -62,6 +64,7 @@ export class AgentActivityPublisher extends Context.Service<
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
       readonly deviceId: string;
+      readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<RelayDeliveryResult | null, AgentActivityPublishError>;
     readonly endIdleLiveActivities: Effect.Effect<
       void,
@@ -85,14 +88,10 @@ const make = Effect.gen(function* () {
     const { targets } = input;
     // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
     // so skip the per-user activity query otherwise.
-    const liveActivityAggregate =
+    const activeStates =
       input.deliveryUser.liveActivitiesEnabled &&
       targets.some((target) => target.platform !== "android" && target.activity_push_token)
-        ? makeAggregateState({
-            activeStates: yield* rows.listForUser({ userId: input.deliveryUser.userId }),
-            terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
-            nowMs: input.nowMs,
-          })
+        ? yield* rows.listForUser({ userId: input.deliveryUser.userId })
         : null;
     return yield* Effect.forEach(
       targets,
@@ -102,7 +101,15 @@ const make = Effect.gen(function* () {
         }
         return yield* apnsDeliveries.sendForTarget({
           target,
-          aggregate: liveActivityAggregate,
+          aggregate:
+            activeStates === null
+              ? null
+              : makeAggregateState({
+                  activeStates,
+                  terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
+                  mutedThreadKeys: parsePreferences(target.preferences_json)?.mutedThreadKeys,
+                  nowMs: input.nowMs,
+                }),
           state: input.deliveryUser.notificationsEnabled ? input.state : null,
           nowMs: input.nowMs,
         });
@@ -130,20 +137,31 @@ const make = Effect.gen(function* () {
       if (target === null) {
         return null;
       }
-      if (target.platform === "android") {
-        return yield* fcmDeliveries.enqueue({ target, state: null, replay: true });
-      }
       const now = yield* DateTime.now;
       const aggregate = makeAggregateState({
+        mutedThreadKeys: parsePreferences(target.preferences_json)?.mutedThreadKeys,
         activeStates,
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
+      if (target.platform === "android") {
+        return yield* fcmDeliveries.enqueue({
+          target,
+          state: null,
+          replay: true,
+          restoredRows: input.restoredThreadKeys
+            ? (aggregate?.activities ?? []).filter((row) =>
+                isMutedForDevice(input.restoredThreadKeys, row),
+              )
+            : undefined,
+        });
+      }
       return yield* apnsDeliveries.sendForTarget({
         target,
         aggregate,
         nowMs: now.epochMilliseconds,
         replay: true,
+        restoredThreadKeys: input.restoredThreadKeys,
       });
     }),
     // An idle card receives no more publishes to clear its expired finished rows.
@@ -160,16 +178,20 @@ const make = Effect.gen(function* () {
         ([userId, candidates]) =>
           Effect.gen(function* () {
             const activeStates = yield* rows.listForUser({ userId });
-            const aggregate = makeAggregateState({
-              activeStates,
-              terminalState: null,
-              nowMs: now.epochMilliseconds,
-            });
-            if (aggregate !== null) return;
+
             const targets = yield* liveActivities.listTargets({ userId });
             const idleDeviceIds = new Set(candidates.map((target) => target.device_id));
             yield* Effect.forEach(
-              targets.filter((target) => idleDeviceIds.has(target.device_id)),
+              targets.filter(
+                (target) =>
+                  idleDeviceIds.has(target.device_id) &&
+                  makeAggregateState({
+                    activeStates,
+                    terminalState: null,
+                    nowMs: now.epochMilliseconds,
+                    mutedThreadKeys: parsePreferences(target.preferences_json)?.mutedThreadKeys,
+                  }) === null,
+              ),
               (target) =>
                 apnsDeliveries
                   .sendForTarget({

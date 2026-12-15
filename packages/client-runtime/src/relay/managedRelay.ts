@@ -469,6 +469,7 @@ export class ManagedRelayClient extends Context.Service<
       readonly payload: RelayLiveActivityRegistrationRequest;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getAgentActivitySnapshot: (input: {
+      readonly deviceId?: string;
       readonly clerkToken: string;
     }) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
     readonly resetTokenCache: Effect.Effect<void>;
@@ -1166,7 +1167,10 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           (authorization) =>
             client.mobile
               .getAgentActivitySnapshot({
-                headers: dpopHeaders(authorization),
+                headers: {
+                  ...dpopHeaders(authorization),
+                  ...(input.deviceId ? { "x-t3-device-id": input.deviceId } : {}),
+                },
               })
               .pipe(
                 Effect.mapError(relayRequestError("read relay agent activity snapshot")),

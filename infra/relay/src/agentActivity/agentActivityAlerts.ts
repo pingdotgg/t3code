@@ -1,10 +1,24 @@
 import type {
   RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
-  RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
+import { RelayAgentAwarenessPreferences } from "@t3tools/contracts/relay";
+import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+
+const decodePreferences = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...RelayAgentAwarenessPreferences.fields,
+      unmutedAtByThread: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+  ),
+);
+
+export function parsePreferences(value: string) {
+  return Option.getOrNull(decodePreferences(value));
+}
 
 export interface AgentActivityAlert {
   readonly title: string;

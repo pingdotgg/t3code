@@ -59,6 +59,8 @@ export const ApnsDeliveryJobPayload = Schema.Struct({
   }),
   aggregate: Schema.NullOr(RelayAgentActivityAggregateState),
   notification: Schema.NullOr(ApnsNotificationPayload),
+  mutedThreadKeys: Schema.optional(Schema.Array(Schema.String)),
+  restoredThreadKeys: Schema.optional(Schema.Array(Schema.String)),
   alert: Schema.optional(Schema.NullOr(ApnsLiveActivityAlert)),
   createdAt: Schema.String,
   expiresAt: Schema.String,
@@ -234,6 +236,8 @@ export function makeApnsDeliveryJobPayload(input: {
   readonly apsEnvironment?: "sandbox" | "production" | null | undefined;
   readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
   readonly notification?: ApnsNotificationPayload | null;
+  readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
+  readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
   readonly alert?: ApnsLiveActivityAlert | null | undefined;
   readonly createdAt: string;
   readonly expiresAt: string;
@@ -254,6 +258,8 @@ export function makeApnsDeliveryJobPayload(input: {
     notification: input.notification ?? null,
     // Omit absent fields to preserve signatures from older relay builds.
     ...(input.alert ? { alert: input.alert } : {}),
+    ...(input.mutedThreadKeys?.length ? { mutedThreadKeys: input.mutedThreadKeys } : {}),
+    ...(input.restoredThreadKeys ? { restoredThreadKeys: input.restoredThreadKeys } : {}),
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
   };

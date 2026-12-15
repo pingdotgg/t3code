@@ -23688,5 +23688,10 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
-  ]
+  ],
+  "fb0807d38df9e571": "Réactiver sur cet appareil",
+  "c0a772f68a669c59": "Mettre en sourdine sur cet appareil",
+  "0d4b4bcfab78fbb9": "Impossible de mettre à jour les notifications",
+  "75147d5db28020e5": "Réactiver sur tous les appareils",
+  "fc617f15136ec5e0": "Mettre en sourdine sur tous les appareils"
 }

@@ -94,7 +94,9 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({
         "relay.mobile.device_id": input.registration.deviceId,
       });
-      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      const now = yield* DateTime.now;
+      const updatedAt = DateTime.formatIso(now);
+      const retainCutoffsSince = DateTime.formatIso(DateTime.subtract(now, { minutes: 5 }));
       const registration = input.registration;
 
       // Alchemy's lazy drizzle proxies become Effects only at yield*; Effect.all sends raw proxies into a spinning fiber.
@@ -170,7 +172,21 @@ const make = Effect.gen(function* () {
                 excluded.push_to_start_token,
                 ${relayMobileDevices.pushToStartToken}
               )`,
-            preferencesJson: registration.preferences,
+            // Record unmute cutoffs in the same upsert that changes the mute selection.
+            // A replay or a truncated card cannot erase them. Expired cutoffs no longer
+            // suppress alertable completions and are pruned on subsequent registrations.
+            preferencesJson: sql`excluded.preferences_json || jsonb_build_object('unmutedAtByThread',
+              coalesce((
+                select jsonb_object_agg(key, value) from jsonb_each_text(
+                  coalesce(${relayMobileDevices.preferencesJson}->'unmutedAtByThread', '{}'::jsonb)
+                ) where value >= ${retainCutoffsSince}
+              ), '{}'::jsonb) || coalesce((
+                select jsonb_object_agg(key, excluded.updated_at) from jsonb_array_elements_text(
+                  coalesce(${relayMobileDevices.preferencesJson}->'mutedThreadKeys', '[]'::jsonb)
+                ) as previous(key)
+                where not (coalesce(excluded.preferences_json->'mutedThreadKeys', '[]'::jsonb) ? key)
+              ), '{}'::jsonb)
+            )`,
             updatedAt,
           },
         })

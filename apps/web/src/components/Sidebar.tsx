@@ -1,3 +1,4 @@
+import { isThreadMutedOnDevice, setDeviceThreadMuted } from "~/hooks/useSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -1011,6 +1012,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
+    setThreadMuted,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -3239,6 +3241,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
+        const supportsMute =
+          serverConfigs.get(thread.environmentId)?.environment.capabilities.threadMute === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
@@ -3266,6 +3270,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 branch: thread.branch ?? null,
                 isPinned,
                 isSettled,
+                isMuted: thread.mutedAt != null,
+                isDeviceMuted: isThreadMutedOnDevice(threadRef.environmentId, threadRef.threadId),
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
                 isRegeneratingTitle,
@@ -3288,6 +3294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : {}),
                 supports: {
                   settlement: configLoaded,
+                  mute: supportsMute,
                   snooze: configLoaded,
                   pinning: configLoaded,
                   titleRegeneration: configLoaded,
@@ -3361,6 +3368,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt`Could not turn thread into a project`,
+                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          }
+          case "device-mute":
+          case "device-unmute":
+            try {
+              await setDeviceThreadMuted(
+                threadRef.environmentId,
+                threadRef.threadId,
+                clicked.value === "device-mute",
+              );
+            } catch (error) {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to update notifications`,
+                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          case "mute":
+          case "unmute": {
+            const result = await setThreadMuted(threadRef, clicked.value === "mute");
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to update notifications`,
                   description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
                 }),
               );

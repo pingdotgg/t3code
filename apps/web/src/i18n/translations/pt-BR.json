@@ -23589,5 +23589,10 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "fb0807d38df9e571": "Reativar neste dispositivo",
+  "c0a772f68a669c59": "Silenciar neste dispositivo",
+  "0d4b4bcfab78fbb9": "Não foi possível atualizar as notificações",
+  "75147d5db28020e5": "Reativar em todos os dispositivos",
+  "fc617f15136ec5e0": "Silenciar em todos os dispositivos"
 }

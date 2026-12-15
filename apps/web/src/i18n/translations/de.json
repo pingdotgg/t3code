@@ -23651,5 +23651,10 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
+  ],
+  "fb0807d38df9e571": "Stummschaltung auf diesem Gerät aufheben",
+  "c0a772f68a669c59": "Auf diesem Gerät stummschalten",
+  "0d4b4bcfab78fbb9": "Benachrichtigungen konnten nicht aktualisiert werden",
+  "75147d5db28020e5": "Stummschaltung auf allen Geräten aufheben",
+  "fc617f15136ec5e0": "Auf allen Geräten stummschalten"
 }

@@ -125,6 +125,8 @@ function makeFullThreadShell(
     limitRecovery: null,
     pinnedAt: null,
     autoSettleDisabledAt: null,
+    mutedAt: null,
+    unmutedAt: null,
     pinOrderKey: null,
     lastVisitedAt: null,
     opens: null,
@@ -295,6 +297,7 @@ describe("compact shell wire codec", () => {
       location: "active",
       threadId: thread.id,
       patch: {
+        mutedAt: t1,
         itemCount: 5,
         visibleItemCount: 5,
         updatedAt: t1,

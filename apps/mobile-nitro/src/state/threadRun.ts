@@ -88,12 +88,14 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
 /** Arms the iOS Live Activity for work just started on `ref`, titled from its shell and project. */
 export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
   const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  if (shell?.mutedAt != null) return;
   const project = shell
     ? appAtomRegistry
         .get(environmentProjects.projectsAtom)
         .find((entry) => entry.environmentId === ref.environmentId && entry.id === shell.projectId)
     : undefined;
   armLiveActivityForLocalWork({
+    threadId: ref.threadId,
     environmentId: ref.environmentId,
     threadTitle: shell?.title || fallbackTitle,
     projectTitle: project?.title ?? "",

@@ -1,3 +1,8 @@
+import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMute";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { runtime } from "../../lib/runtime";
+import { refreshDeviceMuteRegistration } from "../agent-awareness/remoteRegistration";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
@@ -1325,11 +1330,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
+  readonly onSetThreadMuted: (thread: EnvironmentThreadShell, muted: boolean) => void;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly muteSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly canOperateThread: boolean;
   readonly triageOnly: boolean;
@@ -1377,6 +1384,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onPinThread,
     onUnpinThread,
     onSetThreadAutoSettle,
+    onSetThreadMuted,
     onMoveThread,
     onStartMultiSelect,
     onToggleMultiSelect,
@@ -1579,6 +1587,37 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (enabled: boolean) => onSetThreadAutoSettle(thread, enabled),
     [onSetThreadAutoSettle, thread],
   );
+  const deviceKey = deviceThreadKey(thread.environmentId, thread.id);
+  const deviceMuted = useAtomValue(
+    mobilePreferencesAtom,
+    (result) =>
+      AsyncResult.isSuccess(result) && result.value.mutedThreadKeys?.includes(deviceKey) === true,
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const handleDeviceMute = useCallback(
+    async (muted: boolean) => {
+      const result = await savePreferences({
+        transform: (current) => ({
+          mutedThreadKeys: withThreadMute(current.mutedThreadKeys, deviceKey, muted),
+        }),
+      });
+      if (result._tag === "Success") {
+        try {
+          await runtime.runPromise(refreshDeviceMuteRegistration());
+        } catch {
+          Dialog.alert(
+            gt`Failed to update notifications`,
+            gt`The preference was saved on this device. Reconnect to sync push notifications.`,
+          );
+        }
+      }
+    },
+    [deviceKey, savePreferences, gt],
+  );
+  const handleSetMuted = useCallback(
+    (muted: boolean) => onSetThreadMuted(thread, muted),
+    [onSetThreadMuted, thread],
+  );
   const handleMoveUp = useCallback(() => onMoveThread?.(thread, "up"), [onMoveThread, thread]);
   const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
   const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
@@ -1660,9 +1699,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : [],
     [gt, props.pinningSupported, thread.pinnedAt],
   );
-  const autoSettleMenuItems = useMemo<MenuAction[]>(
-    () =>
-      props.autoSettleOptOutSupported
+  // Per-thread settings, not lifecycle verbs. Auto-settle is a submenu with
+  // the current option checked, matching web.
+  const threadSettingMenuItems = useMemo<MenuAction[]>(
+    () => [
+      ...(props.autoSettleOptOutSupported
         ? [
             {
               id: "auto-settle",
@@ -1682,8 +1723,30 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               ],
             } satisfies MenuAction,
           ]
-        : [],
-    [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
+        : []),
+      ...(thread.mutedAt != null
+        ? []
+        : [
+            deviceMuted
+              ? { id: "device-unmute", title: gt`Unmute on this device`, image: "bell" }
+              : { id: "device-mute", title: gt`Mute on this device`, image: "bell.slash" },
+          ]),
+      ...(props.muteSupported
+        ? [
+            thread.mutedAt != null
+              ? { id: "unmute", title: gt`Unmute on all devices`, image: "bell" }
+              : { id: "mute", title: gt`Mute on all devices`, image: "bell.slash" },
+          ]
+        : []),
+    ],
+    [
+      gt,
+      props.autoSettleOptOutSupported,
+      deviceMuted,
+      props.muteSupported,
+      thread.autoSettleDisabledAt,
+      thread.mutedAt,
+    ],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
@@ -1826,7 +1889,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [...copyActions, ...threadSettingMenuItems, archiveAction];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -1845,7 +1908,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ...shared,
           direct: [archiveAction, ...pinMenuItems, ...quickTail],
           organize: [...organizeBase, ...reorderMenuItems],
-          trailing: copyActions,
+          trailing: [
+            ...copyActions,
+            ...threadSettingMenuItems.filter((action) => action.id !== "auto-settle"),
+          ],
           destructive: [localized(LEGACY_MENU_ACTIONS[1]!)],
         },
         m,
@@ -1893,7 +1959,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       m,
     );
   }, [
-    autoSettleMenuItems,
+    threadSettingMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -1934,6 +2000,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event === "device-mute" || nativeEvent.event === "device-unmute")
+        void handleDeviceMute(nativeEvent.event === "device-mute");
+      if (nativeEvent.event === "mute") handleSetMuted(true);
+      if (nativeEvent.event === "unmute") handleSetMuted(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
@@ -2020,6 +2090,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      handleDeviceMute,
+      handleSetMuted,
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
@@ -2633,15 +2705,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       </RowPressable>
     );
 
-  if (props.preview || selectionMode || !canUseMenu)
+  if (props.preview || selectionMode)
     return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
 
   const withMenu = (close: () => void) => (
     <Menu
       accessibilityLabel={rowAccessibilityLabel}
       actions={
-        triageOnly
-          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+        !canOperateThread
+          ? [
+              ...(triageOnly
+                ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+                : []),
+              ...threadSettingMenuItems.filter(
+                (action) => action.id === "device-mute" || action.id === "device-unmute",
+              ),
+            ]
           : menuActions
       }
       onPressAction={handleMenuAction}
@@ -2655,7 +2734,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
-      {!primaryAction ? (
+      {!canUseMenu || !primaryAction ? (
         <View style={swipeContainerStyle}>{withMenu(() => {})}</View>
       ) : (
         <ThreadSwipeable

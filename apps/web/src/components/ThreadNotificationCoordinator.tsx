@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -156,6 +157,9 @@ export function startThreadNotifications(
       const ref = parseThreadKey(key);
       const state = watched.get(ref.environmentId)?.previous.get(ref.threadId);
       return (
+        getClientSettings().mutedThreadKeys?.includes(
+          deviceThreadKey(ref.environmentId, ref.threadId),
+        ) ||
         hidden.has(key) ||
         (live !== null && !live.has(key)) ||
         (scopedProjectKeys !== null && (!state || !inProjectScope(ref.environmentId, state.thread)))
@@ -184,6 +188,7 @@ export function startThreadNotifications(
   ) => {
     const { thread, status } = state;
     if (
+      getClientSettings().mutedThreadKeys?.includes(deviceThreadKey(environmentId, thread.id)) ||
       !inProjectScope(environmentId, thread) ||
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
@@ -205,8 +210,12 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
+      void playNotificationSound(
+        kind,
+        () =>
+          hasNotificationSound(getClientSettings().notificationMode) &&
+          watched.get(environmentId)?.previous.get(thread.id)?.raw.mutedAt == null &&
+          !getClientSettings().mutedThreadKeys?.includes(deviceThreadKey(environmentId, thread.id)),
       );
     }
     const threadRef = { environmentId, threadId: thread.id };
@@ -368,8 +377,16 @@ export function startThreadNotifications(
     const now = Date.now();
     for (const [prior, state] of changed) {
       entry.gate.observe(state.thread.id, prior, state, {
-        archived: state.thread.archivedAt !== null,
+        archived:
+          state.thread.archivedAt !== null ||
+          state.raw.mutedAt != null ||
+          getClientSettings().mutedThreadKeys?.includes(
+            deviceThreadKey(environmentId, state.thread.id),
+          ) === true,
         quiet:
+          (state.completedAt !== null &&
+            state.raw.unmutedAt != null &&
+            state.completedAt <= state.raw.unmutedAt.epochMilliseconds) ||
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
           !inProjectScope(environmentId, state.thread),
@@ -389,7 +406,11 @@ export function startThreadNotifications(
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+          if (
+            current &&
+            current.raw.mutedAt == null &&
+            visitedAtMs(current.thread) <= visitedAtMs(state.thread)
+          ) {
             present(environmentId, state, kind, m);
           }
         });

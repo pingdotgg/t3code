@@ -1391,6 +1391,18 @@ export function applyToProjection(
         ...projection,
         thread: event.payload,
       };
+    case "thread.mute-set":
+      return {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          mutedAt: event.payload.mutedAt ?? null,
+          unmutedAt:
+            event.payload.mutedAt == null
+              ? (event.payload.unmutedAt ?? event.occurredAt)
+              : (projection.thread.unmutedAt ?? null),
+        },
+      };
     case "thread.visit-recorded":
       return {
         ...projection,
@@ -1557,6 +1569,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     OrchestrationV2ThreadShell,
     | "projectId"
     | "creationSource"
+    | "mutedAt"
+    | "unmutedAt"
     | "latestRunCompletedAt"
     | "archivedAt"
     | "snoozedUntil"
@@ -2405,6 +2419,8 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
+    mutedAt: projection.thread.mutedAt ?? null,
+    unmutedAt: projection.thread.unmutedAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -2686,6 +2702,8 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
+    mutedAt: input.state.thread.mutedAt ?? null,
+    unmutedAt: input.state.thread.unmutedAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
@@ -2987,6 +3005,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 },
                 writes,
               );
+              break;
+            }
+            case "thread.mute-set": {
+              const mutedAt = event.payload.mutedAt;
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET payload_json = json_set(payload_json,
+                  '$.mutedAt', ${mutedAt == null ? null : DateTime.formatIso(mutedAt)},
+                  '$.unmutedAt', CASE WHEN ${mutedAt == null ? 1 : 0} THEN ${DateTime.formatIso(event.payload.unmutedAt ?? event.occurredAt)}
+                    ELSE json_extract(payload_json, '$.unmutedAt') END)
+                WHERE thread_id = ${event.threadId}
+              `;
               break;
             }
             case "thread.created":
@@ -3972,6 +4002,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
             event.type !== "thread.marked-unread" &&
+            event.type !== "thread.mute-set" &&
             event.type !== "thread.metadata-updated" &&
             event.type !== "thread.pull-request-synced" &&
             event.type !== "thread.issue-synced" &&
@@ -12542,7 +12573,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_threads t
                 WHERE ${activeListedShellSql}
                   AND (
-                    ${mayBeLiveSql}
+                    json_extract(t.payload_json, '$.mutedAt') IS NOT NULL
+                    OR ${mayBeLiveSql}
                     OR EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_runs r
                       WHERE r.thread_id = t.thread_id
@@ -12636,6 +12668,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               projectId: state.thread.projectId,
               creationSource: state.thread.creationSource,
               archivedAt: state.thread.archivedAt,
+              mutedAt: state.thread.mutedAt ?? null,
+              unmutedAt: state.thread.unmutedAt ?? null,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),

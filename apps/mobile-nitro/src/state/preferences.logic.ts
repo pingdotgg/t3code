@@ -311,6 +311,7 @@ const Preferences = Schema.Struct({
   dictationEnabled: Schema.Boolean,
   rawAudioEnabled: Schema.NullOr(Schema.Boolean),
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
+  mutedThreadKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   liveActivitiesEnabled: Schema.Boolean,
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   notificationsOnlyWhenNeeded: Schema.Boolean,
@@ -573,6 +574,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     microphones: Array.isArray(record.microphones)
       ? record.microphones.filter(Schema.is(MicrophoneEntrySchema))
       : DEFAULT_PREFERENCES.microphones,
+    ...(Array.isArray(record.mutedThreadKeys) &&
+    record.mutedThreadKeys.every((key) => typeof key === "string")
+      ? { mutedThreadKeys: record.mutedThreadKeys }
+      : {}),
     dictationEnabled: fieldOr(
       Schema.Boolean,
       record.dictationEnabled,

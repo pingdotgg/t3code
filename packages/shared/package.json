@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./deviceThreadMute": "./src/deviceThreadMute.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {

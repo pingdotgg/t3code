@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type Project,
+  type RunId,
 } from "@t3tools/contracts";
 import {
   RelayApi,
@@ -92,6 +93,8 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.settled":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
+    // Muting withdraws the thread from push; unmuting restores it.
+    case "thread.mute-set":
     case "run.created":
     case "run.updated":
     case "runtime-request.updated":
@@ -333,7 +336,9 @@ interface SubagentWait extends SubagentRequestAwareness {
 }
 
 const waitingUser = (thread: AgentAwarenessThread | null) =>
-  thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
+  thread !== null && thread.archivedAt === null && thread.mutedAt == null
+    ? subagentUserWait(thread)
+    : null;
 
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
@@ -423,6 +428,8 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
+      // A restart may interrupt the pending withdrawal while the relay still has a live card.
+      if (thread.mutedAt != null) return true;
       // Publishing a waiting subagent republishes its top-level thread.
       if (subagentUserWait(thread) !== null) return true;
       const project = projectById.get(thread.projectId);
@@ -549,6 +556,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
+  // When each thread was last unmuted, from the event itself so a batched
+  // publish cannot move the cutoff. Work that finished while a thread was muted
+  // must not alert once it is unmuted.
+  const unmuteByThread = new Map<
+    ThreadId,
+    { at: number; restoredBackgroundRunId?: RunId | undefined }
+  >();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
@@ -689,6 +703,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     });
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
+    const unmute = unmuteByThread.get(threadId);
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
@@ -698,30 +713,48 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
     }
+    // A muted thread publishes like an archived one, so the relay clears it
+    // and no device is alerted.
     const thread =
-      threadShell === null || threadShell.archivedAt !== null
+      threadShell === null || threadShell.archivedAt !== null || threadShell.mutedAt != null
         ? Option.none<AgentAwarenessThread>()
         : Option.some(threadShell);
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
-    const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+    let snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
+    // Hydration can overlap an unmute. Its queued publish will read the new shell.
+    if (unmute !== unmuteByThread.get(threadId)) return;
+    if (isHeartbeatPhase(snapshot.state?.phase) || isWaitingPhase(snapshot.state?.phase)) {
+      unmuteByThread.delete(threadId);
+    }
+    const restoredBackgroundRun =
+      unmute?.restoredBackgroundRunId != null &&
+      unmute.restoredBackgroundRunId === threadShell?.latestRunId;
+    if (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") {
+      // Startup has no publish history, and unmuting follows a withdrawal. Only
+      // work that finished after that point may produce a terminal alert.
+      const quietBefore = unmute?.at ?? (relayMayHoldRow ? undefined : startedAt);
+      if (
+        !restoredBackgroundRun &&
+        quietBefore !== undefined &&
+        (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, quietBefore))
+      ) {
+        // After restart an unmute can precede the confirmation of a queued withdrawal.
+        if (!relayMayHoldRow && !unmute) return;
+        snapshot = { ...snapshot, state: null };
+      }
+    }
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
       snapshot.waitRequestId,
       threadShell?.latestRunId,
     );
-    if (
-      (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
-      !relayMayHoldRow
-    ) {
-      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
-    }
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
@@ -789,7 +822,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               pendingSubagentRequest: null,
             })
           : null;
-      if (unsettled?.state?.phase === "completed") {
+      if (unmute !== unmuteByThread.get(threadId)) return;
+      if (
+        unsettled?.state?.phase === "completed" &&
+        (unmute === undefined ||
+          restoredBackgroundRun ||
+          (Option.isSome(thread) && terminalWorkSinceStart(thread.value, unmute.at)))
+      ) {
         const completion = unsettled.state;
         yield* publishState({
           projectId: unsettled.projectId,
@@ -1179,6 +1218,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamDomainEvents, (event) => {
           const threadId = eventThreadId(event);
+          if (event.type === "thread.mute-set" && event.payload.mutedAt == null) {
+            unmuteByThread.set(threadId, {
+              at: DateTime.toEpochMillis(event.occurredAt),
+              restoredBackgroundRunId: event.payload.restoredBackgroundRunId,
+            });
+          }
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }

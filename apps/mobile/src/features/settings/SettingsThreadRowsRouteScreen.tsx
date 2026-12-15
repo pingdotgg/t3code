@@ -413,6 +413,8 @@ export function SettingsThreadRowsRouteScreen() {
                   onArchiveThread={noop}
                   onPinThread={noop}
                   onUnpinThread={noop}
+                  onSetThreadMuted={noop}
+                  muteSupported={false}
                   onSetThreadAutoSettle={noop}
                   settlementSupported={false}
                   snoozeSupported={false}

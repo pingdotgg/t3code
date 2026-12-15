@@ -1,3 +1,4 @@
+import { deviceThreadKey, filterMutedActivitySnapshot } from "@t3tools/shared/deviceThreadMute";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -83,7 +84,9 @@ const readAgentActivitySnapshotCommand = createRuntimeCommand(connectionAtomRunt
   label: "nitro:push:agent-activity-snapshot",
   execute: (input: { readonly clerkToken: string }) =>
     ManagedRelay.ManagedRelayClient.pipe(
-      Effect.flatMap((client) => client.getAgentActivitySnapshot(input)),
+      Effect.flatMap((client) =>
+        client.getAgentActivitySnapshot({ ...input, deviceId: loadOrCreateDeviceId() }),
+      ),
     ),
 });
 
@@ -140,7 +143,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   if (current === null) return true;
   // Sign-in can start this before App reads the saved preferences.
   await loadPreferences();
-  if (expected !== generation) return true;
+  if (expected !== generation) return false;
   const liveActivitiesEnabled = overrideLiveActivities ?? isLiveActivitiesEnabled();
   const build = t3Platform().getAppBuild();
   const isAndroid = build.apsEnvironment === "";
@@ -165,6 +168,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
   const notifyOnCompletion = readPreferences().notificationsOnlyWhenNeeded !== true;
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
+  const mutedThreadKeys = readPreferences().mutedThreadKeys;
   const payload: RelayDeviceRegistrationRequest = isAndroid
     ? {
         deviceId,
@@ -176,6 +180,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         bundleId: build.bundleId,
         ...(pushToken ? { pushToken } : {}),
         preferences: {
+          ...(mutedThreadKeys?.length ? { mutedThreadKeys } : {}),
           liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
           notificationsEnabled: permission === "granted",
           notifyOnApproval: true,
@@ -195,6 +200,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
         ...(pushToken ? { pushToken } : {}),
         preferences: {
+          ...(mutedThreadKeys?.length ? { mutedThreadKeys } : {}),
           liveActivitiesEnabled,
           notificationsEnabled: permission === "granted",
           notifyOnApproval: true,
@@ -204,7 +210,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         },
       };
   const signature = JSON.stringify(payload);
-  if (expected !== generation) return true;
+  if (expected !== generation) return false;
   if (signature === acceptedSignature) {
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
     return true;
@@ -213,10 +219,10 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   const clerkToken = await current
     .readClerkToken()
     .finally(() => markStartupPhase("Push registration authorization finished"));
-  if (expected !== generation) return true;
+  if (expected !== generation) return false;
   if (!clerkToken) {
     setState({ status: "unknown", withPushToken: false });
-    return true;
+    return false;
   }
   markStartupPhase("Push registration requested");
   // The relay can commit a send whose response is lost, so the old signature may no longer be
@@ -226,7 +232,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
     clerkToken,
     payload,
   }).finally(() => markStartupPhase("Push registration finished"));
-  if (expected !== generation) return true;
+  if (expected !== generation) return false;
   if (result._tag === "Success") {
     acceptedSignature = signature;
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
@@ -321,7 +327,15 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   const refreshWidget = async () => {
     if (!isCurrent()) return undefined;
     const read = ++widgetSnapshotReads;
-    const snapshot = await fetchAgentActivitySnapshot(current);
+    const response = await fetchAgentActivitySnapshot(current);
+    const snapshot = response && {
+      ...response,
+      aggregate: filterMutedActivitySnapshot(
+        response.aggregate,
+        readPreferences().mutedThreadKeys,
+        response.hiddenActiveThreadKeys,
+      ),
+    };
     if (!isCurrent() || read !== widgetSnapshotReads) return undefined;
     if (snapshot) {
       publishAgentActivityWidget({ kind: "snapshot", aggregate: snapshot.aggregate });
@@ -402,11 +416,19 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
  * `armAgentAwarenessLiveActivityForLocalWork`. Never blocks send.
  */
 export function armLiveActivityForLocalWork(input: {
+  readonly threadId?: string;
   readonly environmentId: EnvironmentId;
   readonly threadTitle: string;
   readonly projectTitle: string;
 }): void {
   if (Platform.OS !== "ios" || session === null || !isLiveActivitiesEnabled()) return;
+  if (
+    input.threadId &&
+    readPreferences().mutedThreadKeys?.includes(
+      deviceThreadKey(input.environmentId, input.threadId),
+    )
+  )
+    return;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   if (config?.environment.capabilities.agentActivityPublishing === false) return;
 
@@ -479,6 +501,13 @@ export function refreshPushRegistration(): Promise<boolean> {
     return accepted;
   })();
   return running;
+}
+
+export async function refreshDeviceMuteRegistration(): Promise<boolean> {
+  widgetSnapshotReads++;
+  const synced = await refreshPushRegistration();
+  await reconcileAgentActivityAndLiveActivities();
+  return synced;
 }
 
 /** Updates this device's relay registration with the new Live Activity preference immediately. */
