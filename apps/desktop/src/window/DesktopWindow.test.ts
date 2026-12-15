@@ -1058,30 +1058,49 @@ describe("DesktopWindow", () => {
 describe("resolvePopoutBounds", () => {
   const size = { width: 1080, height: 800 };
   const right = () => ({ x: 1920, y: 0, width: 1920, height: 1040 });
+  const at = (x: number, y: number) => ({ x, y });
 
   it("is null without a position", () => {
-    assert.strictEqual(DesktopWindow.resolvePopoutBounds("popup", size, right), null);
+    assert.strictEqual(
+      DesktopWindow.resolvePopoutBounds("popup", size, at(2000, 100), right),
+      null,
+    );
   });
 
-  it("opens at the dropped point", () => {
+  it("opens at the cursor", () => {
     assert.deepStrictEqual(
-      DesktopWindow.resolvePopoutBounds("popup,left=2000,top=100", size, right),
-      { x: 2000, y: 100 },
+      DesktopWindow.resolvePopoutBounds("popup,left=2000,top=100", size, at(2000, 100), right),
+      { x: 2000, y: 100, width: 1080, height: 800 },
+    );
+  });
+
+  it("uses the cursor, not the zoomed page's position", () => {
+    assert.deepStrictEqual(
+      DesktopWindow.resolvePopoutBounds("popup,left=1400,top=60", size, at(2000, 100), right),
+      { x: 2000, y: 100, width: 1080, height: 800 },
     );
   });
 
   it("shifts back inside the display's work area", () => {
     assert.deepStrictEqual(
-      DesktopWindow.resolvePopoutBounds("popup,left=3700,top=900", size, right),
-      { x: 2760, y: 240 },
+      DesktopWindow.resolvePopoutBounds("popup,left=0,top=0", size, at(3700, 900), right),
+      { x: 2760, y: 240, width: 1080, height: 800 },
+    );
+  });
+
+  it("fits a display smaller than the window", () => {
+    const laptop = () => ({ x: 1920, y: 0, width: 1366, height: 728 });
+    assert.deepStrictEqual(
+      DesktopWindow.resolvePopoutBounds("popup,left=0,top=0", size, at(3000, 500), laptop),
+      { x: 2206, y: 0, width: 1080, height: 728 },
     );
   });
 
   it("keeps a monitor left of the primary", () => {
     const left = () => ({ x: -1920, y: 0, width: 1920, height: 1080 });
     assert.deepStrictEqual(
-      DesktopWindow.resolvePopoutBounds("popup,left=-1500,top=50", size, left),
-      { x: -1500, y: 50 },
+      DesktopWindow.resolvePopoutBounds("popup,left=0,top=0", size, at(-1500, 50), left),
+      { x: -1500, y: 50, width: 1080, height: 800 },
     );
   });
 });

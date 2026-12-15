@@ -300,24 +300,27 @@ function buildConnectingSplashDataUrl(
 }
 
 /** A pop-out dropped outside the main window opens there, kept inside that display's work area. */
+/**
+ * A pop-out asked for with left/top was dropped outside the window: it opens at the cursor,
+ * sized and shifted to fit that display. The renderer's own numbers are zoomed CSS pixels.
+ */
 export function resolvePopoutBounds(
   features: string,
   size: { readonly width: number; readonly height: number },
+  cursor: { readonly x: number; readonly y: number },
   workAreaAt: (point: { x: number; y: number }) => Electron.Rectangle,
-): { x: number; y: number } | null {
-  const read = (name: string) => {
-    const match = new RegExp(`(?:^|,)\\s*${name}=(-?\\d+)`).exec(features);
-    return match ? Number(match[1]) : null;
-  };
-  const left = read("left");
-  const top = read("top");
-  if (left === null || top === null) return null;
-  const area = workAreaAt({ x: left, y: top });
+): Electron.Rectangle | null {
+  if (!/(?:^|,)\s*left=/.test(features) || !/(?:^|,)\s*top=/.test(features)) return null;
+  const area = workAreaAt({ x: cursor.x, y: cursor.y });
+  const width = Math.min(size.width, area.width);
+  const height = Math.min(size.height, area.height);
   const clamp = (value: number, start: number, length: number, extent: number) =>
     Math.max(start, Math.min(value, start + length - extent));
   return {
-    x: clamp(left, area.x, area.width, size.width),
-    y: clamp(top, area.y, area.height, size.height),
+    x: clamp(cursor.x, area.x, area.width, width),
+    y: clamp(cursor.y, area.y, area.height, height),
+    width,
+    height,
   };
 }
 
@@ -855,9 +858,10 @@ export const make = Effect.gen(function* () {
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
       const width = Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width);
       const height = Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height);
-      const position = resolvePopoutBounds(
+      const dropped = resolvePopoutBounds(
         details.features,
-        { width, height },
+        THREAD_POPOUT_SIZE,
+        Electron.screen.getCursorScreenPoint(),
         (point) => Electron.screen.getDisplayNearestPoint(point).workArea,
       );
       return {
@@ -865,7 +869,7 @@ export const make = Effect.gen(function* () {
         overrideBrowserWindowOptions: {
           width,
           height,
-          ...position,
+          ...dropped,
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
