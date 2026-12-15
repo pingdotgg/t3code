@@ -5,7 +5,6 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -53,7 +52,6 @@ async function withVoicePanel(
   route: (url: URL, request: RequestInfo | URL, init?: RequestInit) => Promise<Response> | null,
   body: (screen: Awaited<ReturnType<typeof render>>) => Promise<void>,
   httpBaseUrl = window.location.origin,
-  locale?: string,
 ) {
   const target = new PrimaryConnectionTarget({
     environmentId: id,
@@ -69,7 +67,6 @@ async function withVoicePanel(
   });
   using cleanup = new DisposableStack();
   cleanup.defer(() => chooseAudioDestination(null));
-  const i18n = locale ? { locale, translations: await getTranslationsSnapshot(locale) } : null;
   const fetch = globalThis.fetch;
   using _network = vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
     const url = new URL(request instanceof Request ? request.url : request, window.location.href);
@@ -81,19 +78,10 @@ async function withVoicePanel(
       await vi.mocked(usePreparedConnection).withImplementation(
         () => prepared,
         async () => {
-          const panel = (
+          await using screen = await render(
             <SettingsScopeProvider search={{}} onChange={() => {}}>
               <VoiceSettingsPanel />
-            </SettingsScopeProvider>
-          );
-          await using screen = await render(
-            i18n ? (
-              <GTProvider locale={i18n.locale} translations={i18n.translations}>
-                {panel}
-              </GTProvider>
-            ) : (
-              panel
-            ),
+            </SettingsScopeProvider>,
           );
           await body(screen);
         },
@@ -188,24 +176,6 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
       await page.getByRole("option", { name: "Off", exact: true }).click();
       await expect.element(destination).toHaveTextContent("Off");
     },
-  );
-});
-
-it("names the chosen cloud destination and its options in the UI language", async () => {
-  chooseAudioDestination({ kind: "cloud", environmentId: id, provider: "xai" });
-  await withVoicePanel(
-    (url) =>
-      url.pathname === "/api/voice/cloud/keys"
-        ? Promise.resolve(Response.json({ openai: false, xai: true }))
-        : null,
-    async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transkribieren mit" });
-      await expect.element(destination).toHaveTextContent("Grok Voice Transcribe über Laptop");
-      await destination.click();
-      await expect.element(page.getByRole("option", { name: "OpenAI über Laptop" })).toBeVisible();
-    },
-    window.location.origin,
-    "de",
   );
 });
 

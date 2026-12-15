@@ -4147,6 +4147,8 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "806f44c2bf6a1aa6": "Narzędzia T3 Code",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -4356,6 +4358,7 @@
     ]
   ],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
@@ -9277,11 +9280,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requesty",
-              "mr": "merge requesty",
-              "other": "pull requesty"
-            }
+            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
           ]
         ],
         "many": [
@@ -9290,11 +9289,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requestów",
-              "mr": "merge requestów",
-              "other": "pull requestów"
-            }
+            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
           ]
         ],
         "one": [
@@ -9303,11 +9298,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "change request", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -9316,11 +9307,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requesta",
-              "mr": "merge requesta",
-              "other": "pull requesta"
-            }
+            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
           ]
         ]
       }
@@ -14747,17 +14734,7 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " chce scalić do ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16603,14 +16580,7 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": [
-    "powiązano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17385,12 +17355,7 @@
     [
       "count",
       "plural",
-      {
-        "few": "sekundy",
-        "many": "sekund",
-        "one": "sekunda",
-        "other": "sekundy"
-      }
+      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -18919,6 +18884,7 @@
   "7e162f5e585f704e": "Wątek: Zatrzymaj",
   "fc6b079f314157b8": "Wątek: Poprzedni",
   "1c49865d3474a6fc": "Wątek: Następny",
+  "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
@@ -22238,6 +22204,7 @@
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
   "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
@@ -25303,26 +25270,10 @@
       }
     ]
   ],
-  "8ce2d4078f890b77": "{label}: dodaj słowo lub frazę",
-  "30dbd0a74751e1f8": "słownik",
-  "737f811fb42ce78d": "{label}: wpisy",
-  "13602504d338b625": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " przez ",
-        {
-          "i": 3,
-          "k": "_gt_value_3",
-          "v": "v"
-        }
-      ]
-    }
+  "a0a40e4f3b7652dd": [["label"], ": wpisy"],
+  "6bfbb7478e35f0f6": "słownik",
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
   ]
 }
