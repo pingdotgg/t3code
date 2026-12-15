@@ -17646,7 +17646,6 @@
   "7802c1a28d81ded4": "This provider is not available on this environment.",
   "ac497701853768ee": [["provider"], " is turned off."],
   "200ff55eaf23c2f1": [["provider"], " is unavailable."],
-  "97c143e17621f8a1": "Default model not saved",
   "c64ab020a8d1c210": "Model",
   "3ff3dc70aa94787d": "Model for new threads in this project.",
   "d7aedaf2fd73c419": "Default model for new threads, selected automatically. Projects can override it.",
@@ -17665,7 +17664,6 @@
   "63e5ae80405f2664": "Reset fallback model to default",
   "c190142bc3ddfe92": "Fallback model",
   "367731ba52fe87d8": "None",
-  "c79388eb51b3174d": "Fallback model not saved",
   "bd96d1be6b0a3e4e": "New threads",
   "557c56510769a334": "Permissions for new threads in this project.",
   "68ed8b9e3bc92b69": "Default permissions for new threads. Projects can override them.",
@@ -18999,7 +18997,6 @@
   "2817cd8f9d90912d": "Text generation",
   "2853fd05d87932f7": "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Reset text generation model to default",
-  "05747a6c1e5a21d8": "Text generation model not saved",
   "cd3bbca43f9ed096": "The selected targets use different streaming modes.",
   "8875da1dd20012e8": "Reset response streaming to default",
   "474db3fce8eb73f9": "Updates",
@@ -19838,7 +19835,6 @@
   "1376d0133ea47960": "Review guides",
   "d5369c73812d6bce": "Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.",
   "dec43e2a35a7a286": "Review guide model",
-  "6250776b73dd2d26": "Review guide model not saved",
   "74892f6cb1b355a4": "Use a separate review guide model",
   "d1f96a83a6c484a2": "Your preferences for review guides: what to show first, dwell on, or skip. The guide's format and coverage stay the same.",
   "4b3db949f2222922": "Reset review guide instructions to default",
@@ -19848,8 +19844,6 @@
   "851cfdd5c0526192": "Reset pull request templates to default",
   "1bc708752a0c225c": "Follow pull request templates",
   "4125238369262ae7": "Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.",
-  "bfd67f86669476ae": "Source control writer model not saved",
-  "33e5bc3860f0adaf": "Writer model not saved",
   "3bf1007d65221692": "Use a separate source control writer model",
   "a126620439bdc9f2": "Apply instructions to all",
   "ce81a3fa832af18f": "Write custom instructions for all",
@@ -20597,7 +20591,6 @@
   "7fe127faedc0decb": "Used by everyone who dictates on this environment.",
   "f7f02a74c7e47854": "project dictionary",
   "d2ab60edcbe5bf62": "shared dictionary",
-  "a723a1d6aaf921e4": "Cleanup model not saved",
   "cd9b1c1e88f7f0e7": "Cleanup model",
   "d3b8e536205dde84": "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
   "cb68cc443bde7c35": "Use a separate cleanup model",
@@ -21123,12 +21116,6 @@
   "6e3ed65e6d847101": "No available machine, or another action change is saving.",
   "6122526b8479a6bd": "Actions not saved",
   "27eaed50af3b806b": "This connection cannot change environment settings.",
-  "88e95224b094fc59": [
-    "This model is unavailable on ",
-    ["environment"],
-    ". Select that environment to choose its model separately."
-  ],
-  "d0e044944aaf0bfb": "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
   "b5550427288c7e1b": "This connection lacks permission to change these settings.",
   "1c87438d92076772": ["Could not save on ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Could not start shortcut recording.",
@@ -23276,5 +23263,12 @@
         "stopped": "Stopped searching T3 tools"
       }
     ]
+  ],
+  "fe81350a9a034212": "Apply to all using Default",
+  "7ec09b6954e0bed6": "This model is unavailable on all selected environments.",
+  "9b85cddd49582738": [
+    "Model unavailable on ",
+    ["environments"],
+    ". Kept the existing selection there."
   ]
 }

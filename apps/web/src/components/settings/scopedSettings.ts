@@ -1,6 +1,8 @@
+import { snoozePresetId } from "@t3tools/client-runtime/state/thread-settled";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
+  DEFAULT_SERVER_SETTINGS,
   type ClientSettingsPatch,
   type EnvironmentId,
   globalIdleCompaction,
@@ -110,20 +112,19 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   return environments.map((environment) => {
     const config = environment.serverConfig;
     if (config === null) return environment;
-    const settings = writes.reduce(
-      (current, write) =>
-        write.environmentId === environment.environmentId &&
-        pendingWriteApplies(write, config.settings)
-          ? applyServerSettingsPatch(
-              current,
-              write
-                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
-                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
-                write.patch,
-            )
-          : current,
-      config.settings,
-    );
+    const settings = writes.reduce((current, write) => {
+      if (
+        write.environmentId !== environment.environmentId ||
+        !pendingWriteApplies(write, config.settings)
+      )
+        return current;
+      const patch = write.plan
+        ? write
+            .plan([{ ...environment, serverConfig: { ...config, settings: current } }])
+            .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch
+        : write.patch;
+      return patch ? applyServerSettingsPatch(current, patch) : current;
+    }, config.settings);
     if (settings === config.settings) return environment;
     // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
     const { idleCompaction: _mode, ...legacy } = settings;
@@ -215,6 +216,24 @@ export function scopedSettingsTargetMember(
   );
 }
 
+export function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
+  if (key === "snoozePresets") return settings.snoozePresets.map(snoozePresetId).toSorted();
+  return key === "idleCompaction" || key === "compactIdleThreads"
+    ? globalIdleCompaction(settings)
+    : settings[key];
+}
+
+export function isEnvironmentSettingCustomized(
+  settings: ServerSettings,
+  key: keyof ServerSettings,
+  field?: SettingField,
+): boolean {
+  return !Equal.equals(
+    pickSettingField(settingValueForLayer(settings, key), field),
+    pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
+  );
+}
+
 export function scopedSettingsAreMixed(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
   keys: readonly (keyof ServerSettings)[],
@@ -223,7 +242,13 @@ export function scopedSettingsAreMixed(
   return (
     first !== undefined &&
     targets.some((candidate) =>
-      keys.some((key) => !Equal.equals(first.settings[key], candidate.settings[key])),
+      keys.some(
+        (key) =>
+          !Equal.equals(
+            settingValueForLayer(first.settings, key),
+            settingValueForLayer(candidate.settings, key),
+          ),
+      ),
     )
   );
 }
@@ -309,13 +334,37 @@ function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): S
   return { ...rest, ...idleCompactionPatch(previous, idleCompaction) };
 }
 
+export interface ScopedWriteOptions {
+  readonly deviceOnly?: boolean;
+  readonly targets?: readonly ScopedSettingsTarget[];
+  readonly onlyDefaults?: {
+    readonly key: keyof ServerSettings;
+    readonly field?: SettingField | undefined;
+  };
+}
+
 export function planScopedSettingsPatch(
-  scope: ResolvedSettingsScope,
+  selected: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: ScopedWriteOptions,
   m: M = mSource,
 ) {
+  const targets = options?.targets;
+  const scope = targets
+    ? {
+        ...selected,
+        environmentIds: selected.environmentIds.filter((id) =>
+          targets.some((target) => target.environmentId === id),
+        ),
+        members: selected.members.filter((member) =>
+          targets.some(
+            (target) =>
+              target.environmentId === member.environmentId && target.projectId === member.id,
+          ),
+        ),
+      }
+    : selected;
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const refusesClientKeys = isProjectScope && options?.deviceOnly !== true;
   const clientKeys = Object.keys(patch).filter(
@@ -392,6 +441,12 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const defaults = options?.onlyDefaults;
+              if (
+                defaults &&
+                isEnvironmentSettingCustomized(previous, defaults.key, defaults.field)
+              )
+                return [];
               return [
                 {
                   environmentId: environment.environmentId,
@@ -695,6 +750,7 @@ export function createScopedSettingsWriter(
     plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,
     persistServer: ScopedSettingsPersistServer,
     persistClient: (patch: ClientSettingsPatch) => void,
+    onSkip?: (environmentId: EnvironmentId) => void,
   ) =>
     persistScopedSettingsPlan(
       plan(environments),
@@ -718,8 +774,14 @@ export function createScopedSettingsWriter(
           const settings = continues ? response.settings : copy;
           const replanned =
             settings === null ? null : plan(withSettings(environments, environmentId, settings));
-          const write =
-            replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
+          const write = replanned
+            ? replanned.serverWrites.find((next) => next.environmentId === environmentId)
+            : planned;
+          // Another save can customize a default while this write waits in the queue.
+          if (!write) {
+            onSkip?.(environmentId);
+            return null;
+          }
           const result = await persistServer({ environmentId, input: { patch: write.patch } });
           const savedCopy = readSettings(environmentId);
           if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
@@ -762,7 +824,7 @@ function withSettings(
 
 async function persistScopedSettingsPlan(
   plan: ScopedSettingsPlan,
-  persistWrite: (write: ScopedServerWrite) => Promise<{
+  persistWrite: (write: ScopedServerWrite) => Promise<null | {
     readonly write: ScopedServerWrite;
     readonly result: Awaited<ReturnType<ScopedSettingsPersistServer>>;
   }>,
@@ -773,20 +835,20 @@ async function persistScopedSettingsPlan(
   const m = await getMessages();
   // A queued write is replanned before it is sent, so judge the write that was sent.
   const writes = results.map((result, index) =>
-    result.status === "fulfilled" ? result.value.write : plan.serverWrites[index]!,
+    result.status === "fulfilled" ? result.value?.write : plan.serverWrites[index],
   );
   const saved = (index: number) => {
     const result = results[index];
     return (
       result?.status === "fulfilled" &&
-      result.value.result._tag === "Success" &&
+      result.value?.result._tag === "Success" &&
       droppedSettingKeys(writes[index]!, result.value.result.value).length === 0
     );
   };
   const failedEnvironments = writes.flatMap((environment, index) => {
-    if (saved(index)) return [];
+    if (!environment || saved(index)) return [];
     const result = results[index];
-    if (result?.status === "fulfilled" && result.value.result._tag === "Success") {
+    if (result?.status === "fulfilled" && result.value?.result._tag === "Success") {
       return [
         {
           ...environment,
@@ -806,7 +868,7 @@ async function persistScopedSettingsPlan(
     const error: unknown =
       result?.status === "rejected"
         ? result.reason
-        : result?.status === "fulfilled" && result.value.result.cause
+        : result?.status === "fulfilled" && result.value?.result.cause
           ? Cause.squash(result.value.result.cause)
           : undefined;
     return [
@@ -819,7 +881,9 @@ async function persistScopedSettingsPlan(
       },
     ];
   });
-  const savedEnvironments = writes.filter((_, index) => saved(index));
+  const savedEnvironments = writes.flatMap((write, index) =>
+    write && saved(index) ? [write] : [],
+  );
   return {
     failedEnvironments,
     savedEnvironments,

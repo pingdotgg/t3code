@@ -1,7 +1,10 @@
+import type { ReactNode } from "react";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type ServerSettingsPatch,
   globalIdleCompaction,
+  readsIdleCompactionModes,
   IdleCompactionMode,
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
@@ -9,7 +12,7 @@ import {
   type ServerSettings,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
-import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CopyIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
@@ -22,10 +25,13 @@ import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDeta
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { useUpdateScopedSettings } from "./useScopedSettings";
+import { isModelSetting, useScopedModelSetting, type ModelKey } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
 import {
   isProjectScopedSettingKey,
+  settingValueForLayer,
   overrideChangesField,
   pickSettingField,
 } from "./scopedSettings";
@@ -154,23 +160,6 @@ function formatValue(
   return resolve(msg({ context: "setting value" })`Custom`);
 }
 
-function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
-  return key === "idleCompaction" || key === "compactIdleThreads"
-    ? globalIdleCompaction(settings)
-    : settings[key];
-}
-
-export function isEnvironmentSettingCustomized(
-  settings: ServerSettings,
-  key: keyof ServerSettings,
-  field?: SettingField,
-): boolean {
-  return !Equal.equals(
-    pickSettingField(settingValueForLayer(settings, key), field),
-    pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
-  );
-}
-
 /** Matches resolveProjectSettings order. */
 export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
@@ -256,6 +245,77 @@ export interface SettingOverridingProject extends ProjectOverrideEntry {
   readonly open: () => void;
 }
 
+function ApplyButton({ onClick }: { onClick: () => void }) {
+  return (
+    <div className="px-2.5 pt-1.5">
+      <Button size="xs-multiline" variant="outline" onClick={onClick}>
+        <CopyIcon aria-hidden />
+        <T>Apply to all using Default</T>
+      </Button>
+    </div>
+  );
+}
+
+function ApplyModel({
+  setting,
+  source,
+  defaults,
+}: {
+  setting: ModelKey;
+  source: ScopedSettingsTarget;
+  defaults: readonly ScopedSettingsTarget[];
+}) {
+  const { setModel, disabledReason } = useScopedModelSetting(setting, { source, defaults });
+  const value = source.settings[setting];
+  if (!value || disabledReason(value.instanceId, value.model)) return null;
+  return <ApplyButton onClick={() => setModel(value)} />;
+}
+
+function ApplySetting({
+  setting,
+  field,
+  source,
+  defaults,
+}: {
+  setting: keyof ServerSettings;
+  field: SettingField | undefined;
+  source: ScopedSettingsTarget;
+  defaults: readonly ScopedSettingsTarget[];
+}) {
+  const update = useUpdateScopedSettings();
+  if (isModelSetting(setting)) {
+    return <ApplyModel setting={setting} source={source} defaults={defaults} />;
+  }
+  if (setting === "idleCompaction") {
+    const idleCompaction = globalIdleCompaction(source.settings);
+    if (
+      idleCompaction === "off" &&
+      defaults.some(({ settings }) => !readsIdleCompactionModes(settings))
+    )
+      return null;
+    return (
+      <ApplyButton
+        onClick={() =>
+          update({ idleCompaction }, { targets: defaults, onlyDefaults: { key: setting } })
+        }
+      />
+    );
+  }
+  const value = source.settings[setting];
+  if (value === undefined) return null;
+  const patch: ServerSettingsPatch = {
+    [setting]:
+      field === undefined
+        ? value
+        : pickSettingField(value, typeof field === "string" ? [field] : field),
+  };
+  return (
+    <ApplyButton
+      onClick={() => update(patch, { targets: defaults, onlyDefaults: { key: setting, field } })}
+    />
+  );
+}
+
 export function SettingInheritance({
   state,
   summary,
@@ -263,6 +323,8 @@ export function SettingInheritance({
   environments,
   keys,
   field,
+  canApply,
+  preview,
   overridingProjects = [],
   onClearOverrides,
 }: {
@@ -275,6 +337,8 @@ export function SettingInheritance({
   >[];
   keys: readonly (keyof ServerSettings)[];
   field?: SettingField | undefined;
+  canApply: boolean;
+  preview?: ((settings: ServerSettings) => ReactNode) | undefined;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {
@@ -308,7 +372,7 @@ export function SettingInheritance({
       .join(" · ");
     const layers = settingInheritanceLayers(
       target,
-      environment.serverConfig.settings,
+      target.projectId === null ? target.settings : environment.serverConfig.settings,
       key,
       messages,
       field,
@@ -327,11 +391,19 @@ export function SettingInheritance({
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
-          settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
+          settings: keys.map((settingKey) =>
+            pickSettingField(settingValueForLayer(target.settings, settingKey), field),
+          ),
         },
       },
     ];
   });
+  const defaults =
+    canApply && hasMultipleEnvironments && (keys.length === 1 || key === "idleCompaction")
+      ? chains
+          .filter((chain) => chain.winningLayer?.key === "built-in")
+          .map((chain) => chain.target)
+      : [];
   const primary =
     chains.find(
       ({ target }) =>
@@ -457,6 +529,11 @@ export function SettingInheritance({
                             className="size-3 shrink-0 text-muted-foreground [[data-panel-open]_&]:rotate-90"
                           />
                         </span>
+                        {preview ? (
+                          <span className="mb-1 text-xs text-muted-foreground">
+                            {preview(target.settings)}
+                          </span>
+                        ) : null}
                         <span className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
                           {members.map((member) => (
                             <span
@@ -488,6 +565,9 @@ export function SettingInheritance({
                     ) : null}
                   </>
                 )}
+                {defaults.length > 0 && winningLayer?.key === "environment" ? (
+                  <ApplySetting setting={key} field={field} source={target} defaults={defaults} />
+                ) : null}
                 {(() => {
                   const overriding = overridingProjects.filter((project) =>
                     members.some((member) => member.target.environmentId === project.environmentId),

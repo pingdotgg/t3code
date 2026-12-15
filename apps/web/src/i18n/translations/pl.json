@@ -19327,7 +19327,6 @@
   "7802c1a28d81ded4": "Ten dostawca nie jest dostępny w tym środowisku.",
   "ac497701853768ee": [["provider"], " jest wyłączony."],
   "200ff55eaf23c2f1": [["provider"], " jest niedostępny."],
-  "97c143e17621f8a1": "Nie zapisano domyślnego modelu",
   "c64ab020a8d1c210": "Model",
   "3ff3dc70aa94787d": "Model nowych wątków w tym projekcie.",
   "d7aedaf2fd73c419": "Domyślny model nowych wątków, wybierany automatycznie. Projekty mogą go nadpisać.",
@@ -19346,7 +19345,6 @@
   "63e5ae80405f2664": "Resetuj model zapasowy do wartości domyślnej",
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
-  "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
@@ -20706,7 +20704,6 @@
   "2817cd8f9d90912d": "Generowanie tekstu",
   "2853fd05d87932f7": "Do tytułów wątków i innego generowanego tekstu. Kontrola wersji ma własne ustawienie. Generatory tekstu z sekcji Dostawcy też się tu pojawiają.",
   "539e8eba01e1978b": "Zresetuj model generowania tekstu do domyślnego",
-  "05747a6c1e5a21d8": "Nie zapisano modelu generowania tekstu",
   "cd3bbca43f9ed096": "Wybrane cele używają różnych trybów streamowania.",
   "8875da1dd20012e8": "Zresetuj streamowanie odpowiedzi do domyślnego",
   "474db3fce8eb73f9": "Aktualizacje",
@@ -21552,7 +21549,6 @@
   "1376d0133ea47960": "Przewodniki przeglądu",
   "d5369c73812d6bce": "Musi to być agent kodujący: czyta pull request wieloma krokami. Opcja Wył. używa modelu zapisu albo Codex lub Claude, jeśli ten model jest generatorem tekstu.",
   "dec43e2a35a7a286": "Model przewodnika przeglądu",
-  "6250776b73dd2d26": "Nie zapisano modelu przewodnika przeglądu",
   "74892f6cb1b355a4": "Użyj osobnego modelu przewodnika przeglądu",
   "d1f96a83a6c484a2": "Twoje preferencje dotyczące przewodników przeglądu: co pokazać najpierw, na czym się skupić, a co pominąć. Format i zakres przewodnika pozostają bez zmian.",
   "4b3db949f2222922": "Zresetuj instrukcje przewodnika przeglądu do domyślnych",
@@ -21562,8 +21558,6 @@
   "851cfdd5c0526192": "Zresetuj szablony pull requestów do domyślnych",
   "1bc708752a0c225c": "Zastosuj się do szablonów pull requestów",
   "4125238369262ae7": "Model do komunikatów commitów, treści pull requestów oraz nazw gałęzi lub zakładek. Gdy wyłączone, używany jest model generowania tekstu skonfigurowany dla tego środowiska.",
-  "bfd67f86669476ae": "Nie zapisano modelu agenta zapisu kontroli wersji",
-  "33e5bc3860f0adaf": "Nie zapisano modelu zapisu",
   "3bf1007d65221692": "Użyj osobnego modelu agenta zapisu kontroli wersji",
   "a126620439bdc9f2": "Zastosuj instrukcje do wszystkich",
   "ce81a3fa832af18f": "Napisz niestandardowe instrukcje dla wszystkich",
@@ -22384,7 +22378,6 @@
   "7fe127faedc0decb": "Używany przez wszystkich, którzy dyktują w tym środowisku.",
   "f7f02a74c7e47854": "słownik projektu",
   "d2ab60edcbe5bf62": "słownik współdzielony",
-  "a723a1d6aaf921e4": "Nie zapisano modelu czyszczenia",
   "cd9b1c1e88f7f0e7": "Model czyszczenia",
   "d3b8e536205dde84": "Model do czyszczenia transkrypcji, na przykład tańszy lub szybszy. Gdy wyłączone, używany jest model generowania tekstu skonfigurowany dla tego środowiska.",
   "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
@@ -22953,12 +22946,6 @@
   "6e3ed65e6d847101": "Brak dostępnej maszyny albo zapisywana jest inna zmiana akcji.",
   "6122526b8479a6bd": "Akcje niezapisane",
   "27eaed50af3b806b": "To połączenie nie może zmieniać ustawień środowiska.",
-  "88e95224b094fc59": [
-    "Ten model jest niedostępny w ",
-    ["environment"],
-    ". Wybierz to środowisko, aby osobno wybrać jego model."
-  ],
-  "d0e044944aaf0bfb": "Ten model jest niedostępny w jednym z wybranych środowisk. Wybierz to środowisko, aby osobno wybrać jego model.",
   "b5550427288c7e1b": "To połączenie nie ma uprawnień do zmiany tych ustawień.",
   "1c87438d92076772": ["Nie udało się zapisać na ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Nie udało się rozpocząć nagrywania skrótu.",
@@ -25269,5 +25256,12 @@
         "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
       }
     ]
+  ],
+  "fe81350a9a034212": "Zastosuj we wszystkich środowiskach z wartością domyślną",
+  "7ec09b6954e0bed6": "Ten model nie jest dostępny w żadnym z wybranych środowisk.",
+  "9b85cddd49582738": [
+    "Model jest niedostępny w środowiskach ",
+    ["environments"],
+    ". Zachowano tam dotychczasowy wybór."
   ]
 }

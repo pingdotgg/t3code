@@ -210,11 +210,15 @@ export function formatDateTimeTimestamp(isoDate: string, timestampFormat: Timest
 }
 
 /** A wall-clock `H:MM` or `HH:MM` that names no date or zone, such as a daily schedule's time. */
-export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFormat): string {
+export function formatTimeOfDay(
+  timeOfDay: string,
+  timestampFormat: TimestampFormat,
+  locale?: string,
+): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);
   if (!match) return timeOfDay;
   // Default-zone formatters run in UTC, so the host zone cannot shift the wall time.
-  return getTimestampFormatter(timestampFormat, false).format(
+  return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(
     Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])),
   );
 }

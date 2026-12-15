@@ -136,7 +136,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useScopedModelSetting } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -552,7 +552,6 @@ function CleanupModelRow() {
   const gt = useGT();
   const { environment, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProviders();
   const providers =
     (environment?.serverConfig
@@ -581,6 +580,7 @@ function CleanupModelRow() {
       ),
     },
     textGenerationProviders,
+    instanceEntries,
   );
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
@@ -589,19 +589,7 @@ function CleanupModelRow() {
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
-  const setModel = (next: ReturnType<typeof createModelSelection>) => {
-    const reason = modelDisabledReason(next.instanceId, next.model);
-    if (reason) {
-      toastManager.add({
-        type: "error",
-        title: gt`Cleanup model not saved`,
-        description: reason,
-      });
-      return;
-    }
-    updateSettings({ speechPostProcessingModelSelection: next });
-  };
+  const cleanupModel = useScopedModelSetting("speechPostProcessingModelSelection");
   return (
     <SettingsRow
       serverScoped
@@ -629,11 +617,11 @@ function CleanupModelRow() {
                   model={selection.model}
                   lockedProvider={null}
                   instanceEntries={instanceEntries}
-                  modelOptionsByInstance={modelOptionsByInstance}
+                  modelOptionsByInstance={cleanupModel.pickerOptions(modelOptionsByInstance)}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  getModelDisabledReason={modelDisabledReason}
+                  getModelDisabledReason={cleanupModel.disabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                    cleanupModel.setModel(pickModelSelection(selection, instanceId, model))
                   }
                 />
                 <TraitsPicker
@@ -644,7 +632,9 @@ function CleanupModelRow() {
                   allowPromptInjectedEffort={false}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   onModelOptionsChange={(options) =>
-                    setModel(createModelSelection(selection.instanceId, selection.model, options))
+                    cleanupModel.setModel(
+                      createModelSelection(selection.instanceId, selection.model, options),
+                    )
                   }
                 />
               </>
@@ -652,17 +642,7 @@ function CleanupModelRow() {
             <Switch
               checked={dedicated}
               disabled={!dedicated && !hasProvider}
-              onCheckedChange={(checked) =>
-                updateSettings({
-                  speechPostProcessingModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
-                    : null,
-                })
-              }
+              onCheckedChange={(checked) => cleanupModel.setModel(checked ? selection : null)}
               aria-label={gt`Use a separate cleanup model`}
             />
           </div>

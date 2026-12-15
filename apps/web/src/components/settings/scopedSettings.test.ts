@@ -175,6 +175,35 @@ describe("scoped settings targets", () => {
 });
 
 describe("scoped settings writes", () => {
+  it("copies snooze options only to machines still using the default when the save runs", async () => {
+    const custom = environment("Other", {
+      settings: { snoozePresets: [{ kind: "after", minutes: 90 }] },
+    });
+    const selected = [laptop, server, custom];
+    const scope = resolveSettingsScope({}, [], selected);
+    const write = createScopedSettingsWriter((id) =>
+      id === server.environmentId ? custom.serverConfig!.settings : DEFAULT_SERVER_SETTINGS,
+    );
+    const persist = vi.fn().mockResolvedValue({ _tag: "Success" });
+    const result = await write(
+      selected,
+      (current) =>
+        planScopedSettingsPatch(
+          scope,
+          current,
+          { snoozePresets: [{ kind: "after", minutes: 30 }] },
+          { onlyDefaults: { key: "snoozePresets" } },
+        ),
+      persist,
+      vi.fn(),
+    );
+    expect(persist.mock.calls.map(([request]) => request.environmentId)).toEqual([
+      laptop.environmentId,
+    ]);
+    expect(result.savedEnvironmentCount).toBe(1);
+    expect(result.failedEnvironments).toEqual([]);
+  });
+
   it("edits the effective machine policy without changing other machines' rules", () => {
     const custom = environment("Laptop", {
       settings: {
