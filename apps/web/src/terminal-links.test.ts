@@ -253,6 +253,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Main.java:3: error: incompatible types: String cannot be converted to int", "Main.java:3"],
+    [
+      "W.java:1: warning: [unchecked] unchecked call to add(E) as a member of the raw type List",
+      "W.java:1",
+    ],
+  ])("opens the Java file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a Java file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see Main.java:3 for details")).toEqual([]);
+  });
+
+  it.each([
     ["app.rb:12:in 'Object#greet': undefined local variable or method 'x'", "app.rb:12"],
     ["\tfrom deploy.rake:3:in 'block in <top (required)>'", "deploy.rake:3"],
     ["app.rb:12: warning: assigned but unused variable - x", "app.rb:12"],
