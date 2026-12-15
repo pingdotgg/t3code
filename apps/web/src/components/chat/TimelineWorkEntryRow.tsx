@@ -60,6 +60,7 @@ import {
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
@@ -155,6 +156,7 @@ export function ThreadReadLabel({
   environmentId: EnvironmentId;
   linked: boolean;
 }) {
+  const dir = textDirection(label.title);
   const title = linked ? (
     <Link
       to="/$environmentId/$threadId"
@@ -162,11 +164,16 @@ export function ThreadReadLabel({
       className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
       onClick={stopRowToggle}
       onKeyDown={stopRowToggle}
+      dir={dir}
     >
       {label.title}
     </Link>
   ) : (
-    <span className="min-w-0 truncate">{label.title}</span>
+    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
+    // scroll container's text at the wrong offset, so this clips without scrolling.
+    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+      {label.title}
+    </span>
   );
   return (
     <span className="flex min-w-0">
