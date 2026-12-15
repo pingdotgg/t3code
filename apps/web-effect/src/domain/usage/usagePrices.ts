@@ -1,5 +1,5 @@
 import type { UsageModelPriceOverride } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -208,7 +208,7 @@ export function usagePricePatch(
     readonly prices: Readonly<Record<string, UsageModelPriceOverride>>;
     readonly aliases: Readonly<Record<string, string>>;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ):
   | {
       readonly _tag: "patch";

@@ -6,7 +6,7 @@ import { Locator } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import {
   AcpSessionsSettings,
@@ -85,21 +85,21 @@ it.effect("deleting a native session asks first and removes it", () =>
 
 describe("parseProviderHeaders", () => {
   it("sends no headers for a blank field", () => {
-    assert.deepStrictEqual(parseProviderHeaders(mFallback, "  "), {
+    assert.deepStrictEqual(parseProviderHeaders(mSource, "  "), {
       ok: true,
       headers: undefined,
     });
   });
 
   it("refuses values that aren't strings", () => {
-    assert.deepStrictEqual(parseProviderHeaders(mFallback, '{"X-Retries":3}'), {
+    assert.deepStrictEqual(parseProviderHeaders(mSource, '{"X-Retries":3}'), {
       ok: false,
       error: "Headers must be a JSON object with string values.",
     });
   });
 
   it("keeps a JSON object of strings", () => {
-    assert.deepStrictEqual(parseProviderHeaders(mFallback, '{"Authorization":"Bearer x"}'), {
+    assert.deepStrictEqual(parseProviderHeaders(mSource, '{"Authorization":"Bearer x"}'), {
       ok: true,
       headers: { Authorization: "Bearer x" },
     });

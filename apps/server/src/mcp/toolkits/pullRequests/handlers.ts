@@ -818,7 +818,7 @@ const make = Effect.gen(function* () {
     let cursor = thread.nextCommentsCursor;
     for (let page = 0; cursor !== undefined && page < THREAD_COMMENT_PAGES; page += 1) {
       const read = yield* pullRequests
-        .threadComments({ ...ref, threadId: thread.id, cursor })
+        .threadComments({ ...ref, threadId: thread.id, cursor }, "conversation")
         .pipe(Effect.option);
       if (Option.isNone(read)) break;
       comments.push(...read.value.comments);
@@ -836,22 +836,13 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    const detail = yield* git
-      .pullRequestDetail({ cwd, reference: ref })
+    const { detail, activity, diff } = yield* git
+      .pullRequestRead({
+        cwd,
+        reference: ref,
+        diff: wants("diff") ? { cursor: diffCursor } : undefined,
+      })
       .pipe(Effect.mapError(forgeFailure));
-    const [activity, diff] = yield* Effect.all(
-      [
-        pullRequests.activity(ref),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =

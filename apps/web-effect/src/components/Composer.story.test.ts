@@ -23,7 +23,7 @@ import {
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
@@ -1783,7 +1783,7 @@ describe("Composer attachments", () => {
     });
     s.loaded("runtimeModeLimits", [{ mode: "auto", reason: "user-settings" }]);
     assert.deepStrictEqual(
-      permissionItems(mFallback, ["approval-required", "auto"], "approval-required", {
+      permissionItems(mSource, ["approval-required", "auto"], "approval-required", {
         auto: "Your Claude settings turn auto mode off.",
       }).map((item) => item.disabled ?? false),
       [false, true],

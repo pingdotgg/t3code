@@ -51,10 +51,12 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
-    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+    ". För ",
+    ["openCode"],
+    " börjar ändringarna gälla nästa gång T3 Code startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -1386,6 +1388,46 @@
       {
         "one": ["Försökte skicka ", ["count"], " meddelande"],
         "other": ["Försökte skicka ", ["count"], " meddelanden"]
+      }
+    ]
+  ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skrev ", ["count"], " T3-feedbackrapport"],
+        "other": ["Skrev ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skriva ", ["count"], " T3-feedbackrapport"],
+        "other": ["Försökte skriva ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"]
       }
     ]
   ],
@@ -3713,6 +3755,7 @@
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
+  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
   "b20c254fc4f4c948": "Kör en subagent",
   "70e182db5b885c48": "Väntar på ett kommando",
@@ -3991,6 +4034,7 @@
   "f5fc4bc69775b43d": "Den anslutna miljön rapporterade inga projekt.",
   "2451a27fb2dd15e8": "Inga trådar än",
   "7c2012f984145017": "Skapa en uppgift för att starta en ny kodkörning i ett av dina anslutna projekt.",
+  "c95dedca94104684": ["This device requires ", ["platform"], " or later."],
   "693b52d94887fcc3": "Mikrofonåtkomst krävs för röstinmatning. Tillåt åtkomst i webbläsarens eller systemets inställningar och försök igen.",
   "32797e6594b78e39": "Rösttranskriberingen håller fortfarande på att slutföras. Försök igen snart.",
   "e0296e22375fb2af": "Rösttranskribering är inte tillgänglig för det här språket.",
@@ -5714,6 +5758,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skrev T3-feedback",
+        "declined": "Avböjde att skriva T3-feedback",
+        "failed": "Kunde inte skriva T3-feedback",
+        "inProgress": "Skriver T3-feedback",
+        "other": "Skriver T3-feedback",
+        "stopped": "Slutade skriva T3-feedback"
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte bland T3-verktyg",
+        "declined": "Avböjde att söka bland T3-verktyg",
+        "failed": "Kunde inte söka bland T3-verktyg",
+        "inProgress": "Söker bland T3-verktyg",
+        "other": "Söker bland T3-verktyg",
+        "stopped": "Slutade söka bland T3-verktyg"
+      }
+    ]
+  ],
   "946012c2d263ccd3": "Tänker",
   "e9425ec49c42b470": "Tanke",
   "547f96861c267f10": "Läste fil",
@@ -6154,39 +6226,6 @@
   "39adbae8d6cc5a6e": ["om ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["återställs om ", ["duration"]],
-  "b6ce3d3b43671157": "Konto",
-  "b3f11f03195b5d6b": "Per vecka",
-  "e55b6868eba798d4": "Session",
-  "9cdef6d684681d39": "Per månad",
-  "bc16681dd895f297": [["ready"], " av ", ["total"], " tillgängliga nu"],
-  "1d3c43da6f19c73b": "Uppdatering behövs",
-  "e3850871b1b234e2": "Ofullständig avläsning",
-  "fc18083961f52b71": "Vissa modeller är tillgängliga",
-  "2b6ecc8373491465": ["Gränsen för ", ["limit"], " har nåtts"],
-  "9977241166f6d901": "Tillgängligt nu",
-  "8d5e528dbc9f8bd6": [["percent"], " % låst"],
-  "0f31682a17c49180": [["used"], " % använt"],
-  "b7d2b3e87fd73e81": [["remaining"], " % kvar"],
-  "6fbe3421e2527dd8": "Okänd återställningstid",
-  "c869bd16674a6906": [["ready"], " tillgängliga · ", ["blocked"], " spärrade"],
-  "c56ece1ac6850be6": [["current"], " av ", ["accounts"], " rapporterar"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " tillgängliga"],
-  "c89b3fb569acc63f": [["current"], " av ", ["accounts"], " aktuella"],
-  "d6139ba34dc6f626": [["percent"], " % tillgängligt"],
-  "ccef55b7b4072319": [["amount"], " av ", ["capacity"], " motsvarande ", ["plan"], "-konton"],
-  "de16fd676666f667": [["amount"], "× ett helt kontos kvot"],
-  "306dd5e42c1a131d": "Viktat efter abonnemang",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " aktuella"],
-  "97c571f70aed6998": "Senast rapporterat",
-  "0f0acb687c7477c6": ["Låses upp ", ["time"]],
-  "5fa0a44d11531c75": "Okänd upplåsningstid",
-  "4bf6211e5871f29b": ["Fylls på ", ["time"]],
-  "6bbf019322d4310a": "Tak på 0 $",
-  "bb6aa9672acc773d": "Återställs senare än vanligt",
-  "864a3c4e018e6a72": "Lite kvar",
-  "ee52e0a89639448b": "För hög takt",
-  "5cbeab7bc06cd98b": "Låser upp",
-  "9119efe941b9fc8c": "Låst",
   "5a9071da109c45cb": "Temafilen är inte giltig JSON.",
   "891e0ec4c7b45484": "VS Code-tema",
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
@@ -8389,7 +8428,9 @@
     " % av fönstret kvar"
   ],
   "1ce8ed8a85af072d": [["used"], " % använt · ", ["timeLeft"], " % av fönstret kvar"],
+  "0f31682a17c49180": [["used"], " % använt"],
   "6977df3fb154ad9c": [["remaining"], " % kvar · ", ["timeLeft"], " % av fönstret kvar"],
+  "b7d2b3e87fd73e81": [["remaining"], " % kvar"],
   "a252a291392b80cb": "Linjen visar var jämn förbrukning skulle ligga.",
   "8916271b7399914a": ["Återställs ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Återställs ", ["resetsAt"]],
@@ -13691,7 +13732,9 @@
   "e42fd25c651cf773": "Inaktiverad",
   "8d60a0a27c146cab": "Inaktiv",
   "2cca418a60f63106": "Aktiv",
+  "e55b6868eba798d4": "Session",
   "b0e31fd17b86d6cb": "Vilande",
+  "9119efe941b9fc8c": "Låst",
   "70088606cb5fb2ec": "Upplåst",
   "96a9ccd6e9470b62": "Termiskt",
   "183ade2c00953c2a": "Signaler från skrivbordsvärden är inte anslutna",
@@ -17049,6 +17092,7 @@
   "be93d64f75cc0009": "använt",
   "6dfeed3b8aa0cb30": "kvar",
   "54d6b8ebe225dca9": [["refill"], " om ", ["duration"]],
+  "6bbf019322d4310a": "Tak på 0 $",
   "037d6ace9d40e193": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "d57eef71f53204b9": "Kostnad",

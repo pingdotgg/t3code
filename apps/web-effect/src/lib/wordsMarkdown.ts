@@ -29,7 +29,7 @@ import * as Option from "effect/Option";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { resolveOpenInDiff } from "./markdown/openInDiff.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import {
   Check,
   Code,
@@ -486,7 +486,7 @@ function renderedText(node: Node): string {
   // Footnote markers and the footnote list are not part of the message's prose.
   if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
   if (node instanceof HTMLElement && node.hasAttribute("data-codex-artifact-template")) {
-    return artifactTemplateBlockText(node, mFallback);
+    return artifactTemplateBlockText(node, mSource);
   }
   const text = INLINE_PARENTS.has(node.tagName)
     ? [...node.childNodes]
@@ -520,7 +520,7 @@ export function markdownFindText(
   root.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
   if (footnotes) applyFootnoteMode(root, footnotes);
   fileLinkImages(root, cwd);
-  fileChips(root, cwd, "inert", mFallback);
+  fileChips(root, cwd, "inert", mSource);
   return collectFindRuns(root, true)
     .map((run) => run.text)
     .join("\0");

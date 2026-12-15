@@ -2,8 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { m } from "../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, type M } from "gt-react";
 import {
   isAtomCommandInterrupted,
   executeAtomQuery,
@@ -223,6 +222,7 @@ export function synchronizeTerminalSession(
   previous: Pick<TerminalSessionState, "output" | "version" | "error">,
   session: Pick<TerminalSessionState, "output" | "version" | "error">,
   cursor: TerminalOutputCursor,
+  resolve: M = mSource,
 ): TerminalOutputCursor {
   const nextCursor =
     session.version === previous.version && session.output === previous.output
@@ -235,7 +235,7 @@ export function synchronizeTerminalSession(
       nextCursor.generation !== cursor.generation ||
       nextCursor.resetVersion !== cursor.resetVersion)
   ) {
-    writeSystemMessage(terminal, session.error);
+    writeSystemMessage(terminal, resolve(session.error));
   }
   return nextCursor;
 }
@@ -438,9 +438,12 @@ export type TerminalContextMenuAction =
   | "select-all"
   | "scroll-to-bottom";
 
-function terminalSelectionMenuItems(options?: {
-  canAddToChat?: boolean;
-}): ContextMenuItem<"add-to-chat" | "copy">[] {
+function terminalSelectionMenuItems(
+  m: M,
+  options?: {
+    canAddToChat?: boolean;
+  },
+): ContextMenuItem<"add-to-chat" | "copy">[] {
   return [
     ...(options?.canAddToChat === false
       ? []
@@ -451,14 +454,17 @@ function terminalSelectionMenuItems(options?: {
   ];
 }
 
-function terminalContextMenuItems(options: {
-  hasSelection: boolean;
-  canAddToChat?: boolean;
-  readOnly?: boolean;
-}): ContextMenuItem<TerminalContextMenuAction>[] {
+function terminalContextMenuItems(
+  m: M,
+  options: {
+    hasSelection: boolean;
+    canAddToChat?: boolean;
+    readOnly?: boolean;
+  },
+): ContextMenuItem<TerminalContextMenuAction>[] {
   const { hasSelection, canAddToChat = true } = options;
   return [
-    ...terminalSelectionMenuItems({ canAddToChat }).map((item) => ({
+    ...terminalSelectionMenuItems(m, { canAddToChat }).map((item) => ({
       ...item,
       disabled: !hasSelection,
     })),
@@ -549,6 +555,8 @@ function TerminalSessionViewport({
   visible,
   keybindings,
 }: TerminalViewportProps) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const containerRef = useRef<HTMLDivElement>(null);
   const autoFocusedRef = useRef(false);
   const terminalRef = useRef<GhosttyTerminalSurface | null>(null);
@@ -570,18 +578,20 @@ function TerminalSessionViewport({
     readonly matches: readonly TerminalFindMatch[];
     readonly active: number;
   }>({ open: false, focusId: 0, query: "", matches: [], active: -1 });
-  const openFind = useEffectEvent(() =>
-    setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 })),
-  );
+  const showFind = () =>
+    setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
+  const openFind = useEffectEvent(showFind);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
+  const homeDirectory = serverConfig?.homeDirectory;
   const readHostname = useEffectEvent(() => hostname);
+  const readHomeDirectory = useEffectEvent(() => homeDirectory);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
     canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
-          resolveTerminalLinkTarget(text, cwd, hostname),
+          resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
           cwd,
           metadataThreadRef,
         )
@@ -616,7 +626,7 @@ function TerminalSessionViewport({
       return false;
     const query = getFileMetadataQueryAtom(
       environmentId,
-      resolveTerminalLinkTarget(text, cwd, hostname),
+      resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
       cwd,
       metadataThreadRef,
     );
@@ -790,8 +800,10 @@ function TerminalSessionViewport({
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
         onData: (data) => handleData(data),
-        onBinary: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "binary"),
-        onReply: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "reply"),
+        onBinary: (data) =>
+          void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "binary"),
+        onReply: (data) =>
+          void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
         onSelectionChange: () => {},
         beforeKey: (event) => handleBeforeKey(event),
@@ -833,7 +845,8 @@ function TerminalSessionViewport({
         writeTerminalOutputUpdate(terminal, initialOutput);
       }
       outputCursorRef.current = initialOutput.cursor;
-      if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
+      if (latestSession.error !== null)
+        writeSystemMessage(terminal, readMessages()(latestSession.error));
       synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
       // Read and subscribe in one synchronous step so no output lands between them.
@@ -865,6 +878,7 @@ function TerminalSessionViewport({
             previous,
             session,
             outputCursorRef.current,
+            readMessages(),
           );
         }),
       );
@@ -925,7 +939,7 @@ function TerminalSessionViewport({
         if (requestId !== selectionActionRequestIdRef.current) return;
         const activeTerminal = terminalRef.current;
         if (activeTerminal) {
-          writeSystemMessage(activeTerminal, thrownErrorMessage(error, m) ?? fallback);
+          writeSystemMessage(activeTerminal, thrownErrorMessage(error, readMessages()) ?? fallback);
         }
       };
 
@@ -945,7 +959,11 @@ function TerminalSessionViewport({
             failureMessage: msg("Failed to copy terminal selection to the clipboard."),
           });
         } catch (error) {
-          reportIfCurrent(requestId, error, m(msg("Unable to copy terminal selection")));
+          reportIfCurrent(
+            requestId,
+            error,
+            readMessages()(msg("Unable to copy terminal selection")),
+          );
         }
         focusIfCurrent(requestId);
       };
@@ -968,7 +986,7 @@ function TerminalSessionViewport({
             () => requestId === selectionActionRequestIdRef.current,
           );
         } catch (error) {
-          reportIfCurrent(requestId, error, m(msg("Unable to read the clipboard")));
+          reportIfCurrent(requestId, error, readMessages()(msg("Unable to read the clipboard")));
           return;
         }
         focusIfCurrent(requestId);
@@ -984,7 +1002,7 @@ function TerminalSessionViewport({
         let clicked: TerminalContextMenuAction | null;
         try {
           clicked = await localApi.contextMenu.show(
-            terminalContextMenuItems({
+            terminalContextMenuItems(readMessages(), {
               hasSelection: selectionAction !== null,
               canAddToChat: canAddSelectionToChat(),
               readOnly: !hasTerminalWriteAccess(),
@@ -993,7 +1011,11 @@ function TerminalSessionViewport({
             contextMenuSourceOf(event),
           );
         } catch (error) {
-          reportIfCurrent(requestId, error, m(msg("Unable to open the terminal context menu")));
+          reportIfCurrent(
+            requestId,
+            error,
+            readMessages()(msg("Unable to open the terminal context menu")),
+          );
           focusIfCurrent(requestId);
           return;
         }
@@ -1094,7 +1116,7 @@ function TerminalSessionViewport({
               !cancelled?.() &&
               !staleSession
             ) {
-              report(thrownErrorMessage(error, m) ?? fallbackError);
+              report(thrownErrorMessage(error, readMessages()) ?? fallbackError);
             }
             return false;
           },
@@ -1146,12 +1168,19 @@ function TerminalSessionViewport({
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return true;
             if (!isAtomCommandInterrupted(result)) {
-              report(thrownErrorMessage(error, m) ?? m(msg("Failed to close interrupted paste")));
+              report(
+                thrownErrorMessage(error, readMessages()) ??
+                  readMessages()(msg("Failed to close interrupted paste")),
+              );
             }
             return false;
           },
           () =>
-            report(m(msg("Terminal paste interrupted. Paste again when the terminal is ready."))),
+            report(
+              readMessages()(
+                msg("Terminal paste interrupted. Paste again when the terminal is ready."),
+              ),
+            ),
         );
       };
 
@@ -1187,7 +1216,7 @@ function TerminalSessionViewport({
         if (navigationData !== null) {
           event.preventDefault();
           event.stopPropagation();
-          void sendTerminalInput(navigationData, m(msg("Failed to move cursor")));
+          void sendTerminalInput(navigationData, readMessages()(msg("Failed to move cursor")));
           return false;
         }
 
@@ -1195,14 +1224,17 @@ function TerminalSessionViewport({
         if (deleteData !== null) {
           event.preventDefault();
           event.stopPropagation();
-          void sendTerminalInput(deleteData, m(msg("Failed to delete terminal input")));
+          void sendTerminalInput(
+            deleteData,
+            readMessages()(msg("Failed to delete terminal input")),
+          );
           return false;
         }
 
         if (!isTerminalClearShortcut(event)) return true;
         event.preventDefault();
         event.stopPropagation();
-        void sendTerminalInput("\u000c", m(msg("Failed to clear terminal")));
+        void sendTerminalInput("\u000c", readMessages()(msg("Failed to clear terminal")));
         return false;
       }
 
@@ -1218,7 +1250,7 @@ function TerminalSessionViewport({
           if (!localApi) {
             writeSystemMessage(
               latestTerminal,
-              m(msg("Opening links is unavailable in this browser.")),
+              readMessages()(msg("Opening links is unavailable in this browser.")),
             );
             return;
           }
@@ -1226,7 +1258,8 @@ function TerminalSessionViewport({
             void openLinkInSystemBrowser(text).catch((error: unknown) => {
               writeSystemMessage(
                 latestTerminal,
-                thrownErrorMessage(error, m) ?? m(msg("Unable to open link")),
+                thrownErrorMessage(error, readMessages()) ??
+                  readMessages()(msg("Unable to open link")),
               );
             });
           };
@@ -1239,15 +1272,17 @@ function TerminalSessionViewport({
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: m(msg("Unable to open link")),
-                  description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                  title: readMessages()(msg("Unable to open link")),
+                  description:
+                    thrownErrorMessage(error, readMessages()) ??
+                    readMessages()(msg("An error occurred.")),
                 }),
               );
             },
           );
           return;
         }
-        const target = resolveTerminalLinkTarget(text, cwd, readHostname());
+        const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
         void (async () => {
           const result = await openTerminalPath(target);
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
@@ -1256,13 +1291,13 @@ function TerminalSessionViewport({
           const error = squashAtomCommandFailure(result);
           writeSystemMessage(
             latestTerminal,
-            thrownErrorMessage(error, m) ?? m(msg("Unable to open path")),
+            thrownErrorMessage(error, readMessages()) ?? readMessages()(msg("Unable to open path")),
           );
         })();
       }
 
       function handleData(data: string): void {
-        void sendTerminalInput(data, m(msg("Terminal write failed")));
+        void sendTerminalInput(data, readMessages()(msg("Terminal write failed")));
       }
 
       const themeObserver = new MutationObserver(() => {
@@ -1313,8 +1348,11 @@ function TerminalSessionViewport({
         setupTerminal = null;
         if (cancelled) return;
         const message =
-          thrownErrorMessage(error, m) ?? m(msg("Unable to initialize libghostty-vt"));
-        mount.textContent = m(msg`${{ message }}. Close and reopen the terminal to retry.`);
+          thrownErrorMessage(error, readMessages()) ??
+          readMessages()(msg("Unable to initialize libghostty-vt"));
+        mount.textContent = readMessages()(
+          msg`${{ message }}. Close and reopen the terminal to retry.`,
+        );
       });
 
     return () => {
@@ -1393,7 +1431,17 @@ function TerminalSessionViewport({
   const findTotal = find.matches.length;
 
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full"
+      onKeyDown={(event) => {
+        const native = event.nativeEvent;
+        if (event.defaultPrevented || native.isComposing || native.keyCode === 229) return;
+        if (!isTerminalFindShortcut(native)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        showFind();
+      }}
+    >
       <div
         ref={attachContainer}
         tabIndex={-1}
@@ -1651,7 +1699,7 @@ function TerminalSidebarGroup({
               className={cn(
                 "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
                 isActive
-                  ? "bg-accent text-foreground"
+                  ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
@@ -1898,7 +1946,7 @@ export default function ThreadTerminalDrawer({
   };
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
-    const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m);
+    const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, messages);
     void confirmTerminalClose([label], view).then((confirmed) => {
       if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
         onCloseTerminal(terminalId, threadRef);

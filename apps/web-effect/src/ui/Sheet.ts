@@ -1,6 +1,6 @@
 import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
   Drawer as KitDrawer,
@@ -88,7 +88,7 @@ export const Content = <M, C extends View.Children<M>>(
         })
           .attr(
             "aria-label",
-            (options.resolve ?? mFallback)(msg({ context: "button, closes the panel" })`Close`),
+            (options.resolve ?? mSource)(msg({ context: "button, closes the panel" })`Close`),
           )
           .class("end-2 top-2")
           .children(Icons.x(h, 16));

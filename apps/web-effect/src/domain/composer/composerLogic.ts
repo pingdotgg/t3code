@@ -51,7 +51,7 @@ import {
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { ComposerEnvironmentItem } from "@t3tools/client-runtime/composerThreadItems";
 
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 
@@ -321,7 +321,7 @@ interface MenuContext {
 export function buildMenuItems(
   trigger: ComposerTrigger | null,
   context: MenuContext,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ComposerMenuItem> {
   if (!trigger) return [];
   if (trigger.kind === "pull-request") {
@@ -496,7 +496,7 @@ export type PullRequestListProblem = "unavailable" | "failed" | null;
 
 export const menuEmptyState = (
   trigger: ComposerTrigger | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   pullRequestProblem: PullRequestListProblem = null,
 ): string =>
   trigger?.kind === "skill"

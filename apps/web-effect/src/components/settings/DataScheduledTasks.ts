@@ -36,7 +36,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { ProjectItem } from "../../model.ts";
 import { DataModelOptionValue } from "./DataModelPicker.ts";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../lib/time.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 
@@ -60,7 +60,7 @@ export const FilterDraft = Schema.Struct({
 });
 export type FilterDraft = typeof FilterDraft.Type;
 
-export const webhookFilterOpChoices = (resolve: M = mFallback) =>
+export const webhookFilterOpChoices = (resolve: M = mSource) =>
   WEBHOOK_FILTER_OPS.map((entry) => ({ value: entry.op, label: resolve(entry.label) }));
 
 export const newFilterDraft = (): FilterDraft => emptyWebhookFilterDraft();
@@ -342,7 +342,7 @@ function scheduleFromDraft(
 export function draftToUpsert(
   draft: TaskDraft,
   hasSecretDraft: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   /** Only where the task's environment saves gate scripts, as apps/web sends it. */
   gateScripts = false,
   /** Only where the task's environment takes thread modes, as apps/web sends it. */
@@ -434,7 +434,7 @@ export function scheduleLabel(
   timestampFormat: TimestampFormat,
   timeZone: string | null,
   runAt: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale?: string,
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
@@ -517,7 +517,7 @@ const WEBHOOK_DELIVERY_LABELS: Record<string, Marked> = {
 
 export function webhookDeliveryLabel(
   delivery: { readonly outcome: string; readonly pendingWindow?: boolean | undefined },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (delivery.outcome === "accepted") {
     return delivery.pendingWindow

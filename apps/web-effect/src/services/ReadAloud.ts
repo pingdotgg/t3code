@@ -28,7 +28,6 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
-import type { M } from "gt-i18n";
 
 import { currentLocale, messagesFor } from "../i18n/messages.ts";
 import { createReadAloudHighlight, type ReadAloudAway } from "../lib/readAloud/highlight.ts";
@@ -204,7 +203,6 @@ const make = Effect.gen(function* () {
   };
 
   // The controller's own errors follow the app's language as it changes.
-  const resolve: M = (message, values) => messagesFor(currentLocale())(message, values);
   const controller = createReadAloudController(
     async (text, settings, signal, from) => {
       const { audioPlayback, systemPlayback } = await import("../lib/readAloud/playback.ts");
@@ -215,7 +213,7 @@ const make = Effect.gen(function* () {
       const speech = await environmentReadAloud.start(text, settings, signal, from);
       return audioPlayback(speech, settings.speed);
     },
-    resolve,
+    async () => messagesFor(currentLocale()),
     prepareMath,
   );
   const highlight = createReadAloudHighlight(controller);

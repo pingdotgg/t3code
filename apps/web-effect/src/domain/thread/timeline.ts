@@ -173,7 +173,7 @@ import {
   resolveWorkspaceFilePath,
   stripSlashPrefixedWindowsDrive,
 } from "@t3tools/shared/path";
-import { mFallback, msg, plural, part as gtPart } from "gt-i18n";
+import { mSource, msg, plural, part as gtPart } from "gt-i18n";
 import { asText, storedMessages } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
 import * as DateTime from "effect/DateTime";
@@ -1071,7 +1071,7 @@ function providerErrorPresentation(
 // Copy matches apps/web session-logic projectedWorkEntry, so its translations apply.
 function presentationEntry(
   item: OrchestrationV2TurnItem,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorkLogPresentationEntry {
   const title = item.title?.trim() || null;
   const common = {
@@ -1309,7 +1309,7 @@ export function workEntryFileRead(entry: WorkEntry, cwd: string): FileReadView |
 /** apps/web MessagesTimeline.logic workEntryDisplayLabel; paths read from `workspaceRoot`. */
 function displayLabel(
   entry: WorkLogPresentationEntry,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   workspaceRoot?: string,
 ): string {
   if (entry.itemType === "system_notice") return entry.label;

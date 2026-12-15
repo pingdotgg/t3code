@@ -28,7 +28,7 @@ it("a reply's working folders are the ones the commands above it cd-ed into (#51
     reply("r1"),
     command("c3", "cd /work/later"),
   ];
-  assert.deepStrictEqual(replyWorkingDirectories(items, "r1"), ["/work/web", "/work/api"]);
+  assert.deepStrictEqual(replyWorkingDirectories(items, "r1", "/work"), ["/work/web", "/work/api"]);
 });
 
 // The thread's folder has nothing by that name; the folder the agent worked in has it.

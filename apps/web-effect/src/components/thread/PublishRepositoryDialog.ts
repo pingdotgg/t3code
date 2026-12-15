@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Check, ChevronDown, Globe, Lock } from "lucide";
 
@@ -295,7 +295,7 @@ export const PublishRepositoryDialog = Html.component({
       PickedStep: ($, { step }) =>
         $.model.step === 2 || step >= 2 || step > $.model.step ? $ : $.evolve({ step }),
       PressedNext: ($) => {
-        const shown = derive($.model, $.props, discoveredOf($.queries.discovery), mFallback);
+        const shown = derive($.model, $.props, discoveredOf($.queries.discovery), mSource);
         if (!shown.hasReady || !shown.providerReady) return $;
         return $.evolve({ step: 1 }).run(HtmlCommand.focus(RepositoryInput, () => Component.noop));
       },
@@ -306,7 +306,7 @@ export const PublishRepositoryDialog = Html.component({
             ? $.emit(PublishRepositoryDialogEvents.RequestedClose())
             : $.evolve({ step: Math.max(0, $.model.step - 1) }),
       PressedPublish: ($) => {
-        const shown = derive($.model, $.props, discoveredOf($.queries.discovery), mFallback);
+        const shown = derive($.model, $.props, discoveredOf($.queries.discovery), mSource);
         if (!shown.canSubmit) return $;
         return $.evolve({ pending: true, error: null }).run(
           PublishRepository.make({

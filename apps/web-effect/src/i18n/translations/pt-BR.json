@@ -52,10 +52,12 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],
-    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+    ". No ",
+    ["openCode"],
+    ", as alterações entram em vigor na próxima vez que o T3 Code iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -1391,6 +1393,46 @@
       {
         "one": ["Tentou enviar ", ["count"], " mensagem"],
         "other": ["Tentou enviar ", ["count"], " mensagens"]
+      }
+    ]
+  ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Escreveu ", ["count"], " relatório de feedback do T3"],
+        "other": ["Escreveu ", ["count"], " relatórios de feedback do T3"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou escrever ", ["count"], " relatório de feedback do T3"],
+        "other": ["Tentou escrever ", ["count"], " relatórios de feedback do T3"]
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou ferramentas do T3 ", ["count"], " vez"],
+        "other": ["Pesquisou ferramentas do T3 ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar ferramentas do T3 ", ["count"], " vez"],
+        "other": ["Tentou pesquisar ferramentas do T3 ", ["count"], " vezes"]
       }
     ]
   ],
@@ -3744,6 +3786,7 @@
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
+  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
   "b20c254fc4f4c948": "Executando um subagente",
   "70e182db5b885c48": "Aguardando um comando",
@@ -4026,6 +4069,7 @@
   "f5fc4bc69775b43d": "O ambiente conectado não informou nenhum projeto.",
   "2451a27fb2dd15e8": "Nenhuma thread ainda",
   "7c2012f984145017": "Crie uma tarefa para iniciar um novo runtime de programação em um dos seus projetos conectados.",
+  "c95dedca94104684": ["This device requires ", ["platform"], " or later."],
   "693b52d94887fcc3": "É necessário acesso ao microfone para a entrada de voz. Permita o acesso nas configurações do navegador ou do sistema e tente novamente.",
   "32797e6594b78e39": "A transcrição de voz ainda está terminando. Tente novamente em instantes.",
   "e0296e22375fb2af": "A transcrição de voz não está disponível para este idioma.",
@@ -5749,6 +5793,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Escreveu feedback do T3",
+        "declined": "Recusou-se a escrever feedback do T3",
+        "failed": "Falha ao escrever feedback do T3",
+        "inProgress": "Escrevendo feedback do T3",
+        "other": "Escrevendo feedback do T3",
+        "stopped": "Parou de escrever feedback do T3"
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pesquisou ferramentas do T3",
+        "declined": "Recusou-se a pesquisar ferramentas do T3",
+        "failed": "Falha ao pesquisar ferramentas do T3",
+        "inProgress": "Pesquisando ferramentas do T3",
+        "other": "Pesquisando ferramentas do T3",
+        "stopped": "Parou de pesquisar ferramentas do T3"
+      }
+    ]
+  ],
   "946012c2d263ccd3": "Pensando",
   "e9425ec49c42b470": "Raciocínio",
   "547f96861c267f10": "Leu o arquivo",
@@ -6197,39 +6269,6 @@
   "39adbae8d6cc5a6e": ["em ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["renova em ", ["duration"]],
-  "b6ce3d3b43671157": "Conta",
-  "b3f11f03195b5d6b": "Semanal",
-  "e55b6868eba798d4": "Sessão",
-  "9cdef6d684681d39": "Mensal",
-  "bc16681dd895f297": [["ready"], " de ", ["total"], " disponíveis agora"],
-  "1d3c43da6f19c73b": "Atualização necessária",
-  "e3850871b1b234e2": "Leitura incompleta",
-  "fc18083961f52b71": "Alguns modelos disponíveis",
-  "2b6ecc8373491465": ["Limite de ", ["limit"], " atingido"],
-  "9977241166f6d901": "Disponível agora",
-  "8d5e528dbc9f8bd6": [["percent"], "% bloqueados"],
-  "0f31682a17c49180": [["used"], "% usado"],
-  "b7d2b3e87fd73e81": [["remaining"], "% restante"],
-  "6fbe3421e2527dd8": "Horário de redefinição desconhecido",
-  "c869bd16674a6906": [["ready"], " disponíveis · ", ["blocked"], " bloqueadas"],
-  "c56ece1ac6850be6": [["current"], " de ", ["accounts"], " com dados"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponíveis"],
-  "c89b3fb569acc63f": [["current"], " de ", ["accounts"], " atualizadas"],
-  "d6139ba34dc6f626": [["percent"], "% disponíveis"],
-  "ccef55b7b4072319": [["amount"], " de ", ["capacity"], " contas ", ["plan"], " equivalentes"],
-  "de16fd676666f667": [["amount"], "× a cota de uma conta"],
-  "306dd5e42c1a131d": "Ponderado por plano",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " atualizadas"],
-  "97c571f70aed6998": "Última leitura",
-  "0f0acb687c7477c6": ["Desbloqueio ", ["time"]],
-  "5fa0a44d11531c75": "Horário de desbloqueio desconhecido",
-  "4bf6211e5871f29b": ["Reposição ", ["time"]],
-  "6bbf019322d4310a": "Limite de $0",
-  "bb6aa9672acc773d": "Redefinição mais tarde que o normal",
-  "864a3c4e018e6a72": "Pouco saldo",
-  "ee52e0a89639448b": "Ritmo alto",
-  "5cbeab7bc06cd98b": "Desbloqueia",
-  "9119efe941b9fc8c": "Bloqueado",
   "5a9071da109c45cb": "Esse arquivo de tema não é um JSON válido.",
   "891e0ec4c7b45484": "Tema do VS Code",
   "a7bcc4ed3e4e3383": "Esse tema do VS Code não tem a cor \"editor.background\", então não há base para criar uma paleta.",
@@ -8455,7 +8494,9 @@
     "% da janela restante"
   ],
   "1ce8ed8a85af072d": [["used"], "% usado · ", ["timeLeft"], "% da janela restante"],
+  "0f31682a17c49180": [["used"], "% usado"],
   "6977df3fb154ad9c": [["remaining"], "% restante · ", ["timeLeft"], "% da janela restante"],
+  "b7d2b3e87fd73e81": [["remaining"], "% restante"],
   "a252a291392b80cb": "A linha mostra onde estaria um consumo uniforme.",
   "8916271b7399914a": ["Redefine ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Redefine ", ["resetsAt"]],
@@ -13769,7 +13810,9 @@
   "e42fd25c651cf773": "Desativado",
   "8d60a0a27c146cab": "Ocioso",
   "2cca418a60f63106": "Ativo",
+  "e55b6868eba798d4": "Sessão",
   "b0e31fd17b86d6cb": "Suspenso",
+  "9119efe941b9fc8c": "Bloqueado",
   "70088606cb5fb2ec": "Desbloqueado",
   "96a9ccd6e9470b62": "Térmico",
   "183ade2c00953c2a": "Sinais do host desktop não conectados",
@@ -17180,6 +17223,7 @@
   "be93d64f75cc0009": "usado",
   "6dfeed3b8aa0cb30": "restante",
   "54d6b8ebe225dca9": [["refill"], " em ", ["duration"]],
+  "6bbf019322d4310a": "Limite de $0",
   "037d6ace9d40e193": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "d57eef71f53204b9": "Custo",

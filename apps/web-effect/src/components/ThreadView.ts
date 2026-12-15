@@ -2986,6 +2986,7 @@ const ThreadViewBase = Html.component({
                 agentDirectories: replyWorkingDirectories(
                   snapshotOf($.queries.thread)?.detail.items ?? [],
                   lookup.rowId,
+                  $.props.cwd,
                 ),
               }).pipe(
                 Command.map((found) =>

@@ -1,6 +1,6 @@
 import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import { Combobox as KitCombobox, type ComboboxEvents } from "effect/ui/kit";
@@ -81,9 +81,7 @@ export const Input = <M>(
               element: h.button
                 .attr(
                   "aria-label",
-                  (options.resolve ?? mFallback)(
-                    msg({ context: "button, clears the input" })`Clear`,
-                  ),
+                  (options.resolve ?? mSource)(msg({ context: "button, clears the input" })`Clear`),
                 )
                 .class(
                   "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -96,7 +94,7 @@ export const Input = <M>(
           h.button
             .attr(
               "aria-label",
-              (options.resolve ?? mFallback)(
+              (options.resolve ?? mSource)(
                 msg`Show ${{ label: options.label.toLowerCase() }} options`,
               ),
             )
@@ -166,7 +164,7 @@ export const Content = <M, C extends View.Children<M>>(
         .children(
           options.before ?? null,
           Empty(h, combobox).children(
-            options.empty ?? (options.resolve ?? mFallback)(msg("No results found.")),
+            options.empty ?? (options.resolve ?? mSource)(msg("No results found.")),
           ),
           // apps/web's ComboboxList: a scroll area whose edges fade over hidden options.
           ScrollArea.Root(h, {
@@ -246,7 +244,7 @@ export const Chip = <M>(
           element: h.button
             .attr(
               "aria-label",
-              (options.resolve ?? mFallback)(msg`Remove ${{ label: options.label }}`),
+              (options.resolve ?? mSource)(msg`Remove ${{ label: options.label }}`),
             )
             .class(
               "inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground",

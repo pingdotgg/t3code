@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import chatgptLogo from "../../../../web/src/components/mcp/logos/chatgpt.png";
 import claudeLogo from "../../../../web/src/components/mcp/logos/claude.png";
 import grokbotLogo from "../../../../web/src/components/mcp/logos/grokbot.png";
@@ -155,7 +155,7 @@ export const AGENTS_MCP_APPS: readonly AgentsMcpApp[] = [
 export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")] as const;
 
 /** The primary action for `app`: its label, the page it opens, and what it copies first. */
-export function mcpHandoffAction(app: AgentsMcpApp, mcpUrl: string, resolve: M = mFallback) {
+export function mcpHandoffAction(app: AgentsMcpApp, mcpUrl: string, resolve: M = mSource) {
   const { handoff } = app;
   switch (handoff.kind) {
     case "open":

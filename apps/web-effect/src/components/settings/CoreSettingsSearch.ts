@@ -3,7 +3,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { isElectron } from "../../lib/desktop.ts";
 import { hostedAppChannel } from "../../lib/hostedApp.ts";
 import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -346,12 +346,12 @@ export const SETTINGS_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> = [
 const TITLES_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item.title]));
 
 /** A row's title, shared with its search result, in `resolve`'s language. */
-export function settingTitle(id: string, resolve: Messages = mFallback): string {
+export function settingTitle(id: string, resolve: Messages = mSource): string {
   const title = TITLES_BY_ID.get(id);
   return title === undefined ? id : resolve(title);
 }
 
-export function sectionLabel(section: string, resolve: Messages = mFallback): string {
+export function sectionLabel(section: string, resolve: Messages = mSource): string {
   const label = SETTINGS_BREADCRUMB_LABELS[section];
   return label === undefined ? section : resolve(label);
 }
@@ -370,21 +370,21 @@ export function normalizeSearchText(value: string): string {
 export function searchSettings(
   query: string,
   items: ReadonlyArray<CoreSettingsSearchEntry> = SETTINGS_SEARCH_ITEMS,
-  translate: Messages = mFallback,
+  translate: Messages = mSource,
 ): ReadonlyArray<CoreSettingsSearchEntry> {
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) return [];
   const tokens = normalizedQuery.split(" ");
   return items
     .flatMap((item, index) => {
-      const title = normalizeSearchText(mFallback(item.title));
+      const title = normalizeSearchText(mSource(item.title));
       const section = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
       const fields = [
         title,
-        normalizeSearchText(mFallback(section)),
+        normalizeSearchText(mSource(section)),
         normalizeSearchText(translate(item.title)),
         normalizeSearchText(translate(section)),
-        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mFallback(term))),
+        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
       if (!tokens.every((token) => fields.some((field) => field.includes(token)))) return [];

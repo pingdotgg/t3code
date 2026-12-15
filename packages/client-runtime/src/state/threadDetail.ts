@@ -96,6 +96,37 @@ type AppThread = OrchestrationV2ThreadProjection["thread"];
 const structureTurnItems = new WeakMap<TurnItem, ThreadStructureTurnItem>();
 const structureVisibleTurnItems = new WeakMap<VisibleTurnItem, ThreadStructureVisibleTurnItem>();
 
+function isNonWorkflowMessageReplacement(
+  previous: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  next: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  workflow: ThreadQueueWorkflowState | null,
+): boolean {
+  const replacedIndex = getProjectionArrayReplacementIndex(previous, next);
+  if (replacedIndex === undefined) return false;
+  const before = previous[replacedIndex]!;
+  const after = next[replacedIndex]!;
+  if (
+    before.id !== after.id ||
+    (before.delegatedCompletion !== undefined) !== (after.delegatedCompletion !== undefined) ||
+    (before.notification !== undefined) !== (after.notification !== undefined)
+  ) {
+    return false;
+  }
+  if (workflow === null) return true;
+  if (workflow.activeRun?.userMessageId === after.id) return false;
+  for (const queued of workflow.queuedRuns) {
+    if (queued.messageId === after.id) return false;
+  }
+  return true;
+}
+
+function isPendingRequestItem(item: TurnItem, pendingIds: ReadonlySet<string>): boolean {
+  return (
+    (item.type === "approval_request" || item.type === "user_input_request") &&
+    pendingIds.has(item.requestId)
+  );
+}
+
 // Queued text, attachments and attribution all come from the message, so its identity covers them.
 function queueWorkflowStatesEqual(
   left: ThreadQueueWorkflowState,
@@ -433,10 +464,12 @@ export function makeQueueWorkflowSelector() {
       stopRequested !== previousStopRequested ||
       projection.thread !== previous.thread ||
       projection.runs !== previous.runs ||
-      projection.messages !== previous.messages ||
       projection.providerThreads !== previous.providerThreads ||
       projection.providerSessions !== previous.providerSessions ||
-      projection.providerTurns !== previous.providerTurns
+      projection.providerTurns !== previous.providerTurns ||
+      (projection.messages !== previous.messages &&
+        (value === null ||
+          !isNonWorkflowMessageReplacement(previous.messages, projection.messages, value)))
     ) {
       const next = deriveThreadQueueWorkflowState(projection);
       if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
@@ -444,6 +477,9 @@ export function makeQueueWorkflowSelector() {
         projection;
       previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
       previousStopRequested = stopRequested;
+    } else if (projection.messages !== previous.messages) {
+      // Keep the latest messages reference so consecutive streamed replacements stay linked.
+      previous = { ...previous, messages: projection.messages };
     }
     return value;
   };
@@ -484,10 +520,17 @@ export function makeQueuedCountSelector() {
     if (projection === null) {
       previous = null;
       count = 0;
-    } else if (projection.runs !== previous?.runs || projection.messages !== previous?.messages) {
+    } else if (
+      previous === null ||
+      projection.runs !== previous.runs ||
+      (projection.messages !== previous.messages &&
+        !isNonWorkflowMessageReplacement(previous.messages, projection.messages, null))
+    ) {
       const { runs, messages } = projection;
       previous = { runs, messages };
       count = getUserQueuedThreadRuns(previous).length;
+    } else if (projection.messages !== previous.messages) {
+      previous = { runs: projection.runs, messages: projection.messages };
     }
     return count;
   };
@@ -560,34 +603,61 @@ export function makeCheckpointSummariesSelector() {
 
 /** @public */
 export function makePendingRequestsSelector() {
+  let previousSourceRequests: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
+  let previousSourceTurnItems: OrchestrationV2ThreadProjection["turnItems"] | null = null;
+  let pendingRequests: OrchestrationV2ThreadProjection["runtimeRequests"] = [];
+  let pendingIds = new Set<string>();
   let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
     null;
   let value: PendingThreadRequests | null = null;
   return (state: EnvironmentThreadState): PendingThreadRequests | null => {
     const projection = Option.getOrNull(state.data);
     if (projection === null) {
+      previousSourceRequests = null;
+      previousSourceTurnItems = null;
+      pendingRequests = [];
+      pendingIds = new Set();
       previous = null;
       value = null;
       return value;
     }
-    const runtimeRequests = projection.runtimeRequests.filter(
-      (request) => request.status === "pending",
-    );
-    const ids = new Set(runtimeRequests.map((request) => request.id));
+    const sameRequests = projection.runtimeRequests === previousSourceRequests;
+    if (sameRequests && previous !== null) {
+      if (pendingIds.size === 0 || projection.turnItems === previousSourceTurnItems) {
+        previousSourceTurnItems = projection.turnItems;
+        return value;
+      }
+      const replacedIndex =
+        previousSourceTurnItems === null
+          ? undefined
+          : getProjectionArrayReplacementIndex(previousSourceTurnItems, projection.turnItems);
+      if (
+        replacedIndex !== undefined &&
+        !isPendingRequestItem(previousSourceTurnItems![replacedIndex]!, pendingIds) &&
+        !isPendingRequestItem(projection.turnItems[replacedIndex]!, pendingIds)
+      ) {
+        previousSourceTurnItems = projection.turnItems;
+        return value;
+      }
+    }
+    if (!sameRequests) {
+      previousSourceRequests = projection.runtimeRequests;
+      pendingRequests = projection.runtimeRequests.filter(
+        (request) => request.status === "pending",
+      );
+      pendingIds = new Set(pendingRequests.map((request) => request.id));
+    }
+    previousSourceTurnItems = projection.turnItems;
     const turnItems =
-      ids.size === 0
+      pendingIds.size === 0
         ? []
-        : projection.turnItems.filter(
-            (item) =>
-              (item.type === "approval_request" || item.type === "user_input_request") &&
-              ids.has(item.requestId),
-          );
+        : projection.turnItems.filter((item) => isPendingRequestItem(item, pendingIds));
     if (
       previous === null ||
-      !arrayElementsEqual(previous.runtimeRequests, runtimeRequests) ||
+      !arrayElementsEqual(previous.runtimeRequests, pendingRequests) ||
       !arrayElementsEqual(previous.turnItems, turnItems)
     ) {
-      previous = { runtimeRequests, turnItems };
+      previous = { runtimeRequests: pendingRequests, turnItems };
       value = derivePendingThreadRequests(previous);
     }
     return value;

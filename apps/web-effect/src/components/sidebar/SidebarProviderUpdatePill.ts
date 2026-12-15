@@ -9,7 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { mFallback, msg, part, plural } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CircleCheck, Download, TriangleAlert, X } from "lucide";
 
@@ -314,7 +314,7 @@ export const SidebarProviderUpdatePill = Html.component({
         ...(visibleAfterIso === undefined ? {} : { visibleAfterIso }),
         dismissedKeys: new Set(model.dismissedKeys),
       },
-      mFallback,
+      mSource,
     );
     const lifetime = view?.dismissAfterVisibleMs;
     return [

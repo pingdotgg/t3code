@@ -29,7 +29,7 @@ import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 import {
   agentsErrorText,
@@ -174,7 +174,7 @@ export const settingsAgentsErrorText = (error: SettingsAgentsError): string => {
       return error.message;
     case "AgentsProviderSettingUnsupportedError":
       return agentsErrorText(AGENTS_REQUEST_LABELS.mutateProviderInstance)(
-        mFallback(msg("This environment does not support this setting. Update T3 Code on it.")),
+        mSource(msg("This environment does not support this setting. Update T3 Code on it.")),
       );
     case "AgentsConnectionError":
     case "AgentsSettingsUnavailableError":

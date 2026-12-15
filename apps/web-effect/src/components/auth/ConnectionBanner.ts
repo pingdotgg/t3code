@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 import { Button } from "../../ui/index.ts";
@@ -25,7 +25,7 @@ export const ConnectionBanner = <M>(
 ) => {
   if (input.status !== "disconnected" && input.status !== "reconnecting") return null;
   const reconnecting = input.status === "reconnecting";
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   const environment = input.environmentLabel;
   return h.div
     .attr("role", "status")

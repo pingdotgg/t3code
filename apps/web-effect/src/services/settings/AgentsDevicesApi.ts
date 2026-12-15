@@ -5,7 +5,7 @@ import {
   type SecretReference,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -72,7 +72,7 @@ type AgentsDevicesError =
  * test, which shows the server's own message ("<target> is unavailable: …") as apps/web does.
  */
 export const agentsDevicesRequestErrorText = (error: AgentsDevicesRequestError) =>
-  (error.operation === "testSshDeviceHost" ? thrownErrorMessage(error.cause, mFallback) : null) ??
+  (error.operation === "testSshDeviceHost" ? thrownErrorMessage(error.cause, mSource) : null) ??
   agentsErrorText(DEVICES_REQUEST_LABELS[error.operation])(error.cause);
 
 const secretValue = (value: Redacted.Redacted<string> | SecretReference) =>

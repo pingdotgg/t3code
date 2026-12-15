@@ -8,7 +8,7 @@ import {
   EnvironmentConnectReachability,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { Check, Copy, Eye, type IconNode, Lock, PenLine, ShieldCheck, ShieldOff } from "lucide";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -792,7 +792,7 @@ export const UseInAnotherAppDialog = Html.component({
           )
         : null,
       // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
-      model.connecting && gateOf(model, queries, mFallback).kind === "open"
+      model.connecting && gateOf(model, queries, mSource).kind === "open"
         ? Subscription.make(
             "mcp-gate-opened",
             Stream.succeed(UseInAnotherAppMessage.OpenedTunnel()),

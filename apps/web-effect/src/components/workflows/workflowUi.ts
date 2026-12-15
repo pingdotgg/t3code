@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html";
-import { mFallback, msg, ordinal, part as gtPart } from "gt-i18n";
+import { mSource, msg, ordinal, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
   workflowChip,
@@ -48,7 +48,7 @@ export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
 export const WorkflowStateWord = <M>(
   h: Html.H<M>,
   node: WorkflowRunNode,
-  resolve: Messages = mFallback,
+  resolve: Messages = mSource,
 ) => {
   const state = workflowRunState(node, resolve);
   return h.span
@@ -66,7 +66,7 @@ export const WorkflowStateWord = <M>(
     );
 };
 
-export const nthTry = (count: number, resolve: Messages = mFallback): string =>
+export const nthTry = (count: number, resolve: Messages = mSource): string =>
   resolve(
     msg`${ordinal({ count }, { one: gtPart`${{ count }}st try`, two: gtPart`${{ count }}nd try`, few: gtPart`${{ count }}rd try`, other: gtPart`${{ count }}th try` })}`,
   );

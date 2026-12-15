@@ -8,7 +8,7 @@ import {
   type ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 import {
@@ -272,7 +272,7 @@ function titleCaseCommandSegment(segment: string): string {
   return words.join(" ");
 }
 
-export function commandLabel(command: string, resolve: M = mFallback): string {
+export function commandLabel(command: string, resolve: M = mSource): string {
   const label = COMMAND_LABELS[command];
   if (label) return resolve(label);
   if (command.startsWith("thread.jump.")) {
@@ -376,7 +376,7 @@ export function keybindingConflictLabels(
   rows: ReadonlyArray<KeybindingRow>,
   input: { readonly rowId: string; readonly key: string; readonly when: string },
   platform: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<string> {
   if (input.key.trim().length === 0) return [];
   const shortcut = parseKeybindingShortcut(input.key);
@@ -398,7 +398,7 @@ export function keybindingConflictLabels(
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<KeybindingRow> {
   const rowsById = new Map<string, KeybindingRow>();
   for (const binding of keybindings) {
@@ -442,7 +442,7 @@ export function buildKeybindingRows(
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   platform: string = currentPlatform(),
 ): ReadonlyArray<KeybindingRow> {
   if (query.trim().length === 0) return rows;
@@ -465,7 +465,7 @@ function matchesSearchQuery(text: string, query: string): boolean {
   return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
 
-export const commandMatchesQuery = (command: string, query: string, resolve: M = mFallback) =>
+export const commandMatchesQuery = (command: string, query: string, resolve: M = mSource) =>
   matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
 
 export const KEYBINDING_SOURCE_LABELS = {
@@ -521,7 +521,7 @@ export function groupKeybindingRows(
 
 export function keybindingCommandOptions(
   keybindings: ResolvedKeybindingsConfig,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<KeybindingCommand> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) commands.add(binding.command);

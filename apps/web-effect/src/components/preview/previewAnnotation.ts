@@ -17,7 +17,7 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { mFallback, msg, part, plural, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 // apps/web's lib/composerContextRecords.ts and lib/elementContext.ts, for the one record kind the
 // preview produces.
@@ -94,7 +94,7 @@ const annotationLabel = (annotation: PreviewAnnotationPayload) => {
     end = graphemeCutIndex(characters, end);
     return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
-  return annotation.pageTitle?.trim() || mFallback(msg("Preview annotation"));
+  return annotation.pageTitle?.trim() || mSource(msg("Preview annotation"));
 };
 
 const targetSummary = (annotation: PreviewAnnotationPayload) => {

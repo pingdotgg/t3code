@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { messagesFor } from "../../i18n/messages.ts";
 
 import {
@@ -333,7 +333,7 @@ it("names a read file from the workspace's folder, as apps/web does", () => {
   const [entry] = group.entries;
   assert(entry !== undefined);
   assert.strictEqual(
-    workEntryLabel(entry, mFallback, "/repos/acme-widgets"),
+    workEntryLabel(entry, mSource, "/repos/acme-widgets"),
     "Read acme-widgets/package.json",
   );
 });
@@ -386,7 +386,7 @@ it("asks an open question in the composer and notes it in the timeline", () => {
     ],
   );
   const labels = snapshot.rows.flatMap((row) =>
-    row._tag === "WorkGroup" ? row.entries.map((entry) => mFallback(entry.label)) : [],
+    row._tag === "WorkGroup" ? row.entries.map((entry) => mSource(entry.label)) : [],
   );
   assert.include(labels, "Input requested");
 });
@@ -415,7 +415,7 @@ it("a running turn's last group stays live after its step succeeds, as apps/web"
   const group = live.find((row) => row._tag === "WorkGroup");
   assert.isTrue(group?._tag === "WorkGroup" && group.live);
   assert.strictEqual(
-    group?._tag === "WorkGroup" ? liveWorkEntryLabel(group.entries[0]!, mFallback, "", true) : "",
+    group?._tag === "WorkGroup" ? liveWorkEntryLabel(group.entries[0]!, mSource, "", true) : "",
     "Running ls",
   );
   assert.isFalse(live.some((row) => row._tag === "Thinking"));
@@ -434,9 +434,7 @@ it("a running turn's last group stays live after its step succeeds, as apps/web"
     ],
   }).rows.find((row) => row._tag === "WorkGroup");
   assert.strictEqual(
-    venv?._tag === "WorkGroup"
-      ? liveWorkEntryLabel(venv.entries[0]!, mFallback, "", true, true)
-      : "",
+    venv?._tag === "WorkGroup" ? liveWorkEntryLabel(venv.entries[0]!, mSource, "", true, true) : "",
     "Running python.exe",
   );
 
@@ -488,7 +486,7 @@ it("a message that starts a fresh session is headed by a New session divider", (
   }).rows;
   const at = rows.findIndex((row) => row._tag === "UserMessage");
   const divider = rows[at - 1];
-  assert.strictEqual(divider?._tag === "Divider" ? mFallback(divider.label) : "", "New session");
+  assert.strictEqual(divider?._tag === "Divider" ? mSource(divider.label) : "", "New session");
 });
 
 it("a context handoff names the models it moved from and to, as apps/web's", () => {
@@ -515,7 +513,7 @@ it("a context handoff names the models it moved from and to, as apps/web's", () 
     }).rows.find((row) => row._tag === "Divider");
   const done = handoff("completed");
   assert.deepStrictEqual(
-    done?._tag === "Divider" ? [mFallback(done.label), done.detail, done.failed] : [],
+    done?._tag === "Divider" ? [mSource(done.label), done.detail, done.failed] : [],
     ["Context handoff", "gpt-5 → opus", undefined],
   );
   const failed = handoff("failed");

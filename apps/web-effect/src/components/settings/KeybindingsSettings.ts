@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
@@ -256,7 +256,7 @@ const noServerKey = {};
 // and update ask for them on every keystroke, so they're kept per server state and locale.
 function allRows(
   server: CoreServerState | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<KeybindingRow> {
   const cacheKey = server ?? noServerKey;
   const byLocale = rowsCache.get(cacheKey) ?? new Map<M, ReadonlyArray<KeybindingRow>>();

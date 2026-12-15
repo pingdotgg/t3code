@@ -7,6 +7,7 @@ import {
   PullRequestRefreshes,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import {
   BoundedThreadSnapshotLoader,
   EnvironmentThreads,
@@ -33,6 +34,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   BoundedThreadSnapshotLoader.layer,
   ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
+  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
 // The sessions' config subscription options; the server config state reuses that subscription.

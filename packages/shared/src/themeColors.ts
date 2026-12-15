@@ -1,5 +1,5 @@
 import { pipe } from "effect/Function";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import "culori/css";
 import { converter, parse } from "culori/fn";
@@ -119,7 +119,7 @@ function themeRgbToThemeColor(color: ThemeRgbColor): string {
   return formatOklchThemeColor(themeRgbToOklch(color));
 }
 
-function decodeThemeColors(colors: ThemeColors, resolve: M = mFallback): ThemeColors {
+function decodeThemeColors(colors: ThemeColors, resolve: M = mSource): ThemeColors {
   return Object.fromEntries(
     THEME_COLOR_ROLES.map((role) => {
       const color = toCanonicalThemeColor(colors[role]);
@@ -137,7 +137,7 @@ function decodeThemeColors(colors: ThemeColors, resolve: M = mFallback): ThemeCo
 
 export function canonicalizeThemeDefinition(
   theme: ThemeDefinition,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThemeDefinition {
   return {
     ...theme,

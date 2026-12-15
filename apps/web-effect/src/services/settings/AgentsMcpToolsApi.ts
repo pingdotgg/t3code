@@ -6,7 +6,7 @@ import {
   type AgentMcpServers,
   type McpGatewayServers,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -53,7 +53,7 @@ export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpTool
 
 /** apps/web shows the environment's own message for these, as formatEnvironmentQueryError does. */
 export const agentsMcpToolsRequestErrorText = (error: AgentsMcpToolsRequestError) =>
-  thrownErrorMessage(error.cause, mFallback) ?? String(error.cause);
+  thrownErrorMessage(error.cause, mSource) ?? String(error.cause);
 
 type McpToolsError = AgentsMcpToolsRequestError | AgentsConnectionError;
 

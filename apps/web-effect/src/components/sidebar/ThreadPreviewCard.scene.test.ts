@@ -11,7 +11,7 @@ import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { I18n } from "../../i18n/I18n.ts";
@@ -53,7 +53,7 @@ const host = (card: {
     init: () => null,
     update: () => null,
     view: (h) =>
-      ThreadPreviewCard(h, mFallback, {
+      ThreadPreviewCard(h, mSource, {
         thread: { ...thread, title: card.title },
         project: undefined,
         projectLabel: card.projectLabel,

@@ -24,6 +24,7 @@ const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
 export const replyWorkingDirectories = (
   items: ReadonlyArray<TimelineItem>,
   replyId: string,
+  workspaceRoot: string,
 ): ReadonlyArray<string> =>
   agentWorkingDirectories(
     items.map((item) => ({
@@ -35,6 +36,7 @@ export const replyWorkingDirectories = (
           : { type: item._tag },
     })),
     { sourceThreadId: "", sourceItemId: replyId },
+    workspaceRoot,
   );
 
 /**

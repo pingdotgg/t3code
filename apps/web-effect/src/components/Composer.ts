@@ -12,7 +12,7 @@ import {
 } from "./threadShortcutContext.ts";
 import { Command, Component, Mount, Router, Subscription, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
-import { mFallback, msg, part, plural } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
@@ -1956,7 +1956,7 @@ function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
   { pullRequests, environments }: MenuQueries,
-  resolve: Messages = mFallback,
+  resolve: Messages = mSource,
 ) {
   const source = menuSource(model, props);
   const trigger =

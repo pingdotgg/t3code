@@ -1,6 +1,6 @@
 import type { Component, Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { NumberField as KitNumberField, type NumberFieldEvents } from "effect/ui/kit";
 
@@ -87,7 +87,7 @@ export const Group = <M>(
               element: h.button
                 .attr(
                   "aria-label",
-                  options.decreaseLabel ?? (options.resolve ?? mFallback)(msg("Decrease")),
+                  options.decreaseLabel ?? (options.resolve ?? mSource)(msg("Decrease")),
                 )
                 .class(STEP),
             })
@@ -119,7 +119,7 @@ export const Group = <M>(
               element: h.button
                 .attr(
                   "aria-label",
-                  options.increaseLabel ?? (options.resolve ?? mFallback)(msg("Increase")),
+                  options.increaseLabel ?? (options.resolve ?? mSource)(msg("Increase")),
                 )
                 .class(STEP),
             })

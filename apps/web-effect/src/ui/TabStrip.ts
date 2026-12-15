@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { ScrollArea as KitScrollArea, Tabs as KitTabs } from "effect/ui/kit";
 import { ChevronLeft, ChevronRight } from "lucide";
@@ -161,7 +161,7 @@ export const TabStrip = <M>(
   },
 ) => {
   const panel = options.variant === "panel";
-  const resolve = options.resolve ?? mFallback;
+  const resolve = options.resolve ?? mSource;
   const dragType = options.dragType ?? DEFAULT_DRAG_TYPE;
   const ids = options.tabs.map((tab) => tab.id);
   const {
@@ -484,7 +484,7 @@ export const TabStripScroller = <M>(
     readonly resolve?: Messages | undefined;
   },
 ) => {
-  const resolve = options.resolve ?? mFallback;
+  const resolve = options.resolve ?? mSource;
   return TabScrollerSelf(h, {
     key: options.key,
     props: {

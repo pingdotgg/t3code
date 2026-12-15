@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { threadMenuEntries, type ThreadMenuAccess } from "./threadMenu.ts";
 
@@ -26,7 +26,7 @@ const access: ThreadMenuAccess = {
 };
 
 const ids = (overrides: Partial<ThreadMenuAccess>) =>
-  threadMenuEntries(thread, new Date("2026-12-02T12:00:00Z"), mFallback, {
+  threadMenuEntries(thread, new Date("2026-12-02T12:00:00Z"), mSource, {
     ...access,
     ...overrides,
   });
@@ -60,7 +60,7 @@ describe("threadMenuEntries", () => {
 
   it("offers Continue on another machine… where the thread can move, but not while it runs", () => {
     const row = (overrides: Partial<ThreadMenuAccess>, status: "idle" | "running" = "idle") =>
-      threadMenuEntries({ ...thread, status }, new Date("2026-12-02T12:00:00Z"), mFallback, {
+      threadMenuEntries({ ...thread, status }, new Date("2026-12-02T12:00:00Z"), mSource, {
         ...access,
         ...overrides,
       }).find((item) => item.id === "continue-elsewhere");

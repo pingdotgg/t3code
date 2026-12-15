@@ -25,7 +25,7 @@ import {
 } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -157,7 +157,7 @@ function authLabel(provider: AgentsLiveProvider, resolve: M): string | null {
 
 export function providerSummary(
   row: AgentsProviderRow,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly headline: string;
   readonly detail: string | null;
@@ -351,7 +351,7 @@ const configString = (config: unknown, key: string) => {
 export function runtimeFields(
   definition: ProviderClientDefinition | undefined,
   config?: unknown,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<AgentsRuntimeField> {
   if (!definition) return [];
   const fields = definition.settingsSchema.fields;
@@ -556,7 +556,7 @@ export interface AgentsManagedLocks {
 export function managedLocks(
   policy: ManagedPolicySummary | null,
   driver: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): AgentsManagedLocks | null {
   const paths = policy?.limits?.providers?.lockedInstanceFields?.[ProviderDriverKind.make(driver)];
   if (!policy || paths === undefined || paths.length === 0) return null;

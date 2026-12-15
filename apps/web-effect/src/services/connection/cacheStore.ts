@@ -496,20 +496,27 @@ export const make = Effect.gen(function* () {
       function* (environmentId, snapshot) {
         const threadId = snapshot.projection.thread.id;
         const key = threadKey(environmentId, threadId);
-        const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
-        const encoded = yield* encodeStoredThreadSnapshot({ environmentId, threadId, snapshot });
-        if (!isLatest()) return;
-        // An older copy of a thread now too large to keep would paint stale on reopen.
-        yield* Option.match(encoded, {
-          onNone: () =>
-            withDatabase((db) => removeRow(db, THREAD_STORE_NAME, key)).pipe(
-              Effect.tap(() => Effect.sync(() => knownThreadKeys?.delete(key))),
-            ),
-          onSome: (payload) =>
-            withDatabase((db) => write(db, THREAD_STORE_NAME, key, payload)).pipe(
-              Effect.tap(() => Effect.sync(() => knownThreadKeys?.add(key))),
-            ),
-        });
+        yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+          Effect.gen(function* () {
+            const encoded = yield* encodeStoredThreadSnapshot({
+              environmentId,
+              threadId,
+              snapshot,
+            });
+            if (!isLatest()) return;
+            // An older copy of a thread now too large to keep would paint stale on reopen.
+            yield* Option.match(encoded, {
+              onNone: () =>
+                withDatabase((db) => removeRow(db, THREAD_STORE_NAME, key)).pipe(
+                  Effect.tap(() => Effect.sync(() => knownThreadKeys?.delete(key))),
+                ),
+              onSome: (payload) =>
+                withDatabase((db) => write(db, THREAD_STORE_NAME, key, payload)).pipe(
+                  Effect.tap(() => Effect.sync(() => knownThreadKeys?.add(key))),
+                ),
+            });
+          }),
+        );
       },
       Effect.mapError(persistenceError("save-thread")),
     ),

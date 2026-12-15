@@ -1,6 +1,6 @@
 import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { Autocomplete as KitAutocomplete, type AutocompleteEvents } from "effect/ui/kit";
 
@@ -75,9 +75,7 @@ export const Input = <M>(
               element: h.button
                 .attr(
                   "aria-label",
-                  (options.resolve ?? mFallback)(
-                    msg({ context: "button, clears the input" })`Clear`,
-                  ),
+                  (options.resolve ?? mSource)(msg({ context: "button, clears the input" })`Clear`),
                 )
                 .class(
                   "me-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground",

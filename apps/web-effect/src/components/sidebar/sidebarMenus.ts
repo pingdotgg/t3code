@@ -3,7 +3,7 @@ import {
   resolveSnoozePresets,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type SidebarMenuIcon =
@@ -146,7 +146,7 @@ export function buildGroupHeadingMenuItems(
     readonly canSnooze: boolean;
     readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
   const { section, destinations } = state;
   const settled = section === "settled";
@@ -239,10 +239,7 @@ export function buildGroupHeadingMenuItems(
   ];
 }
 
-export function currentSnoozePresets(
-  now: Date,
-  resolve: M = mFallback,
-): ReadonlyArray<SnoozePreset> {
+export function currentSnoozePresets(now: Date, resolve: M = mSource): ReadonlyArray<SnoozePreset> {
   return resolveSnoozePresets(now, {}, resolve);
 }
 
@@ -282,7 +279,7 @@ function readOnly(items: ReadonlyArray<SidebarMenuItem>): ReadonlyArray<SidebarM
 /** The thread context menu, in the order and wording of the web app's menu. */
 export function buildThreadMenuItems(
   state: ThreadMenuState,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
   const items = withShortcutDetails(threadMenuItems(state, resolve), state.shortcutLabel);
   return state.canOperate === false ? readOnly(items) : items;
@@ -360,7 +357,7 @@ export interface SidebarThreadMenuState extends Omit<
 /** apps/web's buildSidebarThreadMenuItems: the sidebar's trimmed menu, in four groups. */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
   const status: ReadonlyArray<SidebarMenuItem> = [
     state.isPinned
@@ -637,7 +634,7 @@ export function buildBulkMenuItems(
     readonly titleRegeneration: { readonly supported: number; readonly actionable: number };
     readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
   const { count, titleRegeneration, canOperate } = input;
   return [
@@ -725,7 +722,7 @@ export function buildProjectMenuItems(
     readonly pinned: boolean;
     readonly canPin: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
   return [
     { id: "new-thread", label: resolve(msg("New thread")), icon: "plus" },
@@ -748,7 +745,7 @@ export function buildDraftMenuItems(
     readonly hasBranch: boolean;
     readonly hasProject: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
   return [
     {

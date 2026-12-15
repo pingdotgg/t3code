@@ -13,7 +13,7 @@ import {
   type SearchMatchHint,
 } from "@t3tools/shared/paletteSearch";
 import type { MatchRange } from "../palette/filePickerMatches.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { THEME_PALETTE_OPTIONS, type ThemeMode, type ThemePaletteId } from "../../lib/theme.ts";
@@ -625,7 +625,7 @@ function settingSearchItems(m: M, availability: SettingsAvailability): ReadonlyA
       // The English and the displayed language both match, as in the settings search.
       keywords: [item.title, sectionLabel, ...(item.searchTerms ?? [])].flatMap((term) => [
         m(term),
-        mFallback(term),
+        mSource(term),
       ]),
       action: {
         _tag: "OpenSettingsSection",
@@ -1397,7 +1397,7 @@ export interface PaletteRemoteSource {
 export function addProjectRemoteSources(
   discovery: SourceControlDiscoveryResult | null,
   offered: OfferedSourceControlProviders | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<PaletteRemoteSource> {
   const readiness = buildAddProjectRemoteSourceReadiness(discovery, resolve);
   return (["url", ...sortAddProjectProviderSources(readiness, offered)] as const).map((source) => ({
@@ -1764,7 +1764,7 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
   }
 }
 
-export function submenuTitle(submenu: string | null, resolve: M = mFallback): string | null {
+export function submenuTitle(submenu: string | null, resolve: M = mSource): string | null {
   switch (submenu) {
     case null:
       return null;
@@ -1845,7 +1845,7 @@ function contextOf(palette: PaletteInput, resolve: M): PaletteContext {
 /** The palette's groups for the current query: ranked fuzzy matches, or the browse lists. */
 export function buildPaletteGroups(
   palette: PaletteInput,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<PaletteGroup> {
   const input = contextOf(palette, resolve);
   const { m } = input;
@@ -2055,7 +2055,7 @@ export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArr
 
 export function inputModePlaceholder(
   mode: PaletteInputMode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   provider: SourceControlProviderKind | null = null,
 ): string {
   switch (mode) {
@@ -2229,7 +2229,7 @@ export function paletteBrowse(
     /** The highlighted row's id, which Tab browses into. */
     readonly highlighted: string | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): PaletteBrowse {
   const { query, platform, pinned } = input;
   const path = getFilesystemBrowsePath(query, platform, input.enabled);

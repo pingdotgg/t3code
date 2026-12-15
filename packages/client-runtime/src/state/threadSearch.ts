@@ -45,6 +45,8 @@ export interface ThreadOpenLedger {
     projectTitle: string | null | undefined,
     environmentLabel?: string | null,
   ) => ThreadSearchSubject;
+  /** A thread's recency alone, for callers that rank without searching. */
+  readonly recency: (thread: ThreadSearchShell) => ThreadRecency;
 }
 
 export function makeThreadOpenLedger(): ThreadOpenLedger {
@@ -111,6 +113,8 @@ export function makeThreadOpenLedger(): ThreadOpenLedger {
       });
       return subject;
     },
+    recency: (thread) =>
+      threadRecency(thread, localOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0),
   };
 }
 
@@ -120,6 +124,7 @@ export function makeThreadOpenLedger(): ThreadOpenLedger {
  */
 export const appThreadOpens = makeThreadOpenLedger();
 export const threadSearchSubject = appThreadOpens.subject;
+export const threadSearchRecency = appThreadOpens.recency;
 export const claimThreadOpen = appThreadOpens.claim;
 
 /** The client's open ledger, for clients that read client-runtime without atoms. */
@@ -373,12 +378,9 @@ export type ThreadSearchShell = Pick<
     >
   >;
 
-function buildThreadSearchSubject(
-  thread: ThreadSearchShell,
-  projectTitle: string | null | undefined,
-  environmentLabel: string | null | undefined,
-  localOpenedAt: number,
-): ThreadSearchSubject {
+type ThreadRecency = Required<Pick<ThreadSearchSubject, "activityAt" | "opens">>;
+
+function threadRecency(thread: ThreadSearchShell, localOpenedAt: number): ThreadRecency {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
   // This client's own latest open counts too: the server merged it, or has
   // no record yet (an older server ignores opens).
@@ -394,6 +396,16 @@ function buildThreadSearchSubject(
           openedAt: localOpenedAt,
         }
       : (thread.opens ?? null);
+  return { activityAt: Number.isFinite(activityAt) ? activityAt : null, opens };
+}
+
+function buildThreadSearchSubject(
+  thread: ThreadSearchShell,
+  projectTitle: string | null | undefined,
+  environmentLabel: string | null | undefined,
+  localOpenedAt: number,
+): ThreadSearchSubject {
+  const { activityAt, opens } = threadRecency(thread, localOpenedAt);
   const untouchedAutomated =
     thread.latestUserMessageAt !== null &&
     thread.latestUserAuthoredMessageAt === null &&
@@ -406,7 +418,7 @@ function buildThreadSearchSubject(
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
     ...(thread.issues?.length ? { issues: thread.issues } : {}),
-    activityAt: Number.isFinite(activityAt) ? activityAt : null,
+    activityAt,
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
     ...(thread.settledOverride === "settled" ? { settled: true } : {}),

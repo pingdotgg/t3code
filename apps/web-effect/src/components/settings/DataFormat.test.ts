@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { loadLocale } from "../../i18n/messages.ts";
 import {
@@ -30,16 +30,16 @@ it.effect(
     Effect.gen(function* () {
       assert.strictEqual(formatCpuPercent(0.15), (0.15).toFixed(1));
       assert.strictEqual(formatCpuPercent(1234.56), "1234.6");
-      assert.strictEqual(formatCpuTime(12, mFallback), "12s");
-      assert.strictEqual(formatCpuTime(59.97, mFallback), "1m");
-      assert.strictEqual(formatCpuTime(5_400, mFallback), "1.50h");
+      assert.strictEqual(formatCpuTime(12, mSource), "12s");
+      assert.strictEqual(formatCpuTime(59.97, mSource), "1m");
+      assert.strictEqual(formatCpuTime(5_400, mSource), "1.50h");
       assert.strictEqual(formatDiagnosticsDuration(1_999.6), "2 s");
       assert.strictEqual(formatDurationMicros(1_999_999), "2 s");
       assert.isTrue(yield* loadLocale("de"));
       assert.strictEqual(formatCpuPercent(12.34), "12,3");
       assert.strictEqual(formatCount(12_345), "12.345");
-      assert.strictEqual(formatCpuTime(1.5, mFallback), "1,50s");
-      assert.strictEqual(formatCpuTime(150, mFallback), "2,50m");
+      assert.strictEqual(formatCpuTime(1.5, mSource), "1,50s");
+      assert.strictEqual(formatCpuTime(150, mSource), "2,50m");
       assert.strictEqual(formatDiagnosticsDuration(1_500), "1,50 s");
       assert.strictEqual(formatDiagnosticsDuration(12_340), "12,3 s");
       assert.strictEqual(formatDurationMicros(1_500), "1,50 ms");

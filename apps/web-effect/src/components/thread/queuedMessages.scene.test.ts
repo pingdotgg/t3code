@@ -6,7 +6,7 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { emptyThreadMeta } from "../../domain/thread/timeline.ts";
 import { QueuedMessages } from "./queuedMessages.ts";
@@ -40,7 +40,7 @@ const Queue = Html.component({
   init: () => null,
   update: { Pressed: ($) => $.model },
   view: (h) =>
-    QueuedMessages(h, mFallback, {
+    QueuedMessages(h, mSource, {
       meta,
       canOperate: true,
       workspaceMissing: false,
@@ -128,7 +128,7 @@ const MoveQueue = Html.component({
   view: (h, moved) =>
     h.div.children(
       h.output.attr("data-moved", "").children(moved),
-      QueuedMessages(h, mFallback, {
+      QueuedMessages(h, mSource, {
         meta: {
           ...meta,
           queued: [queuedRun("run-2", "First"), queuedRun("run-3", "Second")],

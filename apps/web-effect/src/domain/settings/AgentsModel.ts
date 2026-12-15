@@ -14,7 +14,7 @@ import {
 import { Query } from "effect/ui";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { AgentsSourceControlAccount } from "./AgentsSourceControlModel.ts";
 
@@ -352,7 +352,7 @@ export const agentsErrorText = (label: string) => (error: unknown) => {
     const detail = [record.detail, record.reason, record.message].find(
       (value): value is string => typeof value === "string" && value.length > 0,
     );
-    if (detail !== undefined) return `${mFallback(label)}: ${detail}`;
+    if (detail !== undefined) return `${mSource(label)}: ${detail}`;
   }
-  return `${mFallback(label)}: ${String(error)}`;
+  return `${mSource(label)}: ${String(error)}`;
 };

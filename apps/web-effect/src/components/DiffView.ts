@@ -33,7 +33,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CopyReference, type PanelCopy } from "../lib/copyReference.ts";
 import { keptDiffSelection, panelSurfaceCopy } from "./panel/panelCopy.ts";
@@ -2375,7 +2375,7 @@ export const DiffViewNoDeps = Html.component({
             const active = model.surfaces.find((surface) => surface.id === model.activeId);
             if (active === undefined) return undefined;
             // Its own key: the copy target only says whether the press is the panel's.
-            if (surfaceCopyTarget(active, model, props, mFallback) === null) return undefined;
+            if (surfaceCopyTarget(active, model, props, mSource) === null) return undefined;
             return press.repeat
               ? DiffViewMessage.HeldCopyReference()
               : DiffViewMessage.PressedCopyReference();

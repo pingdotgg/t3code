@@ -1,6 +1,6 @@
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 import { Info } from "lucide";
@@ -11,7 +11,7 @@ import { Alert, Button, LucideIcon, Tooltip } from "../../ui/index.ts";
 export const AgentsBanner = <M>(
   h: Html.H<M>,
   options: { readonly tone: "error" | "info"; readonly text: string; readonly onDismiss: M },
-  resolve: Messages = mFallback,
+  resolve: Messages = mSource,
 ) =>
   Alert(h, { variant: options.tone === "error" ? "error" : "default", size: "sm" })
     .class("flex items-start justify-between gap-3")

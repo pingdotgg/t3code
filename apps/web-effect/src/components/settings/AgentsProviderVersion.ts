@@ -1,5 +1,5 @@
 import type { AgentsLiveProvider } from "../../domain/settings/AgentsModel.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { providerVersionLabel } from "./AgentsProviderLogic.ts";
@@ -161,7 +161,7 @@ function reinstallCommand(provider: ProviderVersionFacts): string | null {
 export function providerAdvisory(
   provider: ProviderVersionFacts | undefined,
   enabled: boolean,
-  m: M = mFallback,
+  m: M = mSource,
 ): ProviderAdvisory | null {
   if (provider === undefined) return null;
   const compatibility = provider.compatibilityAdvisory?.status;

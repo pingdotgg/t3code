@@ -166,6 +166,7 @@ export {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
   type ShellCommandReceipt,
+  shellSnapshotSequence,
   ShellSyncError,
 } from "./environmentShells.ts";
 export * as EnvironmentShells from "./environmentShells.ts";

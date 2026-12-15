@@ -8,7 +8,7 @@ import {
   AuthTerminalReadScope,
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 
@@ -62,7 +62,7 @@ export const AGENTS_ACCESS_LEVELS: ReadonlyArray<{
 ];
 
 /** The resolved label for an access level, or the raw value for one this build doesn't know. */
-export const accessLevelLabel = (access: string, resolve: M = mFallback) => {
+export const accessLevelLabel = (access: string, resolve: M = mSource) => {
   const level = AGENTS_ACCESS_LEVELS.find((entry) => entry.access === access);
   return level ? resolve(level.label) : access;
 };

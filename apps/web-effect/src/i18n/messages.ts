@@ -9,7 +9,7 @@ import {
   type M,
   type Msg,
 } from "gt-i18n";
-import { createMessages } from "gt-i18n/internal";
+import { createMessages, lookupCachedTranslation } from "gt-i18n/internal";
 
 import gtConfig from "../../gt.config.json";
 
@@ -98,7 +98,9 @@ export function messagesFor(locale: string | undefined): M {
   const active = locale !== undefined && loaded.has(locale) ? locale : DEFAULT_LOCALE;
   let resolver = resolvers.get(active);
   if (resolver === undefined) {
-    resolver = readingStored(createMessages({ getLocale: () => active }));
+    resolver = readingStored(
+      createMessages({ getLocale: () => active, lookupTranslation: lookupCachedTranslation }),
+    );
     resolvers.set(active, resolver);
     resolverLocales.set(resolver, active);
   }

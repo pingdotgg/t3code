@@ -29,7 +29,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { nextCommandId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import {
   type QuestionAnswers,
@@ -496,7 +496,7 @@ const make = Effect.gen(function* () {
       Operations.createThread({
         threadId,
         projectId: input.projectId,
-        title: input.title.trim() || mFallback(msg("New thread")),
+        title: input.title.trim() || mSource(msg("New thread")),
         modelSelection: { instanceId: input.provider, model: input.model },
         runtimeMode: input.runtimeMode ?? "full-access",
         interactionMode: input.interactionMode ?? "default",
@@ -712,7 +712,7 @@ const make = Effect.gen(function* () {
     )(
       Operations.updateThreadMetadata({
         threadId: input.threadId,
-        title: input.title.trim() || mFallback(msg("Untitled thread")),
+        title: input.title.trim() || mSource(msg("Untitled thread")),
       }),
     );
   const setThreadBranch = (input: { readonly threadId: ThreadId; readonly branch: string }) =>

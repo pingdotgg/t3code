@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -78,6 +78,10 @@ export interface EnvironmentShellState {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
 
+/** The event sequence an environment's shell has applied through; undefined before its snapshot. */
+export const shellSnapshotSequence = (state: EnvironmentShellState): number | undefined =>
+  Option.getOrUndefined(state.snapshot)?.snapshotSequence;
+
 export interface ShellCommandDispatch {
   readonly session: RpcSession;
   readonly history: EnvironmentShellState["commandHistory"];
@@ -139,7 +143,7 @@ export class ShellSyncError extends Schema.TaggedError<ShellSyncError>()("ShellS
 }
 
 /** @public The shell's sync error in the active language. */
-export function shellErrorText(_error: ShellSyncError, resolve: M = mFallback): string {
+export function shellErrorText(_error: ShellSyncError, resolve: M = mSource): string {
   return resolve(SHELL_SYNCHRONIZATION_ERROR_MESSAGE);
 }
 

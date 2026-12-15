@@ -2,7 +2,7 @@ import { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/co
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import {
   deriveSubagentsPanel,
@@ -98,7 +98,7 @@ describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
       descendants: descendantSubagentShells(threads, ThreadId.make("parent")),
       reopenedRemoteTaskIds: new Set(),
       read: "settled",
-      m: mFallback,
+      m: mSource,
     });
     assert.deepStrictEqual(
       panel.rows.map((row) => [row.title, row.depth, row.childCount, row.attention]),
@@ -121,7 +121,7 @@ describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
         reopenedRemoteTaskIds: new Set(),
         read: "settled",
         hidden: hiddenThreadIds(environmentId, tagged, tags),
-        m: mFallback,
+        m: mSource,
       });
     assert.strictEqual(
       hiddenThreadTags({ hideTaggedThreads: true, hiddenThreadTags: [" private", " "] })?.join(),

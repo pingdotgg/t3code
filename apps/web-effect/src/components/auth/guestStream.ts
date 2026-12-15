@@ -17,7 +17,7 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 // The guest page's reducer, as apps/web/src/components/guest/guestStream.logic.ts has it: the
@@ -152,11 +152,7 @@ export function unplacedGuestMessages(
 }
 
 /** "23h left" or "5m left", rounded down but never below "1m left" before expiry. */
-export function formatGuestExpiry(
-  expiresAt: string,
-  nowMs: number,
-  resolve: M = mFallback,
-): string {
+export function formatGuestExpiry(expiresAt: string, nowMs: number, resolve: M = mSource): string {
   const remainingMs = Date.parse(expiresAt) - nowMs;
   if (remainingMs <= 0) return resolve(msg("Expired"));
   const minutes = Math.max(1, Math.floor(remainingMs / 60_000));
@@ -174,7 +170,7 @@ export function inviteShareId(credential: string): string | null {
 /** Why these files cannot go with one message, or null. The server checks the same limits. */
 export function guestFilesProblem(
   files: ReadonlyArray<Pick<File, "type" | "size">>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
     return resolve(

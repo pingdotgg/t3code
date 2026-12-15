@@ -28,7 +28,7 @@ import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
@@ -580,7 +580,7 @@ const TEXT_GENERATOR_PRESETS = [
   { id: "custom", label: msg("Custom (OpenAI-compatible)"), kind: "openaiCompatible", baseUrl: "" },
 ] as const;
 
-function textGeneratorName(config: TextGeneratorConfig, resolve: Messages = mFallback): string {
+function textGeneratorName(config: TextGeneratorConfig, resolve: Messages = mSource): string {
   if (config.label) return config.label;
   const preset = TEXT_GENERATOR_PRESETS.find(
     (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
@@ -1089,7 +1089,7 @@ export const TextGeneratorsSettings = Html.component({
                 key: testKey,
                 error:
                   thrownErrorMessage("cause" in error ? error.cause : error) ??
-                  mFallback(msg("The environment request failed.")),
+                  mSource(msg("The environment request failed.")),
               }),
           }),
         ),

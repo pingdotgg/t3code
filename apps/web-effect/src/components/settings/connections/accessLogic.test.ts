@@ -1,6 +1,6 @@
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { accessMcpUrl, togglePairingScope } from "./accessLogic.ts";
 import { confirmQuestion } from "./confirmQuestion.ts";
@@ -24,7 +24,7 @@ describe("Sharing & access parity with apps/web", () => {
         endpointUrl: null,
         servedByEnvironment,
         href,
-        m: mFallback,
+        m: mSource,
       }).url;
     // A loopback page would make the other device dial itself; the code is shared instead.
     assert.isNull(share("http://localhost:6788/settings/access", true));

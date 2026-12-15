@@ -2,7 +2,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { ThemeDefinition } from "./themePalettes.ts";
@@ -13,6 +13,7 @@ import {
   resolveThemeLabelCollisions,
   truncateThemeName,
 } from "./vscodeThemeImport.ts";
+import { localizedError } from "./themeFile.ts";
 
 const OPEN_VSX_SEARCH_URL = "https://open-vsx.org/api/-/search";
 const MAX_VSIX_BYTES = 20 * 1024 * 1024;
@@ -184,7 +185,7 @@ function manifestLicenseMatches(manifest: Record<string, unknown>, license: stri
 
 function extensionFromDetail(value: unknown, resolve: M): OpenVsxThemeExtension | null {
   if (!isRecord(value) || !isRecord(value.files)) {
-    throw new Error(resolve(msg("Open VSX returned malformed theme details.")));
+    throw localizedError(resolve, msg("Open VSX returned malformed theme details."));
   }
   const namespace = typeof value.namespace === "string" ? value.namespace.trim() : "";
   const extensionName = typeof value.name === "string" ? value.name.trim() : "";
@@ -196,7 +197,7 @@ function extensionFromDetail(value: unknown, resolve: M): OpenVsxThemeExtension 
   const sha256Url = trustedOpenVsxUrl(value.files.sha256);
   const vsixUrl = trustedOpenVsxUrl(value.files.download);
   if (!namespace || !extensionName || !version || !manifestUrl || !sha256Url || !vsixUrl) {
-    throw new Error(resolve(msg("Open VSX returned malformed theme details.")));
+    throw localizedError(resolve, msg("Open VSX returned malformed theme details."));
   }
   if (!SUPPORTED_LICENSES.has(license)) return null;
   const id = `${namespace}.${extensionName}`;
@@ -237,7 +238,7 @@ async function withSearchTimeout<T>(
     return await operation(controller.signal);
   } catch (cause) {
     if (controller.signal.aborted && !parentSignal?.aborted) {
-      throw new Error(resolve(msg("Open VSX took too long to respond.")), { cause });
+      throw localizedError(resolve, msg("Open VSX took too long to respond."), { cause });
     }
     throw cause;
   } finally {
@@ -248,7 +249,7 @@ async function withSearchTimeout<T>(
 
 export async function searchOpenVsxThemes(
   query: string,
-  { signal, sortBy = "downloadCount", resolve = mFallback }: OpenVsxThemeSearchOptions = {},
+  { signal, sortBy = "downloadCount", resolve = mSource }: OpenVsxThemeSearchOptions = {},
 ): Promise<OpenVsxThemeExtension[]> {
   const searchText = query.trim();
   if (!searchText) return [];
@@ -261,7 +262,8 @@ export async function searchOpenVsxThemes(
   const value = await withSearchTimeout(
     async (requestSignal) => {
       const response = await fetch(url, { signal: requestSignal });
-      if (!response.ok) throw new Error(resolve(msg("Open VSX search is unavailable right now.")));
+      if (!response.ok)
+        throw localizedError(resolve, msg("Open VSX search is unavailable right now."));
       const searchBytes = await readCappedResponse(
         response,
         MAX_SEARCH_BYTES,
@@ -270,14 +272,14 @@ export async function searchOpenVsxThemes(
       try {
         return JSON.parse(new TextDecoder().decode(searchBytes)) as unknown;
       } catch {
-        throw new Error(resolve(msg("Open VSX returned an unreadable response.")));
+        throw localizedError(resolve, msg("Open VSX returned an unreadable response."));
       }
     },
     resolve,
     signal,
   );
   if (!isRecord(value) || !Array.isArray(value.extensions)) {
-    throw new Error(resolve(msg("Open VSX returned an unreadable search response.")));
+    throw localizedError(resolve, msg("Open VSX returned an unreadable search response."));
   }
   const identities = value.extensions.flatMap((candidate): Array<[string, string]> => {
     if (!isRecord(candidate)) return [];
@@ -292,7 +294,7 @@ export async function searchOpenVsxThemes(
           const detailUrl = `https://open-vsx.org/api/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
           const detailResponse = await fetch(detailUrl, { signal: requestSignal });
           if (!detailResponse.ok)
-            throw new Error(resolve(msg("Open VSX theme details are unavailable.")));
+            throw localizedError(resolve, msg("Open VSX theme details are unavailable."));
           const detailBytes = await readCappedResponse(
             detailResponse,
             MAX_DETAIL_BYTES,
@@ -329,7 +331,7 @@ export async function searchOpenVsxThemes(
               ? extension
               : null;
           } catch {
-            throw new Error(resolve(msg("Open VSX returned unreadable theme details.")));
+            throw localizedError(resolve, msg("Open VSX returned unreadable theme details."));
           }
         },
         resolve,
@@ -340,7 +342,7 @@ export async function searchOpenVsxThemes(
   if (signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
   const completedDetails = details.filter((result) => result.status === "fulfilled");
   if (identities.length > 0 && completedDetails.length === 0) {
-    throw new Error(resolve(msg("Open VSX theme details are unavailable right now.")));
+    throw localizedError(resolve, msg("Open VSX theme details are unavailable right now."));
   }
   return completedDetails.flatMap((result) => (result.value ? [result.value] : [])).slice(0, 8);
 }
@@ -353,7 +355,7 @@ function parseJsoncObject(
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
   if (errors.length > 0 || !isRecord(value))
-    throw new Error(resolve(msg`${{ description }} is not valid JSON.`));
+    throw localizedError(resolve, msg`${{ description }} is not valid JSON.`);
   return value;
 }
 
@@ -423,7 +425,7 @@ function normalizePackagePath(path: string, resolve: M, relativeTo = "extension/
     path.startsWith("/") ||
     /^[a-zA-Z]:/.test(path)
   ) {
-    throw new Error(resolve(msg("Theme path is not a safe relative package path.")));
+    throw localizedError(resolve, msg("Theme path is not a safe relative package path."));
   }
   const normalizedInput = path.replaceAll("\\", "/");
   const baseSegments = relativeTo.split("/").slice(0, -1);
@@ -432,7 +434,7 @@ function normalizePackagePath(path: string, resolve: M, relativeTo = "extension/
     if (!segment || segment === ".") continue;
     if (segment === "..") {
       if (segments.length <= 1)
-        throw new Error(resolve(msg("Theme path escapes the extension package.")));
+        throw localizedError(resolve, msg("Theme path escapes the extension package."));
       segments.pop();
       continue;
     }
@@ -564,12 +566,12 @@ async function readZipText(
   signal?.throwIfAborted();
   const file = zip.file(path) as InspectableZipObject | null;
   if (!file)
-    throw new Error(resolve(msg`${{ description }} is missing from the extension package.`));
+    throw localizedError(resolve, msg`${{ description }} is missing from the extension package.`);
   if (typeof file._data?.uncompressedSize !== "number" || !file.internalStream) {
-    throw new Error(resolve(msg`${{ description }} has unreadable size metadata.`));
+    throw localizedError(resolve, msg`${{ description }} has unreadable size metadata.`);
   }
   if (file._data.uncompressedSize > MAX_THEME_BYTES) {
-    throw new Error(resolve(msg`${{ description }} is too large.`));
+    throw localizedError(resolve, msg`${{ description }} is too large.`);
   }
 
   return new Promise((resolvePromise, reject) => {
@@ -594,7 +596,7 @@ async function readZipText(
           settled = true;
           stream.pause();
           cleanup();
-          reject(new Error(resolve(msg`${{ description }} is too large.`)));
+          reject(localizedError(resolve, msg`${{ description }} is too large.`));
           return;
         }
         chunks.push(chunk);
@@ -633,13 +635,13 @@ async function loadThemeObject(
 ): Promise<Record<string, unknown>> {
   signal?.throwIfAborted();
   if (ancestors.size >= MAX_INCLUDE_DEPTH)
-    throw new Error(resolve(msg("Theme includes are nested too deeply.")));
-  if (ancestors.has(path)) throw new Error(resolve(msg("Theme includes contain a cycle.")));
+    throw localizedError(resolve, msg("Theme includes are nested too deeply."));
+  if (ancestors.has(path)) throw localizedError(resolve, msg("Theme includes contain a cycle."));
   const cached = cache.get(path);
   if (cached) return cached;
   budget.files += 1;
   if (budget.files > MAX_RESOLVED_THEME_FILES) {
-    throw new Error(resolve(msg("That extension references too many theme files.")));
+    throw localizedError(resolve, msg("That extension references too many theme files."));
   }
 
   const value = sanitizeThemeObject(
@@ -651,7 +653,7 @@ async function loadThemeObject(
     if (!tokenColors) {
       budget.files += 1;
       if (budget.files > MAX_RESOLVED_THEME_FILES) {
-        throw new Error(resolve(msg("That extension references too many theme files.")));
+        throw localizedError(resolve, msg("That extension references too many theme files."));
       }
       tokenColors = parseTextMateTokenColors(
         await readZipText(zip, tokenColorsPath, tokenColorsPath, resolve, signal),
@@ -750,7 +752,8 @@ async function readCappedResponse(
 
 async function fetchPackage(url: string, resolve: M, signal?: AbortSignal): Promise<Uint8Array> {
   const response = await fetch(url, signal ? { signal } : {});
-  if (!response.ok) throw new Error(resolve(msg("That Open VSX theme could not be downloaded.")));
+  if (!response.ok)
+    throw localizedError(resolve, msg("That Open VSX theme could not be downloaded."));
   return readCappedResponse(
     response,
     MAX_VSIX_BYTES,
@@ -761,11 +764,11 @@ async function fetchPackage(url: string, resolve: M, signal?: AbortSignal): Prom
 export async function importOpenVsxThemeExtension(
   extension: OpenVsxThemeExtension,
   signal?: AbortSignal,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Promise<ReadonlyArray<ThemeDefinition>> {
   const manifestResponse = await fetch(extension.manifestUrl, signal ? { signal } : {});
   if (!manifestResponse.ok)
-    throw new Error(resolve(msg("That Open VSX extension has no readable manifest.")));
+    throw localizedError(resolve, msg("That Open VSX extension has no readable manifest."));
   const manifestBytes = await readCappedResponse(
     manifestResponse,
     MAX_MANIFEST_BYTES,
@@ -778,11 +781,12 @@ export async function importOpenVsxThemeExtension(
   );
   const advertisedContributions = themeContributions(manifest);
   if (advertisedContributions.length === 0) {
-    throw new Error(resolve(msg("That extension does not contain color themes.")));
+    throw localizedError(resolve, msg("That extension does not contain color themes."));
   }
   if (advertisedContributions.length > MAX_THEMES_PER_EXTENSION) {
-    throw new Error(
-      resolve(msg("That extension contains too many color themes to import safely.")),
+    throw localizedError(
+      resolve,
+      msg("That extension contains too many color themes to import safely."),
     );
   }
 
@@ -790,7 +794,7 @@ export async function importOpenVsxThemeExtension(
   signal?.throwIfAborted();
   const checksumResponse = await fetch(extension.sha256Url, signal ? { signal } : {});
   if (!checksumResponse.ok)
-    throw new Error(resolve(msg("That Open VSX theme has no readable checksum.")));
+    throw localizedError(resolve, msg("That Open VSX theme has no readable checksum."));
   const expectedChecksum = new TextDecoder()
     .decode(
       await readCappedResponse(
@@ -802,14 +806,14 @@ export async function importOpenVsxThemeExtension(
     .trim()
     .split(/\s+/)[0];
   if (!expectedChecksum || !/^[a-f\d]{64}$/i.test(expectedChecksum)) {
-    throw new Error(resolve(msg("That Open VSX theme has an invalid checksum.")));
+    throw localizedError(resolve, msg("That Open VSX theme has an invalid checksum."));
   }
   signal?.throwIfAborted();
   const actualChecksum = [...sha256(packageBytes)]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
   if (actualChecksum.toLowerCase() !== expectedChecksum.toLowerCase()) {
-    throw new Error(resolve(msg("That Open VSX theme failed its integrity check.")));
+    throw localizedError(resolve, msg("That Open VSX theme failed its integrity check."));
   }
   signal?.throwIfAborted();
   let zip: JSZip;
@@ -821,7 +825,7 @@ export async function importOpenVsxThemeExtension(
   } catch (cause) {
     if (signal?.aborted) signal.throwIfAborted();
     if (cause instanceof Error && extensionPackageErrors.has(cause)) throw cause;
-    throw new Error(resolve(msg("That Open VSX extension package could not be opened.")), {
+    throw localizedError(resolve, msg("That Open VSX extension package could not be opened."), {
       cause,
     });
   }
@@ -845,19 +849,24 @@ export async function importOpenVsxThemeExtension(
       extension.id.toLowerCase() ||
     packagedManifest.version !== extension.version
   ) {
-    throw new Error(
-      resolve(msg("That extension package does not match the selected Open VSX theme.")),
+    throw localizedError(
+      resolve,
+      msg("That extension package does not match the selected Open VSX theme."),
     );
   }
   if (!manifestLicenseMatches(packagedManifest, extension.license)) {
-    throw new Error(resolve(msg("That extension package does not match its advertised license.")));
+    throw localizedError(
+      resolve,
+      msg("That extension package does not match its advertised license."),
+    );
   }
   const contributions = themeContributions(packagedManifest);
   if (contributions.length === 0)
-    throw new Error(resolve(msg("That extension does not contain color themes.")));
+    throw localizedError(resolve, msg("That extension does not contain color themes."));
   if (contributions.length > MAX_THEMES_PER_EXTENSION) {
-    throw new Error(
-      resolve(msg("That extension contains too many color themes to import safely.")),
+    throw localizedError(
+      resolve,
+      msg("That extension contains too many color themes to import safely."),
     );
   }
 
@@ -906,12 +915,13 @@ export async function importOpenVsxThemeExtension(
     }
   }
   if (failures.length > 0) {
-    throw new Error(
-      resolve(msg("One or more color themes in that extension could not be imported safely.")),
+    throw localizedError(
+      resolve,
+      msg("One or more color themes in that extension could not be imported safely."),
     );
   }
   if (parsed.length === 0) {
-    throw new Error(resolve(msg("That extension has no compatible color themes.")));
+    throw localizedError(resolve, msg("That extension has no compatible color themes."));
   }
   const extensionId = extension.id.toLowerCase();
   const sourcePathCounts = new Map<string, number>();

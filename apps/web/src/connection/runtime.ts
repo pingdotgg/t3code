@@ -4,6 +4,7 @@ import {
   type ServerConfigSubscriptionOptions,
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import {
   BoundedThreadSnapshotLoader,
   EnvironmentThreads,
@@ -52,6 +53,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
+  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
 // client-runtime's sync engines, one per environment or thread, shared by every atom over them.

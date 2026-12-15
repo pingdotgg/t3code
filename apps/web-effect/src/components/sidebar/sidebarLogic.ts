@@ -44,7 +44,7 @@ import {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatRelativeTime } from "../../lib/time.ts";
 import { comboboxContains } from "../../lib/comboboxFilter.ts";
@@ -336,7 +336,7 @@ export function resolveTopStatus(input: {
   readonly connection?: EnvironmentConnection | null;
   readonly resolve?: M;
 }): TopStatus | null {
-  const m = input.resolve ?? mFallback;
+  const m = input.resolve ?? mSource;
   const running =
     input.status === "preparing" || input.status === "working" || input.status === "waiting";
   if (running && input.connection != null) {
@@ -761,7 +761,7 @@ export function projectIconText(project: Pick<SidebarProject, "title" | "icon">)
 }
 
 /** apps/web's compactSidebarTimeLabel: "now", then "5m", "3h", "12d". */
-export function shortAge(iso: string | null, nowMs: number, resolve: M = mFallback): string {
+export function shortAge(iso: string | null, nowMs: number, resolve: M = mSource): string {
   const parts = iso === null ? null : formatRelativeTime(iso, nowMs, resolve);
   if (parts === null) return "";
   return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;

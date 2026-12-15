@@ -1,7 +1,7 @@
 import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { assert, describe, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import type { EnvironmentEntry } from "../../../services/Environments.ts";
 import { fleetGraphOf } from "./fleetGraph.ts";
@@ -58,7 +58,7 @@ describe("fleetGraphOf", () => {
       }),
       connectMachines: [],
       now: 0,
-      m: mFallback,
+      m: mSource,
     });
     const links = graph.edges.filter(isLinkEdge);
     assert.strictEqual(links.length, 1);

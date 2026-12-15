@@ -1,7 +1,7 @@
 import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts";
 import { type CustomModelDefinition, createModelCapabilities } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 
 // apps/web's customModelEditor.logic. Keys come from a counter kept in the draft, so a draft in
@@ -136,10 +136,7 @@ const DESCRIPTOR_PRESETS_BY_KIND: Partial<
 };
 
 /** The driver's presets with labels in the UI language, which is what a model stores. */
-export function descriptorPresets(
-  driver: string,
-  m: M = mFallback,
-): ReadonlyArray<DescriptorPreset> {
+export function descriptorPresets(driver: string, m: M = mSource): ReadonlyArray<DescriptorPreset> {
   return (DESCRIPTOR_PRESETS_BY_KIND[driver] ?? []).map(({ choices, ...preset }) => ({
     ...preset,
     label: m(preset.label),
@@ -351,7 +348,7 @@ export function removeChoice(
       });
 }
 
-export function validateDraft(draft: CustomModelDraft, m: M = mFallback): string | null {
+export function validateDraft(draft: CustomModelDraft, m: M = mSource): string | null {
   const seenIds = new Set<string>();
   for (const [index, descriptor] of draft.descriptors.entries()) {
     const position = index + 1;

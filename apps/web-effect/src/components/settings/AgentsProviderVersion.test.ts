@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { providerUpdateToast } from "./AgentsProviderUpdates.ts";
 import {
@@ -135,7 +135,7 @@ it("providerRestartNotice reports an installed CLI the running server does not u
 });
 
 describe("providerUpdateToast", () => {
-  const m = mFallback;
+  const m = mSource;
 
   it("names a partial failure and lists the failed lines", () => {
     const toast = providerUpdateToast(

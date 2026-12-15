@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import type { DataProject } from "../../services/SettingsDataApi.ts";
 import { PROJECT_ICON_BADGE_CLASSES } from "../../ui/index.ts";
 import { DEFAULT_LUCIDE_PROJECT_ICON, LucideIcon } from "./DataLucideIcons.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
 
@@ -89,7 +89,7 @@ export const ProjectBadge = <M>(
 /** apps/web's "Project icon" row description: the override, else the icon file or "Automatic". */
 export function projectIconDescription(
   project: Pick<DataProject, "projectIcon" | "faviconPath">,
-  resolve: Messages = mFallback,
+  resolve: Messages = mSource,
 ): string {
   const icon = project.projectIcon;
   if (icon?.kind === "lucide") return `${icon.name} · ${icon.color}`;

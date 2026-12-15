@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 /** A busy indicator. The rotation is a compositor-only transform and stops under reduced motion. */
@@ -14,7 +14,7 @@ export const Spinner = <M>(
 ) =>
   h.span
     .attr("role", "status")
-    .attr("aria-label", (options.resolve ?? mFallback)(msg("Loading")))
+    .attr("aria-label", (options.resolve ?? mSource)(msg("Loading")))
     .attr("data-slot", "spinner")
     .attr("style", `width:${options.size ?? 14}px;height:${options.size ?? 14}px`)
     .class(

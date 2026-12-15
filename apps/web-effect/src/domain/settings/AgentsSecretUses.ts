@@ -13,7 +13,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export interface AgentsSecretUse {
@@ -46,7 +46,7 @@ function fieldLabel(schema: SettingsSchema, field: string): string {
 export function secretProviderUses(
   settings: ServerSettings,
   providerId: SecretProviderId,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<AgentsSecretUse> {
   const uses = (
     schema: SettingsSchema,

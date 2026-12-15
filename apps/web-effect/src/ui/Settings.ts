@@ -1,6 +1,6 @@
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { Collapsible as KitCollapsible } from "effect/ui/kit";
 
@@ -131,7 +131,7 @@ export const ResetButton = <M>(
 ) =>
   Button(h, { variant: "ghost-muted", size: "icon-micro", onPress: options.onPress })
     .attr("aria-label", options.label)
-    .attr("title", options.tooltip ?? (options.resolve ?? mFallback)(msg("Reset to default")))
+    .attr("title", options.tooltip ?? (options.resolve ?? mSource)(msg("Reset to default")))
     .children(Icons.rotateCcw(h, 11));
 
 /** One setting: title, description and status on the left, the control on the right. */
@@ -319,7 +319,7 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
               h.span
                 .class("inline-flex transition-transform group-data-panel-open:rotate-90")
                 .children(Icons.chevronRight(h, 14)),
-              options.label ?? (options.resolve ?? mFallback)(msg("Advanced")),
+              options.label ?? (options.resolve ?? mSource)(msg("Advanced")),
             ),
           fold
             .panel(

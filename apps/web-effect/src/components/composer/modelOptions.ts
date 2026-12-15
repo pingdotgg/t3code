@@ -20,7 +20,7 @@ import {
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
 
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 import type { ProviderModelOption } from "../../model.ts";
 import type {
   ComposerCatalog,
@@ -202,7 +202,7 @@ export function effortBarHeights(count: number, maxBar: number): Array<number> {
 
 export function describeEffort(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   /** The prompt asks for Ultrathink (shared isClaudeUltrathinkPrompt). */
   promptUltrathink = false,
   /** The Appearance setting: level names, or bars for ordinary levels. */

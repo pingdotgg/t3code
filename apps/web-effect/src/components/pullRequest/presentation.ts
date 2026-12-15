@@ -19,7 +19,7 @@ import {
   pullRequestReactionEmoji,
   pullRequestReactionName,
 } from "@t3tools/client-runtime/pull-request-reactions";
-import { mFallback, msg, plural, part, select } from "gt-i18n";
+import { mSource, msg, plural, part, select } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -95,7 +95,7 @@ const STATE_BADGE: Record<StateKey, "success" | "outline" | "info" | "error"> = 
 export function pullRequestStateLabel(
   state: PullRequestState,
   isDraft: boolean,
-  m: Messages = mFallback,
+  m: Messages = mSource,
 ): string {
   return m(STATE_LABEL[pullRequestStateKey(state, isDraft)]);
 }
@@ -103,7 +103,7 @@ export function pullRequestStateLabel(
 export function StateBadge<M>(
   h: Html.H<M>,
   input: { readonly state: PullRequestState; readonly isDraft: boolean },
-  m: Messages = mFallback,
+  m: Messages = mSource,
 ) {
   const key = pullRequestStateKey(input.state, input.isDraft);
   return Badge(h, { variant: STATE_BADGE[key], size: "sm" }).children(m(STATE_LABEL[key]));
@@ -162,7 +162,7 @@ export function checksStatePresentation(state: PullRequestChecksState) {
 
 export function checksSummary(
   checks: ReadonlyArray<PullRequestCheck>,
-  m: Messages = mFallback,
+  m: Messages = mSource,
 ): {
   readonly state: PullRequestChecksState | null;
   readonly summary: string;
@@ -542,7 +542,7 @@ export const pullRequestStateTone = (state: PullRequestState, isDraft: boolean) 
 export function PullRequestStateGlyph<M>(
   h: Html.H<M>,
   input: { readonly state: PullRequestState; readonly isDraft: boolean },
-  m: Messages = mFallback,
+  m: Messages = mSource,
   size = 16,
 ) {
   const key = pullRequestStateKey(input.state, input.isDraft);
@@ -563,7 +563,7 @@ export function ConflictGlyph<M>(
     readonly mergeability?: string | undefined;
     readonly baseBranch?: string | undefined;
   },
-  m: Messages = mFallback,
+  m: Messages = mSource,
 ) {
   if (entry.state !== "open" || entry.isDraft || entry.mergeability !== "conflicting") return null;
   const label = entry.baseBranch
@@ -618,7 +618,7 @@ const CHECKS_GLYPH = {
 export function ChecksStateGlyph<M>(
   h: Html.H<M>,
   state: PullRequestChecksState,
-  m: Messages = mFallback,
+  m: Messages = mSource,
 ) {
   const label = m(CHECKS_STATE[state].label);
   return h.span
@@ -636,7 +636,7 @@ const REVIEW_GLYPH = {
 export function ReviewDecisionGlyph<M>(
   h: Html.H<M>,
   decision: PullRequestReviewDecision,
-  m: Messages = mFallback,
+  m: Messages = mSource,
 ) {
   const label = m(REVIEW_DECISION[decision].label);
   return h.span

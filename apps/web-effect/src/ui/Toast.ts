@@ -7,7 +7,7 @@ import * as Queue from "effect/Queue";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { ToastData, ToastProvider as KitToastProvider, type ToastItem } from "effect/ui/kit";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
@@ -522,7 +522,7 @@ export const Provider = <M, C extends View.Children<M>>(
   },
 ) => {
   const { action, leadingIcon, onDismissed } = options;
-  const m = options.resolve ?? mFallback;
+  const m = options.resolve ?? mSource;
   return KitToastProvider(h, {
     // Base UI pauses on window blur only, not while the page is hidden with the window focused.
     props: {
