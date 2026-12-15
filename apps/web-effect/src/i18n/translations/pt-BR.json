@@ -7790,6 +7790,25 @@
     " não for encontrado após a instalação, adicione ao seu PATH a pasta indicada pelo instalador."
   ],
   "53aa3165c34a2082": "Copiar comando",
+  "5f1cce2a6ac695db": "Restaurando suas threads…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Migrando ",
+          ["total"],
+          " thread da versão anterior. Você pode continuar trabalhando enquanto isso termina."
+        ],
+        "other": [
+          "Migrando ",
+          ["total"],
+          " threads da versão anterior. Você pode continuar trabalhando enquanto isso termina."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Abrir Compartilhamento e acesso",
   "b811b5f23bd8c714": ["As permissões de ", ["label"], " mudaram"],
   "84e3d9146dd3e79f": "Esta conexão ainda usa as permissões antigas, então algumas ações podem não estar mais disponíveis. Pareie novamente usando um novo link com as permissões de que você precisa.",

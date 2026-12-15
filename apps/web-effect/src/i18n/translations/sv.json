@@ -7728,6 +7728,25 @@
     " inte hittas efter installationen, lägg till mappen som installationsprogrammet anger i din PATH."
   ],
   "53aa3165c34a2082": "Kopiera kommando",
+  "5f1cce2a6ac695db": "Återställer dina trådar…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Migrerar ",
+          ["total"],
+          " tråd från den tidigare versionen. Du kan fortsätta arbeta medan det blir klart."
+        ],
+        "other": [
+          "Migrerar ",
+          ["total"],
+          " trådar från den tidigare versionen. Du kan fortsätta arbeta medan det blir klart."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Öppna Delning och åtkomst",
   "b811b5f23bd8c714": ["Behörigheterna har ändrats för ", ["label"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",

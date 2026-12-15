@@ -7846,6 +7846,25 @@
     " est introuvable après l’installation, ajoutez à votre PATH le dossier indiqué par l’installateur."
   ],
   "53aa3165c34a2082": "Copier la commande",
+  "5f1cce2a6ac695db": "Restauration de vos fils…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Migration de ",
+          ["total"],
+          " fil depuis la version précédente. Vous pouvez continuer à travailler en attendant."
+        ],
+        "other": [
+          "Migration de ",
+          ["total"],
+          " fils depuis la version précédente. Vous pouvez continuer à travailler en attendant."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Ouvrir Partage et accès",
   "b811b5f23bd8c714": ["Les autorisations de ", ["label"], " ont changé"],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",

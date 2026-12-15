@@ -8505,6 +8505,35 @@
     " nie zostanie znalezione po instalacji, dodaj folder wskazany przez instalator do PATH."
   ],
   "53aa3165c34a2082": "Skopiuj polecenie",
+  "5f1cce2a6ac695db": "Przywracanie Twoich wątków…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Migracja ",
+          ["total"],
+          " wątków z poprzedniej wersji. Możesz dalej pracować, gdy się to zakończy."
+        ],
+        "many": [
+          "Migracja ",
+          ["total"],
+          " wątków z poprzedniej wersji. Możesz dalej pracować, gdy się to zakończy."
+        ],
+        "one": [
+          "Migracja ",
+          ["total"],
+          " wątku z poprzedniej wersji. Możesz dalej pracować, gdy się to zakończy."
+        ],
+        "other": [
+          "Migracja ",
+          ["total"],
+          " wątków z poprzedniej wersji. Możesz dalej pracować, gdy się to zakończy."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Otwórz Udostępnianie i dostęp",
   "b811b5f23bd8c714": ["Uprawnienia dla ", ["label"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre działania mogą już być niedostępne. Sparuj ponownie, używając nowego linku z potrzebnymi uprawnieniami.",

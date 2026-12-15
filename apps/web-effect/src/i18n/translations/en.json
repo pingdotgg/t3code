@@ -7548,6 +7548,25 @@
     " is not found after installing, add the folder the installer names to your PATH."
   ],
   "53aa3165c34a2082": "Copy command",
+  "5f1cce2a6ac695db": "Restoring your threads…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Migrating ",
+          ["total"],
+          " thread from the previous version. You can keep working while this finishes."
+        ],
+        "other": [
+          "Migrating ",
+          ["total"],
+          " threads from the previous version. You can keep working while this finishes."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Open Sharing & access",
   "b811b5f23bd8c714": ["Permissions have changed for ", ["label"]],
   "84e3d9146dd3e79f": "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",

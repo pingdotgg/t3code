@@ -7851,6 +7851,23 @@
     " nach der Installation nicht gefunden wird, füge den Ordner, den das Installationsprogramm nennt, zu deinem PATH hinzu."
   ],
   "53aa3165c34a2082": "Befehl kopieren",
+  "5f1cce2a6ac695db": "Deine Threads werden wiederhergestellt…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["total"],
+          " Thread wird aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft."
+        ],
+        "other": [
+          ["total"],
+          " Threads werden aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Freigabe & Zugriff öffnen",
   "b811b5f23bd8c714": ["Die Berechtigungen für ", ["label"], " haben sich geändert"],
   "84e3d9146dd3e79f": "Diese Verbindung verwendet noch die alten Berechtigungen, daher sind einige Aktionen möglicherweise nicht mehr verfügbar. Kopple erneut über einen neuen Link mit den benötigten Berechtigungen.",

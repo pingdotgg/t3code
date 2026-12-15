@@ -7795,6 +7795,25 @@
     " después de instalarlo, añade a tu PATH la carpeta que indique el instalador."
   ],
   "53aa3165c34a2082": "Copiar comando",
+  "5f1cce2a6ac695db": "Restaurando tus hilos…",
+  "a1c67239ce1621a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Migrando ",
+          ["total"],
+          " hilo de la versión anterior. Puedes seguir trabajando mientras termina."
+        ],
+        "other": [
+          "Migrando ",
+          ["total"],
+          " hilos de la versión anterior. Puedes seguir trabajando mientras termina."
+        ]
+      }
+    ]
+  ],
   "0456cc6a5159b7f9": "Abrir Compartir y acceso",
   "b811b5f23bd8c714": ["Los permisos de ", ["label"], " han cambiado"],
   "84e3d9146dd3e79f": "Esta conexión aún usa los permisos anteriores, así que puede que algunas acciones ya no estén disponibles. Vuelve a emparejar con un enlace nuevo que tenga los permisos que necesitas.",
