@@ -21,7 +21,7 @@ import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import {
   dismissUserInput,
   respondingRequestsAtom,
@@ -179,6 +179,7 @@ export function PendingApprovalCard(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { approval } = props;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
@@ -222,7 +223,7 @@ export function PendingApprovalCard(props: {
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
                 {m(
-                  msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.` })} The text ends with:`,
+                  msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.` })} The text ends with:`,
                 )}
               </Text>
               <ApprovalTextScroll text={detailText(detail.tail)} />

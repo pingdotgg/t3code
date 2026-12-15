@@ -19192,6 +19192,8 @@
   "b885cead8901c361": "Titre de fenêtre pour le lecteur d’écran",
   "6e01051c277edcf0": "Affichage progressif des réponses",
   "bcc780e6b128c078": "Vérification des mises à jour des fournisseurs",
+  "43ce31475247915b": "Mettre à jour automatiquement les CLI des fournisseurs",
+  "f1dda22dd1fee9bf": "Installer les CLI des fournisseurs plus récentes lorsqu'aucun agent ne travaille. Nécessite la vérification des mises à jour des fournisseurs ; les CLI épinglées ou installées manuellement ne sont pas modifiées.",
   "57f49234792f5ab8": "Poursuivre les fils après un redémarrage",
   "786cf46a0c226dc5": "Activité en arrière-plan",
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",

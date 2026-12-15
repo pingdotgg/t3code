@@ -220,22 +220,28 @@ export function resolveTranscriptCommit(
     const left = text.slice(Math.max(0, leftBase - 2), start);
     const right = text.slice(start, start + 2);
     const leftEdge = auto
-      ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}0-9]\p{M}*|[.!?,:;)\]}'"।॥])$/u
-      : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥])$/u;
+      ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
+      : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
     const rightEdge = auto
-      ? /^[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}0-9([{'"]/u
+      ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
+    // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
+    // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
+    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
+    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
-        /^[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{N}]/u.test(replacement)) &&
-      leftEdge.test(left) &&
+        /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
+          replacement,
+        )) &&
+      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
-        /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{N}]\p{M}*$/u.test(
+        /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
-      rightEdge.test(right) &&
+      (rightEdge.test(right) || opensQuote.test(right)) &&
       (!left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
