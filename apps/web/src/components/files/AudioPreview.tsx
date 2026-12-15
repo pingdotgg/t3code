@@ -54,14 +54,10 @@ export function AudioPreview(props: AudioPreviewProps) {
 
 // Electron does not support the :playing media selector.
 function reflectPlayback({ currentTarget: audio }: { currentTarget: HTMLAudioElement }) {
+  const { paused, ended, error, muted, volume, readyState } = audio;
   audio.toggleAttribute(
     "data-audible",
-    !audio.paused &&
-      !audio.ended &&
-      !audio.error &&
-      !audio.muted &&
-      audio.volume > 0 &&
-      audio.readyState >= audio.HAVE_FUTURE_DATA,
+    !paused && !ended && !error && !muted && volume > 0 && readyState >= audio.HAVE_FUTURE_DATA,
   );
 }
 

@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
+  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapMarkCount,
@@ -53,14 +54,12 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
 
 export function TimelineMinimap({
   ref,
-  hasPersistentGutter,
   gutter,
   items,
   stripMap,
   onWheel,
   onSelect,
 }: {
-  hasPersistentGutter: boolean;
   gutter: number;
   ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
   items: ReadonlyArray<TimelineMinimapItem>;
@@ -97,6 +96,7 @@ export function TimelineMinimap({
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
+  const hasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(gutter);
   const navigationInteractive = hasPersistentGutter && !passThrough;
   const activeTopPercent =
     resolvedActiveIndex === null
@@ -167,7 +167,7 @@ export function TimelineMinimap({
         )}
       >
         {hasPersistentGutter ? (
-          <div
+          <span
             className={cn("pl-(--workspace-gutter-start)", COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)}
           />
         ) : null}

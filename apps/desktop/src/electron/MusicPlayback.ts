@@ -2,6 +2,7 @@ import { Message, MessageFlag, MessageType, sessionBus, Variant } from "dbus-nex
 import * as Electron from "electron";
 
 const DBUS = "org.freedesktop.DBus";
+const daemon = { destination: DBUS, path: "/org/freedesktop/DBus", interface: DBUS };
 const MPRIS = "org.mpris.MediaPlayer2";
 const PLAYER = `${MPRIS}.Player`;
 const PATH = "/org/mpris/MediaPlayer2";
@@ -12,35 +13,20 @@ function watchMpris(report: (playing: boolean) => void) {
   type Player = { owner: string | undefined; playing?: boolean };
   const players = new Map<string, Player>();
   const update = () => report([...players.values()].some((player) => player.playing));
-  const call = (member: string, ...body: string[]) =>
-    bus.call(
-      new Message({
-        destination: DBUS,
-        path: "/org/freedesktop/DBus",
-        interface: DBUS,
-        member,
-        signature: "s".repeat(body.length),
-        body,
-      }),
-    );
+  const call = (target: typeof daemon, member: string, ...body: string[]) => {
+    const signature = "s".repeat(body.length);
+    const flags = MessageFlag.NO_AUTO_START;
+    return bus.call(new Message({ ...target, member, flags, signature, body }));
+  };
   const read = async (name: string, owner?: string) => {
     // Chromium advertises our own muted audio as Playing. The renderer tracks it directly.
     if (name === `${MPRIS}.chromium.instance${process.pid}`) return;
     const player: Player = { owner };
     players.set(name, player);
-    player.owner ??= (await call("GetNameOwner", name))?.body[0];
+    player.owner ??= (await call(daemon, "GetNameOwner", name))?.body[0];
     if (!player.owner || players.get(name) !== player) return;
-    const reply = await bus.call(
-      new Message({
-        destination: player.owner,
-        path: PATH,
-        interface: PROPERTIES,
-        member: "Get",
-        flags: MessageFlag.NO_AUTO_START,
-        signature: "ss",
-        body: [PLAYER, "PlaybackStatus"],
-      }),
-    );
+    const properties = { destination: player.owner, path: PATH, interface: PROPERTIES };
+    const reply = await call(properties, "Get", PLAYER, "PlaybackStatus");
     // A new owner or a status signal supersedes the initial read.
     if (players.get(name) !== player || player.playing !== undefined || !reply) return;
     player.playing = reply.body[0]?.value === "Playing";
@@ -67,15 +53,11 @@ function watchMpris(report: (playing: boolean) => void) {
     }
   });
   const start = async () => {
-    await call(
-      "AddMatch",
-      `type='signal',sender='${DBUS}',member='NameOwnerChanged',arg0namespace='${MPRIS}'`,
-    );
-    await call(
-      "AddMatch",
-      `type='signal',path='${PATH}',interface='${PROPERTIES}',member='PropertiesChanged',arg0='${PLAYER}'`,
-    );
-    const names = await call("ListNames");
+    const owners = `type='signal',sender='${DBUS}',member='NameOwnerChanged',arg0namespace='${MPRIS}'`;
+    const statuses = `type='signal',path='${PATH}',interface='${PROPERTIES}',member='PropertiesChanged',arg0='${PLAYER}'`;
+    await call(daemon, "AddMatch", owners);
+    await call(daemon, "AddMatch", statuses);
+    const names = await call(daemon, "ListNames");
     for (const name of names?.body[0] ?? []) {
       if (name.startsWith(`${MPRIS}.`) && !players.has(name)) void read(name).catch(ignore);
     }

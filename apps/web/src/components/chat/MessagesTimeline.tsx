@@ -103,7 +103,6 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
-  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
@@ -1951,7 +1950,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TimelineMinimap
               ref={minimapRef}
               items={minimapItems}
-              hasPersistentGutter={resolveTimelineMinimapHasPersistentGutter(minimapGutter)}
               gutter={minimapGutter}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}

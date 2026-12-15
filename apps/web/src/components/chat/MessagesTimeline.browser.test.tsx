@@ -2793,8 +2793,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
           <div style={{ position: "relative", height: "240px", width: "200px" }}>
             <TimelineMinimap
               ref={createRef()}
-              hasPersistentGutter
-              hitStrip={{ left: 0, width: 24 }}
+              gutter={48}
               items={items}
               stripMap={new Map()}
               onWheel={vi.fn()}
