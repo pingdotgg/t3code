@@ -27,6 +27,7 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
     cwd: path.join(temporaryDirectory, "workspace"),
     userHome: path.join(temporaryDirectory, "home"),
     profileDirectory: path.join(temporaryDirectory, "profile"),
+    expandsHome: true,
   };
 });
 
@@ -429,6 +430,8 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       assert.deepEqual(yield* discoverAntigravitySkills(input), [
         { name: "yagni", path: skillPath, scope: "user", enabled: true },
       ]);
+      // An older agy reads the entry relative to the config folder, where nothing exists.
+      assert.deepEqual(yield* discoverAntigravitySkills({ ...input, expandsHome: false }), []);
     }),
   );
 });

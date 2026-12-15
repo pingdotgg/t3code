@@ -260,7 +260,7 @@ function narrowSkillFilter(
 
 /**
  * agy 1.5.30+ expands `~` and `~<separator>` to the home folder; `~name` stays relative. `home` is
- * unset for a workspace config: agy loads nothing outside the workspace from one.
+ * unset for an older agy, and for a workspace config: agy loads nothing outside the workspace from one.
  */
 function resolveSkillsConfigPath(
   path: Path.Path,
@@ -285,6 +285,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
+  /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
+  readonly expandsHome: boolean;
 }): Effect.fn.Return<
   ReadonlyArray<ServerProviderSkill>,
   AntigravitySkillsProbeError,
@@ -477,13 +479,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),
       baseDir: path.join(input.profileDirectory, "config"),
-      home: input.userHome,
+      home: input.expandsHome ? input.userHome : undefined,
       scope: "user",
     },
     {
       configPath: path.join(input.userHome, ".gemini", "config", "skills.json"),
       baseDir: path.join(input.userHome, ".gemini", "config"),
-      home: input.userHome,
+      home: input.expandsHome ? input.userHome : undefined,
       scope: "user",
     },
   ]) {
