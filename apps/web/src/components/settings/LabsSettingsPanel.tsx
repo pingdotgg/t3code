@@ -15,6 +15,7 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { isElectron } from "~/env";
 import {
   persistClientSettingsUpdate,
   useClientSettings,
@@ -123,6 +124,7 @@ function LabsSettings() {
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        {isElectron ? <InAppContextMenusRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
@@ -251,6 +253,27 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+function InAppContextMenusRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("in-app-context-menus")}
+      devicePreference
+      description={gt`Show right-click menus inside the app, as on web, so they follow your theme. Off uses your system's menus.`}
+      control={
+        <Switch
+          checked={settings.inAppContextMenus}
+          onCheckedChange={(checked) => updateSettings({ inAppContextMenus: Boolean(checked) })}
+          aria-label={gt`In-app right-click menus`}
         />
       }
     />

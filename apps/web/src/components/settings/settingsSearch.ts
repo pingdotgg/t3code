@@ -590,6 +590,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "in-app-context-menus",
+    title: msg("In-app right-click menus"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta context menu native system theme windows linux")],
+    desktopOnly: true,
+  },
 
   {
     id: "open-threads-at-last-user-message",
