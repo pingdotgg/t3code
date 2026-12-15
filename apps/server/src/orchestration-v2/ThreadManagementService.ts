@@ -977,7 +977,10 @@ const make = Effect.gen(function* () {
     const target =
       mode === "queue"
         ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
-        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"], {
+            runStatuses: ["running"],
+            runningProviderTurnsOnly: true,
+          });
     if (target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
