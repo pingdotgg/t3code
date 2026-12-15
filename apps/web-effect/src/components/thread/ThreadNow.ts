@@ -1315,6 +1315,12 @@ export const ThreadNow = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
       restore: false,
     },
+    // Whether work only the user can finish waits, whose line takes the attention slot.
+    work: {
+      query: LiveBackgroundWork,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+    },
   },
   restore: (model) => ({ ...model, goalOpen: false }),
 })
@@ -1381,12 +1387,7 @@ export const ThreadNow = Html.component({
               canForceStop: h.props.canForceStop,
               forceStopping: model.forceStopping,
             });
-      const attention =
-        stop?.state === "unresponsive"
-          ? stopLine
-          : h.props.awaitingUser
-            ? null
-            : childInputLine(h, m, h.props.childInputs);
+      const waitsOnUser = workOf(h.queries.work).some(forUserTask);
       const goalLine =
         goal === null
           ? null
@@ -1486,19 +1487,35 @@ export const ThreadNow = Html.component({
             }
           },
         });
+      // apps/web attentionNow: an unanswered Stop, else work only the user can finish (which
+      // stands in for the child questions line), else the subagents and side chats asking.
+      const attention =
+        stop?.state === "unresponsive"
+          ? stopLine
+          : waitsOnUser
+            ? backgroundLine("user-action", true)
+            : h.props.awaitingUser
+              ? null
+              : childInputLine(h, m, h.props.childInputs);
       return h.div
         .attr("data-thread-now", "")
         .class("contents")
         .children(
           attention,
           stop?.state === "stopping" && stopLine,
-          backgroundLine("user-action", true),
           backgroundLine("background-work", false),
           goalLine,
         );
     },
   })
-  .pipe(Component.provide([LiveRunStop.layer, LiveThreadGoal.layer, ForceStopThread.layer]));
+  .pipe(
+    Component.provide([
+      LiveRunStop.layer,
+      LiveThreadGoal.layer,
+      LiveBackgroundWork.layer,
+      ForceStopThread.layer,
+    ]),
+  );
 
 /** apps/web threadSyncLabel. */
 function syncLabel(phase: "loading" | "syncing" | "failed", m: M): string {

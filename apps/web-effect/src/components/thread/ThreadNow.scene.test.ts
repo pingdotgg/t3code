@@ -606,6 +606,7 @@ describe("ThreadNow", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadNow, nowProps);
       s.shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("goal", null)
         .loaded("runStop", stop("stopping"))
         .expect(Locator.text("Stopping"))
@@ -634,6 +635,7 @@ describe("ThreadNow", () => {
         ],
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("goal", null)
         .loaded("runStop", stop("unresponsive"))
         // The unanswered Stop takes the place of the child's question.
@@ -650,6 +652,40 @@ describe("ThreadNow", () => {
         .resolve(ForceStopThread, ThreadNowMessage.CompletedForceStop({ toast: null }))
         .expect(button("Force stop"))
         .toBeDisabled(false);
+    }),
+  );
+
+  it.effect("work only the user can finish takes the questions line's place, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadNow, {
+        ...nowProps,
+        childInputs: [
+          {
+            environmentId,
+            threadId: ThreadId.make("child-1"),
+            title: "Audit tests",
+            sideChat: false,
+            approval: true,
+          },
+        ],
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("work", [
+          {
+            task: {
+              taskId: "unlock-1",
+              kind: "command",
+              description: "Unlock your phone",
+              needsUserAction: true,
+            },
+            line: null,
+            detail: null,
+          },
+        ])
+        .loaded("goal", null)
+        .loaded("runStop", null)
+        .expect(button("Open approval"))
+        .toBeAbsent();
     }),
   );
 
@@ -670,6 +706,7 @@ describe("ThreadNow", () => {
         ],
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("goal", null)
         .loaded("runStop", null)
         .expect(HtmlLocator.role("alert"))
@@ -692,6 +729,7 @@ describe("ThreadNow", () => {
       });
       waiting
         .shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("goal", null)
         .loaded("runStop", null)
         .expect(HtmlLocator.role("alert"))
@@ -708,6 +746,7 @@ describe("ThreadNow", () => {
       };
       const s = yield* HtmlScene.make(ThreadNow, nowProps);
       s.shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("runStop", null)
         .loaded("goal", goal)
         .expect(button("Goal paused · 12k tokens"))
@@ -725,6 +764,7 @@ describe("ThreadNow", () => {
       const working = yield* HtmlScene.make(ThreadNow, { ...nowProps, working: true });
       working
         .shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("runStop", null)
         .loaded("goal", { objective: "Ship the release", status: "active" as const })
         .expect(button("Pursuing goal"))
@@ -745,6 +785,7 @@ describe("ThreadNow", () => {
       });
       claude
         .shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("runStop", null)
         .loaded("goal", goal)
         .expect(button("Resume"))
@@ -758,6 +799,7 @@ describe("ThreadNow", () => {
       });
       antigravity
         .shared(I18n, { locale: "en" })
+        .loaded("work", [])
         .loaded("runStop", null)
         .loaded("goal", goal)
         .expect(button("Goal paused"))
