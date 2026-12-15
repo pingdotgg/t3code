@@ -128,10 +128,16 @@ export function FontFamilyPicker({
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
+  const defaultLabel = t("default");
   const items = (() => {
     const trimmedQuery = query.trim().toLowerCase();
     const result: string[] = [];
-    if (trimmedQuery.length === 0) result.push(DEFAULT_FONT_VALUE);
+    if (
+      defaultFamily.toLowerCase().includes(trimmedQuery) ||
+      defaultLabel.toLowerCase().includes(trimmedQuery)
+    ) {
+      result.push(DEFAULT_FONT_VALUE);
+    }
     result.push(
       ...families.filter(
         (family) => trimmedQuery.length === 0 || family.toLowerCase().includes(trimmedQuery),
@@ -168,7 +174,7 @@ export function FontFamilyPicker({
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             {isDefault ? (
-              <span className="text-3xs text-muted-foreground/60">{t("default")}</span>
+              <span className="text-3xs text-muted-foreground/60">{defaultLabel}</span>
             ) : null}
             {item === selectedValue ? (
               <CheckIcon className="size-3.5 text-muted-foreground" />

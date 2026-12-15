@@ -155,6 +155,8 @@ function ComboboxSearchInput(
           )}
         />
         <ComboboxInput
+          // The wrapping label has no text, so without this the field has no accessible name.
+          aria-label={props.placeholder}
           {...inputProps}
           className={cn(
             "flex w-full",
@@ -256,6 +258,7 @@ function ComboboxItem({
         size === "roomy" && "min-h-8.5 gap-2.5 rounded-md px-2 py-0.5 sm:min-h-8.5 sm:py-1",
         selectedFill && "data-selected:bg-foreground/[0.045]",
         className,
+        "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_*]:bg-transparent! forced-colors:data-highlighted:[&_*]:border-[ButtonText]!",
       )}
       data-slot="combobox-item"
       {...props}

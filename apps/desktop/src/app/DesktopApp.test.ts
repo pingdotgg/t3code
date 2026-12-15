@@ -66,6 +66,7 @@ import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
+import * as DesktopClockFormat from "./DesktopClockFormat.ts";
 import * as DesktopPrimaryPaste from "./DesktopPrimaryPaste.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopCloudSandbox from "../ssh/DesktopCloudSandbox.ts";
@@ -144,7 +145,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           relaunch: () => Effect.void,
         }),
         Effect.provideService(DesktopClerk.DesktopClerk, {
-          configure: Effect.void,
+          configure: () => Effect.void,
         } as DesktopClerk.DesktopClerk["Service"]),
         Effect.provideService(ElectronSafeStorage.ElectronSafeStorage, {
           isEncryptionAvailable: Effect.succeed(true),
@@ -246,6 +247,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           }),
           Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
+          Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
           Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
           Layer.mock(DesktopCloudSandbox.DesktopCloudSandbox, {}),
           Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),

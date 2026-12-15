@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
+import { textDirection } from "~/textDirection";
 
 import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
@@ -100,7 +101,11 @@ export function ThreadLinkPicker({
                 <PickerRowContent
                   icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
                   title={
-                    <span data-privacy={thread.title ? "title" : undefined} className="truncate">
+                    <span
+                      data-privacy={thread.title ? "title" : undefined}
+                      className="truncate"
+                      dir={textDirection(thread.title)}
+                    >
                       {thread.title || gt`Untitled thread`}
                     </span>
                   }
@@ -109,6 +114,7 @@ export function ThreadLinkPicker({
                       <span
                         data-privacy="project"
                         className="truncate text-xs text-muted-foreground"
+                        dir={textDirection(projectName)}
                       >
                         {projectName}
                       </span>

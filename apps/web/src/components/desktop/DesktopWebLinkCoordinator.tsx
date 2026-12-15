@@ -223,7 +223,8 @@ export function DesktopWebLinkCoordinator() {
     }
     const appPath = promptLinkAppPath(url);
     if (appPath !== null) {
-      await router.navigate({ href: appPath });
+      // router.navigate would reserialize the prompt query before history keeps it.
+      router.history.push(appPath);
       return;
     }
     const routeParams = router.state.matches.at(-1)?.params ?? {};

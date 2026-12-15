@@ -22,7 +22,7 @@ export class DiffWorkerError extends Schema.TaggedError<
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 30_000;
+const DIFF_WORKER_IDLE_TTL_MS = 120_000;
 function resolveDiffWorkerPoolSize() {
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);

@@ -613,11 +613,12 @@ describe("Working shelf (beta)", () => {
         group,
         ...(hidden ? { hidden: true } : {}),
       });
-      const heading = (group: string): SidebarListItem => ({
+      const heading = (group: string, collapsed = false): SidebarListItem => ({
         kind: "group",
         key: `heading:${group}`,
         section: "active",
         group,
+        ...(collapsed ? { collapsed: true } : {}),
       });
       // G is open. H is collapsed, so its member draws no row.
       const grouped: readonly SidebarListItem[] = [
@@ -626,7 +627,7 @@ describe("Working shelf (beta)", () => {
         heading("G"),
         member("g1", "G"),
         member("g2", "G"),
-        heading("H"),
+        heading("H", true),
         member("h1", "H", true),
         row("a", "active"),
         row("b", "active"),
@@ -690,23 +691,21 @@ describe("Working shelf (beta)", () => {
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
         const collapsed = (open: string): readonly SidebarListItem[] => [
-          row("above", "pinned"),
-          { kind: "group", key: "heading:A", section: "pinned", group: "A" },
-          ...["one", "two", "three"].map((key) => ({
-            ...member(key, "A", key !== open),
-            section: "pinned" as const,
-          })),
-          row("below", "pinned"),
+          marker("pinned-divider"),
+          row("above", "active"),
+          heading("A", true),
+          ...["one", "two", "three"].map((key) => member(key, "A", key !== open)),
+          row("below", "active"),
         ];
         // Below the visible row, the drop lands past the hidden rows that follow it.
         expect(resolveSidebarDropTarget(collapsed("two"), "above", "two")).toMatchObject({
           group: null,
-          pinnedOrder: ["one", "two", "three", "above", "below"],
+          activeOrder: ["one", "two", "three", "above", "below"],
         });
-        // Up onto a heading with a visible row, the drop lands above the group.
+        // Up onto a collapsed heading, the drop joins the group even with the open thread visible.
         expect(resolveSidebarDropTarget(collapsed("three"), "below", "heading:A")).toMatchObject({
-          group: null,
-          pinnedOrder: ["above", "below", "one", "two", "three"],
+          group: "A",
+          activeOrder: ["above", "below", "one", "two", "three"],
         });
       });
 

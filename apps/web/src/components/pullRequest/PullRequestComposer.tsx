@@ -20,8 +20,6 @@ import {
 } from "./pullRequestReviewStore";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 
-import { changeRequestTermKind } from "./changeRequestTerm";
-
 export function PullRequestComposer({
   environmentId,
   reference,
@@ -176,8 +174,8 @@ export function PullRequestComposer({
               reference={reference}
               headSha={shownHeadSha}
               completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-              term={changeRequestTermKind(terminology)}
               verdicts={verdicts}
+              approvalAdvisory={detail.viewerPermissions.approvalAdvisory === true}
               requestChangesSummaryRequired={sourceControlClients
                 .get(detail.provider)
                 .reviewSummaryRequired("request-changes")}

@@ -680,7 +680,7 @@ export function acceptsObservedMergeability(
 }
 
 /** Listing rows with a detail read's newer merge verdict; the same array when none change. */
-function withObservedPullRequestMergeability<Entry extends PullRequestListEntry>(
+export function withObservedPullRequestMergeability<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   reference: PullRequestRef,
   observed: PullRequestSummary,

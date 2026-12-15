@@ -43,7 +43,8 @@ export function SettingsScopeNotice({
   inline = false,
   actions,
 }: {
-  children: string;
+  /** A line above the choices; leave it out when the page already says what to pick. */
+  children?: string;
   actions?: ReactNode;
   /** Renders inside a section instead of as its own page. */
   inline?: boolean;
@@ -146,7 +147,7 @@ export function SettingsScopeNotice({
           ITEM_ROW_CLASSNAME,
           "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           target === "project" &&
-            "[content-visibility:auto] [contain-intrinsic-block-size:auto_60px]",
+            "[content-visibility:auto] [contain-intrinsic-block-size:auto_44px]",
         )}
         onClick={() => {
           if (targetId)
@@ -196,12 +197,16 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p role="status" className="min-w-48 flex-1 px-3 text-sm text-muted-foreground sm:px-4">
-          {children}
-        </p>
-        {actions}
-      </div>
+      {children || actions ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {children ? (
+            <p role="status" className="min-w-48 flex-1 px-3 text-sm text-muted-foreground sm:px-4">
+              {children}
+            </p>
+          ) : null}
+          {actions}
+        </div>
+      ) : null}
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (

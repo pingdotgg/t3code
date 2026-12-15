@@ -489,7 +489,7 @@ export function usePullRequestHandoffs({
         title: t("Could not open a thread for the checkout"),
         description: t("Try again from the project, or open a thread first."),
       });
-      return;
+      return "failed";
     }
     const { value: prepared, applied } = await prepareDraftCheckout(
       opened.draftId,
@@ -514,7 +514,7 @@ export function usePullRequestHandoffs({
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
         ),
       });
-      return;
+      return "failed";
     }
     if (!applied) {
       toastManager.update(toastId, {

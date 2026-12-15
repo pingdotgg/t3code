@@ -5,6 +5,7 @@ import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useProject, useThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
@@ -72,7 +73,9 @@ export function ThreadContextChip(props: {
             ) : (
               <MessagesSquareIcon />
             )}
-            <ContextChipLabel data-privacy="title">{title}</ContextChipLabel>
+            <ContextChipLabel data-privacy="title" dir={textDirection(title)}>
+              {title}
+            </ContextChipLabel>
           </ContextChip>
         }
       />

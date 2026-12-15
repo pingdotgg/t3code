@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
+import { REQUIREMENTS_PANEL_REF } from "../rightPanelStore";
 import { makeThreadFixture } from "../test-fixtures";
 import {
   buildNestedSearchItems,
@@ -10,6 +11,7 @@ import {
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
   resolveAddProjectEntry,
+  resolveCommandPaletteReferenceRoute,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
@@ -410,5 +412,139 @@ describe("command palette search return", () => {
     expect(nested?.title).toBe(richTitle);
     expect(nested?.titlePrefix).toBe("New thread in ");
     expect(nested?.searchTitle).toBe("New thread in Acme Secret Demo");
+  });
+});
+
+describe("resolveCommandPaletteReferenceRoute", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const environments = [
+    {
+      environmentId,
+      serverConfig: { environment: { capabilities: { issues: false } } },
+    },
+  ];
+  const activeThreadRef = {
+    environmentId,
+    threadId: ThreadId.make("thread-1"),
+  };
+  const resolveRoute = (
+    overrides: Partial<Parameters<typeof resolveCommandPaletteReferenceRoute>[0]>,
+  ) =>
+    resolveCommandPaletteReferenceRoute({
+      pathname: "/bot",
+      search: {},
+      environments,
+      issuesPanelEnvironmentId: null,
+      botTargetEnvironmentId: null,
+      activeThreadRef: null,
+      draftThreadRef: null,
+      ...overrides,
+    });
+
+  it("binds REQUIREMENTS_PANEL_REF only on /requirements and the Bot ledger view", () => {
+    for (const search of [{}, { view: "router" }, { view: "lanes" }, { view: "watchdog" }]) {
+      const resolved = resolveRoute({ pathname: "/bot", search, activeThreadRef });
+      expect(resolved.isRequirementsLedgerRoute).toBe(false);
+      expect(resolved.referencePanelRef).toBe(activeThreadRef);
+      expect(resolved.referencePanelRef).not.toBe(REQUIREMENTS_PANEL_REF);
+    }
+
+    const requirements = resolveRoute({
+      pathname: "/requirements",
+      activeThreadRef,
+      issuesPanelEnvironmentId: null,
+    });
+    expect(requirements.isRequirementsLedgerRoute).toBe(true);
+    expect(requirements.referencePanelRef).toBe(REQUIREMENTS_PANEL_REF);
+
+    const ledger = resolveRoute({
+      pathname: "/bot",
+      search: { view: "ledger" },
+      activeThreadRef,
+      issuesPanelEnvironmentId: null,
+      botTargetEnvironmentId: environmentId,
+    });
+    expect(ledger.isRequirementsLedgerRoute).toBe(true);
+    expect(ledger.referencePanelRef).toBe(REQUIREMENTS_PANEL_REF);
+
+    const ledgerWithoutBotTarget = resolveRoute({
+      pathname: "/bot",
+      search: { view: "ledger" },
+      activeThreadRef,
+      issuesPanelEnvironmentId: null,
+      botTargetEnvironmentId: null,
+    });
+    expect(ledgerWithoutBotTarget.isRequirementsLedgerRoute).toBe(false);
+    expect(ledgerWithoutBotTarget.referencePanelRef).toBe(activeThreadRef);
+    expect(ledgerWithoutBotTarget.referencePanelRef).not.toBe(REQUIREMENTS_PANEL_REF);
+
+    const unconfigured = resolveRoute({
+      pathname: "/requirements",
+      environments: [{ environmentId, serverConfig: null }],
+      issuesPanelEnvironmentId: environmentId,
+    });
+    expect(unconfigured.referencePanelRef).toBeNull();
+  });
+
+  it("resolves the fallback environment from the URL, Bot target, then issues capability", () => {
+    const otherEnvironmentId = EnvironmentId.make("env-2");
+    const missingEnvironmentId = EnvironmentId.make("missing");
+    const knownEnvironments = [environmentId, otherEnvironmentId].map((id) => ({
+      environmentId: id,
+      serverConfig: {},
+    }));
+
+    expect(
+      resolveRoute({
+        pathname: "/requirements",
+        search: { environmentId: otherEnvironmentId, detailEnvironmentId: environmentId },
+        environments: knownEnvironments,
+        issuesPanelEnvironmentId: environmentId,
+      }).fallbackEnvironmentId,
+    ).toBe(environmentId);
+
+    expect(
+      resolveRoute({
+        pathname: "/requirements",
+        search: { environmentId: missingEnvironmentId },
+        environments: knownEnvironments,
+        issuesPanelEnvironmentId: otherEnvironmentId,
+      }).fallbackEnvironmentId,
+    ).toBe(otherEnvironmentId);
+
+    expect(
+      resolveRoute({
+        pathname: "/bot",
+        search: { view: "ledger", env: environmentId },
+        environments: knownEnvironments,
+        botTargetEnvironmentId: otherEnvironmentId,
+        issuesPanelEnvironmentId: otherEnvironmentId,
+      }).fallbackEnvironmentId,
+    ).toBe(environmentId);
+
+    expect(
+      resolveRoute({
+        pathname: "/bot",
+        search: { view: "ledger", env: missingEnvironmentId },
+        environments: knownEnvironments,
+        botTargetEnvironmentId: otherEnvironmentId,
+        issuesPanelEnvironmentId: environmentId,
+      }).fallbackEnvironmentId,
+    ).toBe(otherEnvironmentId);
+
+    expect(
+      resolveRoute({
+        pathname: "/requirements",
+        environments: knownEnvironments,
+        issuesPanelEnvironmentId: environmentId,
+      }).fallbackEnvironmentId,
+    ).toBe(environmentId);
+
+    expect(
+      resolveRoute({
+        pathname: "/issues",
+        issuesPanelEnvironmentId: otherEnvironmentId,
+      }).fallbackEnvironmentId,
+    ).toBe(otherEnvironmentId);
   });
 });

@@ -20,6 +20,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -487,8 +488,8 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   });
   const canActivate = (text: string) => fixture.surfaceOptions.at(-1)!.canActivateLink!(text);
   const validate = (text: string) => fixture.surfaceOptions.at(-1)!.validateLink!(text);
-  const hover = (text: string | null, fallback?: string) =>
-    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
+  const hover = (text: string | null, ...fallbacks: string[]) =>
+    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, ...fallbacks));
 
   expect(canActivate("https://example.com")).toBe(true);
   for (const branch of ["t3/fix-html-image-details", "t3/fix-html-…mage-details"]) {
@@ -854,4 +855,51 @@ it("drops stale queued chunks on session reattach and terminal remount without s
     { data: "after-remount", expectedPid: undefined },
   ]);
   expect(fixture.messages).toEqual([]);
+});
+
+it("keeps the terminal find shortcut inside an open find bar", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const findShortcut = () =>
+    new KeyboardEvent("keydown", {
+      key: "f",
+      code: "KeyF",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+  const openShortcut = findShortcut();
+  expect(fixture.surfaceOptions.at(-1)!.beforeKey(openShortcut)).toBe(false);
+  expect(openShortcut.defaultPrevented).toBe(true);
+
+  const findInput = screen.getByRole("searchbox", { name: "Find in terminal" });
+  await expect.element(findInput).toBeVisible();
+  await userEvent.fill(findInput, "needle");
+  const input = findInput.element() as HTMLInputElement;
+  input.setSelectionRange(0, 2);
+
+  let bubbled = false;
+  const onKeyDown = () => {
+    bubbled = true;
+  };
+  document.addEventListener("keydown", onKeyDown);
+  try {
+    const shortcut = findShortcut();
+    await act(async () => {
+      input.dispatchEvent(shortcut);
+    });
+    expect(shortcut.defaultPrevented).toBe(true);
+    expect(bubbled).toBe(false);
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, "needle".length]);
+    });
+  } finally {
+    document.removeEventListener("keydown", onKeyDown);
+  }
 });

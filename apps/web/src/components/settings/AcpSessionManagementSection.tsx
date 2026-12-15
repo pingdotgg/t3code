@@ -490,7 +490,7 @@ function InstanceSessionManagement(
                   </SelectTrigger>
                   <SelectPopup>
                     {props.projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
+                      <SelectItem key={project.id} value={project.id} label={project.title}>
                         <ProjectLabel name={project.title} project={project} />
                       </SelectItem>
                     ))}
@@ -636,7 +636,7 @@ function InstanceSessionManagement(
               </SelectTrigger>
               <SelectPopup>
                 {props.projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
+                  <SelectItem key={project.id} value={project.id} label={project.title}>
                     <ProjectLabel name={project.title} project={project} />
                   </SelectItem>
                 ))}

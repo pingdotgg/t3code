@@ -426,4 +426,32 @@ describe("IssueFiltersMenu keyboard focus", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(projectsTrigger).toHaveFocus();
   });
+
+  it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
+    using setupState = setup();
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>{view({ mode: "issues" })}</RegistryContext>
+    );
+    await using screen = await render(ui());
+    const row = screen.getByRole("button", { name: /Selected issue/ });
+    await act(() => (row.element() as HTMLButtonElement).click());
+
+    await act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "C",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
+  });
 });

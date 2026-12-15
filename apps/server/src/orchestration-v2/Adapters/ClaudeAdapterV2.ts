@@ -7017,16 +7017,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const isAgentMcpDisabled = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.tools?.servers.some((entry) => entry.name === server)
-            ? Effect.succeed(false)
-            : ServerSettings.agentMcpServerOff(serverSettings, server),
-        ),
-      );
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -7278,12 +7268,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     string,
     { readonly providerTurnId: string; readonly skills: ReadonlyMap<string, ClaudeSkillTarget> }
   >();
-
-  // Outlives sessions: idle release reopens one every few minutes. A connected server is forgotten,
-  // so losing its sign-in later is announced again.
-  const announcedMcpSignIns = new Set<string>();
-  const mcpSignInKey = (nativeThreadId: string, server: string) =>
-    `${nativeThreadId}\u0000${server}`;
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -7914,15 +7898,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (sessionCronNativeThreads.delete(fromId)) sessionCronNativeThreads.add(toId);
           if (possibleEarlyWakeNativeThreads.delete(fromId)) {
             possibleEarlyWakeNativeThreads.add(toId);
-          }
-          const signInPrefix = mcpSignInKey(fromId, "");
-          const rekeyedSignIns: Array<string> = [];
-          for (const key of announcedMcpSignIns) {
-            if (key.startsWith(signInPrefix)) rekeyedSignIns.push(key);
-          }
-          for (const key of rekeyedSignIns) {
-            announcedMcpSignIns.delete(key);
-            announcedMcpSignIns.add(mcpSignInKey(toId, key.slice(signInPrefix.length)));
           }
           yield* moveRefMapKey(taskListsByNativeThread, fromId, toId);
           yield* moveRefMapKey(lastTurnRouteByNativeThread, fromId, toId);
@@ -10698,19 +10673,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
             for (const status of statuses) {
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
-              const key = mcpSignInKey(liveQuery.nativeThreadId, status.name);
-              if (status.status === "connected") {
-                announcedMcpSignIns.delete(key);
+              if (status.status === "connected")
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
                   adapterOptions.instanceId,
                   status.name,
                   null,
                 );
-              }
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
               const threadId = context.input.threadId;
-              if (yield* isAgentMcpDisabled(threadId, status.name)) continue;
               const signIn =
                 status.status === "needs-auth" ||
                 (yield* gatewaySignInRequired(threadId, status.name));
@@ -10719,47 +10690,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(signIn
                   ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
                   : {}),
-              });
-              // Keep chat sign-in notices until the Settings UI consuming mcpStartupFailures lands.
-              if (
-                !signIn ||
-                announcedMcpSignIns.has(key) ||
-                (yield* ServerSettings.mcpSignInNoticeDismissed(serverSettings, status.name))
-              ) {
-                continue;
-              }
-              announcedMcpSignIns.add(key);
-              const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
-              const now = yield* DateTime.now;
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CLAUDE_PROVIDER,
-                    nativeItemId,
-                  }),
-                  threadId,
-                  runId: context.input.runId,
-                  nodeId: context.input.rootNodeId,
-                  providerThreadId: context.input.providerThread.id,
-                  providerTurnId: context.providerTurnId,
-                  nativeItemRef: {
-                    driver: CLAUDE_PROVIDER,
-                    nativeId: nativeItemId,
-                    strength: "weak",
-                  },
-                  parentItemId: null,
-                  ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                  type: "system_notice",
-                  status: "completed",
-                  title: `MCP server ${status.name} needs a sign-in`,
-                  message: `The ${status.name} MCP server needs a sign-in before Claude can use it.`,
-                  mcpSignIn: { server: status.name },
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                },
               });
             }
           },
@@ -16233,9 +16163,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   if (message.type === "system" && message.subtype === "init") {
                     for (const server of message.mcp_servers ?? []) {
                       if (server.status === "connected") {
-                        announcedMcpSignIns.delete(
-                          mcpSignInKey(context.nativeThreadId, server.name),
-                        );
                         yield* mcpSessions.reportStartup(
                           turnInput.threadId,
                           adapterOptions.instanceId,

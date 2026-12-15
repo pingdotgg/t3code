@@ -1,12 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  githubIssueScopeFromUrl,
-  issueReferenceCompatible,
-  issueReferenceHost,
-} from "@t3tools/client-runtime/issue-links";
-import {
   BranchIssueError,
-  IssueTrackerKind,
   type IssueOption,
   isMeituanServiceEnabled,
   type EnvironmentId,
@@ -37,6 +31,10 @@ import {
 } from "../issue/IssueDetailPanel";
 import { PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import type { RequirementTracker } from "@t3tools/client-runtime/work-item";
+import {
+  resolveRequirementIssueDetail,
+  type RequirementIssueLegacyDetailInput,
+} from "../../lib/requirementIssueQuery";
 import { REQUIREMENTS_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
 
 const isBranchIssueError = Schema.is(BranchIssueError);
@@ -63,33 +61,16 @@ export function IssueDetailPanel(
 ) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { provider, scope: savedScope, url, host: rawHost, ...rest } = props.target;
-  if (
-    !issueReferenceCompatible(
-      { tracker: provider, host: rawHost, url },
-      config?.environment.capabilities,
-    )
-  )
-    return <IssueLinkUnavailable url={url} />;
-  const scope =
-    savedScope || (provider === "github" ? githubIssueScopeFromUrl(url, props.id) : undefined);
-  if (provider === "github" && !scope) return <IssueLinkUnavailable url={url} />;
-  const host = issueReferenceHost(provider, rawHost, url);
-  const target = { ...rest, ...(host === undefined ? {} : { host }) };
-  const legacy =
-    provider === "github" || provider === "meituan"
-      ? ({ ...target, ...(scope ? { scope } : {}), provider } satisfies IssueTarget)
-      : null;
-  if (scope && (config?.requirementIssueTrackers || !legacy))
+  const { unavailable, trackerReference, legacy, detailQuery } = resolveRequirementIssueDetail(
+    { ...rest, provider, scope: savedScope, host: rawHost, url, id: props.id },
+    config,
+  );
+  if (unavailable) return <IssueLinkUnavailable url={url} />;
+  if (trackerReference !== null)
     return (
       <TrackerDetailPanel
         environmentId={props.environmentId}
-        reference={{
-          ...target,
-          scope,
-          key: props.id,
-          tracker: IssueTrackerKind.make(provider),
-          ...(url ? { url } : {}),
-        }}
+        reference={trackerReference}
         threadRef={
           props.panelRef?.threadId === REQUIREMENTS_PANEL_REF.threadId
             ? null
@@ -127,7 +108,13 @@ export function IssueDetailPanel(
         }
       />
     );
-  return legacy ? <LegacyIssueDetailPanel {...props} target={legacy} /> : null;
+  return legacy ? (
+    <LegacyIssueDetailPanel
+      {...props}
+      target={legacy}
+      detailQueryInput={detailQuery?.kind === "legacy" ? detailQuery.input : null}
+    />
+  ) : null;
 }
 function LegacyIssueDetailPanel({
   environmentId,
@@ -139,15 +126,14 @@ function LegacyIssueDetailPanel({
   changed,
   embedded = false,
   panelRef,
-}: PanelProps) {
+  detailQueryInput,
+}: PanelProps & { readonly detailQueryInput: RequirementIssueLegacyDetailInput | null }) {
   const t = useUiTranslation();
-  const settings = useEnvironmentSettings(environmentId, (settings) => settings);
-  const enabled =
-    target.provider !== "meituan" || isMeituanServiceEnabled(settings, "requirements");
+  const enabled = detailQueryInput !== null;
   const query = useEnvironmentQuery(
-    enabled
-      ? sourceControlEnvironment.issueDetail({ environmentId, input: { ...target, id } })
-      : null,
+    detailQueryInput === null
+      ? null
+      : sourceControlEnvironment.issueDetail({ environmentId, input: detailQueryInput }),
   );
   const detail = query.data;
   const allowed = useAtomValue(

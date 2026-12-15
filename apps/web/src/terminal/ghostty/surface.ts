@@ -1,7 +1,15 @@
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import { isMacPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
-import { collectWrappedTerminalLinkLine, extractTerminalLinks } from "../../terminal-links";
+import {
+  collectWrappedTerminalLinkLine,
+  extractTerminalLinks,
+  type TerminalLinkMatch,
+} from "../../terminal-links";
 import {
   GHOSTTY_CELL_WIDE,
   GhosttyTerminalCore,
@@ -12,6 +20,7 @@ import {
   type GhosttyTheme,
 } from "./core";
 import {
+  cssColor,
   measureGhosttyCell,
   renderGhosttySnapshot,
   terminalGridSize,
@@ -242,7 +251,9 @@ function isSameTerminalLink(
 ): boolean {
   return (
     right?.text === left.text &&
-    right.fallback?.text === left.fallback?.text &&
+    (left.fallback
+      ? isSameTerminalLink(left.fallback, right.fallback ?? null)
+      : right.fallback === undefined) &&
     right.range.start.x === left.range.start.x &&
     right.range.start.y === left.range.start.y &&
     right.range.end.x === left.range.end.x &&
@@ -311,25 +322,20 @@ export function terminalLinkAtPositionWithRange(
       },
     };
   };
-  for (const match of extractTerminalLinks(wrappedLine.text, folder)) {
-    if (offset >= match.start && offset < match.end) {
-      if (match.end === wrappedLine.text.length && continuesBelowViewport) return null;
-      const range = rangeOf(match.start, match.end);
-      if (!range) return null;
-      const fallbackRange =
-        match.fallback && offset < match.fallback.end
-          ? rangeOf(match.start, match.fallback.end)
-          : null;
-      return {
-        text: match.text,
-        range,
-        ...(match.fallback && fallbackRange
-          ? { fallback: { text: match.fallback.text, range: fallbackRange } }
-          : {}),
-      };
-    }
-  }
-  return null;
+  const contains = (match: { start: number; end: number }) =>
+    offset >= match.start && offset < match.end;
+  const linkOf = (match: TerminalLinkMatch): TerminalLinkWithRange | null => {
+    const range = rangeOf(match.start, match.end);
+    if (!range) return null;
+    const shorter = match.fallback
+      ? { ...match.fallback, start: match.start }
+      : match.inner?.find(contains);
+    const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
+    return { text: match.text, range, ...(fallback ? { fallback } : {}) };
+  };
+  const match = extractTerminalLinks(wrappedLine.text, folder).find(contains);
+  if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
+  return linkOf(match);
 }
 
 export function isTerminalCopyShortcut(
@@ -536,6 +542,12 @@ export function advanceTerminalSelectionClickSequence(
   };
 }
 
+/** A find match: the `index`th one on screen row `row`, scrollback included. */
+export interface TerminalFindMatch {
+  readonly row: number;
+  readonly index: number;
+}
+
 export interface GhosttySelectionPosition {
   readonly start: { readonly x: number; readonly y: number };
   readonly end: { readonly x: number; readonly y: number };
@@ -561,9 +573,10 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly linkFolder?: string;
   /**
    * Reports hovered candidates once their rendered text is stable for 250 ms; null cancels.
-   * `fallbackText` is the candidate's shorter reading, used when `text` is no file.
+   * `fallbackTexts` are the candidate's shorter readings in order, each used when none before it
+   * is a file.
    */
-  readonly onLinkHover?: (text: string | null, fallbackText?: string) => void;
+  readonly onLinkHover?: (text: string | null, ...fallbackTexts: string[]) => void;
   /** The host must prevent the default menu; native Paste cannot reach a canvas terminal. */
   readonly onContextMenu?: (event: MouseEvent) => void;
 }
@@ -729,8 +742,10 @@ export class GhosttyTerminalSurface {
     input.autocapitalize = "off";
     input.autocomplete = "off";
     input.spellcheck = false;
+    input.wrap = "off";
     input.style.cssText =
-      "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;";
+      "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;" +
+      "field-sizing:content;overflow:hidden;outline:none;";
 
     const scrollbar = document.createElement("div");
     scrollbar.className =
@@ -805,6 +820,7 @@ export class GhosttyTerminalSurface {
     this.forceFullRender = true;
     this.scrollbarDirty = true;
     if (!visible) {
+      if (this.composing) this.input.style.opacity = "0";
       this.linkActivationRequestId += 1;
       this.clearHoveredLink();
       this.linkRowStability = [];
@@ -876,6 +892,7 @@ export class GhosttyTerminalSurface {
 
   private applyFontMetrics(): void {
     this.metrics = measureGhosttyCell(this.context, this.fontSize, this.fontFamily);
+    if (this.composing) this.sizeComposition();
     this.core.resize(this.cols, this.rows, this.metrics.width, this.metrics.height);
     this.inputLeft = -1;
     this.inputTop = -1;
@@ -1102,6 +1119,66 @@ export class GhosttyTerminalSurface {
     this.requestRender();
   }
 
+  /** Matches in the scrollback and screen, top to bottom. A match does not span a soft wrap. */
+  findMatches(query: string): TerminalFindMatch[] {
+    if (query.length === 0) return [];
+    const previous = this.core.selectionRange();
+    const all = this.core.selectAll();
+    const text = all ? this.core.selectionText({ unwrap: false }) : "";
+    if (previous) {
+      this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+    } else {
+      this.core.clearSelection();
+    }
+    if (!all) return [];
+    const matches: TerminalFindMatch[] = [];
+    text.split(/\r?\n/).forEach((line, offset) => {
+      // Ghostty's select-all starts after the first row's leading blanks; reveal reads the whole row.
+      const row = offset === 0 ? " ".repeat(all.start.x) + line : line;
+      const count = countThreadSearchOccurrences(row, query);
+      for (let index = 0; index < count; index += 1) {
+        matches.push({ row: all.start.y + offset, index });
+      }
+    });
+    return matches;
+  }
+
+  /** Scrolls a match into view and selects it, which paints it in the selection color. */
+  revealMatch(match: TerminalFindMatch, query: string): void {
+    const state = this.readScrollbarState();
+    if (state !== null && (match.row < state.offset || match.row >= state.offset + state.len)) {
+      this.scrollViewport(match.row - state.offset - Math.floor(state.len / 2));
+    }
+    const point = this.core.screenPointToViewport(0, match.row);
+    if (point === null) return;
+    // Columns come from the cells, as wide characters take two columns for one character.
+    // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
+    // The full render requested below repaints every row this read marked clean.
+    this.snapshot = this.core.snapshot();
+    const row = this.snapshot.rowData[point.y];
+    if (!row) return;
+    const lengths: number[] = [];
+    const offsets = findThreadSearchOccurrences(terminalRowText(row, false), query, lengths);
+    const index = Math.min(match.index, offsets.length - 1);
+    if (index < 0) return;
+    const start = terminalColumnAtOffset(row, offsets[index]!);
+    const lastColumn = terminalColumnAtOffset(row, offsets[index]! + lengths[index]! - 1);
+    const end =
+      row.cells[lastColumn + 1]?.wide === GHOSTTY_CELL_WIDE.spacerTail
+        ? lastColumn + 1
+        : lastColumn;
+    this.linkActivationRequestId += 1;
+    this.clearPrimedCopy();
+    this.core.setSelection({ x: start, y: point.y }, { x: end, y: point.y });
+    this.selectionAnchorScreen = { x: start, y: match.row };
+    this.selectionEnd = { x: end, y: point.y };
+    this.selectionMode = "cell";
+    this.selectionBase = null;
+    this.options.onSelectionChange();
+    this.forceFullRender = true;
+    this.requestRender();
+  }
+
   scrollToBottom(): void {
     this.core.scrollToBottom();
     this.forceFullRender = true;
@@ -1312,6 +1389,7 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onBlur = () => {
+    if (this.composing) this.input.style.opacity = "0";
     this.setFocused(false);
     this.pasteShortcutGesture = null;
     this.refreshHoveredLink();
@@ -1385,10 +1463,34 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
+    // The PTY only receives committed text. Let the native textarea draw the
+    // preedit and its selection at the cursor until the IME commits or cancels.
+    this.sizeComposition();
+    this.positionInput();
   };
+
+  private sizeComposition(): void {
+    const style = this.input.style;
+    style.font = `${this.fontSize}px/${this.metrics.height}px ${this.fontFamily}`;
+    if (style.fieldSizing === "content") {
+      style.width = "auto";
+      return;
+    }
+
+    // Without field-sizing, auto reserves 20 columns. Measure the actual text
+    // and leave one pixel for the caret without forcing a DOM layout.
+    this.context.save();
+    this.context.font = style.font;
+    const width = this.context.measureText(this.input.value).width;
+    this.context.restore();
+    style.width = `${Math.ceil(width) + 1}px`;
+  }
 
   private readonly onCompositionEnd = (event: CompositionEvent) => {
     this.composing = false;
+    this.input.style.opacity = "0";
+    this.input.style.width = "1px";
+    this.input.style.transform = "";
     const data = this.input.value || event.data;
     if (data.length > 0) this.options.onData(data);
     this.input.value = "";
@@ -1401,7 +1503,11 @@ export class GhosttyTerminalSurface {
 
   private readonly onInput = (event: Event) => {
     const inputEvent = event as InputEvent;
-    if (this.composing || inputEvent.isComposing) return;
+    if (this.composing) {
+      if (this.input.style.fieldSizing !== "content") this.sizeComposition();
+      return;
+    }
+    if (inputEvent.isComposing) return;
     const data = this.input.value || inputEvent.data || "";
     if (data === this.compositionInputToSuppress && isTerminalCompositionCommitInput(inputEvent)) {
       this.clearCompositionInputSuppression();
@@ -1689,10 +1795,9 @@ export class GhosttyTerminalSurface {
         changedAt = Math.max(changedAt, this.linkRowStability[y]?.changedAt ?? now);
       }
       const delay = Math.max(0, TERMINAL_LINK_HOVER_DELAY_MS - (now - changedAt));
-      const report = () =>
-        link.fallback
-          ? this.options.onLinkHover?.(link.text, link.fallback.text)
-          : this.options.onLinkHover?.(link.text);
+      const fallbackTexts: string[] = [];
+      for (let next = link.fallback; next; next = next.fallback) fallbackTexts.push(next.text);
+      const report = () => this.options.onLinkHover?.(link.text, ...fallbackTexts);
       if (delay === 0) {
         report();
         return;
@@ -2196,11 +2301,23 @@ export class GhosttyTerminalSurface {
 
   private positionInput(): void {
     const snapshot = this.snapshot;
-    if (!snapshot || !snapshot.cursorVisible || snapshot.cursorX < 0 || snapshot.cursorY < 0) {
+    if (!snapshot || snapshot.cursorX < 0 || snapshot.cursorY < 0) {
+      if (this.composing) this.input.style.opacity = "0";
       return;
     }
     const left = CONTENT_PADDING + snapshot.cursorX * this.metrics.width;
     const top = this.originY + snapshot.cursorY * this.metrics.height;
+    if (this.composing) {
+      const style = this.input.style;
+      style.opacity = this.focused && this.visible ? "1" : "0";
+      style.color = cssColor(snapshot.foreground);
+      style.backgroundColor = cssColor(snapshot.background);
+      // Let the field grow with the preedit, shifting left only at the right edge.
+      const gridWidth = this.cols * this.metrics.width;
+      const remaining = gridWidth - snapshot.cursorX * this.metrics.width;
+      style.maxWidth = `${gridWidth}px`;
+      style.transform = `translateX(min(0px, calc(${remaining}px - 100%)))`;
+    }
     if (left === this.inputLeft && top === this.inputTop) return;
     this.inputLeft = left;
     this.inputTop = top;
@@ -2231,8 +2348,11 @@ export class GhosttyTerminalSurface {
 
   private activatableLink(link: TerminalLinkWithRange): TerminalLinkWithRange | null {
     const canActivate = this.options.canActivateLink;
-    if (!canActivate || canActivate(link.text)) return link;
-    return link.fallback && canActivate(link.fallback.text) ? link.fallback : null;
+    if (!canActivate) return link;
+    for (let next: TerminalLinkWithRange | undefined = link; next; next = next.fallback) {
+      if (canActivate(next.text)) return next;
+    }
+    return null;
   }
 
   private validateLink(text: string): Promise<boolean> | undefined {

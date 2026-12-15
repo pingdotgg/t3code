@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -961,6 +962,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       socketUrl: string,
       descriptor: ExecutionEnvironmentDescriptor,
     ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
+    type OpenSocketOutcome = {
+      readonly result: Result.Result<
+        ReturnType<typeof authorized>,
+        RemoteEnvironmentAuthError | ConnectionAttemptError
+      >;
+      readonly staleRelayDescriptor: boolean;
+    };
     const first = yield* getDpopToken(input);
     const attemptScope = yield* Scope.Scope;
     const discovery = yield* Effect.cached(
@@ -969,7 +977,22 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const firstGateway = yield* Deferred.make<
       RemoteEnvironmentAuthError | ConnectionAttemptError
     >();
-    const openSocket = Effect.fnUntraced(function* (issued: typeof first, initial: boolean) {
+    const openSocket = Effect.fnUntraced(function* (
+      issued: typeof first,
+      initial: boolean,
+    ): Effect.fn.Return<OpenSocketOutcome, never> {
+      const known = directDescriptor ?? issued.descriptor;
+      if (known !== undefined && known.environmentId !== input.expectedEnvironmentId) {
+        return {
+          result: Result.fail(
+            environmentMismatchError({
+              expected: input.expectedEnvironmentId,
+              actual: known.environmentId,
+            }),
+          ),
+          staleRelayDescriptor: false,
+        } satisfies OpenSocketOutcome;
+      }
       const cachedPublic = issued.source !== "exchange" && endpoint === undefined;
       const retryOnGateway = <A>(
         first: Effect.Effect<A, RemoteEnvironmentAuthError | ConnectionAttemptError>,
@@ -1000,7 +1023,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         createDpopSocketUrl(issued.token, timeout, endpoint),
         createDpopSocketUrl(issued.token, undefined, endpoint),
       );
-      const known = directDescriptor ?? issued.descriptor;
       const descriptor =
         known === undefined
           ? retryOnGateway(
@@ -1014,14 +1036,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               ),
             )
           : Effect.succeed(known);
+      const mismatched = yield* Ref.make<ExecutionEnvironmentDescriptor | undefined>(undefined);
       const checked = descriptor.pipe(
-        Effect.filterOrFail(
-          (host) => host.environmentId === input.expectedEnvironmentId,
-          (host) =>
-            environmentMismatchError({
-              expected: input.expectedEnvironmentId,
-              actual: host.environmentId,
-            }),
+        Effect.tap((host) =>
+          host.environmentId !== input.expectedEnvironmentId
+            ? Ref.set(mismatched, host)
+            : Effect.void,
         ),
         Effect.map(Result.succeed),
         // An unexpected metadata response cannot explain a ticket failure on the same route.
@@ -1036,23 +1056,69 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ),
       );
       return yield* Effect.all([ticket, checked], { concurrency: "unbounded" }).pipe(
-        Effect.flatMap(([socketUrl, reading]) =>
-          Result.isSuccess(reading)
-            ? Effect.succeed(authorized(issued.token, socketUrl, reading.success))
-            : Effect.fail(reading.failure),
-        ),
+        Effect.flatMap(([socketUrl, reading]): Effect.Effect<OpenSocketOutcome, never> => {
+          if (Result.isFailure(reading)) {
+            return Effect.succeed({
+              result: Result.fail(reading.failure),
+              staleRelayDescriptor: false,
+            });
+          }
+          if (reading.success.environmentId !== input.expectedEnvironmentId) {
+            // A cached token has no descriptor; a mismatch after its ticket succeeds may come
+            // from a stale relay descriptor, so let the caller renew instead of blocking here.
+            return Effect.succeed({
+              result: Result.fail(
+                environmentMismatchError({
+                  expected: input.expectedEnvironmentId,
+                  actual: reading.success.environmentId,
+                }),
+              ),
+              staleRelayDescriptor: known === undefined,
+            });
+          }
+          return Effect.succeed({
+            result: Result.succeed(authorized(issued.token, socketUrl, reading.success)),
+            staleRelayDescriptor: false,
+          });
+        }),
         Effect.result,
+        Effect.flatMap((outcome): Effect.Effect<OpenSocketOutcome, never> =>
+          Result.isSuccess(outcome)
+            ? Effect.succeed(outcome.success)
+            : Ref.get(mismatched).pipe(
+                Effect.map((host): OpenSocketOutcome => ({
+                  result: Result.fail(
+                    host !== undefined
+                      ? environmentMismatchError({
+                          expected: input.expectedEnvironmentId,
+                          actual: host.environmentId,
+                        })
+                      : outcome.failure,
+                  ),
+                  staleRelayDescriptor: false,
+                })),
+              ),
+        ),
       );
     });
 
     const refreshed = yield* Effect.cached(
       Effect.gen(function* () {
         const selected = yield* getDpopToken(input, first.identity, discovery, first.token);
-        return { selected, socket: yield* openSocket(selected, false) };
+        const socket = yield* openSocket(selected, false);
+        return {
+          selected,
+          socket: socket.result,
+          staleRelayDescriptor: socket.staleRelayDescriptor,
+        };
       }),
     );
     const initial = openSocket(first, true).pipe(
-      Effect.map((socket) => ({ selected: first, socket })),
+      Effect.map((socket) => ({
+        selected: first,
+        socket: socket.result,
+        staleRelayDescriptor: socket.staleRelayDescriptor,
+      })),
     );
     let renewingSameAddress = false;
     const recoverStalled = Effect.gen(function* () {
@@ -1066,7 +1132,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* Effect.never;
       }
       if (!samePublicEndpoint(result.success.endpoint, first.token.endpoint))
-        return { selected: first, socket: Result.fail(gateway) };
+        return {
+          selected: first,
+          socket: Result.fail(gateway),
+          staleRelayDescriptor: false,
+        };
 
       renewingSameAddress = true;
       const renewing = yield* refreshed.pipe(Effect.forkIn(attemptScope));
@@ -1080,7 +1150,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* Effect.never;
       return next;
     });
-    let { selected, socket } = yield* first.source === "exchange" || endpoint !== undefined
+    let { selected, socket, staleRelayDescriptor } = yield* first.source === "exchange" ||
+    endpoint !== undefined
       ? initial
       : Effect.raceFirst(initial, recoverStalled).pipe(
           Effect.tapError(() =>
@@ -1093,7 +1164,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     if (selected.source !== "exchange" && Result.isFailure(socket)) {
       const failure = socket.failure;
       if (
-        failure._tag === "ConnectionBlockedError" ||
+        (failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) ||
         failure._tag === "ConnectionTransientError"
       ) {
         return yield* failure;
@@ -1107,13 +1178,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       // A gateway failure can make the endpoint stale while the credential still works over LAN.
       if (isEndpointUnavailable(failure)) {
         yield* markEndpointStale(selected.token);
-        ({ selected, socket } = yield* refreshed);
+        ({ selected, socket, staleRelayDescriptor } = yield* refreshed);
       } else if (
         renewingSameAddress &&
         selected === first &&
         failure._tag === "EnvironmentAuthInvalidError"
       ) {
-        ({ selected, socket } = yield* refreshed.pipe(
+        ({ selected, socket, staleRelayDescriptor } = yield* refreshed.pipe(
           Effect.tapError(() =>
             tokenLock.withPermits(1)(
               removeRejectedToken(input.expectedEnvironmentId, first.token.accessToken),
@@ -1129,7 +1200,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           selected.identity,
           discovery,
         );
-        socket = yield* openSocket(selected, false);
+        const opened = yield* openSocket(selected, false);
+        socket = opened.result;
+        staleRelayDescriptor = opened.staleRelayDescriptor;
       }
     }
     if (Result.isFailure(socket)) {

@@ -77,6 +77,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
+import { usePanelCopyReferenceShortcut } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import {
@@ -257,6 +258,12 @@ export function TrackerIssuesView({
   const { environments } = useEnvironments();
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
+  usePanelCopyReferenceShortcut({
+    panelRef,
+    fallbackEnvironmentId,
+    fallbackIssueUrl: search.issueUrl,
+    enabled: true,
+  });
 
   const savedDefaults = readIssueListPreferences();
   const who = search.who ?? savedDefaults.who;

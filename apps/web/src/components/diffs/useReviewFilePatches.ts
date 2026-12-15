@@ -106,8 +106,9 @@ export function useReviewFilePatches({
       });
       return added.length === 0 ? current : { scope, paths: [...previous, ...added] };
     });
-  const requestFile = (path: string) =>
+  const requestFile = useStableCallback((path: string) => {
     requestFiles([files.findIndex((file) => file.path === path)]);
+  });
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
         const result = patches.get(index);

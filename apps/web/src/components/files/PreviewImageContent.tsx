@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { useGT } from "gt-react";
 import { AttachmentImage } from "../media/AttachmentImage";
+import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText } from "./previewFailureMessages";
@@ -26,7 +27,7 @@ export default function PreviewImageContent(props: {
   const allowLargeFile = props.isLocalFile === true || loadAnyway || props.src.startsWith("blob:");
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0, src: props.src });
-  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
@@ -46,15 +47,50 @@ export default function PreviewImageContent(props: {
     update();
     return observeResize(node, update);
   }, [error]);
-  const fit = natural.width
-    ? Math.min(
-        1,
-        Math.max(1, viewport.width - 32) / natural.width,
-        Math.max(1, viewport.height - 32) / natural.height,
-      )
-    : 1;
+  const fit =
+    natural.width && viewport
+      ? Math.min(
+          1,
+          Math.max(1, viewport.width - 32) / natural.width,
+          Math.max(1, viewport.height - 32) / natural.height,
+        )
+      : 1;
   const scale = zoom ?? fit;
-  const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
+  // Several pinch events can land before a render, so each one scales the pending zoom.
+  const changeZoom = (factor: number) =>
+    setZoom((current) => Math.max(0.05, Math.min(8, (current ?? fit) * factor)));
+  // A trackpad pinch arrives as a ctrl wheel (Chromium, Electron) or as gesture events with a
+  // cumulative scale (Safari). Without these the browser zooms the whole app instead of the image.
+  const gestureScale = useRef(1);
+  const wheelZoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey || !natural.width) return;
+    event.preventDefault();
+    changeZoom(Math.exp(-Math.max(-25, Math.min(25, event.deltaY)) / 100));
+  });
+  const gestureZoom = useEffectEvent((event: Event) => {
+    if (!natural.width) return;
+    event.preventDefault();
+    const next = (event as Event & { scale?: number }).scale;
+    if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
+    if (event.type === "gesturechange") changeZoom(next / gestureScale.current);
+    gestureScale.current = next;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
+  useEffect(() => {
+    if (error) return;
+    const node = ref.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => wheelZoom(event);
+    const onGesture = (event: Event) => gestureZoom(event);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    node.addEventListener("gesturestart", onGesture, { passive: false });
+    node.addEventListener("gesturechange", onGesture, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", onWheel);
+      node.removeEventListener("gesturestart", onGesture);
+      node.removeEventListener("gesturechange", onGesture);
+    };
+  }, [error]);
   if (error)
     return (
       <FileSurfaceFailure
@@ -126,9 +162,11 @@ export default function PreviewImageContent(props: {
             onClick={() => setExpanded(true)}
           >
             <AttachmentImage
+              ref={cancelDetachedImage}
               name={props.name}
               mimeType={props.mimeType}
-              src={props.src}
+              // A discarded render never mounts, so it cannot cancel a download it started.
+              src={viewport ? props.src : undefined}
               allowLargeFile={allowLargeFile}
               alt={props.name}
               className="block max-w-none"

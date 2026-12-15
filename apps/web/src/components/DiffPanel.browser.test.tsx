@@ -4,10 +4,13 @@ import {
   CheckpointRef,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+  ExecutionResourceId,
   ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
+  WorkspaceRevisionId,
+  WorkspaceRootId,
   type AssetResource,
   type ClientSettings,
   type OrchestrationGetTurnDiffResult,
@@ -15,6 +18,7 @@ import {
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
   type ScopedThreadRef,
+  type ThreadWorkspaceRevision,
   type VcsListRefsResult,
   type VcsStatusResult,
 } from "@t3tools/contracts";
@@ -235,6 +239,7 @@ function preview(): ReviewDiffPreviewResult {
 function setup(failedBaseRef: string | null) {
   const reset = () => {
     useDiffPanelStore.setState({
+      selectedRepositoryByThreadKey: {},
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
@@ -757,6 +762,68 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   expect(statusReads).toBeGreaterThan(0);
   expect(localRefReads).toBe(0);
   expect(remoteRefReads).toBe(0);
+  expect(commitReads).toBe(0);
+
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await vi.waitFor(() => expect(commitReads).toBeGreaterThan(0));
+});
+
+it("syncs the primary repository slot before selecting a commit in a multi-repository workspace", async () => {
+  using context = setup("origin/orphan");
+  const primary = ExecutionResourceId.make("frontend");
+  const secondary = ExecutionResourceId.make("backend");
+  const primaryRootId = WorkspaceRootId.make("frontend-root");
+  const secondaryRootId = WorkspaceRootId.make("backend-root");
+  const workspace = {
+    id: WorkspaceRevisionId.make("revision-1"),
+    primaryRootId,
+    resources: [
+      { id: primary, checkoutRoot: "/workspace/frontend" },
+      { id: secondary, checkoutRoot: "/workspace/backend" },
+    ],
+    bindings: [
+      { rootId: primaryRootId, resourceId: primary },
+      { rootId: secondaryRootId, resourceId: secondary },
+    ],
+  } as unknown as ThreadWorkspaceRevision;
+  state.thread = { ...state.thread!, workspace };
+  state.commits = Atom.make(
+    AsyncResult.success({
+      commits: [
+        {
+          sha: "abc123",
+          subject: "Frontend commit",
+          committedAt: "2026-10-30T00:00:00Z",
+        },
+      ],
+      truncated: false,
+    } as never),
+  );
+
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Commits", exact: true }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: /Frontend commit/ }));
+
+  const threadKey = scopedThreadKey(context.threadRef);
+  await vi.waitFor(() => {
+    const store = useDiffPanelStore.getState();
+    expect(store.selectedRepositoryByThreadKey[threadKey]).toBe(primary);
+    expect(store.byThreadKey[`${threadKey}:repository:${primary}`]).toMatchObject({
+      kind: "commit",
+      sha: "abc123",
+    });
+  });
+  expect(useDiffPanelStore.getState().byThreadKey[threadKey]).toEqual({
+    kind: "branch",
+    baseRef: "origin/orphan",
+  });
 });
 
 it("defers listRefs queries until the base-ref picker is opened", async () => {

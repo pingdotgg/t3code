@@ -767,6 +767,52 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect(
+    "renews a cached token when a stale relay descriptor mismatches before its ticket succeeds",
+    () =>
+      Effect.gen(function* () {
+        const descriptorServed = Promise.withResolvers<void>();
+        const ticket = Promise.withResolvers<Response>();
+        let descriptorReads = 0;
+        const harness = yield* makeHarness({
+          initialToken: persistedToken(),
+          descriptor: () => {
+            if (++descriptorReads === 1) {
+              descriptorServed.resolve();
+              return Response.json({ ...DESCRIPTOR, environmentId: "stale-host" });
+            }
+            return Response.json(DESCRIPTOR);
+          },
+          responses: [
+            () => descriptorServed.promise.then(() => ticket.promise),
+            accessToken("renewed-access-token"),
+            websocketTicket("renewed-ticket"),
+          ],
+        });
+
+        const authorized = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          const attempt = yield* remote
+            .authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID })
+            .pipe(Effect.forkChild);
+          yield* Effect.promise(() => descriptorServed.promise);
+          ticket.resolve(websocketTicket("stale-ticket"));
+          return yield* Fiber.join(attempt);
+        }).pipe(Effect.provide(harness.layer));
+
+        expect(authorized.socketUrl).toContain("wsTicket=renewed-ticket");
+        expect(authorized.httpAuthorization).toMatchObject({
+          _tag: "Dpop",
+          accessToken: "renewed-access-token",
+        });
+        expect(authorized.descriptor).toMatchObject({ environmentId: ENVIRONMENT_ID });
+        expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
+        expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)?.accessToken).toBe(
+          "renewed-access-token",
+        );
+      }),
+  );
+
   it.effect("uses the T3 Connect token on a learned direct address without the relay", () =>
     Effect.gen(function* () {
       const cached = new TokenStore.RemoteDpopAccessToken({

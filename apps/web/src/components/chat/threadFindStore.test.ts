@@ -107,6 +107,13 @@ describe("findForMessageMatch", () => {
     ).toBe("résumé");
   });
 
+  it("opens on the longest word the snippet shows when it ends before the longest", () => {
+    // "configuración" follows past the snippet's end, and find cannot match it unaccented.
+    const cut = "Please fix the sidebar…";
+    expect(findForMessageMatch({ snippet: cut }, "fix configuracion").query).toBe("fix");
+    expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
+  });
+
   it("starts at the snippet's hit, which the message can hold earlier too", () => {
     const messageId = MessageId.make("message-1");
     const snippet = "…offer décafé, then café with dessert.";

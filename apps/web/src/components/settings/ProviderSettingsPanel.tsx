@@ -70,7 +70,7 @@ import {
 } from "@t3tools/shared/providerOrder";
 import { PlusIcon } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, plural, useGT, useMessages } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
@@ -1551,7 +1551,12 @@ export function EnvironmentProviderSettings({
                   )
                 }
               />
-              <span className="text-xs text-muted-foreground">{t("seconds")}</span>
+              <span className="text-xs text-muted-foreground">
+                {gt`${plural(
+                  { count: providerHealthRefreshIntervalSeconds },
+                  { one: "second", other: "seconds" },
+                )}`}
+              </span>
             </div>
           }
         />

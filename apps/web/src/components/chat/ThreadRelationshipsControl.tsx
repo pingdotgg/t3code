@@ -103,6 +103,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -272,7 +273,7 @@ function LineageTooltipContent(props: {
 }) {
   return (
     <>
-      <span data-privacy="title" className="block font-medium">
+      <span data-privacy="title" className="block font-medium" dir={textDirection(props.title)}>
         {props.title}
       </span>
       <span data-privacy={props.hintDataPrivacy} className="block text-muted-foreground">
@@ -671,14 +672,16 @@ export function ThreadRelationshipsPanel(props: {
         }),
   );
   const resolvedThreadTitles = threadTitles.data ?? {};
-  // Omitted and archived threads remain reachable; only a settled lookup proves one is gone.
+  // Transfers can outlive their endpoints, so wait for the lookup before rendering a transfer-only row.
   const visibleRelationships = relationshipRows.filter(
     ({ threadId, edge }) =>
       edge.kind === "subagent" ||
       !unlistedThreadIds.includes(threadId) ||
-      !threadTitles.isSuccess ||
-      threadTitles.isPending ||
-      Object.hasOwn(resolvedThreadTitles, threadId),
+      Object.hasOwn(resolvedThreadTitles, threadId) ||
+      ((!threadTitles.isSuccess || threadTitles.isPending) &&
+        (edge.kind !== "transfer" ||
+          graph.nodes.get(threadId)?.missing !== true ||
+          threadTitles.error !== null)),
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
@@ -1044,6 +1047,7 @@ export function ThreadRelationshipsPanel(props: {
           <span
             className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
             data-privacy="title"
+            dir={textDirection(threadTitle)}
           >
             {threadTitle}
           </span>

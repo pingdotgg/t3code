@@ -265,7 +265,7 @@ export function useOpenChangeRequestLink(
         resourceId,
       );
       const selection = selectThreadDiffPanelSelection(
-        useDiffPanelStore.getState().byThreadKey,
+        useDiffPanelStore.getState(),
         resolvedThreadRef,
         resourceId,
       );
@@ -298,7 +298,7 @@ export function useOpenChangeRequestLink(
               scopedThreadKey(resolvedThreadRef)
             ] !== selectedRepository ||
             selectThreadDiffPanelSelection(
-              useDiffPanelStore.getState().byThreadKey,
+              useDiffPanelStore.getState(),
               resolvedThreadRef,
               resourceId,
             ) !== selection

@@ -6,7 +6,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -24,7 +24,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useDiffPanelStore } from "../../diffPanelStore";
+import {
+  resolveThreadWorkspaceRepository,
+  selectThreadDiffPanelSelection,
+  useDiffPanelStore,
+} from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
@@ -124,11 +128,22 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const workspace = useQuietThreadShell(activeThreadRef)?.workspace;
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
     const { byThreadKey, toggle } = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
-    if (!diffAvailable && !surfaces.some((surface) => surface.kind === "diff")) return false;
+    const diffStore = useDiffPanelStore.getState();
+    const resolvedRepoId = resolveThreadWorkspaceRepository(
+      workspace,
+      diffStore.selectedRepositoryByThreadKey[scopedThreadKey(activeThreadRef)],
+    )?.id;
+    // Without a Git diff, only a retained tool-call diff still has something to show.
+    const retainsToolCallDiff =
+      surfaces.some((surface) => surface.kind === "diff") &&
+      selectThreadDiffPanelSelection(diffStore, activeThreadRef, resolvedRepoId).kind ===
+        "tool-call";
+    if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (!diffOpen) {
       onDiffPanelOpen?.();
     }
@@ -163,21 +178,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
-  const workspace = useQuietThreadShell(activeThreadRef)?.workspace;
   const selectDiffRepository = (resourceId?: import("@t3tools/contracts").ExecutionResourceId) => {
     if (!activeThreadRef || !workspace) return;
     const store = useDiffPanelStore.getState();
     const selected =
       resourceId ?? store.selectedRepositoryByThreadKey[scopedThreadKey(activeThreadRef)];
-    const target =
-      workspace.resources.find((resource) => resource.id === selected)?.id ??
-      workspace.bindings.find((binding) => binding.rootId === workspace.primaryRootId)?.resourceId;
+    const target = resolveThreadWorkspaceRepository(workspace, selected)?.id;
     if (target) store.selectRepository(activeThreadRef, target);
   };
   const addDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
     selectDiffRepository();
-    useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
+    useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
@@ -327,9 +339,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const moveRightPanelSurfacesStable = useStableCallback(moveRightPanelSurfaces);
   const copyRightPanelFilePath = (relativePath: string) => {
+    const cwd = gitCwd ?? activeProjectCwd;
     const clipboardPath = formatFilePathForClipboard(
-      relativePath,
-      resolvePathLinkTarget(relativePath, gitCwd ?? activeProjectCwd ?? ""),
+      cwd ? resolveWorkspaceFilePath(relativePath, cwd) : relativePath,
     );
     void writeTextToClipboard(clipboardPath).then(undefined, (error) => {
       toastManager.add(
@@ -352,6 +364,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
     if (!isServerThread || !activeThreadRef) return;
+    selectDiffRepository();
     useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();

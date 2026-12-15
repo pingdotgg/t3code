@@ -60,6 +60,11 @@ export function proposedPlanTitle(planMarkdown: string): string | null {
   );
 }
 
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
+}
+
 /** The separator line is a zero-based index into the returned Markdown. */
 export function displayedPlanMarkdown(planMarkdown: string): {
   markdown: string;

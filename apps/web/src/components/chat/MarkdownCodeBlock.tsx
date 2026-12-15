@@ -1,5 +1,6 @@
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
+import { useGT } from "gt-react";
 import React, { use, useEffect, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -24,6 +25,7 @@ import {
   createHighlightCacheKey,
   estimateHighlightedSize,
   extractFenceLanguage,
+  highlighterLanguageOf,
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -159,6 +161,7 @@ export function MarkdownCodeBlock({
   children: ReactNode;
 }) {
   const t = useUiTranslation();
+  const gt = useGT();
 
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({
     timeout: 1200,
@@ -176,7 +179,7 @@ export function MarkdownCodeBlock({
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrapped = wrapOverride ?? defaultWrapped;
   const wrapLabel = wrapped ? t("Disable line wrap") : t("Wrap lines");
-  const copyLabel = copied ? t("Copied") : t("Copy code");
+  const copyLabel = copied ? t("Copied") : gt({ context: "code block" })`Copy code`;
   const command = code.trim();
   const canRun =
     onRunShellCommand !== undefined &&
@@ -291,7 +294,7 @@ export function SuspenseShikiCodeBlock({
 }: SuspenseShikiCodeBlockProps) {
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
-  const language = extractFenceLanguage(className);
+  const language = highlighterLanguageOf(extractFenceLanguage(className));
   const cacheKey = createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.
