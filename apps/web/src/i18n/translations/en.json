@@ -12006,6 +12006,7 @@
   "34901bb929deb832": "Delete {name}",
   "58d9cedba566716c": "Add words, separated by commas",
   "8ce2d4078f890b77": "Add a word or phrase to the {label}",
+  "737f811fb42ce78d": "{label} entries",
   "6f40d219fdbe4ae9": "Alias for {term}",
   "1b452bbc834775e2": "Misspelling",
   "2eeb89c6e132a5ba": "Add an alias for {term}",
@@ -12066,8 +12067,8 @@
   "5c3711f9ed600d2a": "Transcribe with",
   "dccbcc6f313dea7e": "{label} can’t transcribe audio locally. Choose another destination.",
   "817dbf1c068b62e7": "Where your speech is turned into text.",
-  "710d3e4f0243014c": "Chosen environment (unavailable)",
   "61088464d1b7174d": "unavailable environment",
+  "710d3e4f0243014c": "Chosen environment (unavailable)",
   "800966eb58181745": "Checking which languages the model supports…",
   "2b3e8ee4f31d1433": "Automatic uses your Mac’s language. The first use of a language downloads it.",
   "71184e5a54a69f1d": "The provider detects your language automatically.",
@@ -12086,6 +12087,7 @@
   "e1e054a313ece9d0": "Dictionary",
   "79c4100c78265c98": "Your dictionary",
   "52da2d9f926e4ede": "Names and terms to spell your way, saved on this device.",
+  "30dbd0a74751e1f8": "dictionary",
   "8116a7b3d9726213": "Clean up transcripts",
   "6685da9a88415184": "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
   "bb43ac92ca9fb017": "Instructions",
@@ -12118,6 +12120,27 @@
   "790951b4fc82052f": "Test model",
   "a3eda37e8d337ebb": "Say a sentence. Cleanup is skipped, so you see exactly what the model heard.",
   "c613b9c5d54f3c91": "Refresh microphones",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "1119a2b45988a069": "On this Mac",
   "23196cabaa71f1da": "On an environment",
   "3ba49a214600d0ac": [

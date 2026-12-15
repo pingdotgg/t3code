@@ -11996,6 +11996,7 @@
   "34901bb929deb832": "Supprimer {name}",
   "58d9cedba566716c": "Ajoutez des mots, séparés par des virgules",
   "8ce2d4078f890b77": "Ajouter un mot ou une expression au {label}",
+  "737f811fb42ce78d": "Entrées du {label}",
   "6f40d219fdbe4ae9": "Alias de {term}",
   "1b452bbc834775e2": "Faute d’orthographe",
   "2eeb89c6e132a5ba": "Ajouter un alias pour {term}",
@@ -12056,8 +12057,8 @@
   "5c3711f9ed600d2a": "Transcrire avec",
   "dccbcc6f313dea7e": "{label} ne peut pas transcrire l’audio localement. Choisissez une autre destination.",
   "817dbf1c068b62e7": "Où votre parole est convertie en texte.",
-  "710d3e4f0243014c": "Environnement choisi (indisponible)",
   "61088464d1b7174d": "environnement indisponible",
+  "710d3e4f0243014c": "Environnement choisi (indisponible)",
   "800966eb58181745": "Vérification des langues prises en charge par le modèle…",
   "2b3e8ee4f31d1433": "Automatique utilise la langue de votre Mac. Une langue est téléchargée à sa première utilisation.",
   "71184e5a54a69f1d": "Le fournisseur détecte automatiquement votre langue.",
@@ -12076,6 +12077,7 @@
   "e1e054a313ece9d0": "Dictionnaire",
   "79c4100c78265c98": "Votre dictionnaire",
   "52da2d9f926e4ede": "Noms et termes à orthographier à votre façon, enregistrés sur cet appareil.",
+  "30dbd0a74751e1f8": "dictionnaire",
   "8116a7b3d9726213": "Nettoyer les transcriptions",
   "6685da9a88415184": "Désactivé par défaut. Envoie la transcription et le texte du brouillon voisin, jamais l’audio, au modèle de nettoyage.",
   "bb43ac92ca9fb017": "Instructions",
@@ -12108,6 +12110,25 @@
   "790951b4fc82052f": "Tester le modèle",
   "a3eda37e8d337ebb": "Dites une phrase. Le nettoyage est ignoré, vous voyez donc exactement ce que le modèle a entendu.",
   "c613b9c5d54f3c91": "Actualiser les microphones",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "1119a2b45988a069": "Sur ce Mac",
   "23196cabaa71f1da": "Dans un environnement",
   "3ba49a214600d0ac": [

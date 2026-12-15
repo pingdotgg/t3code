@@ -12004,6 +12004,7 @@
   "34901bb929deb832": "Ta bort {name}",
   "58d9cedba566716c": "Lägg till ord, avgränsade med kommatecken",
   "8ce2d4078f890b77": "Lägg till ett ord eller en fras i {label}",
+  "737f811fb42ce78d": "Poster i {label}",
   "6f40d219fdbe4ae9": "Alias för {term}",
   "1b452bbc834775e2": "Felstavning",
   "2eeb89c6e132a5ba": "Lägg till ett alias för {term}",
@@ -12064,8 +12065,8 @@
   "5c3711f9ed600d2a": "Transkribera med",
   "dccbcc6f313dea7e": "{label} kan inte transkribera ljud lokalt. Välj ett annat mål.",
   "817dbf1c068b62e7": "Var ditt tal omvandlas till text.",
-  "710d3e4f0243014c": "Vald miljö (inte tillgänglig)",
   "61088464d1b7174d": "miljö som inte är tillgänglig",
+  "710d3e4f0243014c": "Vald miljö (inte tillgänglig)",
   "800966eb58181745": "Kontrollerar vilka språk modellen stöder…",
   "2b3e8ee4f31d1433": "Automatiskt använder din Macs språk. Ett språk hämtas första gången det används.",
   "71184e5a54a69f1d": "Leverantören identifierar ditt språk automatiskt.",
@@ -12084,6 +12085,7 @@
   "e1e054a313ece9d0": "Ordlista",
   "79c4100c78265c98": "Din ordlista",
   "52da2d9f926e4ede": "Namn och termer som ska stavas på ditt sätt, sparade på den här enheten.",
+  "30dbd0a74751e1f8": "ordlistan",
   "8116a7b3d9726213": "Rensa transkriptioner",
   "6685da9a88415184": "Av som standard. Skickar transkriptionen och närliggande utkasttext, aldrig ljud, till rensningsmodellen.",
   "bb43ac92ca9fb017": "Instruktioner",
@@ -12116,6 +12118,25 @@
   "790951b4fc82052f": "Testa modell",
   "a3eda37e8d337ebb": "Säg en mening. Rensningen hoppas över, så du ser exakt vad modellen hörde.",
   "c613b9c5d54f3c91": "Uppdatera mikrofoner",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "1119a2b45988a069": "På den här Macen",
   "23196cabaa71f1da": "I en miljö",
   "3ba49a214600d0ac": [

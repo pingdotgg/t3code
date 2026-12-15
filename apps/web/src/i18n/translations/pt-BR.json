@@ -11996,6 +11996,7 @@
   "34901bb929deb832": "Excluir {name}",
   "58d9cedba566716c": "Adicione palavras separadas por vírgulas",
   "8ce2d4078f890b77": "Adicionar uma palavra ou frase ao {label}",
+  "737f811fb42ce78d": "Entradas do {label}",
   "6f40d219fdbe4ae9": "Alias de {term}",
   "1b452bbc834775e2": "Erro de grafia",
   "2eeb89c6e132a5ba": "Adicionar um alias para {term}",
@@ -12056,8 +12057,8 @@
   "5c3711f9ed600d2a": "Transcrever com",
   "dccbcc6f313dea7e": "{label} não consegue transcrever áudio localmente. Escolha outro destino.",
   "817dbf1c068b62e7": "Onde sua fala é convertida em texto.",
-  "710d3e4f0243014c": "Ambiente escolhido (indisponível)",
   "61088464d1b7174d": "ambiente indisponível",
+  "710d3e4f0243014c": "Ambiente escolhido (indisponível)",
   "800966eb58181745": "Verificando quais idiomas o modelo suporta…",
   "2b3e8ee4f31d1433": "Automático usa o idioma do seu Mac. Um idioma é baixado no primeiro uso.",
   "71184e5a54a69f1d": "O provedor detecta seu idioma automaticamente.",
@@ -12076,6 +12077,7 @@
   "e1e054a313ece9d0": "Dicionário",
   "79c4100c78265c98": "Seu dicionário",
   "52da2d9f926e4ede": "Nomes e termos para escrever do seu jeito, salvos neste dispositivo.",
+  "30dbd0a74751e1f8": "dicionário",
   "8116a7b3d9726213": "Limpar transcrições",
   "6685da9a88415184": "Desativado por padrão. Envia a transcrição e o texto próximo do rascunho, nunca o áudio, ao modelo de limpeza.",
   "bb43ac92ca9fb017": "Instruções",
@@ -12108,6 +12110,25 @@
   "790951b4fc82052f": "Testar modelo",
   "a3eda37e8d337ebb": "Diga uma frase. A limpeza é ignorada, então você vê exatamente o que o modelo ouviu.",
   "c613b9c5d54f3c91": "Atualizar microfones",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "1119a2b45988a069": "Neste Mac",
   "23196cabaa71f1da": "Em um ambiente",
   "3ba49a214600d0ac": [

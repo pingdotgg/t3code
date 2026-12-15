@@ -11996,6 +11996,7 @@
   "34901bb929deb832": "{name} löschen",
   "58d9cedba566716c": "Wörter hinzufügen, durch Kommas getrennt",
   "8ce2d4078f890b77": "Ein Wort oder eine Phrase zu {label} hinzufügen",
+  "737f811fb42ce78d": "{label}: Einträge",
   "6f40d219fdbe4ae9": "Alias für {term}",
   "1b452bbc834775e2": "Falschschreibung",
   "2eeb89c6e132a5ba": "Alias für {term} hinzufügen",
@@ -12056,8 +12057,8 @@
   "5c3711f9ed600d2a": "Transkribieren mit",
   "dccbcc6f313dea7e": "{label} kann Audio nicht lokal transkribieren. Wähle ein anderes Ziel.",
   "817dbf1c068b62e7": "Wo deine Sprache in Text umgewandelt wird.",
-  "710d3e4f0243014c": "Gewählte Umgebung (nicht verfügbar)",
   "61088464d1b7174d": "nicht verfügbare Umgebung",
+  "710d3e4f0243014c": "Gewählte Umgebung (nicht verfügbar)",
   "800966eb58181745": "Prüfe, welche Sprachen das Modell unterstützt…",
   "2b3e8ee4f31d1433": "„Automatisch“ verwendet die Sprache deines Mac. Bei der ersten Verwendung einer Sprache wird sie geladen.",
   "71184e5a54a69f1d": "Der Anbieter erkennt deine Sprache automatisch.",
@@ -12076,6 +12077,7 @@
   "e1e054a313ece9d0": "Wörterbuch",
   "79c4100c78265c98": "Dein Wörterbuch",
   "52da2d9f926e4ede": "Namen und Begriffe in deiner Schreibweise, auf diesem Gerät gespeichert.",
+  "30dbd0a74751e1f8": "Wörterbuch",
   "8116a7b3d9726213": "Transkripte bereinigen",
   "6685da9a88415184": "Standardmäßig aus. Sendet das Transkript und angrenzenden Entwurfstext, nie Audio, an das Bereinigungsmodell.",
   "bb43ac92ca9fb017": "Anweisungen",
@@ -12109,6 +12111,25 @@
   "790951b4fc82052f": "Modell testen",
   "a3eda37e8d337ebb": "Sprich einen Satz. Die Bereinigung wird übersprungen, damit du genau siehst, was das Modell gehört hat.",
   "c613b9c5d54f3c91": "Mikrofone aktualisieren",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "1119a2b45988a069": "Auf diesem Mac",
   "23196cabaa71f1da": "In einer Umgebung",
   "3ba49a214600d0ac": [

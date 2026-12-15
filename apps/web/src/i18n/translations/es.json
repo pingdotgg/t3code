@@ -11991,6 +11991,7 @@
   "34901bb929deb832": "Eliminar {name}",
   "58d9cedba566716c": "Añade palabras separadas por comas",
   "8ce2d4078f890b77": "Añadir una palabra o frase a {label}",
+  "737f811fb42ce78d": "Entradas del {label}",
   "6f40d219fdbe4ae9": "Alias de {term}",
   "1b452bbc834775e2": "Error ortográfico",
   "2eeb89c6e132a5ba": "Añadir un alias para {term}",
@@ -12051,8 +12052,8 @@
   "5c3711f9ed600d2a": "Transcribir con",
   "dccbcc6f313dea7e": "{label} no puede transcribir audio localmente. Elige otro destino.",
   "817dbf1c068b62e7": "Dónde se convierte tu voz en texto.",
-  "710d3e4f0243014c": "Entorno elegido (no disponible)",
   "61088464d1b7174d": "entorno no disponible",
+  "710d3e4f0243014c": "Entorno elegido (no disponible)",
   "800966eb58181745": "Comprobando qué idiomas admite el modelo…",
   "2b3e8ee4f31d1433": "Automático usa el idioma de tu Mac. La primera vez que se usa un idioma, se descarga.",
   "71184e5a54a69f1d": "El proveedor detecta tu idioma automáticamente.",
@@ -12071,6 +12072,7 @@
   "e1e054a313ece9d0": "Diccionario",
   "79c4100c78265c98": "Tu diccionario",
   "52da2d9f926e4ede": "Nombres y términos que se escriben a tu manera, guardados en este dispositivo.",
+  "30dbd0a74751e1f8": "diccionario",
   "8116a7b3d9726213": "Limpiar transcripciones",
   "6685da9a88415184": "Desactivado por defecto. Envía la transcripción y el texto cercano del borrador, nunca el audio, al modelo de limpieza.",
   "bb43ac92ca9fb017": "Instrucciones",
@@ -12103,6 +12105,25 @@
   "790951b4fc82052f": "Probar modelo",
   "a3eda37e8d337ebb": "Di una frase. Se omite la limpieza, así que ves exactamente lo que oyó el modelo.",
   "c613b9c5d54f3c91": "Actualizar micrófonos",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "1119a2b45988a069": "En este Mac",
   "23196cabaa71f1da": "En un entorno",
   "3ba49a214600d0ac": [
