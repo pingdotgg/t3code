@@ -45,6 +45,7 @@ import {
   type ForgeEnvironment,
   forgeEnvironmentsAtom,
   issues,
+  formatQueryError,
   mergedIssueLists,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -209,9 +210,10 @@ function issueListModel(input: {
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const groups = groupIssues(held, query, input.projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
+  const error = list.failure === null ? null : formatQueryError(list.failure, m);
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
-    ...(entries.length > 0 && list.error ? [list.error] : []),
+    ...(entries.length > 0 && error ? [error] : []),
     ...groups.flatMap((group) => [
       ...(group.tracker.configured
         ? []
@@ -221,11 +223,11 @@ function issueListModel(input: {
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),
   ];
-  const emptyMessage = list.error
+  const emptyMessage = error
     ? {
         icon: "exclamationmark.triangle",
         title: m(msg("Couldn't load issues")),
-        detail: list.error,
+        detail: error,
       }
     : scopedReachable.length > 0
       ? {

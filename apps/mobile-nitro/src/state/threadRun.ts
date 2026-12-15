@@ -29,10 +29,16 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
+import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -79,6 +85,21 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   };
 }
 
+/** Arms the iOS Live Activity for work just started on `ref`, titled from its shell and project. */
+export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const project = shell
+    ? appAtomRegistry
+        .get(environmentProjects.projectsAtom)
+        .find((entry) => entry.environmentId === ref.environmentId && entry.id === shell.projectId)
+    : undefined;
+  armLiveActivityForLocalWork({
+    environmentId: ref.environmentId,
+    threadTitle: shell?.title || fallbackTitle,
+    projectTitle: project?.title ?? "",
+  });
+}
+
 export function stopThread(ref: ThreadRef, runId: RunId) {
   return runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
     environmentId: ref.environmentId,
@@ -87,9 +108,9 @@ export function stopThread(ref: ThreadRef, runId: RunId) {
 }
 
 /** apps/mobile's Resume: continues a stopped or usage-limited run, else releases the held queue. */
-export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
+export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
@@ -97,7 +118,7 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
     (request: W) =>
       runAtomCommand(appAtomRegistry, atom, request);
-  return resumeThread({
+  const result = await resumeThread({
     thread: {
       environmentId: ref.environmentId,
       id: ref.threadId,
@@ -116,13 +137,17 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
   });
+  if (result._tag === "Success") armLiveActivityForThread(ref);
+  return result;
 }
 
-export function resumeQueue(ref: ThreadRef) {
-  return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
+export async function resumeQueue(ref: ThreadRef) {
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId },
   });
+  if (result._tag === "Success") armLiveActivityForThread(ref);
+  return result;
 }
 
 /** The queue sheet's Send now: starts the run when the thread is idle, else steers it in. */

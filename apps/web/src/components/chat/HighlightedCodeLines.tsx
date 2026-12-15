@@ -36,11 +36,15 @@ export function HighlightedCodeLines({ root }: { root: HighlightedRoot }) {
     cloneElement(
       elementShell(code),
       undefined,
-      code.children.map((node, index) => (
-        // Appending tokens and lines preserves line positions.
-        // oxlint-disable-next-line react/no-array-index-key
-        <HighlightedLine key={index} node={node} />
-      )),
+      code.children.map((node, index) =>
+        node.type === "text" ? (
+          node.value
+        ) : (
+          // Appending tokens and lines preserves line positions.
+          // oxlint-disable-next-line react/no-array-index-key
+          <HighlightedLine key={index} node={node} />
+        ),
+      ),
     ),
   );
 }
