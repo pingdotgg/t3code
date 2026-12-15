@@ -3,6 +3,7 @@ import {
   EDITORS,
   EditorId,
   EnvironmentAuthorizationError,
+  isWorkspaceEditor,
   EnvironmentId,
 } from "@t3tools/contracts";
 import {
@@ -60,19 +61,24 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   }
 }
 
+// Workspace editors open only from an explicit pick in a matching workspace.
+const defaultableEditors = (editors: ReadonlyArray<EditorId>) =>
+  editors.filter((id) => !isWorkspaceEditor(id));
+
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
 
+  const candidates = defaultableEditors(availableEditors);
   const effectiveEditor =
-    lastEditor && availableEditors.includes(lastEditor)
+    lastEditor && candidates.includes(lastEditor)
       ? lastEditor
-      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
+      : (EDITORS.find((editor) => candidates.includes(editor.id))?.id ?? null);
 
   return [effectiveEditor, setLastEditor] as const;
 }
 
 function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
-  const availableEditorIds = new Set(availableEditors);
+  const availableEditorIds = new Set(defaultableEditors(availableEditors));
   let stored: EditorId | null = null;
   try {
     stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);

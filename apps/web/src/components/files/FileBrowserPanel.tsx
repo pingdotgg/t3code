@@ -191,7 +191,7 @@ export default function FileBrowserPanel({
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
-  const fileContextMenu = useFileContextMenu(environmentId);
+  const fileContextMenu = useFileContextMenu(environmentId, cwd);
   const downloadFile = useFileDownload(environmentId);
   const {
     entries: directoryEntries,

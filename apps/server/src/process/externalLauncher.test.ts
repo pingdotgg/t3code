@@ -256,6 +256,50 @@ it.effect.skipIf(windowsHost)(
 );
 
 it.effect.skipIf(windowsHost)(
+  "offers Obsidian only when its app is installed and opens it through its URL handler",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-obsidian-bin-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-obsidian-home-" });
+      yield* fs.writeFileString(path.join(bin, "open"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "open"), 0o755);
+      const spawned: ChildProcess.StandardCommand[] = [];
+      const run = <A, E>(effect: Effect.Effect<A, E, ExternalLauncher.ExternalLauncher>) =>
+        effect.pipe(
+          Effect.provide(
+            layerTest({
+              platform: "darwin",
+              env: { PATH: bin, HOME: home },
+              onSpawn: (command) => spawned.push(command),
+            }),
+          ),
+          Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
+        );
+      const resolveEditors = ExternalLauncher.ExternalLauncher.pipe(
+        Effect.flatMap((launcher) => launcher.resolveAvailableEditors()),
+      );
+
+      assert.notInclude(yield* run(resolveEditors), "obsidian");
+      yield* fs.makeDirectory(path.join(home, "Applications", "Obsidian.app"), { recursive: true });
+      assert.include(yield* run(resolveEditors), "obsidian");
+
+      yield* run(
+        ExternalLauncher.ExternalLauncher.pipe(
+          Effect.flatMap((launcher) =>
+            launcher.launchEditor({ editor: "obsidian", cwd: "~/vault/Daily note #1.md" }),
+          ),
+        ),
+      );
+      assert.deepEqual(
+        spawned.map((command) => [command.command, ...command.args]),
+        [["open", "obsidian://open?path=%2FUsers%2Fserver%2Fvault%2FDaily%20note%20%231.md"]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
   "launched browsers and editors do not inherit ELECTRON_RUN_AS_NODE",
   () =>
     Effect.gen(function* () {

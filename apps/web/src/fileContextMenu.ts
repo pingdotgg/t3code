@@ -26,6 +26,7 @@ import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
+import { useEditorsForWorkspace } from "./workspaceEditors";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
@@ -110,7 +111,7 @@ function buildFileContextMenuItems(input: {
   return items;
 }
 
-export function useFileContextMenu(environmentId: EnvironmentId | null) {
+export function useFileContextMenu(environmentId: EnvironmentId | null, workspaceRoot?: string) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const resolve = useMessages();
@@ -124,8 +125,13 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
+  const hostEditors = useEditorsForWorkspace(
+    environmentId,
+    isLocalExec ? (localEditors ?? []) : [],
+    workspaceRoot,
+  );
   const availableEditors = isLocalExec
-    ? (localEditors ?? [])
+    ? hostEditors
     : mode === "remote-links"
       ? remoteCapableEditors
       : [];
@@ -230,8 +236,11 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 }
 
-export function useFileContextMenuHandler(environmentId: EnvironmentId | null) {
-  const contextMenu = useFileContextMenu(environmentId);
+export function useFileContextMenuHandler(
+  environmentId: EnvironmentId | null,
+  workspaceRoot?: string,
+) {
+  const contextMenu = useFileContextMenu(environmentId, workspaceRoot);
   return (
     target: FileContextMenuTarget,
     event?: Pick<MouseEvent, "type" | "button" | "detail" | "clientX" | "clientY">,
