@@ -337,6 +337,20 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
     expect(parseMarkdownFileLink(text)).toBeNull();
   });
+
+  it.each([
+    ["Makefile:12", true],
+    ["Pipfile:10-20", true],
+    ["Dockerfile#L5", true],
+    ["README:3:7", true],
+    ["Makefile", false],
+    ["MyMakefile:12", false],
+    ["MakefileMakefile:12", false],
+    ["TODO:12", false],
+  ])("links the root file %s in inline code only where the web client does", (text, linked) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(linked);
+    expect(parseMarkdownFileLink(inlineCodeFilePathCandidate(text) ?? "") !== null).toBe(linked);
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
