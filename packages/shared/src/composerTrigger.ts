@@ -1,3 +1,7 @@
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "./composerContextReferences.ts";
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -225,13 +229,19 @@ export function isClearComposerCommand(text: string): boolean {
 /**
  * `/side [prompt]`, or its alias `/btw [prompt]`, at the start of a line. The command and the text
  * after it are the side chat's; `mainText`, the lines before it, still goes to the thread.
+ *
+ * After thread text, attachments and context stay with the thread: a chip below the `/side` line
+ * moves to the end of `mainText`, and the side chat's question keeps only its label.
  */
 export function parseSideChatCommand(text: string): { prompt: string; mainText: string } | null {
   const match = /^[^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/im.exec(text);
-  return match
-    ? {
-        prompt: trimMessageText(match[1] ?? ""),
-        mainText: trimMessageText(text.slice(0, match.index)),
-      }
-    : null;
+  if (!match) return null;
+  const prompt = trimMessageText(match[1] ?? "");
+  const mainText = trimMessageText(text.slice(0, match.index));
+  if (mainText === "") return { prompt, mainText };
+  const moved = collectComposerContextReferences(prompt).map((reference) => reference.source);
+  return {
+    prompt: trimMessageText(replaceComposerContextReferences(prompt, ({ label }) => label)),
+    mainText: moved.length === 0 ? mainText : `${mainText}\n\n${moved.join(" ")}`,
+  };
 }

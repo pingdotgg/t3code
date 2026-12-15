@@ -923,6 +923,8 @@ export function Composer(props: {
   });
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
+  const openSideChat = (ref: ScopedThreadRef) =>
+    navigation.push("Thread", { ...ref, title: m(msg("Side chat")), subtitle: "" });
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
     if (!canSend || startingSplitSideChat.current || !attachmentsCurrent()) return;
@@ -1009,6 +1011,7 @@ export function Composer(props: {
     ) {
       setFreshSessionPending(composerKey, true);
       clearDraft();
+      if (splitSideChat) openSideChat(splitSideChat);
       return;
     }
     const feedbackCommand =
@@ -1018,6 +1021,7 @@ export function Composer(props: {
     if (feedbackCommand) {
       if (local.activeProviderThreadId === null) {
         void showAlert("Start a Codex thread first", "Send a message before you submit feedback.");
+        if (splitSideChat) openSideChat(splitSideChat);
         return;
       }
       void sendCodexFeedback({
@@ -1027,6 +1031,7 @@ export function Composer(props: {
         reason: feedbackCommand,
         clearDraft,
       });
+      if (splitSideChat) openSideChat(splitSideChat);
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
@@ -1160,9 +1165,7 @@ export function Composer(props: {
     }
     settle(failure);
     // Opened once the thread's text is in, so a failure to send it shows here first.
-    if (splitSideChat && failure === null) {
-      navigation.push("Thread", { ...splitSideChat, title: m(msg("Side chat")), subtitle: "" });
-    }
+    if (splitSideChat && failure === null) openSideChat(splitSideChat);
   };
 
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);

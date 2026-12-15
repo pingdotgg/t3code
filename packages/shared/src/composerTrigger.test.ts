@@ -222,6 +222,16 @@ describe("parseSideChatCommand", () => {
     });
   });
 
+  it("keeps a split's chips with the thread and their labels in the side question", () => {
+    const chip = "[notes.md](t3-context://v1/file/ctx_3)";
+    expect(parseSideChatCommand(`fix the link\n/side what is in ${chip}?`)).toEqual({
+      prompt: "what is in notes.md?",
+      mainText: `fix the link\n\n${chip}`,
+    });
+    // A whole-message `/side` keeps its chips, which go to the side chat.
+    expect(parseSideChatCommand(`/side what is in ${chip}?`)?.prompt).toBe(`what is in ${chip}?`);
+  });
+
   it("ignores /side inside a line", () => {
     expect(parseSideChatCommand("rename /side to /aside")).toBeNull();
     expect(parseSideChatCommand("open\n/side/panel.ts")).toBeNull();

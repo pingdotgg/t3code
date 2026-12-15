@@ -532,6 +532,20 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ threadId: "thread", text: "fix the link" }),
     );
+
+    // A chip below the `/side` line stays with the thread; the question keeps its label.
+    vi.clearAllMocks();
+    const chip = "[notes.md](t3-context://v1/file/ctx_3)";
+    state.draft = { ...state.draft, text: `fix the link\n/side what is in ${chip}?` };
+    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBe("message");
+    expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ text: "what is in notes.md?" }),
+      expect.anything(),
+    );
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: `fix the link\n\n${chip}` }),
+    );
   });
 
   it("rechecks a retained send callback before clearing or queueing the draft", async () => {
