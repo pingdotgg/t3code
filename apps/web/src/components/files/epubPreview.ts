@@ -280,8 +280,8 @@ function navLabelText(node: XmlNode): string {
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
   if (node.name === "ruby") return rubyText(node, navLabelText);
-  // A MathML annotation holds the formula's source (TeX), which the page never shows, nor an SVG's
-  // metadata or style sheet.
+  // The page never shows a MathML annotation (the formula's TeX source) or an SVG's metadata and
+  // style sheet.
   if (/^(?:annotation(?:-xml)?|metadata|style)$/.test(tagName(node))) return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
