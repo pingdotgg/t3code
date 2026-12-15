@@ -1,7 +1,8 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { msg, useGT, useMessages } from "gt-react";
-import { BotIcon, BotOffIcon } from "lucide-react";
+import { BotIcon, BotOffIcon, ListIcon, ListTreeIcon } from "lucide-react";
 
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
@@ -80,6 +81,24 @@ export function SidebarAgentThreadsToggle(props: {
       onClick={() => props.onShownChange(!props.shown)}
     >
       {props.shown ? <BotIcon className="size-4" /> : <BotOffIcon className="size-4" />}
+    </SidebarHeaderIconButton>
+  );
+}
+
+/** Turns the Labs boring sidebar (project folders) on and off, once Labs is accepted. */
+export function SidebarBoringSidebarToggle() {
+  const gt = useGT();
+  const enabled = useClientSettings((settings) =>
+    settings.labsWarningAccepted ? settings.boringSidebarEnabled : null,
+  );
+  if (enabled === null) return null;
+  return (
+    <SidebarHeaderIconButton
+      label={enabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`}
+      aria-pressed={enabled}
+      onClick={() => updateClientSettings({ boringSidebarEnabled: !enabled })}
+    >
+      {enabled ? <ListTreeIcon className="size-4" /> : <ListIcon className="size-4" />}
     </SidebarHeaderIconButton>
   );
 }

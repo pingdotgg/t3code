@@ -290,7 +290,11 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
-import { SidebarAgentThreadsToggle, SidebarThreadTabs } from "./sidebar/SidebarThreadTabs";
+import {
+  SidebarAgentThreadsToggle,
+  SidebarBoringSidebarToggle,
+  SidebarThreadTabs,
+} from "./sidebar/SidebarThreadTabs";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -3780,19 +3784,22 @@ export default function Sidebar({
                     onShownChange={setPersistedShowAgentStartedThreads}
                   />
                 ) : (
-                  <SidebarProjectScopeMenu
-                    scopeGroups={scopeGroups}
-                    scopedProjectGroups={scopedProjectGroups}
-                    projectScopeKeys={projectScopeKeys}
-                    showProjectEnvironments={showProjectEnvironments}
-                    primaryEnvironmentId={primaryEnvironmentId}
-                    environmentMachineById={environmentMachineById}
-                    keybindings={keybindings}
-                    onSetProjectScopeKeys={setProjectScopeKeys}
-                    onToggleProjectScopeKey={toggleProjectScopeKey}
-                    onOpenProjectSettings={openProjectSettings}
-                    onOpenAddProject={openAddProjectCommandPalette}
-                  />
+                  <>
+                    <SidebarBoringSidebarToggle />
+                    <SidebarProjectScopeMenu
+                      scopeGroups={scopeGroups}
+                      scopedProjectGroups={scopedProjectGroups}
+                      projectScopeKeys={projectScopeKeys}
+                      showProjectEnvironments={showProjectEnvironments}
+                      primaryEnvironmentId={primaryEnvironmentId}
+                      environmentMachineById={environmentMachineById}
+                      keybindings={keybindings}
+                      onSetProjectScopeKeys={setProjectScopeKeys}
+                      onToggleProjectScopeKey={toggleProjectScopeKey}
+                      onOpenProjectSettings={openProjectSettings}
+                      onOpenAddProject={openAddProjectCommandPalette}
+                    />
+                  </>
                 )
               }
               onNewThread={handleNewThreadClick}
