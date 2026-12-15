@@ -400,3 +400,21 @@ it.live("gives each block its own words' direction and isolates inline code, as 
     expect(arabic?.querySelector("code")?.getAttribute("dir")).toBe("ltr");
   }),
 );
+
+it.live("keeps prose direction separate from inline math, as apps/web", () =>
+  Effect.gen(function* () {
+    const dirOf = (markdown: string) =>
+      Effect.gen(function* () {
+        const container = yield* mount(markdown);
+        yield* Effect.promise(() =>
+          expectElement
+            .poll(() => container.querySelector("[data-markdown-math]") !== null)
+            .toBe(true),
+        );
+        return container.querySelector("p, ul")?.getAttribute("dir");
+      });
+    expect(yield* dirOf("المتغيرات $a$، $b$، $c$")).toBe("rtl");
+    expect(yield* dirOf("- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$")).toBe("rtl");
+    expect(yield* dirOf("١٠ - $x$ = ٧؟")).toBe("ltr");
+  }),
+);
