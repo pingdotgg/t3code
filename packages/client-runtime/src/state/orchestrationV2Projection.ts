@@ -37,11 +37,20 @@ const arrayReplacements = new WeakMap<
   WeakMap<ReadonlyArray<unknown>, number>
 >();
 
+const arraySingleAppends = new WeakMap<ReadonlyArray<unknown>, WeakSet<ReadonlyArray<unknown>>>();
+
 export function getProjectionArrayReplacementIndex(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
 ): number | undefined {
   return arrayReplacements.get(previous)?.get(next);
+}
+
+export function isProjectionArraySingleAppend(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+): boolean {
+  return arraySingleAppends.get(previous)?.has(next) === true;
 }
 
 export function recordProjectionArrayReplacement(
@@ -56,6 +65,25 @@ export function recordProjectionArrayReplacement(
     arrayReplacements.set(previous, replacements);
   }
   replacements.set(next, index);
+}
+
+function recordProjectionArraySingleAppend(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+): void {
+  if (previous === next) return;
+  let appends = arraySingleAppends.get(previous);
+  if (appends === undefined) {
+    appends = new WeakSet();
+    arraySingleAppends.set(previous, appends);
+  }
+  appends.add(next);
+}
+
+function appendProjectionArrayItem<T>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {
+  const next = [...items, item];
+  recordProjectionArraySingleAppend(items, next);
+  return next;
 }
 
 export function replaceProjectionArrayItem<T>(
@@ -265,7 +293,9 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
-  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
+  if (index === -1 && canAppend) {
+    return appendProjectionArrayItem(rows, { ...next, position: rows.length });
+  }
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.

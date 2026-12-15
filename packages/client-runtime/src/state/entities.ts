@@ -121,5 +121,8 @@ export function threadRefsEqual(
 }
 
 export function arrayElementsEqual<A>(left: ReadonlyArray<A>, right: ReadonlyArray<A>): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
+  return (
+    left === right ||
+    (left.length === right.length && left.every((value, index) => value === right[index]))
+  );
 }
