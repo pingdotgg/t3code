@@ -184,11 +184,16 @@ export interface AntigravityInstanceDirectories {
 /**
  * Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems.
  * agy repeats the profile path in every prompt, so the key is short. A profile under the old full
- * digest stays in use until `migrate` (driver startup only) moves it; a failed move keeps it.
+ * digest is never moved, since an older server rolled back to still reads it there; driver
+ * startup (`linkLegacyOn`) gives it the short name as a link, and a failed link keeps the old path.
  */
 export const resolveAntigravityInstanceDirectories = Effect.fn(
   "resolveAntigravityInstanceDirectories",
-)(function* (stateDir: string, instanceId: ProviderInstanceId, options?: { migrate?: boolean }) {
+)(function* (
+  stateDir: string,
+  instanceId: ProviderInstanceId,
+  options?: { readonly linkLegacyOn?: NodeJS.Platform },
+) {
   const digest = yield* Digest.Digest;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -198,11 +203,24 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   const legacyProfile = path.join(profiles, key);
   const exists = (directory: string) =>
     fs.exists(directory).pipe(Effect.orElseSucceed(() => false));
-  if (options?.migrate && (yield* exists(legacyProfile)) && !(yield* exists(profile))) {
-    yield* fs.rename(legacyProfile, profile).pipe(Effect.ignore);
+  const platform = options?.linkLegacyOn;
+  if (platform !== undefined && !(yield* exists(profile))) {
+    // A link left dangling by a deleted profile would make creating the profile fail. unlink
+    // removes only a link (or junction), never a folder.
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.unlink(profile),
+      catch: (cause) => new AntigravitySkillLinkError({ link: profile, cause }),
+    }).pipe(Effect.ignore);
+    if (yield* exists(legacyProfile)) {
+      yield* Effect.tryPromise({
+        try: () =>
+          NodeFSP.symlink(legacyProfile, profile, platform === "win32" ? "junction" : "dir"),
+        catch: (cause) => new AntigravitySkillLinkError({ link: profile, cause }),
+      }).pipe(Effect.ignore);
+    }
   }
   return {
-    profile: (yield* exists(legacyProfile)) ? legacyProfile : profile,
+    profile: (yield* exists(profile)) || !(yield* exists(legacyProfile)) ? profile : legacyProfile,
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;
 });

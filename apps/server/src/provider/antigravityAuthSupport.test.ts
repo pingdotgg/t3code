@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -625,7 +624,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))(
     });
     const token = "antigravity-acp/acp_token.json";
 
-    it.effect("moves a full-digest profile to the short name agy prints at driver startup", () =>
+    const platform = HostProcess.Platform.defaultValue();
+
+    it.effect("links a full-digest profile under the short name and never moves it", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -635,42 +636,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))(
         expect(read.profile).toBe(legacy);
 
         const started = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
-          migrate: true,
+          linkLegacyOn: platform,
         });
         expect(started.profile).toBe(short);
-        expect(yield* fs.readFileString(path.join(short, token))).toBe("{}");
-        expect(yield* fs.exists(legacy)).toBe(false);
+        yield* fs.writeFileString(path.join(started.profile, token), '{"refreshed":true}');
+
+        // A server rolled back after this startup reads the full-digest folder, as main does.
+        expect(yield* fs.readFileString(path.join(legacy, token))).toBe('{"refreshed":true}');
+        const restarted = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
+          linkLegacyOn: platform,
+        });
+        const readAfter = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
+        expect([restarted.profile, readAfter.profile]).toEqual([short, short]);
       }),
     );
 
-    it.effect("keeps using the full-digest profile after the startup move fails", () =>
+    it.effect.skipIf(platform === "win32" || process.getuid?.() === 0)(
+      "keeps the full-digest path everywhere when the link cannot be made",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { stateDir, legacy } = yield* makeLegacyProfile();
+          const profiles = path.dirname(legacy);
+
+          yield* fs.chmod(profiles, 0o500);
+          const started = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
+            linkLegacyOn: platform,
+          });
+          yield* fs.chmod(profiles, 0o700);
+          const read = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
+
+          expect([started.profile, read.profile]).toEqual([legacy, legacy]);
+          expect(yield* fs.readFileString(path.join(legacy, token))).toBe("{}");
+        }),
+    );
+
+    it.effect("replaces a link left by a deleted full-digest profile", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { stateDir, legacy } = yield* makeLegacyProfile();
+        const { stateDir, legacy, short } = yield* makeLegacyProfile();
+        yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
+          linkLegacyOn: platform,
+        });
+        yield* fs.remove(legacy, { recursive: true });
 
         const started = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
-          migrate: true,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            rename: (from) =>
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "PermissionDenied",
-                  module: "FileSystem",
-                  method: "rename",
-                  pathOrDescriptor: from,
-                }),
-              ),
-          }),
-        );
-        // A later usage scan or child-work lookup, once the lock is gone, must not move it.
-        const read = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
+          linkLegacyOn: platform,
+        });
+        yield* fs.makeDirectory(started.profile, { recursive: true });
 
-        expect(started.profile).toBe(legacy);
-        expect(read.profile).toBe(legacy);
-        expect(yield* fs.readFileString(path.join(legacy, token))).toBe("{}");
+        expect(started.profile).toBe(short);
+        expect((yield* fs.stat(short)).type).toBe("Directory");
       }),
     );
   },

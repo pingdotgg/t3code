@@ -224,9 +224,12 @@ const make = Effect.gen(function* () {
     for (const { instanceId } of instances) {
       roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
     }
+    // A profile can be listed under its short name and, as the link's target, its old full name.
+    const realProfile = (directory: string) =>
+      fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)
-      unreadProfiles.add(yield* profileDirectory(instanceId));
+      unreadProfiles.add(yield* realProfile(yield* profileDirectory(instanceId)));
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
     const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(
@@ -235,7 +238,8 @@ const make = Effect.gen(function* () {
     );
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      if (!unreadProfiles.has(yield* realProfile(profileDir)))
+        roots.push(path.join(profileDir, "antigravity-acp"));
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {
