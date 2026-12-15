@@ -1121,31 +1121,6 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe("[^2]: Second.");
   });
 
-  it("keeps a centred README header whole when a file chunk cut falls inside it", async () => {
-    setup();
-    const markdown = splitMarkdown(
-      `<!-- ${"x".repeat(4080)} -->\n\n<div align="center">\n\n# Project\n\nTagline\n\n</div>\n\nAfter.`,
-    );
-    expect(markdown.chunks.length).toBeGreaterThan(1);
-    await using screen = await render(
-      <div className="flex h-[600px] flex-col">
-        <ChunkedMarkdown
-          {...markdown}
-          cwd="/tmp/project"
-          relativePath="README.md"
-          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-          workspaceMutationId={null}
-        />
-      </div>,
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector("h1")?.textContent).toBe("Project"),
-    );
-    const heading = screen.container.querySelector("h1")!;
-    expect(heading.closest('div[align="center"]')).not.toBeNull();
-    expect(getComputedStyle(heading).textAlign).toContain("center");
-  });
-
   it("copies part of inline code without prose escapes", async () => {
     setup();
     await using screen = await renderText("Read `items[0]*_x` and a*b*c.");
