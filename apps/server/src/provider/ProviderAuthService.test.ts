@@ -101,6 +101,7 @@ function makeTestSessionManager(
     detach: unused,
     holdForTurnStart: (_input, effect) => effect,
     releaseUnlessBusy: unused,
+    releaseAfterTurn: unused,
     otherWorkingThreads: () => Effect.succeed([]),
     forgetLoadedProviderThread: () => Effect.void,
     subscribePromptSuggestion: () => Stream.empty,

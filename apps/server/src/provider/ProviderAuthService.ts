@@ -18,7 +18,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
-import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
+import type {
+  ProviderAuthController,
+  SessionReleaseTiming,
+} from "@t3tools/provider-core/server/auth";
 
 export type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 
@@ -57,6 +60,9 @@ export class ProviderAuthService extends Context.Service<
     readonly logout: (
       input: ProviderAuthTarget,
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
+    readonly releaseSessionsForExternalChange: (
+      input: ProviderAuthTarget & { readonly when: SessionReleaseTiming },
+    ) => Effect.Effect<void, ProviderSetupError>;
     readonly subscribe: (
       input: ProviderAuthTarget,
       ownerSessionId: string,
@@ -96,9 +102,11 @@ const makeProviderAuthService = Effect.gen(function* () {
   });
 
   // Invalidate credentials using session bindings; model selection may already point to another provider.
+  // A sign-in lets running turns finish first; a sign-out removes the credentials they run on.
   const stopSessions = Effect.fn("ProviderAuthService.stopSessions")(function* (
     instanceId: ProviderInstanceId,
     binding: ProviderAuthController["credentialBinding"],
+    when: SessionReleaseTiming = "now",
   ) {
     const failure = (detail: string) =>
       new ProviderSetupError({ instanceId, operation: "stopSessions", detail });
@@ -144,13 +152,16 @@ const makeProviderAuthService = Effect.gen(function* () {
                     )
                       return;
                   }
-                  yield* providerSessions
-                    .release({
-                      providerSessionId: session.id,
-                      reason: "manual_shutdown",
-                      detail: "Provider sign-in changed.",
-                    })
-                    .pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
+                  const release = {
+                    providerSessionId: session.id,
+                    reason: "manual_shutdown" as const,
+                    detail: "Provider sign-in changed.",
+                  };
+                  yield* (
+                    when === "afterTurn"
+                      ? providerSessions.releaseAfterTurn(release)
+                      : providerSessions.release(release)
+                  ).pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
                 }),
               { discard: true },
             ),
@@ -161,7 +172,8 @@ const makeProviderAuthService = Effect.gen(function* () {
         ),
       { discard: true },
     );
-    if (binding) {
+    // Invalidating a peer closes its admitted sessions at once, so only a sign-out does it.
+    if (binding && when === "now") {
       yield* Effect.forEach(
         (yield* registry.listInstances).filter(
           (instance) =>
@@ -226,7 +238,7 @@ const makeProviderAuthService = Effect.gen(function* () {
             });
           return yield* auth.importProfile(
             input.profile,
-            stopSessions(input.instanceId, auth.credentialBinding),
+            stopSessions(input.instanceId, auth.credentialBinding, "afterTurn"),
           );
         }),
       );
@@ -238,7 +250,7 @@ const makeProviderAuthService = Effect.gen(function* () {
           yield* checkSharedBinding(input.instanceId, "start", auth);
           return yield* auth.start(
             ownerSessionId,
-            stopSessions(input.instanceId, auth.credentialBinding),
+            stopSessions(input.instanceId, auth.credentialBinding, "afterTurn"),
             input.methodId,
             input.returnUrl,
             input.callbackMode,
@@ -289,6 +301,16 @@ const makeProviderAuthService = Effect.gen(function* () {
         }),
       );
     }),
+    releaseSessionsForExternalChange: Effect.fn(
+      "ProviderAuthService.releaseSessionsForExternalChange",
+    )(function (input) {
+      return credentialChanges.withPermit(
+        Effect.gen(function* () {
+          const auth = yield* getController(input.instanceId, "stopSessions");
+          yield* stopSessions(input.instanceId, auth.credentialBinding, input.when);
+        }),
+      );
+    }),
     subscribe: Function.flow(
       Effect.fn("ProviderAuthService.subscribe")(function* (input, ownerSessionId) {
         const changes = yield* registry.subscribeChanges;
@@ -332,4 +354,35 @@ const makeProviderAuthService = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ProviderAuthService, makeProviderAuthService);
+export const layer = Layer.effect(
+  ProviderAuthService,
+  Effect.gen(function* () {
+    const service = yield* makeProviderAuthService;
+    const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    // Subscribed inside the fork so layer build never waits on the registry.
+    yield* Effect.gen(function* () {
+      const changes = yield* registry.subscribeChanges;
+      yield* Stream.concat(Stream.succeed(undefined), Stream.fromSubscription(changes)).pipe(
+        Stream.mapEffect(() => registry.listInstances),
+        Stream.switchMap((instances) =>
+          Stream.mergeAll(
+            instances.flatMap((instance) =>
+              instance.auth?.externalChanges
+                ? [
+                    instance.auth.externalChanges.pipe(
+                      Stream.map((when) => ({ instanceId: instance.instanceId, when })),
+                    ),
+                  ]
+                : [],
+            ),
+            { concurrency: "unbounded" },
+          ),
+        ),
+        Stream.runForEach((change) =>
+          service.releaseSessionsForExternalChange(change).pipe(Effect.ignoreCause({ log: true })),
+        ),
+      );
+    }).pipe(Effect.forkScoped);
+    return service;
+  }),
+);
