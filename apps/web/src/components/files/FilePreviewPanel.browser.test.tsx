@@ -849,7 +849,7 @@ describe("rendered Markdown selection", () => {
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}## Start\r\r| Item |\r| --- |\r| **File end** |`;
+    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}## Start\r\r<a id="start">Anchor</a>\r\r![Diagram](./diagram.png)\r\r| Item |\r| --- |\r| **File end** |`;
     await using screen = await render(
       <div className="flex h-[600px] flex-col">{markdownPreview(false, contents, "cr.md")}</div>,
     );
@@ -865,7 +865,8 @@ describe("rendered Markdown selection", () => {
     expect(text).toBe(contents);
     const pasted = document.createElement("template");
     pasted.innerHTML = html;
-    expect(pasted.content.querySelector("h2")?.id).toBe("user-content-start-1");
+    expect(pasted.content.querySelector("h2")?.id).toBe("user-content-start-2");
+    expect(pasted.content.textContent).toContain("Diagram");
     expect(
       pasted.content.querySelector("table[data-paste-markdown-skip] td strong")?.textContent,
     ).toBe("File end");

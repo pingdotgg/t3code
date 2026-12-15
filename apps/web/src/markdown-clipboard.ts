@@ -963,9 +963,9 @@ const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;colo
 /** Prepare fresh, sanitized preview trees for editors without the app's CSS or controls. */
 export function markdownHtmlSerializer(
   theme: "dark" | "light",
+  targets: Set<string>,
   alertLabel: (kind: string) => string | undefined,
 ) {
-  const targets = new Set<string>();
   const addHeadingIds = createHeadingIdAssigner(targets);
   const prefixed: Array<() => void> = [];
   const references = new Map<number, number>();
@@ -973,9 +973,23 @@ export function markdownHtmlSerializer(
     if (node.type !== "element") return;
     const props = node.properties;
     const rightToLeft = props.dir === "rtl" || (props.dir !== "ltr" && rtl);
+    if (node.tagName === "picture") node.tagName = "span";
     if (node.tagName === "img") {
       const themed = theme === "dark" ? props.dataDarkSrc : props.dataLightSrc;
-      if (typeof themed === "string" && themed) props.src = themed;
+      // A workspace path would resolve against the destination editor's own URL.
+      const src = [themed, props.src].find(
+        (value) => typeof value === "string" && /^https?:\/\//i.test(value) && parseUrl(value),
+      );
+      if (typeof src === "string") {
+        props.src = src;
+        delete props.dataDarkSrc;
+        delete props.dataLightSrc;
+        delete props.dataLocalSrc;
+      } else {
+        node.tagName = "span";
+        node.properties = props.id ? { id: props.id } : {};
+        node.children = [{ type: "text", value: String(props.alt ?? "") }];
+      }
     }
     if (node.tagName === "table") {
       props.style = HTML_TABLE_STYLE;

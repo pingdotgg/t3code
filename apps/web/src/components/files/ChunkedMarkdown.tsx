@@ -8,6 +8,7 @@ import { toHtml } from "hast-util-to-html";
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
+  collectMarkdownIds,
   decodeMarkdownFragmentId,
   githubHeadingSlug,
   legacyMarkdownFragmentId,
@@ -640,7 +641,20 @@ export function ChunkedMarkdown(props: {
     const text = joinMarkdownChunks(chunks);
     clipboard.setData("text/plain", text);
     if (text.length > MAX_RICH_COPY_CHARS) return;
-    const serializeMarkdownHtml = markdownHtmlSerializer(theme, (kind) => {
+    // A later HTML anchor takes precedence over a generated heading ID. Only
+    // parse pieces that could contain an authored ID before numbering headings.
+    const targets = new Set<string>();
+    for (const item of items) {
+      const source = item.kind === "footnotes" ? item.section.text : item.chunk.text;
+      if (item.kind === "chunk" && source.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
+      if (!source.includes("<") || !/\bid\s*=/i.test(source)) continue;
+      const tree =
+        item.kind === "footnotes"
+          ? chunkHast({ text: source, footnotesMode: "only" }, math, true)
+          : copyTree(source);
+      collectMarkdownIds(tree, targets);
+    }
+    const serializeMarkdownHtml = markdownHtmlSerializer(theme, targets, (kind) => {
       const label = GITHUB_ALERT_PRESENTATIONS[kind]?.label;
       return label && messages(label);
     });
