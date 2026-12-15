@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   configuredSecretSources,
@@ -22,7 +22,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 // An agent's environment variables as the web's provider settings edit them
 // (ProviderInstanceCard's ProviderEnvironmentSection): its API keys and other CLI settings.
@@ -112,7 +112,7 @@ export interface KeyLocks {
 export function managedKeyLocks(
   policy: ManagedPolicySummary | undefined,
   agent: Pick<KeyAgent, "driver" | "instanceId">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): KeyLocks | undefined {
   if (policy === undefined) return undefined;
   const pinned = isManagedSettingPath(policy, `providerInstances.${agent.instanceId}`);
@@ -165,7 +165,7 @@ export function keyRows(environment: Environment, locks: KeyLocks | undefined): 
 export function keyRowSummary(
   row: KeyRow,
   secretProviders: Readonly<Record<string, { readonly label: string } | undefined>>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const value = row.value;
   if (value.type === "secret") {
@@ -186,7 +186,7 @@ export function keyRowSummary(
  */
 export function keySources(
   config: Pick<ServerConfig, "featureFlags" | "secretReferences" | "settings">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   return hasFeatureFlag(config, "secretProviders") && config.secretReferences === true
     ? configuredSecretSources(config.settings.secretProviders, resolve)
@@ -323,7 +323,7 @@ export function planKeySave(input: {
   readonly locks: KeyLocks | undefined;
   readonly resolve?: MessageResolver;
 }): KeyPlan {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const index =
     input.original === null
       ? -1

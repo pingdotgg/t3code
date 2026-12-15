@@ -10,10 +10,9 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
-import { m } from "../../../i18n/messages";
 import { useEnvironments } from "../../../state/environments";
 import { environmentPresentations } from "../../../state/presentation";
 import { useEnvironmentScope } from "../../../state/session";
@@ -46,6 +45,7 @@ export function useKeysServer(environmentId: EnvironmentId) {
  */
 export function useKeysCommand() {
   const gt = useGT();
+  const m = useMessages();
   const pendingRef = useRef<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
