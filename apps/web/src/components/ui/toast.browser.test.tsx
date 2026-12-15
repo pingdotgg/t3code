@@ -43,11 +43,12 @@ describe("toastManager", () => {
     );
   });
 
-  it("leaves Cmd/Ctrl-click on a linked action to the browser and runs plain clicks in place", async () => {
+  it("leaves Cmd/Ctrl-click on a linked action and description to the browser and runs plain clicks in place", async () => {
     const onClick = vi.fn();
     toastManager.add({
       type: "success",
       title: "Thread completed",
+      description: "Fix auth",
       actionProps: { children: "Open thread", onClick },
       data: { actionHref: "/local/thread-1" },
     });
@@ -55,26 +56,30 @@ describe("toastManager", () => {
     await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
 
     const action = page.getByRole("link", { name: "Open thread" });
+    const description = page.getByRole("link", { name: "Fix auth" });
     await expect.element(action).toHaveAttribute("href", "/local/thread-1");
-    const link = action.element();
+    await expect.element(description).toHaveAttribute("href", "/local/thread-1");
+
     // Blocks the new tab without going through the spied instance method.
     const blockTab = (event: Event) => Event.prototype.preventDefault.call(event);
-    {
+    for (const target of [action.element(), description.element()]) {
       using blocker = new DisposableStack();
       window.addEventListener("click", blockTab, { capture: true });
       blocker.defer(() => window.removeEventListener("click", blockTab, { capture: true }));
       for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
         const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifier });
         const preventDefault = vi.spyOn(click, "preventDefault");
-        link.dispatchEvent(click);
+        target.dispatchEvent(click);
         expect(preventDefault).not.toHaveBeenCalled();
       }
     }
     expect(onClick).not.toHaveBeenCalled();
 
-    const plainClick = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link.dispatchEvent(plainClick);
-    expect(plainClick.defaultPrevented).toBe(true);
-    expect(onClick).toHaveBeenCalledOnce();
+    for (const target of [action.element(), description.element()]) {
+      const plainClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+      target.dispatchEvent(plainClick);
+      expect(plainClick.defaultPrevented).toBe(true);
+    }
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 });

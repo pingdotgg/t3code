@@ -2526,47 +2526,94 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
         render={
-          <button
-            ref={rowRef}
-            id={props.resultId}
-            type="button"
-            role="option"
-            tabIndex={-1}
-            aria-selected={props.isHighlighted}
-            aria-current={accessibility.current}
-            aria-describedby={`${props.resultId}-pr`}
-            aria-label={accessibility.label}
-            {...dragListeners}
-            onMouseMove={props.onHighlight}
-            // Focus stays in the search box, as for Enter. A focused result would lose focus as
-            // the results close, and its recovery scrolls the list away from the opened thread.
-            // dnd-kit ignores a prevented press, so the drag listener runs first.
-            onPointerDown={(event) => {
-              dragListeners?.onPointerDown?.(event);
-              event.preventDefault();
-            }}
-            onClick={props.onSelect}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              props.onContextMenu(
-                threadRef,
-                { x: event.clientX, y: event.clientY },
-                contextMenuSourceOf(event),
-              );
-            }}
-            className={cn(
-              "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
-              props.isHighlighted || props.isRouteActive
-                ? "bg-sidebar-row-active text-sidebar-foreground"
-                : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-              // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
-              props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
-              props.isHighlighted &&
-                "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
-              isFileDragOver && "ring-1 ring-inset ring-primary/70",
-              isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
-            )}
-          />
+          isElectron ? (
+            <button
+              ref={rowRef}
+              id={props.resultId}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={props.isHighlighted}
+              aria-current={accessibility.current}
+              aria-describedby={`${props.resultId}-pr`}
+              aria-label={accessibility.label}
+              {...dragListeners}
+              onMouseMove={props.onHighlight}
+              // Focus stays in the search box, as for Enter. A focused result would lose focus as
+              // the results close, and its recovery scrolls the list away from the opened thread.
+              // dnd-kit ignores a prevented press, so the drag listener runs first.
+              onPointerDown={(event) => {
+                dragListeners?.onPointerDown?.(event);
+                event.preventDefault();
+              }}
+              onClick={props.onSelect}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                props.onContextMenu(
+                  threadRef,
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }}
+              className={cn(
+                "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+                props.isHighlighted || props.isRouteActive
+                  ? "bg-sidebar-row-active text-sidebar-foreground"
+                  : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
+                props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
+                props.isHighlighted &&
+                  "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
+                isFileDragOver && "ring-1 ring-inset ring-primary/70",
+                isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              )}
+            />
+          ) : (
+            <a
+              ref={rowRef}
+              id={props.resultId}
+              href={threadRouteHref(threadRef)}
+              draggable={false}
+              role="option"
+              tabIndex={-1}
+              aria-selected={props.isHighlighted}
+              aria-current={accessibility.current}
+              aria-describedby={`${props.resultId}-pr`}
+              aria-label={accessibility.label}
+              {...dragListeners}
+              onMouseMove={props.onHighlight}
+              // Keep search input focus on primary press without blocking browser middle-click.
+              onPointerDown={(event) => {
+                dragListeners?.onPointerDown?.(event);
+                if (event.button === 0) event.preventDefault();
+              }}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey) return;
+                event.preventDefault();
+                props.onSelect();
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                props.onContextMenu(
+                  threadRef,
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }}
+              className={cn(
+                "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+                props.isHighlighted || props.isRouteActive
+                  ? "bg-sidebar-row-active text-sidebar-foreground"
+                  : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
+                props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
+                props.isHighlighted &&
+                  "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
+                isFileDragOver && "ring-1 ring-inset ring-primary/70",
+                isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              )}
+            />
+          )
         }
       >
         {props.project ? (
