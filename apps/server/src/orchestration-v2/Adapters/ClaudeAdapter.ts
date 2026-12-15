@@ -261,6 +261,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { MOORAGE_WORK_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/moorageWorkInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -2926,6 +2927,8 @@ export function makeClaudeQueryOptions(input: {
   readonly browserToolsAvailable?: boolean;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** The thread's T3 MCP session holds Moorage Next's `work` capability. */
+  readonly workToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3107,6 +3110,9 @@ export function makeClaudeQueryOptions(input: {
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+                : "") +
+              (input.workToolsAvailable
+                ? `\n${MOORAGE_WORK_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
@@ -4693,6 +4699,7 @@ const CLAUDE_KNOWN_TOOL_CLASSIFICATIONS: Record<
   monitor: { itemType: "dynamic_tool", requestKind: "command" },
   multiedit: { itemType: "file_change", requestKind: "file-change" },
   notebookedit: { itemType: "file_change", requestKind: "file-change" },
+  powershell: { itemType: "command_execution", requestKind: "command" },
   read: { itemType: "dynamic_tool", requestKind: "file-read" },
   sendmessage: { itemType: "dynamic_tool", requestKind: "command" },
   task: { itemType: "dynamic_tool", requestKind: "command" },
@@ -15798,6 +15805,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            workToolsAvailable: mcpSession?.capabilities?.has("work") === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

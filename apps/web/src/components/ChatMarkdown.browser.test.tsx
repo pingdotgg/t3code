@@ -133,6 +133,17 @@ vi.mock(import("../state/entities"), async (original) => {
     }) as never,
   };
 });
+// The Work of the "work-home" server, which keeps Work and holds Bug 233.
+vi.mock(import("../moorage/products/store"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const bug = { number: 233, kind: "bug", title: "Photo uploads stall on slow networks" };
+  const row = { ...bug, state: "proposed", stateLabel: "Proposed", record: {} };
+  return {
+    ...(await original()),
+    productsAtom: Atom.make([{ projects: [{ slug: "shop", items: [row] }] }]) as never,
+    workServerAtom: Atom.make("work-home") as never,
+  };
+});
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
@@ -840,6 +851,38 @@ describe("ChatMarkdown media previews", () => {
   });
 });
 
+describe("ChatMarkdown Work Item chips", () => {
+  const message =
+    'Filed Bug #233, then [Bug #233, "Photo uploads stall on slow networks"](), not [Bug 233 and its tests]().';
+  const chips = (container: HTMLElement) =>
+    [...container.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
+
+  it("shows the items a finished message names on the thread's Work server, and only then", async () => {
+    setup();
+    const reply = (environmentId: string, isStreaming: boolean) => (
+      <ChatMarkdown
+        cwd={undefined}
+        text={message}
+        threadRef={{
+          environmentId: EnvironmentId.make(environmentId),
+          threadId: ThreadId.make("t"),
+        }}
+        moorageMentions
+        isStreaming={isStreaming}
+        streamingId="reply"
+      />
+    );
+    await using screen = await render(reply("work-home", true));
+    expect(chips(screen.container)).toEqual([]);
+    await screen.rerender(reply("work-home", false));
+    const chip = "Bug 233, Needs your yes: Photo uploads stall on slow networks";
+    expect(chips(screen.container)).toEqual([chip, chip]);
+    expect(screen.container.textContent).toContain("not Bug 233 and its tests.");
+    await screen.rerender(reply("elsewhere", false));
+    expect(chips(screen.container)).toEqual([]);
+  });
+});
+
 describe("ChatMarkdown model mentions", () => {
   it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
     setup();
@@ -1112,6 +1155,32 @@ describe("ChatMarkdown copy", () => {
       "inner one",
       "two",
       "> [!TIP]\n> > inner one\n> >\n> > inner two",
+    ],
+    ["> - outer\n>   - child a\n>   - child b", "child a", "child b", "> - child a\n> - child b"],
+    [
+      "> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> [!NOTE]\n> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
+    [
+      "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
+      "child b",
+      "child c",
+      "> 2. child b\n> 3. child c",
     ],
   ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
     setup();
@@ -1471,6 +1540,43 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it("keeps a checkbox cell the selection ends at", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("th, td");
+    const end = cells[3]!;
+    const range = document.createRange();
+    range.setStart(cells[0]!, 0);
+    range.setEnd(end, end.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
+    );
+  });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {

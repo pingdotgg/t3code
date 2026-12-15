@@ -909,6 +909,16 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.notInclude(systemPrompt.append ?? "", "## Work Items");
+    const withWork = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-thread-claude-mcp",
+      resume: false,
+      cwd: "/workspace",
+      mcpServers: overrides.mcpServers ?? {},
+      workToolsAvailable: true,
+    }).systemPrompt as { readonly append?: string };
+    assert.include(withWork.append ?? "", "mcp__t3-code__work_file");
 
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
@@ -4345,6 +4355,36 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       assert.deepEqual(toolOutputImages(items.at(-1)?.output), [
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56543 Claude's PowerShell tool is a shell command like Bash
+  it.effect.each(["Bash", "PowerShell"])("records a Claude %s call as a command", (toolName) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("List this folder");
+      const id = `${toolName}-call`;
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: toolName, input: { command: "Get-ChildItem" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "README.md" },
+          { toolUseResult: { stdout: "README.md", stderr: "", interrupted: false } },
+        ),
+      );
+      yield* h.finishTurn("Listed");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        status: "completed",
+        input: "Get-ChildItem",
+        output: "README.md",
+      });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

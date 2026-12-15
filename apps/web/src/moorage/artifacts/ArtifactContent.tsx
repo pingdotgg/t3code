@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { HTML_RENDER_FULLSCREEN_PARAM } from "@t3tools/shared/htmlRender";
-import { Code2Icon, DownloadIcon, EyeIcon } from "lucide-react";
+import { Code2Icon, DownloadIcon, ExternalLinkIcon, EyeIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -18,8 +18,9 @@ import { AttachmentImage } from "~/components/media/AttachmentImage";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { readFile, resourceOf } from "./files";
-import type { Artifact } from "./kinds";
+import { isDrawnPage, type Artifact } from "./kinds";
 import { picturesAround } from "./picturesAround";
+import { SiteFrame } from "./SiteFrame";
 import { usePictureUrl } from "./usePictureUrl";
 
 const TALL = "h-[min(70dvh,52rem)]";
@@ -56,6 +57,9 @@ interface ContentProps {
   readonly artifact: Artifact;
   readonly file: NonNullable<Artifact["file"]>;
 }
+
+/** Drawn over a picture or a page, the size of it: the comments' pins. */
+type Spots = { readonly spots?: ReactNode };
 
 /** Saves the bytes as they are now, whichever address was used to show them. */
 function SaveButton({ environmentId, artifact, file }: ContentProps) {
@@ -104,7 +108,8 @@ function PictureContent({
   artifact,
   file,
   list,
-}: ContentProps & { readonly list: ReadonlyArray<Artifact> }) {
+  spots,
+}: ContentProps & Spots & { readonly list: ReadonlyArray<Artifact> }) {
   const { state, onError } = usePictureUrl(environmentId, artifact);
   const [preview, setPreview] = useState<ExpandedImagePreview | null>(null);
 
@@ -125,14 +130,17 @@ function PictureContent({
           onClick={() => void open()}
           className="flex cursor-zoom-in justify-center bg-muted/40 p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <AttachmentImage
-            name={file.name}
-            mimeType={file.mimeType}
-            src={state.url}
-            alt={artifact.title}
-            onError={onError}
-            className="max-h-[min(64dvh,48rem)] max-w-full rounded-sm"
-          />
+          <span className="relative inline-flex max-w-full">
+            <AttachmentImage
+              name={file.name}
+              mimeType={file.mimeType}
+              src={state.url}
+              alt={artifact.title}
+              onError={onError}
+              className="max-h-[min(64dvh,48rem)] max-w-full rounded-sm"
+            />
+            {spots}
+          </span>
         </button>
       ) : (
         <div className="flex h-64">
@@ -153,7 +161,8 @@ function DrawnPage({
   artifact,
   file,
   onEscape,
-}: ContentProps & { readonly onEscape: () => void }) {
+  spots,
+}: ContentProps & Spots & { readonly onEscape: () => void }) {
   // The frame keeps the first address it loads, so later ones do not start the page again.
   const [src, setSrc] = useState<string | null>(null);
   const state = useLongLivedAssetUrl(src === null ? environmentId : null, resourceOf(artifact));
@@ -188,7 +197,7 @@ function DrawnPage({
           actionsTarget={null}
         />
       ) : (
-        <div className="flex flex-col" style={{ height }}>
+        <div className="relative flex flex-col" style={{ height }}>
           {src !== null ? (
             <HtmlRenderDocument
               src={src}
@@ -202,7 +211,41 @@ function DrawnPage({
           ) : (
             <FileSurfaceLoading />
           )}
+          {spots}
         </div>
+      )}
+    </FileBox>
+  );
+}
+
+/** A website runs from its own files under one signed address, which a new tab can open too. */
+function SiteContent({ environmentId, artifact, file }: ContentProps) {
+  // The frame keeps the first address, so a fresh one does not take the site back to its start.
+  const [src, setSrc] = useState<string | null>(null);
+  const state = useLongLivedAssetUrl(environmentId, resourceOf(artifact));
+  const url = state._tag === "Success" ? state.url : null;
+  if (src === null && url !== null) setSrc(url);
+  return (
+    <FileBox
+      name={file.name}
+      className={TALL}
+      actions={
+        url === null ? null : (
+          <FileSurfaceAction
+            label="Open in a new tab"
+            onPress={() => window.open(url, "_blank", "noopener,noreferrer")}
+          >
+            <ExternalLinkIcon className="size-3.5" />
+          </FileSurfaceAction>
+        )
+      }
+    >
+      {src !== null ? (
+        <SiteFrame src={src} title={artifact.title} />
+      ) : state._tag === "Failure" ? (
+        <Unreadable />
+      ) : (
+        <FileSurfaceLoading />
       )}
     </FileBox>
   );
@@ -225,17 +268,14 @@ function ViewerContent(props: ContentProps) {
   );
 }
 
-/** Only the server's own pages report their height and take the app's colours. */
-const isDrawnPage = ({ kind, madeBy, attachmentId, messageId }: Artifact) =>
-  kind === "page" && madeBy.type === "agent" && attachmentId !== null && messageId === null;
-
 /** The artifact itself, opened with the parts T3 Code has for it. */
 export function ArtifactContent({
   environmentId,
   artifact,
   list,
   onEscape,
-}: {
+  spots,
+}: Spots & {
   readonly environmentId: EnvironmentId;
   readonly artifact: Artifact;
   readonly list: ReadonlyArray<Artifact>;
@@ -250,7 +290,9 @@ export function ArtifactContent({
       </div>
     );
   const props = { environmentId, artifact, file };
-  if (kind === "picture" || kind === "snap") return <PictureContent {...props} list={list} />;
-  if (isDrawnPage(artifact)) return <DrawnPage {...props} onEscape={onEscape} />;
+  if (kind === "picture" || kind === "snap")
+    return <PictureContent {...props} list={list} spots={spots} />;
+  if (kind === "website") return <SiteContent {...props} />;
+  if (isDrawnPage(artifact)) return <DrawnPage {...props} onEscape={onEscape} spots={spots} />;
   return <ViewerContent {...props} />;
 }

@@ -23,7 +23,9 @@ node scripts/update-release-package-versions.ts "$version"
 node_version="$(node -p 'require("./package.json").engines.node')"
 
 vp run --filter t3 build
-node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+# The server build copies assets/dev's icons over the web app's; Moorage Next's go back on top.
+cp apps/web/public/{favicon.ico,favicon-16x16.png,favicon-32x32.png,apple-touch-icon.png,icon-192x192.png,icon-512x512.png} \
+  apps/server/dist/client/
 
 monitor() {
   mkdir -p "$work/monitor-$1/$1"

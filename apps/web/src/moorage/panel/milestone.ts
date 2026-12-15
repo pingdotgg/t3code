@@ -2,6 +2,7 @@
 import type { Milestone } from "@t3tools/client-runtime/moorage-sample-work";
 
 import { workOf, type MilestoneView, type WorkRowView } from "../products/model";
+import { DEFAULT_WORK_SORT, sortWork, type WorkSort } from "../shared/workSort";
 
 /** Moorage's states, in the order a Milestone shows them. */
 export const MILESTONE_GROUPS = [
@@ -15,15 +16,19 @@ export const MILESTONE_GROUPS = [
   { key: "rejected", label: "Rejected" },
 ] as const satisfies ReadonlyArray<{ key: WorkRowView["state"]; label: string }>;
 
-/** A Milestone's items in the order it shows them, or only those of one state. */
+/** A Milestone's items in the order it shows them, sorted within each state, or only those of one state. */
 export function milestoneRows(
   allRows: ReadonlyArray<WorkRowView>,
   milestone: Milestone,
   state: WorkRowView["state"] | null,
+  sort: WorkSort = DEFAULT_WORK_SORT,
 ) {
   const members = allRows.filter((row) => milestone.numbers.includes(row.number));
   return MILESTONE_GROUPS.filter(({ key }) => state === null || state === key).flatMap(({ key }) =>
-    members.filter((row) => row.state === key),
+    sortWork(
+      members.filter((row) => row.state === key),
+      sort,
+    ),
   );
 }
 

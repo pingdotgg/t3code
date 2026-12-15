@@ -8,6 +8,12 @@ const ArtifactSourceFile = Schema.Union([
   Schema.Struct({ type: Schema.Literal("screenshot"), fileName: Schema.String }),
   /** A file of this computer that a reply shows. An agent wrote the path, so it is checked. */
   Schema.Struct({ type: Schema.Literal("shown"), path: Schema.String }),
+  /** The folder of a website a reply links to, read when it is kept. */
+  Schema.Struct({
+    type: Schema.Literal("site"),
+    folder: Schema.String,
+    workspaceRoot: Schema.String,
+  }),
 ]);
 
 /** One thing that was made, written down before its bytes are copied so that a crash loses none. */
@@ -29,6 +35,8 @@ export const ArtifactSource = Schema.Struct({
   messageId: Schema.NullOr(MessageId),
   /** Where a Snap was taken, as its maker's app reported it. */
   facts: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
+  /** False for a file whose name was made up, which says nothing about which file it is. */
+  joinsVersions: Schema.optionalKey(Schema.Boolean),
 });
 export type ArtifactSource = typeof ArtifactSource.Type;
 

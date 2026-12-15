@@ -680,8 +680,11 @@ function ArtifactsOf({
   const { madeFor, where: scoped } = useMadeFor(environmentId, slug);
   const show = address.show ?? "all";
   const { thread } = address;
-  const where: ArtifactFilter =
-    thread === undefined ? (scoped ?? {}) : { threadId: thread as ThreadId };
+  // An artifact made again stands once, as its newest version; the others open from it.
+  const where: ArtifactFilter = {
+    ...(thread === undefined ? (scoped ?? {}) : { threadId: thread as ThreadId }),
+    newest: true,
+  };
   // Until the folders are known, a Project would look as if it had none here.
   const asked = thread === undefined && scoped !== null && !foldersKnown ? null : environmentId;
   const counts = useArtifactCounts(asked, where);

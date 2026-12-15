@@ -41,14 +41,26 @@ export function readWorkFilter(raw: unknown): WorkFilter {
   return WORK_FILTERS.find((entry) => entry.key === raw)?.key ?? "open";
 }
 
-/** The rows a filter and a search leave. */
+export type WorkKind = WorkRowView["kind"];
+
+export const WORK_KINDS: ReadonlyArray<WorkKind> = ["feature", "story", "bug"];
+
+/** The kinds the address names, in their usual order. None shows every kind. */
+export function readWorkKinds(raw: unknown): ReadonlyArray<WorkKind> {
+  const named = Array.isArray(raw) ? raw : [raw];
+  return WORK_KINDS.filter((kind) => named.includes(kind));
+}
+
+/** The rows a filter, a search and the chosen kinds leave. */
 export function filterWork(
   rows: ReadonlyArray<WorkRowView>,
   filter: WorkFilter,
   query = "",
+  kinds: ReadonlyArray<WorkKind> = [],
 ): ReadonlyArray<WorkRowView> {
   const needle = query.trim().toLowerCase();
   return rows.filter((row) => {
+    if (kinds.length > 0 && !kinds.includes(row.kind)) return false;
     const { key } = itemStatus(row);
     const finished = key === "done" || key === "rejected";
     const kept = filter === "open" ? !finished : filter === "finished" ? finished : key === filter;
@@ -73,9 +85,11 @@ export function WorkFilterIcon({ filter }: { readonly filter: WorkFilter }) {
 function Choice({
   filter,
   rows,
+  kinds,
 }: {
   readonly filter: WorkFilter;
   readonly rows: ReadonlyArray<WorkRowView>;
+  readonly kinds: ReadonlyArray<WorkKind>;
 }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -84,7 +98,7 @@ function Choice({
         {WORK_FILTERS.find((entry) => entry.key === filter)!.label}
       </span>
       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {filterWork(rows, filter).length}
+        {filterWork(rows, filter, "", kinds).length}
       </span>
     </span>
   );
@@ -93,10 +107,13 @@ function Choice({
 /** The filter as one control, where the choices don't stand on the left. */
 export function WorkFilterSelect({
   rows,
+  kinds = [],
   value,
   onChange,
 }: {
   readonly rows: ReadonlyArray<WorkRowView>;
+  /** The kinds the counts take in. */
+  readonly kinds?: ReadonlyArray<WorkKind>;
   readonly value: WorkFilter;
   readonly onChange: (filter: WorkFilter) => void;
 }) {
@@ -104,13 +121,13 @@ export function WorkFilterSelect({
     <Select value={value} onValueChange={(next) => (next === null ? undefined : onChange(next))}>
       <SelectTrigger size="sm" aria-label="Show">
         <SelectValue>
-          <Choice filter={value} rows={rows} />
+          <Choice filter={value} rows={rows} kinds={kinds} />
         </SelectValue>
       </SelectTrigger>
       <SelectPopup alignItemWithTrigger={false}>
         {WORK_FILTERS.map(({ key }) => (
           <SelectItem key={key} value={key} hideIndicator>
-            <Choice filter={key} rows={rows} />
+            <Choice filter={key} rows={rows} kinds={kinds} />
           </SelectItem>
         ))}
       </SelectPopup>

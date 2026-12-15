@@ -219,6 +219,12 @@ const readThreadKey = (key: string) => {
   return { environmentId, filter: { threadId } };
 };
 
+/** A thread's block shows an artifact made again once; what one reply made is listed whole. */
+const newestOfThread = (key: string) => {
+  const { environmentId, filter } = readThreadKey(key);
+  return { environmentId, filter: { ...filter, newest: true } };
+};
+
 export interface ThreadSummary {
   readonly total: number;
   readonly rows: ReadonlyArray<Artifact>;
@@ -234,7 +240,7 @@ const PICTURES = 8;
  */
 const newestAtom = Atom.family((key: string) => {
   const [threadOf, pictures] = JSON.parse(key) as [string, boolean];
-  const { environmentId, filter } = readThreadKey(threadOf);
+  const { environmentId, filter } = newestOfThread(threadOf);
   const want = pictures ? PICTURES : ROWS;
   return Atom.make((get) => {
     const first = readPages(get, environmentId, filter, () => true);
@@ -256,7 +262,7 @@ const newestAtom = Atom.family((key: string) => {
 
 const threadSummaryAtom = Atom.family((key: string) =>
   Atom.make((get): ThreadSummary => {
-    const { environmentId, filter } = readThreadKey(key);
+    const { environmentId, filter } = newestOfThread(key);
     if (get(keepsArtifactsAtom(environmentId)) !== true) return EMPTY_THREAD;
     const { counts } = readPages(get, environmentId, filter, () => true);
     if (counts === null || counts.length === 0) return EMPTY_THREAD;
@@ -273,6 +279,47 @@ const threadSummaryAtom = Atom.family((key: string) =>
 /** What a thread's small block shows: the newest few and how many there are. */
 export const useThreadSummary = (ref: ScopedThreadRef) =>
   useAtomValue(threadSummaryAtom(threadKey(ref)));
+
+type Named = Pick<Artifact, "number" | "title" | "kind" | "file">;
+
+const titled = ({ title, file }: Artifact, name: string) =>
+  title.toLowerCase() === name || file?.name.toLowerCase() === name;
+
+/**
+ * An artifact a thread's message names, by number or by its title or file name: from the thread's
+ * first page, which its blocks read anyway. A number not there is read by itself. Null until known
+ * and when it is not there.
+ */
+const namedArtifactAtom = Atom.family((key: string) => {
+  const [threadOf, wanted] = JSON.parse(key) as [string, number | string];
+  const { environmentId, filter } = readThreadKey(threadOf);
+  return Atom.make((get): Named | null => {
+    if (get(keepsArtifactsAtom(environmentId)) !== true) return null;
+    const first = readPages(get, environmentId, filter, () => true);
+    const own = first.artifacts.find((entry) =>
+      typeof wanted === "number" ? entry.number === wanted : titled(entry, wanted),
+    );
+    if (own !== undefined || first.loading || typeof wanted === "string") return own ?? null;
+    const read = get(artifactsEnvironment.artifact({ environmentId, input: { number: wanted } }));
+    return Option.getOrNull(AsyncResult.value(read));
+  }).pipe(Atom.withLabel(`moorage-named-artifact:${key}`));
+});
+const NO_ARTIFACT_ATOM = Atom.make((): Named | null => null);
+
+export const useNamedArtifact = (
+  ref: ScopedThreadRef | undefined,
+  wanted: number | string | null,
+) =>
+  useAtomValue(
+    ref === undefined || wanted === null
+      ? NO_ARTIFACT_ATOM
+      : namedArtifactAtom(
+          JSON.stringify([
+            threadKey(ref),
+            typeof wanted === "string" ? wanted.toLowerCase() : wanted,
+          ]),
+        ),
+  );
 
 const madeInRunAtom = Atom.family((key: string) => {
   const [threadOf, runId, finishedAt] = JSON.parse(key) as [string, RunId, string];

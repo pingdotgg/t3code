@@ -32,10 +32,16 @@ fork's file.
   and the web app manifest. Upstream's text and translation files stay unchanged. Names of T3's own
   services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests, on
   server-written text or on the fork's own sample items.
-- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage's anchor instead of upstream's wordmark;
-  `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
-- Icons: every file under `assets/dev`, `assets/nightly`, `assets/prod` and the icons in
-  `apps/web/public` keep upstream's file names but hold Moorage's anchor icon.
+- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage Next's mark instead of upstream's
+  wordmark; `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
+- Browser icons: `apps/web/src/moorage/appIcon.ts` holds the two designs drawn so far and the one in
+  use. `scripts/moorage-next/icons.ts` draws it into `apps/web/public` (the installed version) and
+  `apps/web/public/dev-version` (the dev version), and `icons.ts sheet <png>` pictures both designs
+  in browser tabs beside Moorage's icon. `build-release.sh` copies them over the server build's.
+  A dev version (`vp run dev`, also through `dev.sh`) shows its own icon and a name ending in "Dev"
+  (`apps/web/vite/devVersion.ts`, `apps/web/src/moorage/devVersion.ts`).
+- Desktop and phone icons: every file under `assets/dev`, `assets/nightly` and `assets/prod` keeps
+  upstream's file names but holds Moorage's anchor icon.
 - Desktop: `apps/desktop/src/app/DesktopEnvironment.ts`, `apps/desktop/package.json` (`productName`)
   and `resolveDesktopProductName` in `scripts/build-desktop-artifact.ts`.
 - Desktop app kept apart from the official T3 Code, so both can be installed and run at once. The
@@ -76,13 +82,38 @@ fork's file.
     (`claimPreviewRecording`) and `orchestration-v2/EffectWorker.ts` (`attachment.cleanup`, before
     files are deleted). A merge that drops one of these lines breaks no type. It fails in
     `ArtifactHooks.test.ts` or `McpHttpServer.test.ts`.
-  - Wiring: `server.ts` (the layer), `ws.ts` (the handlers, and the new tag among the assets that need
-    no workspace), `assets/AssetAccess.ts` (signed addresses), `auth/RpcAuthorization.ts`,
+  - Wiring: `server.ts` (the layer, and the share links' route beside the guest routes),
+    `mcp/McpHttpServer.ts` (the artifact comment tools, one line in `layerTools`), `ws.ts` (the
+    handlers, and the new tag among the assets that need no workspace), `assets/AssetAccess.ts`
+    (signed addresses), `auth/RpcAuthorization.ts`,
     `observability/RpcInstrumentation.ts`, `environment/ServerEnvironment.ts` (the capability) and
     `persistence/Sqlite.ts` (two functions exported).
   - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
     `packages/contracts/src`.
   - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
+  - `SECURITY.md` names the share link among the principals.
+  - Tests and budgets: `auth/RpcAuthorization.test.ts` (the scopes of the new calls) and
+    `provider/agentContextBudget.json`, which counts the comment tools. A merge that brings other
+    tools changes that number; measure it again then.
+- Versions, comments and share links of artifacts. An agent's file made again in its thread under
+  the same series (`artifacts.series`: its full path where known, else its name) is the next
+  version, also when the earlier ones are in the bin. Versions go by when each file was made, not
+  when it was kept. Each version keeps its own number, its own comments and its own share link, and
+  lists show only the newest (`newest`, in the bin too); Remove and Bring back take every version,
+  but undoing a Remove brings back only what it binned (by its `removedAt`), not older versions.
+  A person's files never become versions, since pasted pictures share one name, and neither do files
+  found after a crash, whose names are made up. Agents read and write comments through their own
+  tool group, `artifact_comments` and `artifact_comment` (also in `evals/mcp-tool-use/run.ts`), and
+  only on what their own thread made. A comment, resolve or share changes no list: it is published
+  with the artifact's numbers, and only pages showing it read it again.
+  A share link is `<share id>.<signature>` signed with a server secret of its own, so nothing that
+  opens it is stored and no session, RPC or MCP route accepts it. Every request to
+  `/api/moorage/shared/<link>` asks the share again: an ended, switched-off or binned one gets the
+  same 404, and the file is served with T3 Code's sandbox for pages. Making one needs `access:write`
+  and reading, as a guest link does. Unlike a guest link it needs neither T3 Connect nor the Labs
+  switch: the link uses the address the app reaches the server at, so it opens wherever that address
+  can be reached without signing in (the tailnet, the network, a public address), and not through a
+  relay that wants a sign-in.
 - Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
   server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
   a message travels as an ordinary T3 Code attachment, so it also reaches a thread on another server.
@@ -91,6 +122,23 @@ fork's file.
   `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
   `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
   and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
+- Websites and prototypes are artifacts of the kind `website`. A finished reply of an agent that
+  links an `index.html` inside its thread's workspace, as a Markdown link or a path in code, keeps
+  that file's folder as one website: its pages, scripts, styles, pictures, fonts and data, up to 500
+  files and 50 MB, without hidden files, `node_modules` or links that point out of the folder
+  (`artifactSite.ts`). A folder with a `package.json` is a project's own app that needs its own dev
+  server, and is not kept; neither is a folder outside the workspace. Each file is kept once, like
+  every other (`artifact_site_files`, step 2 of `moorage.sqlite`); the artifact's `sha256` is a digest
+  of the site's paths and their bytes and names no file. The same site linked again in its thread is
+  the same artifact; a changed one is a new artifact. It runs from one signed address that ends in a
+  path in the site, so links between its pages work, and every page carries T3 Code's sandbox
+  policy without `allow-same-origin`, in the app's frame and in a new tab. A script in it runs in an
+  origin of its own: it can't read the sign-in cookie or the app's storage, the server asks a
+  session of every call that gives the app's data, and other artifacts need addresses of their own.
+  It may still load from the web, as T3 Code's drawn pages do. An address lasts an hour, like T3 Code's own, so
+  a link clicked in a site left open longer finds nothing until the site is opened again. A website
+  can't be sent to a thread or saved as one file yet. `docs/internals/04_environment-auth.md` names
+  this exception to "one file per address".
 - Products and Projects, a part of their own. Ours alone: `apps/server/src/moorage/products/`,
   `packages/contracts/src/moorageProducts.ts`, `packages/client-runtime/src/moorageProducts.ts`,
   `packages/client-runtime/src/state/moorageProducts.ts`, `apps/web/src/moorage/products/` and
@@ -122,11 +170,57 @@ fork's file.
   Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
+- Agents work with Work Items through tools of our own in T3 Code's MCP server
+  (`apps/server/src/moorage/work/agent/`): list, read, file a Story or Bug (tied to the agent's
+  thread as filed there), update, note, record a landing, link a pull request, and add an item to
+  the thread. Accept, reject, Done, `put` and `remove` stay with the person: no tool does them,
+  and `WorkStore` refuses them from an agent. Each change keeps the agent and its thread
+  (`MoorageWorkActor.thread`); the name the history shows carries the thread's title, and an
+  agent's update leaves a note that says what it changed. The tools and a short rules text
+  (`packages/provider-core/src/server/moorageWorkInstructions.ts`) reach only a thread whose
+  session holds the MCP capability `work`, which a server gives where its Work storage opened.
+  T3 Code's files hold a line or a few each:
+  - `mcp/McpHttpServer.ts`: the tools in `layerTools`, registered with `toolkitRegistration`, so
+    they need no work-log copy in `T3_MCP_TOOLS` and show as plain tool calls.
+  - `mcp/McpInvocationContext.ts` (the capability) and `orchestration-v2/ProviderSessionManager.ts`
+    (it is given, and a live credential without it is replaced).
+  - The rules go wherever T3 Code puts its own instructions for each provider: Claude's system
+    prompt append (`ClaudeAdapter.ts`), an additional-context entry of its own for Codex
+    (`CodexAdapter.ts`, `provider/CodexDeveloperInstructions.ts`), the ACP and OpenCode
+    instructions (`orchestrationInstructions.ts` in `packages/provider-core`, with one line each in
+    the adapters of `provider-acp`, which also carries Antigravity, Kiro and fx, `provider-cursor`,
+    which keeps a sent flag for them as it does for the browser guide, and both of
+    `provider-opencode`), Pi's system prompt through T3's Pi extension (the `T3_MCP_WORK_TOOLS`
+    flag in `provider-pi`'s `mcpInjection.ts` and `mcpExtensionSource.ts`, with Pi's own copy that
+    says to find the tools with `tool_search`), and each Muse Code turn's input beside the browser
+    guide (`provider-muse`'s `adapter.ts`). `package.json` in `provider-core` exports the file. No
+    type or test fails if a merge drops the capability lines in `ProviderSessionManager.ts` or the
+    one-line uses in the ACP and OpenCode adapters; check them after a merge.
+  - After each T3 Code merge, search for every `has("preview")` and every use of
+    `T3_CODE_BROWSER_TOOL_INSTRUCTIONS`: each place that gives the browser guide needs its matching
+    Work line, or a new T3 Code prompt path silently goes without the rules.
+  - `provider/agentContextBudget.json` counts the tools. When it conflicts in a merge, take
+    upstream's and set the value its test measures. `ClaudeAdapter.test.ts`,
+    `CodexDeveloperInstructions.test.ts`, `orchestrationInstructions.test.ts`, Pi's
+    `mcpInjection.test.ts` (the flag) and `mcpExtensionSource.test.ts` (the prompt), Cursor's and
+    Muse Code's `adapter.test.ts` check the rules arrive only with the capability.
+  - `evals/mcp-tool-use/run.ts` lists the tools and sends the rules for a case whose world sets
+    `workAccess`; the cases are in `cases/work.ndjson`.
 - A thread's Work Items show in T3 Code's Linked items, drawn by
   `apps/web/src/moorage/panel/ThreadWorkItems.tsx`. T3 Code's files hold a line or two each:
   `ChatView.tsx` (Linked items is offered when the thread holds an item), `CommandPalette.tsx`
   (Show linked items likewise) and `pullRequest/ThreadPullRequestsPanel.tsx` (the items under the
   pull requests, and in its count) in `apps/web/src/components`.
+- Items and artifacts a conversation's message names ("Bug 233", `[Lisbon plan]()`, the app's own
+  `/products/...` address) show as chips that open them beside the thread, drawn by
+  `apps/web/src/moorage/mentions/`. Work chips show only in threads of the server that keeps Work,
+  and only once the message is written. T3 Code's files hold a line or two each, in `apps/web/src`:
+  `markdown/wordsHast.ts` (the pass that marks the words, after sanitizing; `wordsHast.test.ts`
+  tests the words and the addresses),
+  `components/ChatMarkdown.tsx` (the link renderer asks for a chip first; its browser test shows a
+  finished message's chips), and
+  `components/chat/TimelineAssistantRows.tsx` and `components/chat/TimelineUserMessageRow.tsx` (the
+  messages where chips may show; plan cards, file previews and pull requests show none).
 - Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) exist only
   on a dev version: `scripts/moorage-next/example-work.ts` puts them on its server through
   `moorage.work.put`. Every other server shows the empty states.

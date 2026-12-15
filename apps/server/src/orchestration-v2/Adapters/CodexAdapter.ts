@@ -1043,6 +1043,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
+    readonly workToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1087,6 +1088,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
             {
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
+              work: input.workToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
             },
           )
@@ -2745,6 +2747,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
         >();
+        // Codex answers thread/archive for an archived thread with "no rollout found".
+        const archivedThreads = new Set<string>();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
@@ -8861,9 +8865,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
-                  return client.raw
-                    .request("thread/unarchive", { threadId })
-                    .pipe(Effect.andThen(resume));
+                  return client.raw.request("thread/unarchive", { threadId }).pipe(
+                    // The retried resume can still fail, and the thread is unarchived either way.
+                    Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
+                    Effect.andThen(resume),
+                  );
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
                   const closing = threadClosings.get(threadId);
@@ -8877,14 +8883,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             }),
             Effect.tap(() =>
-              Effect.sync(() =>
+              Effect.sync(() => {
+                archivedThreads.delete(threadId);
                 recordLoad(
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
-                ),
-              ),
+                );
+              }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
@@ -8950,6 +8957,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
           ) {
+            // A turn writes the rollout a "no rollout found" archive did not find.
+            archivedThreads.delete(threadId);
             // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
             if (!appThreadByNativeThread.has(threadId)) {
               appThreadByNativeThread.set(threadId, turnInput.threadId);
@@ -9004,6 +9013,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              workToolsAvailable: mcpSession?.capabilities?.has("work") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
@@ -10045,6 +10055,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const threadId = providerThread.nativeThreadRef?.nativeId;
             if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
           }),
+          isThreadArchived: (providerThread) =>
+            archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
@@ -10056,7 +10068,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
+                if (!archivedThreads.has(nativeThreadId)) {
+                  yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
+                    Effect.tapError((cause) =>
+                      Effect.sync(() => {
+                        if (
+                          cause._tag === "CodexAppServerRequestError" &&
+                          /\bno rollout found\b/i.test(cause.errorMessage)
+                        ) {
+                          archivedThreads.add(nativeThreadId);
+                        }
+                      }),
+                    ),
+                  );
+                  archivedThreads.add(nativeThreadId);
+                }
                 loadedConfig.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
@@ -11015,9 +11041,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     Effect.catchTags({
                       CodexAppServerRequestError: (cause) =>
                         /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
-                          ? client.raw
-                              .request("thread/unarchive", { threadId })
-                              .pipe(Effect.andThen(fork))
+                          ? client.raw.request("thread/unarchive", { threadId }).pipe(
+                              Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
+                              Effect.andThen(fork),
+                            )
                           : Effect.fail(cause),
                     }),
                   ),

@@ -42,6 +42,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
 import * as SnapTools from "../moorage/artifacts/SnapTools.ts";
+import * as ArtifactCommentTools from "../moorage/artifacts/artifactCommentTools.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -126,6 +127,8 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
+import * as MoorageWorkHandlers from "../moorage/work/agent/handlers.ts";
+import { WorkToolkit as MoorageWorkToolkit } from "../moorage/work/agent/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -1707,6 +1710,9 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  // Moorage Next's Work tools; no T3_MCP_TOOLS copy, so their rows show as plain tool calls.
+  toolkitRegistration(MoorageWorkToolkit, MoorageWorkHandlers.layer),
+  toolkitRegistration(ArtifactCommentTools.ArtifactCommentToolkit, ArtifactCommentTools.layer),
 );
 
 const enabledWhenFallbackClient = {

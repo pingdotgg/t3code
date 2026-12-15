@@ -262,6 +262,45 @@ describe("ConnectReachability DNS failures", () => {
   );
 });
 
+// After wake a cached address can resolve before the route returns, so connect fails instead.
+const connectFailed = (...codes: ReadonlyArray<string>) => {
+  const attempts = codes.map((code) =>
+    Object.assign(new Error(`connect ${code}`), { code, syscall: "connect" }),
+  );
+  const cause =
+    attempts.length === 1
+      ? attempts[0]
+      : Object.assign(new AggregateError(attempts), { code: codes[0] });
+  return Effect.fail(
+    new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request: HttpClientRequest.get("https://env.example.test"),
+        cause: new TypeError("fetch failed", { cause }),
+      }),
+    }),
+  );
+};
+
+describe("ConnectReachability connect failures", () => {
+  it.effect("reports no route only when every address had none", () =>
+    Effect.gen(function* () {
+      for (const [codes, unreachable] of [
+        [["ENETUNREACH"], true],
+        [["ENETUNREACH", "ENETUNREACH"], true],
+        [["ENETUNREACH", "ECONNREFUSED"], false],
+      ] as const) {
+        const result = yield* ConnectReachability.ConnectReachability.use(
+          (reachability) => reachability.check,
+        ).pipe(
+          Effect.provide(reachabilityLayer(connectFailed(...codes), () => Effect.succeed(false))),
+        );
+        const reason = result.status === "unreachable" ? result.reason : null;
+        expect(reason === "The network is unreachable from this machine.").toBe(unreachable);
+      }
+    }),
+  );
+});
+
 describe("ConnectReachability endpoint probe", () => {
   it.effect("reports a redirect as the endpoint's answer without following it", () =>
     Effect.gen(function* () {

@@ -421,6 +421,10 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Work cases
+
+`cases/work.ndjson` covers Moorage Next's Work tools and their rules: filing a Bug when asked, leaving an accept to the person, a question that files nothing (control), a code change with an item behind it, and naming. The naming cases check the forms the thread shows as chips: items found with `work_list`, whose kinds the prompt does not say, named one by one as Story 44 and Bug 47 with no bare `#44`; a pull request that stays `#12` beside an item (control); and a page the thread keeps linked by its exact title with an empty address. A case's `world.workAccess` lists the Work tools and sends their rules, as a server that keeps Work does; every other case sees neither. The first four cases come from the Story that added the tools, so none of them fails on older text. The naming cases were written with the naming rule and have only been dry-run, not run on a model before or after it.
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

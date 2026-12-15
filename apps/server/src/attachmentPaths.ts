@@ -5,18 +5,25 @@ export function hasVersionedText(extension: string) {
   return extension === ".rtf" || extension === ".odp";
 }
 
-export function extractedTextPath(path: string) {
-  // Keep the sidecar under <attachment id>.<extension>.txt for the pending-upload sweep.
+// Current first, followed by older sidecars that must still be removed with the attachment.
+function textSidecars(path: string): [string, ...string[]] {
+  const legacy = `${path}.txt`;
   const extension = NodePath.extname(path).toLowerCase();
-  return hasVersionedText(extension)
-    ? `${path.slice(0, -extension.length)}${extension}-v2.txt`
-    : `${path}.txt`;
+  if (!hasVersionedText(extension)) return [legacy];
+  // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
+  const base = path.slice(0, -extension.length) + extension;
+  const v2 = `${base}-v2.txt`;
+  return extension === ".rtf"
+    ? [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    : [v2, legacy];
+}
+
+export function extractedTextPath(path: string) {
+  return textSidecars(path)[0];
 }
 
 export function attachmentStoragePaths(path: string) {
-  const legacyText = `${path}.txt`;
-  const currentText = extractedTextPath(path);
-  return legacyText === currentText ? [path, currentText] : [path, currentText, legacyText];
+  return [path, ...textSidecars(path)];
 }
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {

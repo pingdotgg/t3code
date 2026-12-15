@@ -126,3 +126,51 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });
+
+describe("Moorage Next's Work rules", () => {
+  it("reach the first ACP prompt only when the session holds the Work tools", () => {
+    const prompt = (
+      hasWorkTools: boolean,
+      orchestrationDelivered = false,
+      workDelivered?: boolean,
+    ) =>
+      t3OrchestrationPrompt({
+        prompt: "File a bug for the share link.",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        hasWorkTools,
+        orchestrationDelivered,
+        deviceInstructionsDelivered: false,
+        browserInstructionsDelivered: false,
+        ...(workDelivered === undefined ? {} : { workInstructionsDelivered: workDelivered }),
+      });
+    assert.include(prompt(true), "## Work Items");
+    assert.notInclude(prompt(false), "## Work Items");
+    // A conversation told before it had the Work tools gets their rules on their own.
+    const late = prompt(true, true, false);
+    assert.include(late, "## Work Items");
+    assert.notInclude(late, "## T3 Code orchestration");
+    assert.equal(prompt(true, true, true), "File a bug for the share link.");
+
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    } as const;
+    assert.include(
+      t3AcpPromptWithInstructions({ prompt: "Hi", state: { ...state, hasWorkTools: true } }),
+      "## Work Items",
+    );
+    // A state kept from before the Work tools is the same as one without them: nothing is resent.
+    assert.equal(
+      t3AcpPromptWithInstructions({
+        prompt: "Hi",
+        state: { ...state, hasWorkTools: false },
+        previousState: state,
+      }),
+      "Hi",
+    );
+  });
+});

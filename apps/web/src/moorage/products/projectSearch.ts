@@ -1,5 +1,11 @@
 import { readShow, type Show } from "../artifacts/kinds";
-import { readWorkFilter, type WorkFilter } from "../shared/workFilter";
+import {
+  readWorkFilter,
+  readWorkKinds,
+  type WorkFilter,
+  type WorkKind,
+} from "../shared/workFilter";
+import { readWorkSort, writeWorkSort } from "../shared/workSort";
 
 /** What the address of a Work, Goals or Milestones page says beyond its Project, all by number. */
 export interface ProjectSearch {
@@ -16,6 +22,10 @@ export interface ProjectSearch {
   readonly milestone?: number | undefined;
   /** The Work list's filter. Absent shows everything open. */
   readonly filter?: Exclude<WorkFilter, "open"> | undefined;
+  /** The kinds the Work list or a Milestone shows. Absent shows every kind. */
+  readonly kind?: ReadonlyArray<WorkKind> | undefined;
+  /** The order of the Work list or a Milestone's items, such as `-priority`. Absent is the latest change first. */
+  readonly sortBy?: string | undefined;
   /** The open item. */
   readonly item?: number | undefined;
 }
@@ -33,10 +43,19 @@ export function readProjectSearch(raw: Record<string, unknown>): ProjectSearch {
       thread: typeof raw.thread === "string" ? raw.thread : undefined,
     };
   if (raw.view === "goals") return { view: "goals", goal: number(raw.goal), item };
+  // Not `sort`: the pull requests page's own `sort` holds other words.
+  const sortBy = writeWorkSort(readWorkSort(raw.sortBy));
+  const kinds = readWorkKinds(raw.kind);
+  const kind = kinds.length > 0 ? kinds : undefined;
   if (raw.view === "milestones")
-    return { view: "milestones", milestone: number(raw.milestone), item };
+    return { view: "milestones", milestone: number(raw.milestone), kind, sortBy, item };
   const filter = readWorkFilter(raw.filter);
-  return { filter: filter === "open" ? undefined : filter, item };
+  return {
+    filter: filter === "open" ? undefined : filter,
+    kind,
+    sortBy,
+    item,
+  };
 }
 
 declare module "@tanstack/react-router" {

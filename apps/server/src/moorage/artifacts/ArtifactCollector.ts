@@ -29,6 +29,8 @@ import {
   type KnownFolders,
   picturesInText,
   pictureText,
+  siteText,
+  sitesInText,
   sourceInItem,
 } from "./turnItemArtifacts.ts";
 
@@ -79,16 +81,15 @@ const make = Effect.gen(function* () {
     if (event.type !== "turn-item.updated") return;
     const item = event.payload;
     const text = pictureText(item);
+    const sites = siteText(item);
+    const workspaceRoot =
+      text === null && sites === null
+        ? null
+        : ((yield* origin.thread(item.threadId))?.workspaceRoot ?? null);
     const made = [
       ...filesOfTurnItem(item),
-      ...(text === null
-        ? []
-        : picturesInText(
-            text,
-            item,
-            (yield* origin.thread(item.threadId))?.workspaceRoot ?? null,
-            folders,
-          )),
+      ...(text === null ? [] : picturesInText(text, item, workspaceRoot, folders)),
+      ...(sites === null || workspaceRoot === null ? [] : sitesInText(sites, item, workspaceRoot)),
     ]
       .map(sourceInItem(item))
       // An imported conversation brings messages from before this storage existed.
@@ -141,6 +142,8 @@ const make = Effect.gen(function* () {
     const common = {
       key: attachmentKey(attachmentId),
       file: { type: "attachment" as const, attachmentId },
+      // Named here, alike for every page or recording found: the name joins no versions.
+      joinsVersions: false,
       madeBy: "agent" as const,
       madeAt: file.madeAt,
       threadId: yield* threadOfAttachment(attachmentId),

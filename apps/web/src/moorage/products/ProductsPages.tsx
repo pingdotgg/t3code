@@ -30,7 +30,14 @@ import { NewItemDialog } from "../panel/WorkDialogs";
 import { useItemPlace } from "../panel/PagePanel";
 import { keyOfNumber } from "../panel/workItem";
 import { KIND_ICON } from "../shared/look";
-import { filterWork, type WorkFilter } from "../shared/workFilter";
+import { filterWork, type WorkFilter, type WorkKind } from "../shared/workFilter";
+import {
+  nextWorkSort,
+  readWorkSort,
+  sortWork,
+  writeWorkSort,
+  type WorkSortKey,
+} from "../shared/workSort";
 import { PageSidebar } from "../sidebar/PageSidebar";
 import { ALL_SCOPE, type WorkScope } from "./data";
 import { setFirstStart } from "./firstStart";
@@ -121,6 +128,8 @@ function ProjectPageFor({
   const { project, projects, slug } = scope;
   const view = address.view ?? "work";
   const filter: WorkFilter = address.filter ?? "open";
+  const kinds = address.kind ?? [];
+  const sort = readWorkSort(address.sortBy);
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
@@ -145,7 +154,8 @@ function ProjectPageFor({
   const chooseItem = useEffectEvent((row: WorkRowView) => item.choose(row));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists that open items through the panel's ref, such as a Milestone's, reach this page's address from outside React
   useEffect(() => registerPageOpener((row) => chooseItem(row)), []);
-  const shown = filterWork(allRows, filter, query);
+  const sorted = sortWork(allRows, sort);
+  const shown = filterWork(sorted, filter, query, kinds);
   // An address that names one never shows another: without it, the page says that it is gone.
   const milestone =
     (address.milestone === undefined
@@ -163,9 +173,14 @@ function ProjectPageFor({
     milestones: () =>
       milestone
         ? milestoneRows(
-            allRows.filter((row) => row.project.slug === milestone.project.slug),
+            allRows.filter(
+              (row) =>
+                row.project.slug === milestone.project.slug &&
+                (kinds.length === 0 || kinds.includes(row.kind)),
+            ),
             milestone,
             null,
+            sort,
           )
         : [],
     artifacts: () => [],
@@ -174,22 +189,30 @@ function ProjectPageFor({
   // Another Goal or Milestone is another place, so the open item doesn't come along.
   const show = (search: ProjectSearch, { projectSlug = slug, replace = false } = {}) =>
     void navigate({ to: "/products/$projectSlug", params: { projectSlug }, search, replace });
+  const list = (next: ProjectSearch) =>
+    void navigate({
+      to: "/products/$projectSlug",
+      params: { projectSlug: slug },
+      search: {
+        filter: address.filter,
+        kind: address.kind,
+        sortBy: address.sortBy,
+        // An item over the list would hide what was just chosen.
+        item: place?.covers ? undefined : address.item,
+        ...next,
+      },
+      replace: true,
+    });
   const choices = {
     rows: allRows,
     filter,
     query,
+    kinds,
+    sort,
     onQuery: setQuery,
-    onFilter: (next: WorkFilter) =>
-      void navigate({
-        to: "/products/$projectSlug",
-        params: { projectSlug: slug },
-        search: {
-          filter: next === "open" ? undefined : next,
-          // An item over the list would hide what was just chosen.
-          item: place?.covers ? undefined : address.item,
-        },
-        replace: true,
-      }),
+    onFilter: (next: WorkFilter) => list({ filter: next === "open" ? undefined : next }),
+    onKinds: (next: ReadonlyArray<WorkKind>) => list({ kind: next.length > 0 ? next : undefined }),
+    onSort: (key: WorkSortKey) => list({ sortBy: writeWorkSort(nextWorkSort(sort, key)) }),
   };
 
   const newThread = () => {
@@ -224,7 +247,14 @@ function ProjectPageFor({
             scope={scope}
             milestones={milestones}
             chosen={milestone}
-            onChoose={(key) => show({ view: "milestones", milestone: Number(key) })}
+            onChoose={(key) =>
+              show({
+                view: "milestones",
+                milestone: Number(key),
+                kind: address.kind,
+                sortBy: address.sortBy,
+              })
+            }
           />
         )}
       </PageSidebar>
@@ -240,7 +270,7 @@ function ProjectPageFor({
         projects={projects}
         open={adding}
         onClose={() => setAdding(false)}
-        onMade={(_project, number) => show({ item: number })}
+        onMade={(_project, number) => show({ sortBy: address.sortBy, item: number })}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -280,6 +310,17 @@ function ProjectPageFor({
               milestone={milestone}
               panelRef={panelRef}
               selected={openKey}
+              choices={{
+                sort,
+                kinds,
+                onSort: (key) =>
+                  show(
+                    { ...address, sortBy: writeWorkSort(nextWorkSort(sort, key)) },
+                    { replace: true },
+                  ),
+                onKinds: (next) =>
+                  show({ ...address, kind: next.length > 0 ? next : undefined }, { replace: true }),
+              }}
               onRun={(entry) => setPending({ kind: "milestone", milestone: entry })}
             />
           )}
@@ -293,7 +334,12 @@ function ProjectPageFor({
             onOpen={item.follow}
             onOpenMilestone={(entry) =>
               show(
-                { view: "milestones", milestone: Number(entry.key) },
+                {
+                  view: "milestones",
+                  milestone: Number(entry.key),
+                  kind: address.kind,
+                  sortBy: address.sortBy,
+                },
                 projects.some((owner) => owner.slug === entry.project.slug)
                   ? {}
                   : { projectSlug: entry.project.slug },

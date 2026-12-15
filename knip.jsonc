@@ -39,6 +39,8 @@
         "mobile-behavior/run.ts",
         // moorage-next/dev.sh runs it.
         "moorage-next/example-data.ts",
+        // Run by hand when Moorage Next's icon changes (MOORAGE.md).
+        "moorage-next/icons.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
@@ -172,6 +174,7 @@
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
+      "vitest": { "entry": ["{src,stories}/**/*.{test,story}.ts"] },
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.
