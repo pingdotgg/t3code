@@ -5692,8 +5692,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
-    // Restarting invalidates queued notifications from the old watch, including ones
-    // already cancelled while the watch was off. Only carry progress that got a turn.
+    // A replacement watch invalidates queued notifications. Active runs can still deliver
+    // progress, but a turn stopped before it started never reached the agent.
     let progressStarted = true;
     if (command.type === "thread.pull-request.watch" && command.watching) {
       const key = normalizeThreadPullRequestKey(command);
@@ -5711,10 +5711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
             ),
           );
-        progressStarted =
-          run !== undefined &&
-          run.status !== "queued" &&
-          !(run.status === "cancelled" && run.startedAt === null);
+        progressStarted = run !== undefined && (run.startedAt !== null || isActiveRun(run));
       }
     }
     const updatedThread: OrchestrationV2AppThread = (() => {

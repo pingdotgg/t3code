@@ -1220,9 +1220,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   it.effect("a replacement watch remembers only reported checks whose wake started", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      for (const busy of [true, false]) {
-        const { threadId, key, watch } = yield* createWatchedThread(`progress-${busy}`);
-        if (busy) {
+      for (const scenario of ["queued", "starting", "interrupted"]) {
+        const { threadId, key, watch } = yield* createWatchedThread(`progress-${scenario}`);
+        if (scenario === "queued") {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: "user",
@@ -1280,11 +1280,17 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             },
           },
         });
+        if (scenario === "interrupted") {
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(`${threadId}-stop`),
+            threadId,
+          });
+        }
         const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-        assert.equal(
-          runs.find((run) => run.userMessageId === messageId)?.status,
-          busy ? "queued" : "starting",
-        );
+        const run = runs.find((candidate) => candidate.userMessageId === messageId);
+        assert.equal(run?.status, scenario);
+        assert.isNull(run?.startedAt);
         yield* TestClock.adjust("1 millis");
         for (const watching of [false, true]) {
           yield* orchestrator.dispatch({
@@ -1298,7 +1304,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const current = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
         assert.isDefined(current);
         const replacement = read(current);
-        assert.deepEqual(replacement.changes, busy ? progress.changes : []);
+        assert.deepEqual(replacement.changes, scenario === "starting" ? [] : progress.changes);
         assert.deepEqual(read(replacement.next).changes, []);
       }
     }),
