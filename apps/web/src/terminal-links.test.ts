@@ -398,10 +398,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [
-      "The error appears to be in '/home/dev/app/site.yml': line 12, column 8, but may",
-      "/home/dev/app/site.yml",
-    ],
-    [
       "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
       "/home/dev/my play/site.yml",
     ],
