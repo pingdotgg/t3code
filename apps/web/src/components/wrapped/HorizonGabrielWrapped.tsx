@@ -351,9 +351,23 @@ function CoverBeat({ model, vp }: BeatProps) {
             height: t,
             background: NIGHT_BANDS[Math.min(idx, NIGHT_BANDS.length - 1)],
             opacity: Math.max(0.28, 0.92 - idx * 0.1),
+            overflow: "hidden",
             ...d(delay),
           }}
-        />
+        >
+          <svg
+            style={{ position: "absolute", left: m, top: rule - y }}
+            width={markW}
+            height={markH}
+            aria-hidden="true"
+          >
+            <path
+              d={T3_PATH}
+              fill="#F4EFE6"
+              transform={`translate(${-T3_BOX.x * scale} ${(T3_BOX.y + T3_BOX.h) * scale}) scale(${scale} ${-scale})`}
+            />
+          </svg>
+        </div>
       ))}
 
       <div
@@ -1036,15 +1050,15 @@ function TimeBeat({ model, vp }: BeatProps) {
   const ticks: number[] = [];
   for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
 
-  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(64, Math.min(w * 0.072, h * 0.125), 132);
-  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(44, Math.min(w * 0.052, h * 0.088), 86);
+  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(54, Math.min(w * 0.062, h * 0.105), 112);
+  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
   const copyBottom = top + hero + statement * 1.3 + 14;
 
-  const cols = portrait ? 20 : 18;
-  let gap = portrait ? 4 : w > 1700 ? 8 : 7;
-  const maxMatrixW = portrait ? rw : Math.min(w * 0.4, rw * 0.43);
-  let cell = Math.max(8, Math.floor((maxMatrixW + gap) / cols) - gap);
+  const cols = portrait ? 20 : 25;
+  let gap = portrait ? 4 : w > 1700 ? 9 : 8;
+  const maxMatrixW = portrait ? rw : Math.min(w * 0.34, rw * 0.36);
+  let cell = Math.max(6, Math.floor((maxMatrixW + gap) / cols) - gap);
   if (portrait && dotCount > 0) {
     const rows = Math.ceil(dotCount / cols);
     const matrixTop = Math.round(copyBottom + 20);

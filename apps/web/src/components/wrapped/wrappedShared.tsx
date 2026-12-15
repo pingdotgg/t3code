@@ -86,10 +86,10 @@ export const HZ_CSS = `
 @keyframes hzRing{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 @keyframes hzCard{from{opacity:0;transform:translate3d(0,26px,0) scale(.965)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 
-.hz-head{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(16px,3.2cqh,34px);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:clamp(14px,1.25cqw,19px);font-weight:500;letter-spacing:-.015em;line-height:1;white-space:nowrap;z-index:25;pointer-events:none}
+.hz-head{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(16px,3.2cqh,34px);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:clamp(19px,1.85cqw,26px);font-weight:600;letter-spacing:-.02em;line-height:1;white-space:nowrap;z-index:25;pointer-events:none}
 .hz-head.electron{top:clamp(38px,4.4cqh,46px)}
-.hz-brand{display:flex;align-items:baseline;gap:.34em;font-size:clamp(19px,1.9cqw,28px);font-weight:600;letter-spacing:-.025em}
-.hz-brand svg{height:.86em;width:auto;overflow:visible;flex:none}
+.hz-brand{display:flex;align-items:baseline;gap:.32em}
+.hz-brand svg{height:.84em;width:auto;overflow:visible;flex:none}
 .hz-head-right{display:flex;align-items:center;gap:12px;pointer-events:auto}
 .hz-head.static .hz-head-right{pointer-events:none}
 .hz-ver{display:inline-flex;align-items:center;height:28px;padding:3px;gap:2px;border-radius:999px;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
@@ -101,7 +101,7 @@ export const HZ_CSS = `
 .hz-root .hz-close:active{transform:scale(.94)}
 .hz-head-year-short{display:none}
 @container hz (max-width: 520px){
-  .hz-brand{font-size:clamp(16px,4.2cqw,20px)}
+  .hz-head{font-size:clamp(15px,4cqw,19px)}
   .hz-head-right{gap:8px}
   .hz-head-year-full{display:none}
   .hz-head-year-short{display:inline}
