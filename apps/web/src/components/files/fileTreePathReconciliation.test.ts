@@ -22,6 +22,15 @@ describe("buildFileTreePathUpdates", () => {
       { type: "remove", path: "src/a.ts" },
     ]);
   });
+
+  it("adds parents before children and keeps input order within a depth", () => {
+    expect(buildFileTreePathUpdates([], ["src/a/b.ts", "src/a/", "lib/", "src/"])).toEqual([
+      { type: "add", path: "lib/" },
+      { type: "add", path: "src/" },
+      { type: "add", path: "src/a/" },
+      { type: "add", path: "src/a/b.ts" },
+    ]);
+  });
 });
 
 describe("shouldRebuildFileTree", () => {
