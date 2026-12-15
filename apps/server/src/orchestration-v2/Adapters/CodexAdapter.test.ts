@@ -4681,6 +4681,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
 
   it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>
     Effect.gen(function* () {
+      const allowCapture = yield* Deferred.make<void>();
       const { harness, thread, serverConfig, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "codex-mcp-app-capture",
         client: {
@@ -4716,10 +4717,14 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
           onRequest: (method, _params, _ctrl, fallback) =>
-            method === "mcpServer/resource/read" ? Effect.succeed(mcpResourceResult) : fallback(),
+            method === "mcpServer/resource/read"
+              ? Deferred.await(allowCapture).pipe(Effect.as(mcpResourceResult))
+              : fallback(),
         },
       });
       yield* thread.turn("Show the weather in Oslo.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Deferred.succeed(allowCapture, undefined);
       const completedEvent = yield* harness.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
