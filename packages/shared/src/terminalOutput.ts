@@ -135,7 +135,9 @@ function* previousRunCharacters(runs: Line, index: number, end: number): Generat
 }
 
 function characterWidth(character: string): number {
-  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(character.codePointAt(0)!);
+  const code = character.codePointAt(0)!;
+  if (code < 128) return 1;
+  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(code);
 }
 
 function textWidth(text: string): number {
@@ -164,10 +166,12 @@ function sliceLine(
   includeLeadingMarks = start === 0 && end > 0,
 ): Array<Run> {
   const out: Array<Run> = [];
+  if (start >= end && !includeLeadingMarks) return out;
   let col = 0;
   let base = 0;
   let baseEnd = 0;
   for (const run of line) {
+    if (col > end) break;
     if (ASCII.test(run.text)) {
       const runEnd = col + run.text.length;
       if (runEnd > start && col < end) {
@@ -183,6 +187,7 @@ function sliceLine(
     }
     let text = "";
     for (const character of run.text) {
+      if (col > end) break;
       const width = characterWidth(character);
       if (width > 0) {
         base = col;
@@ -248,12 +253,12 @@ function trimLineStart(runs: Array<Run>, count: number): number {
   return removedWidth;
 }
 
-function writeLine(line: Line, col: number, text: string, pen: string): Line {
+function writeLine(line: Line, col: number, text: string, pen: string, width: number): Line {
   const length = lineWidth(line);
   if (col === length) {
     const runs = line.slice();
     pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + textWidth(text));
+    lineWidths.set(runs, length + width);
     lineLengths.set(runs, lineLength(line) + text.length);
     return runs;
   }
@@ -261,7 +266,7 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
   for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + width, length, false)) pushRun(runs, run);
   return runs;
 }
 
@@ -547,7 +552,7 @@ class Terminal {
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen);
+      line = writeLine(line, this.col, text, this.pen, width);
       this.owned.add(line);
     }
     this.col += width;
@@ -651,7 +656,8 @@ class Terminal {
       case "X": {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
-        if (width > 0) this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "");
+        if (width > 0)
+          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width);
         return;
       }
       case "K":
