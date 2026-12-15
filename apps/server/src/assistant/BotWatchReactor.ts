@@ -14,6 +14,7 @@ import {
   type RunId,
   type ServerSettings as ServerSettingsType,
   type ThreadId,
+  type ThreadPullRequestLink,
   TrimmedNonEmptyString,
   TurnItemId,
   botLaneTargetThreadId,
@@ -51,7 +52,11 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import * as BotService from "./BotService.ts";
 import * as BotSupervisionLaneService from "./BotSupervisionLaneService.ts";
 import * as BotWatchdogService from "./BotWatchdogService.ts";
@@ -260,6 +265,15 @@ function isRunCompletionSupersededOrHeld(
   );
 }
 
+function isSettledThread(
+  thread: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
+): boolean {
+  return (
+    thread.settledOverride === "settled" ||
+    (thread.settledOverride !== "active" && thread.settledAt !== null)
+  );
+}
+
 function isCompletedRunTargetEligible(
   thread: OrchestrationV2ThreadShell | null,
   settings: ServerSettingsType | null,
@@ -272,11 +286,80 @@ function isCompletedRunTargetEligible(
     thread.id !== settings.botThreadId &&
     thread.deletedAt === null &&
     thread.archivedAt === null &&
+    !isSettledThread(thread) &&
     thread.lineage.relationshipToParent !== "subagent" &&
     thread.lineage.sideChat !== true &&
     !settings.botExcludedThreadIds.includes(thread.id) &&
     (settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(thread.id))
   );
+}
+
+function isThreadEligibleForWake(
+  shell: OrchestrationV2ThreadShell | null,
+  settings: ServerSettingsType,
+): shell is OrchestrationV2ThreadShell {
+  return (
+    shell !== null &&
+    shell.deletedAt === null &&
+    shell.archivedAt === null &&
+    !isSettledThread(shell) &&
+    !settings.botExcludedThreadIds.includes(shell.id) &&
+    (settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(shell.id))
+  );
+}
+
+function applyLinkUpdateToList(
+  existing: ReadonlyArray<ThreadPullRequestLink>,
+  updatedLink: ThreadPullRequestLink,
+): Array<ThreadPullRequestLink> {
+  const merged: Array<ThreadPullRequestLink> = [];
+  let replaced = false;
+  for (const link of existing) {
+    if (!threadPullRequestKeysEqual(link, updatedLink)) {
+      merged.push(link);
+      continue;
+    }
+    if (replaced) continue;
+    replaced = true;
+    merged.push(updatedLink);
+  }
+  if (!replaced) merged.push(updatedLink);
+  return merged;
+}
+
+function isFresherPullRequestLink(
+  candidate: ThreadPullRequestLink,
+  current: ThreadPullRequestLink,
+): boolean {
+  if (candidate.snapshot === null) return false;
+  if (current.snapshot === null) return true;
+  const candidateTime = Date.parse(candidate.snapshot.syncedAt);
+  const currentTime = Date.parse(current.snapshot.syncedAt);
+  if (Number.isNaN(candidateTime) || Number.isNaN(currentTime)) {
+    return candidate.snapshot.syncedAt.localeCompare(current.snapshot.syncedAt) > 0;
+  }
+  return candidateTime > currentTime;
+}
+
+function mergeVisiblePullRequests(
+  primaryVisible: ReadonlyArray<ThreadPullRequestLink>,
+  secondaryVisible: ReadonlyArray<ThreadPullRequestLink>,
+): Array<ThreadPullRequestLink> {
+  const merged: Array<ThreadPullRequestLink> = [...primaryVisible];
+  for (const link of secondaryVisible) {
+    const existingIndex = merged.findIndex((existing) =>
+      threadPullRequestKeysEqual(existing, link),
+    );
+    if (existingIndex === -1) {
+      merged.push(link);
+      continue;
+    }
+    const existing = merged[existingIndex]!;
+    if (isFresherPullRequestLink(link, existing)) {
+      merged[existingIndex] = link;
+    }
+  }
+  return merged;
 }
 
 function runSettledMilestoneDedupeKey(threadId: ThreadId): string {
@@ -299,6 +382,7 @@ function isCompletedRunWakeStale(
     latest === null ||
     latest.deletedAt !== null ||
     latest.archivedAt !== null ||
+    isSettledThread(latest) ||
     settings.botExcludedThreadIds.includes(latest.id) ||
     (!settings.botGlobalSupervision && !settings.botWatchedThreadIds.includes(latest.id)) ||
     isRunCompletionSupersededOrHeld(latest, runId)
@@ -399,6 +483,23 @@ const make = Effect.gen(function* () {
   };
   const trackedCompletedWakeReceivers = new Map<ThreadId, Set<ThreadId>>();
   const notifiedMentionMessageIds = new Set<MessageId>();
+  const pendingMentionWakes = new Map<
+    MessageId,
+    {
+      readonly targetThreadId: ThreadId;
+      readonly dedupeKey: string;
+      readonly botThreadId: ThreadId;
+      recordedAtMs: number;
+      activeOrQueued: boolean;
+    }
+  >();
+  const completedMentionWakeMessageIds = new Set<MessageId>();
+  let activeBotRun: {
+    readonly botThreadId: ThreadId;
+    readonly runId: RunId;
+    readonly userMessageId: MessageId;
+    readonly startedAtMs: number;
+  } | null = null;
   // Tracks leading mentions whose post-commit follow-up (attachment claiming and Bot wake) has
   // fully completed, so a retry after a committed receipt can still deliver a wake that failed.
   const completedLeadingMentionCommandIds = new Set<CommandId>();
@@ -408,6 +509,7 @@ const make = Effect.gen(function* () {
   const pendingLaneWakes = new Map<ThreadId, Array<PendingLaneItem>>();
   const laneFlushTokens = new Map<ThreadId, object>();
   const heldCompletedRunMilestones = new Map<ThreadId, CompletedRunSettledMilestoneEvent>();
+  const lastAllTerminalPullRequestsByThread = new Map<ThreadId, string>();
 
   const rememberHeldCompletedRunMilestone = (
     threadId: ThreadId,
@@ -426,6 +528,32 @@ const make = Effect.gen(function* () {
     if (notifiedMentionMessageIds.size > MAX_TRACKED_MENTION_IDS) {
       const oldest = notifiedMentionMessageIds.values().next().value;
       if (oldest !== undefined) notifiedMentionMessageIds.delete(oldest);
+    }
+  };
+
+  const rememberPendingMentionWake = (
+    id: MessageId,
+    entry: {
+      readonly targetThreadId: ThreadId;
+      readonly dedupeKey: string;
+      readonly botThreadId: ThreadId;
+      readonly recordedAtMs: number;
+      readonly activeOrQueued: boolean;
+    },
+  ) => {
+    pendingMentionWakes.delete(id);
+    pendingMentionWakes.set(id, entry);
+    if (pendingMentionWakes.size > MAX_TRACKED_MENTION_IDS) {
+      const oldest = pendingMentionWakes.keys().next().value;
+      if (oldest !== undefined) pendingMentionWakes.delete(oldest);
+    }
+  };
+
+  const rememberCompletedMentionWakeMessageId = (id: MessageId) => {
+    completedMentionWakeMessageIds.add(id);
+    if (completedMentionWakeMessageIds.size > MAX_TRACKED_MENTION_IDS) {
+      const oldest = completedMentionWakeMessageIds.values().next().value;
+      if (oldest !== undefined) completedMentionWakeMessageIds.delete(oldest);
     }
   };
 
@@ -449,6 +577,15 @@ const make = Effect.gen(function* () {
     if (completedLeadingMentionCommandIds.size > MAX_TRACKED_MENTION_IDS) {
       const oldest = completedLeadingMentionCommandIds.values().next().value;
       if (oldest !== undefined) completedLeadingMentionCommandIds.delete(oldest);
+    }
+  };
+
+  const rememberLastAllTerminalPullRequests = (threadId: ThreadId, signature: string) => {
+    lastAllTerminalPullRequestsByThread.delete(threadId);
+    lastAllTerminalPullRequestsByThread.set(threadId, signature);
+    if (lastAllTerminalPullRequestsByThread.size > MAX_TRACKED_MENTION_IDS) {
+      const oldest = lastAllTerminalPullRequestsByThread.keys().next().value;
+      if (oldest !== undefined) lastAllTerminalPullRequestsByThread.delete(oldest);
     }
   };
 
@@ -597,6 +734,7 @@ const make = Effect.gen(function* () {
             shell === null ||
             shell.deletedAt !== null ||
             shell.archivedAt !== null ||
+            isSettledThread(shell) ||
             shell.activeRunId !== null ||
             (shell.latestRunId !== null && shell.latestRunId !== stamp.runId) ||
             backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
@@ -665,28 +803,46 @@ const make = Effect.gen(function* () {
     const latestShells = new Map<ThreadId, OrchestrationV2ThreadShell | null>();
     const filteredBatch: Array<PendingWakeItem> = [];
     for (const [index, item] of batch.entries()) {
-      if (
+      const isCompletedRunWake =
         item.event.type === "thread.run_settled" &&
         item.event.outcome === "completed" &&
         !item.escalation &&
-        item.laneCycleLimit !== true
-      ) {
-        if (lastCompletedIndexByThread.get(item.thread.id) !== index) continue;
-        let latest = latestShells.get(item.thread.id);
-        if (latest === undefined) {
-          latest = yield* projections
-            .getThreadShell(item.thread.id)
-            .pipe(Effect.orElseSucceed(() => item.thread));
-          latestShells.set(item.thread.id, latest);
-        }
+        item.laneCycleLimit !== true;
+      if (isCompletedRunWake && lastCompletedIndexByThread.get(item.thread.id) !== index) continue;
+      let latest = latestShells.get(item.thread.id);
+      if (latest === undefined) {
+        latest = yield* projections
+          .getThreadShell(item.thread.id)
+          .pipe(Effect.orElseSucceed(() => item.thread));
+        latestShells.set(item.thread.id, latest);
+      }
+      if (isCompletedRunWake) {
         if (isCompletedRunWakeStale(latest, settings, item.event.runId)) {
           if (Option.isSome(laneService)) {
+            const latestValid =
+              latest !== null &&
+              latest.deletedAt === null &&
+              latest.archivedAt === null &&
+              !isSettledThread(latest) &&
+              !settings.botExcludedThreadIds.includes(latest.id) &&
+              (settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(latest.id)) &&
+              latest.activeRunId === null &&
+              !backgroundWorkHoldsCompletion(latest.pendingBackgroundTasks ?? []) &&
+              !monitorHoldsWakeCompletion(latest) &&
+              (latest.runningSubagentCount ?? 0) === 0 &&
+              latest.blockedOnThreadWait !== true;
+            const excludeDetail =
+              latest !== null &&
+              latestValid &&
+              latest.latestRunId !== null &&
+              latest.latestRunId !== item.event.runId
+                ? String(latest.latestRunId)
+                : undefined;
             yield* laneService.value
               .resolveInboxItems({
                 targetThreadId: item.thread.id,
                 kinds: ["milestone_ready"],
-                dedupeKey: runSettledMilestoneDedupeKey(item.thread.id),
-                detail: String(item.event.runId),
+                ...(excludeDetail === undefined ? {} : { excludeDetail }),
               })
               .pipe(Effect.ignore);
           }
@@ -695,6 +851,7 @@ const make = Effect.gen(function* () {
         filteredBatch.push({ ...item, thread: latest! });
         continue;
       }
+      if (!isThreadEligibleForWake(latest, settings)) continue;
       filteredBatch.push(item);
     }
 
@@ -721,20 +878,21 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!settings?.botEnabled || settings.botThreadId === null) return;
 
+    const latestTargetShell = yield* projections
+      .getThreadShell(targetThreadId)
+      .pipe(Effect.orElseSucceed(() => batch[0]!.thread));
+    if (!isThreadEligibleForWake(latestTargetShell, settings)) return;
+
     let lastCompletedIndex = -1;
     for (const [index, item] of batch.entries()) {
       if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
         lastCompletedIndex = index;
       }
     }
-    let latestTargetShell: OrchestrationV2ThreadShell | null | undefined;
     let validCompletedIndex: number | null = null;
     let validCompletedItem: PendingLaneItem | null = null;
     if (lastCompletedIndex !== -1) {
       const latestCompleted = batch[lastCompletedIndex]!;
-      latestTargetShell = yield* projections
-        .getThreadShell(targetThreadId)
-        .pipe(Effect.orElseSucceed(() => latestCompleted.thread));
       if (
         latestTargetShell !== null &&
         latestCompleted.event.type === "thread.run_settled" &&
@@ -1096,6 +1254,17 @@ const make = Effect.gen(function* () {
         const targetThreadId = botLaneTargetThreadId(event.threadId);
         if (targetThreadId !== null) {
           yield* laneService.value.syncLaneModels(targetThreadId).pipe(Effect.ignore);
+          if (event.outcome === "completed") {
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId,
+                kinds: ["lane_attention"],
+                dedupeKeyPrefixes: [
+                  BotSupervisionLaneService.botLaneDispatchFailedDedupeKey(targetThreadId),
+                ],
+              })
+              .pipe(Effect.ignore);
+          }
         }
       }
       const laneMilestoneReady =
@@ -1113,13 +1282,23 @@ const make = Effect.gen(function* () {
           const targetShell = yield* projections
             .getThreadShell(targetThreadId)
             .pipe(Effect.orElseSucceed(() => null));
-          if (laneShell !== null && targetShell !== null) {
+          if (
+            laneShell !== null &&
+            targetShell !== null &&
+            targetShell.deletedAt === null &&
+            targetShell.archivedAt === null &&
+            !isSettledThread(targetShell)
+          ) {
             const summary =
               event.type === "thread.needs_input"
                 ? event.kind === "approval"
                   ? `Waiting for human approval on "${targetShell.title}"`
                   : `Asked a question on "${targetShell.title}"`
                 : event.summary.trim() || `Watched pull request ready on "${targetShell.title}"`;
+            const prRefs =
+              event.type === "pr.watch_wake"
+                ? event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ")
+                : "";
             yield* laneService.value
               .recordEscalation({
                 kind: event.type === "thread.needs_input" ? event.kind : "milestone_ready",
@@ -1127,6 +1306,7 @@ const make = Effect.gen(function* () {
                 targetTitle: targetShell.title,
                 summary,
                 requestId: event.type === "thread.needs_input" ? event.requestId : null,
+                detail: prRefs.length === 0 ? null : prRefs,
                 dedupeKey:
                   event.type === "thread.needs_input"
                     ? `${String(targetThreadId)}\0${event.kind}\0${String(event.requestId)}`
@@ -1172,6 +1352,7 @@ const make = Effect.gen(function* () {
       thread === null ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
+      isSettledThread(thread) ||
       thread.lineage.relationshipToParent === "subagent" ||
       thread.lineage.sideChat === true
     ) {
@@ -1368,6 +1549,14 @@ const make = Effect.gen(function* () {
     thread.lineage.relationshipToParent !== "subagent" &&
     thread.lineage.sideChat !== true;
 
+  const readShellChecked = (threadId: ThreadId) =>
+    projections.getThreadShell(threadId).pipe(
+      Effect.map((shell) => ({ ok: true as const, shell })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed({ ok: false as const }),
+      ),
+    );
+
   // Untraced: runs for every domain event; returns immediately for streaming/irrelevant events.
   const handleDomainEvent = Effect.fnUntraced(function* (
     event: OrchestrationV2DomainEvent,
@@ -1387,6 +1576,61 @@ const make = Effect.gen(function* () {
       }
     }
     if (event.type === "run.created" || event.type === "run.updated") {
+      const routerSettings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const trackedMention = pendingMentionWakes.get(event.payload.userMessageId);
+      const isBotRouterThread =
+        (routerSettings?.botThreadId != null && event.threadId === routerSettings.botThreadId) ||
+        (trackedMention !== undefined && trackedMention.botThreadId === event.threadId);
+      if (isBotRouterThread) {
+        if (
+          ACTIVE_RUN_STATUSES.has(event.payload.status) &&
+          !isSilentIdleCompactionRun(event.payload)
+        ) {
+          activeBotRun = {
+            botThreadId: event.threadId,
+            runId: event.payload.id,
+            userMessageId: event.payload.userMessageId,
+            startedAtMs:
+              activeBotRun !== null && activeBotRun.runId === event.payload.id
+                ? activeBotRun.startedAtMs
+                : event.payload.startedAt !== null
+                  ? DateTime.toEpochMillis(event.payload.startedAt)
+                  : DateTime.toEpochMillis(event.occurredAt),
+          };
+          if (trackedMention?.botThreadId === event.threadId) {
+            trackedMention.activeOrQueued = true;
+          }
+        }
+        if (
+          event.type === "run.updated" &&
+          !ACTIVE_RUN_STATUSES.has(event.payload.status) &&
+          event.payload.status !== "queued"
+        ) {
+          if (activeBotRun?.runId === event.payload.id) {
+            activeBotRun = null;
+          }
+          if (trackedMention?.botThreadId === event.threadId) {
+            if (event.payload.status === "completed") {
+              pendingMentionWakes.delete(event.payload.userMessageId);
+              rememberCompletedMentionWakeMessageId(event.payload.userMessageId);
+              if (Option.isSome(laneService)) {
+                yield* laneService.value
+                  .resolveInboxItems({
+                    targetThreadId: trackedMention.targetThreadId,
+                    kinds: ["mention"],
+                    dedupeKey: trackedMention.dedupeKey,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            } else {
+              trackedMention.activeOrQueued = false;
+            }
+          }
+        }
+        return;
+      }
       if (!isBotLaneThreadId(event.threadId)) {
         if (event.type === "run.created" || ACTIVE_RUN_STATUSES.has(event.payload.status)) {
           heldCompletedRunMilestones.delete(event.threadId);
@@ -1400,18 +1644,33 @@ const make = Effect.gen(function* () {
         }
         if (
           ACTIVE_RUN_STATUSES.has(event.payload.status) &&
-          !isSilentIdleCompactionRun(event.payload) &&
-          Option.isSome(laneService)
+          !isSilentIdleCompactionRun(event.payload)
         ) {
-          const runId = typeof event.payload.id === "string" ? event.payload.id : undefined;
-          yield* laneService.value
-            .resolveInboxItems({
-              targetThreadId: event.threadId,
-              kinds: ["milestone_ready"],
-              dedupeKey: runSettledMilestoneDedupeKey(event.threadId),
-              ...(runId === undefined ? {} : { excludeDetail: runId }),
-            })
-            .pipe(Effect.ignore);
+          if (Option.isSome(laneService)) {
+            const runId = typeof event.payload.id === "string" ? event.payload.id : undefined;
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId: event.threadId,
+                kinds: ["milestone_ready"],
+                ...(runId === undefined ? {} : { excludeDetail: runId }),
+              })
+              .pipe(Effect.ignore);
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId: event.threadId,
+                kinds: ["lane_attention"],
+                ...(runId === undefined
+                  ? {}
+                  : {
+                      excludeDetail: runId,
+                      excludeDedupeKeys: [
+                        `${String(event.threadId)}\0lane_blocker\0${runId}`,
+                        `${String(event.threadId)}\0lane_cycle_limit\0${runId}`,
+                      ],
+                    }),
+              })
+              .pipe(Effect.ignore);
+          }
         } else if (
           event.type === "run.updated" &&
           !ACTIVE_RUN_STATUSES.has(event.payload.status) &&
@@ -1443,12 +1702,165 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    if (event.type === "thread.archived" || event.type === "thread.deleted") {
+    if (
+      event.type === "thread.pull-request-synced" ||
+      event.type === "thread.pull-request-link-updated"
+    ) {
+      const updatedLink: ThreadPullRequestLink | null =
+        event.type === "thread.pull-request-link-updated" ? event.payload : null;
+      const targetThreadId = isBotLaneThreadId(event.threadId)
+        ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
+        : event.threadId;
+      if (
+        updatedLink !== null &&
+        updatedLink.source !== "stack-dismissed" &&
+        updatedLink.snapshot?.state !== "merged" &&
+        updatedLink.snapshot?.state !== "closed" &&
+        !lastAllTerminalPullRequestsByThread.has(targetThreadId)
+      ) {
+        return;
+      }
+      if (Option.isNone(laneService)) return;
+      const isTerminalPullRequest = (link: ThreadPullRequestLink) =>
+        link.snapshot?.state === "merged" || link.snapshot?.state === "closed";
+      const laneThreadId = botLaneThreadIdFor(targetThreadId);
+      let visibleLinks: ReadonlyArray<ThreadPullRequestLink>;
+      let canTrustAllTerminal = false;
+
+      if (event.type === "thread.pull-request-synced") {
+        const eventSideVisible = visibleThreadPullRequests(threadPullRequestsOf(event.payload));
+        const readingLaneSide = event.threadId === laneThreadId;
+        const otherThreadId = readingLaneSide ? targetThreadId : laneThreadId;
+        const otherRead = yield* readShellChecked(otherThreadId);
+        if (!otherRead.ok || (readingLaneSide && otherRead.shell === null)) {
+          visibleLinks = eventSideVisible;
+        } else {
+          const otherVisible =
+            otherRead.shell === null
+              ? []
+              : visibleThreadPullRequests(threadPullRequestsOf(otherRead.shell));
+          visibleLinks = mergeVisiblePullRequests(eventSideVisible, otherVisible);
+          canTrustAllTerminal = true;
+        }
+      } else {
+        const link = updatedLink;
+        if (link === null) return;
+        const targetRead = yield* readShellChecked(targetThreadId);
+        const laneRead = yield* readShellChecked(laneThreadId);
+        if (!targetRead.ok || !laneRead.ok || targetRead.shell === null) {
+          visibleLinks = [];
+          if (isTerminalPullRequest(link)) {
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId,
+                kinds: ["milestone_ready"],
+                dedupeKeyPrefixes: [`${String(targetThreadId)}\0milestone_ready\0`],
+                terminalPullRequestRefs: [`${link.repository}#${link.number}`],
+              })
+              .pipe(Effect.ignore);
+          }
+          return;
+        }
+        const targetExisting = threadPullRequestsOf(targetRead.shell);
+        const laneExisting = laneRead.shell === null ? [] : threadPullRequestsOf(laneRead.shell);
+        const targetIsEventSide = event.threadId === targetThreadId;
+        const eventSideList = applyLinkUpdateToList(
+          targetIsEventSide ? targetExisting : laneExisting,
+          link,
+        );
+        const otherSideList = targetIsEventSide ? laneExisting : targetExisting;
+        visibleLinks = mergeVisiblePullRequests(
+          visibleThreadPullRequests(eventSideList),
+          visibleThreadPullRequests(otherSideList),
+        );
+        canTrustAllTerminal = true;
+      }
+
+      const terminalLinks = visibleLinks.filter(isTerminalPullRequest);
+      if (
+        canTrustAllTerminal &&
+        (visibleLinks.length === 0 || terminalLinks.length < visibleLinks.length)
+      ) {
+        lastAllTerminalPullRequestsByThread.delete(targetThreadId);
+      }
+      if (terminalLinks.length === 0) return;
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (settings?.botThreadId === targetThreadId) return;
+      if (
+        canTrustAllTerminal &&
+        visibleLinks.length > 0 &&
+        terminalLinks.length === visibleLinks.length
+      ) {
+        const terminalSignature = visibleLinks
+          .map(
+            (link) =>
+              `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}:${link.snapshot?.state ?? ""}`,
+          )
+          .toSorted()
+          .join("|");
+        const previousSignature = lastAllTerminalPullRequestsByThread.get(targetThreadId);
+        rememberLastAllTerminalPullRequests(targetThreadId, terminalSignature);
+        if (previousSignature === terminalSignature) {
+          // A repeat sync of an already-terminal PR set is not a new transition: keep lane
+          // blockers reported after the PR closed and only sweep stale PR-watch milestone cards.
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId,
+              kinds: ["milestone_ready"],
+              dedupeKeyPrefixes: [`${String(targetThreadId)}\0milestone_ready\0`],
+              terminalPullRequestRefs: terminalLinks.map(
+                (link) => `${link.repository}#${link.number}`,
+              ),
+            })
+            .pipe(Effect.ignore);
+        } else {
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId,
+              kinds: ["milestone_ready"],
+            })
+            .pipe(Effect.ignore);
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId,
+              kinds: ["lane_attention"],
+              createdAtOrBeforeMs: DateTime.toEpochMillis(event.occurredAt),
+            })
+            .pipe(Effect.ignore);
+        }
+      } else {
+        yield* laneService.value
+          .resolveInboxItems({
+            targetThreadId,
+            kinds: ["milestone_ready"],
+            dedupeKeyPrefixes: [`${String(targetThreadId)}\0milestone_ready\0`],
+            terminalPullRequestRefs: terminalLinks.map(
+              (link) => `${link.repository}#${link.number}`,
+            ),
+          })
+          .pipe(Effect.ignore);
+      }
+      return;
+    }
+
+    if (
+      event.type === "thread.archived" ||
+      event.type === "thread.deleted" ||
+      event.type === "thread.settled"
+    ) {
+      if (event.type === "thread.deleted") {
+        lastAllTerminalPullRequestsByThread.delete(event.threadId);
+      }
       if (!isBotLaneThreadId(event.threadId)) {
+        pendingLaneWakes.delete(event.threadId);
+        pendingWakes = pendingWakes.filter((item) => item.thread.id !== event.threadId);
         failureWakeCounts.delete(event.threadId);
         failureCircuitEscalated.delete(event.threadId);
         resetLaneCompletionWakeCount(event.threadId);
         heldCompletedRunMilestones.delete(event.threadId);
+        for (const [wakeMessageId, wake] of pendingMentionWakes) {
+          if (wake.targetThreadId === event.threadId) pendingMentionWakes.delete(wakeMessageId);
+        }
         yield* cancelStaleQueuedCompletedWakes({ targetThreadId: event.threadId });
         if (Option.isSome(laneService)) {
           const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -1492,6 +1904,63 @@ const make = Effect.gen(function* () {
               kinds: ["lane_attention"],
             })
             .pipe(Effect.ignore);
+          const activeTracked =
+            activeBotRun !== null && activeBotRun.botThreadId === settings.botThreadId
+              ? pendingMentionWakes.get(activeBotRun.userMessageId)
+              : undefined;
+          const queuedOtherDedupeKeys: Array<string> = [];
+          for (const entry of pendingMentionWakes.values()) {
+            if (
+              entry.targetThreadId === targetThreadId &&
+              entry.activeOrQueued &&
+              (activeTracked === undefined || entry.dedupeKey !== activeTracked.dedupeKey)
+            ) {
+              queuedOtherDedupeKeys.push(entry.dedupeKey);
+            }
+          }
+          if (activeBotRun !== null && activeBotRun.botThreadId === settings.botThreadId) {
+            if (activeTracked !== undefined && activeTracked.targetThreadId === targetThreadId) {
+              yield* laneService.value
+                .resolveInboxItems({
+                  targetThreadId,
+                  kinds: ["mention"],
+                  dedupeKey: activeTracked.dedupeKey,
+                })
+                .pipe(Effect.ignore);
+              yield* laneService.value
+                .resolveInboxItems({
+                  targetThreadId,
+                  kinds: ["mention"],
+                  createdAtOrBeforeMs: activeTracked.recordedAtMs,
+                  ...(queuedOtherDedupeKeys.length > 0
+                    ? { excludeDedupeKeys: queuedOtherDedupeKeys }
+                    : {}),
+                })
+                .pipe(Effect.ignore);
+            } else {
+              yield* laneService.value
+                .resolveInboxItems({
+                  targetThreadId,
+                  kinds: ["mention"],
+                  createdAtOrBeforeMs: activeBotRun.startedAtMs,
+                  ...(queuedOtherDedupeKeys.length > 0
+                    ? { excludeDedupeKeys: queuedOtherDedupeKeys }
+                    : {}),
+                })
+                .pipe(Effect.ignore);
+            }
+          } else {
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId,
+                kinds: ["mention"],
+                createdAtOrBeforeMs: DateTime.toEpochMillis(event.payload.createdAt),
+                ...(queuedOtherDedupeKeys.length > 0
+                  ? { excludeDedupeKeys: queuedOtherDedupeKeys }
+                  : {}),
+              })
+              .pipe(Effect.ignore);
+          }
         }
       }
       return;
@@ -1570,6 +2039,16 @@ const make = Effect.gen(function* () {
       sourceThread.title,
     );
     const excerpt = formatMentionExcerpt(event.payload.text);
+    const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    const wakeMessageId = MessageId.make(`message:bot-mention:${botThreadId}:${uuid}`);
+    const mentionDedupeKey = `${String(sourceThread.id)}\0mention\0${String(event.payload.id)}`;
+    rememberPendingMentionWake(wakeMessageId, {
+      targetThreadId: sourceThread.id,
+      dedupeKey: mentionDedupeKey,
+      botThreadId,
+      recordedAtMs: DateTime.toEpochMillis(yield* DateTime.now),
+      activeOrQueued: true,
+    });
     if (Option.isSome(laneService)) {
       yield* laneService.value
         .recordEscalation({
@@ -1579,7 +2058,7 @@ const make = Effect.gen(function* () {
           summary: `[${botDisplayName} Mentioned] in "${sourceThread.title}"`,
           detail: excerpt.slice(0, 600),
           requestId: null,
-          dedupeKey: `${String(sourceThread.id)}\0mention\0${String(event.payload.id)}`,
+          dedupeKey: mentionDedupeKey,
         })
         .pipe(Effect.ignore);
     }
@@ -1593,13 +2072,12 @@ const make = Effect.gen(function* () {
       "",
       "Inspect the thread with `t3_thread_read` and respond or take action as requested.",
     ].join("\n");
-    const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
       .dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:bot-mention:${botThreadId}:${uuid}`),
         threadId: botThreadId,
-        messageId: MessageId.make(`message:bot-mention:${botThreadId}:${uuid}`),
+        messageId: wakeMessageId,
         text,
         notification: {
           source: { kind: "monitor" },
@@ -1617,11 +2095,17 @@ const make = Effect.gen(function* () {
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("dispatching Bot mention wake failed", {
-                botThreadId,
-                sourceThreadId: sourceThread.id,
-                cause,
-              }),
+            : Effect.sync(() => {
+                pendingMentionWakes.delete(wakeMessageId);
+              }).pipe(
+                Effect.andThen(
+                  Effect.logWarning("dispatching Bot mention wake failed", {
+                    botThreadId,
+                    sourceThreadId: sourceThread.id,
+                    cause,
+                  }),
+                ),
+              ),
         ),
       );
   });
@@ -1722,12 +2206,21 @@ const make = Effect.gen(function* () {
         "",
         "Inspect the thread with `t3_thread_read` and respond or take action as requested.",
       ];
+      const wakeMessageId = MessageId.make(`message:bot-mention:${botThreadId}:${input.commandId}`);
+      const mentionDedupeKey = `${String(sourceThread.id)}\0mention\0${String(input.messageId)}`;
+      rememberPendingMentionWake(wakeMessageId, {
+        targetThreadId: sourceThread.id,
+        dedupeKey: mentionDedupeKey,
+        botThreadId,
+        recordedAtMs: DateTime.toEpochMillis(yield* DateTime.now),
+        activeOrQueued: true,
+      });
       yield* engine
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`server:bot-mention:${botThreadId}:${input.commandId}`),
           threadId: botThreadId,
-          messageId: MessageId.make(`message:bot-mention:${botThreadId}:${input.commandId}`),
+          messageId: wakeMessageId,
           text: wakeLines.join("\n"),
           ...(prepared.context !== undefined ? { context: prepared.context } : {}),
           notification: {
@@ -1748,11 +2241,16 @@ const make = Effect.gen(function* () {
               ? prepared.releaseOnFailure(error)
               : Effect.void,
           ),
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              pendingMentionWakes.delete(wakeMessageId);
+            }).pipe(Effect.andThen(Effect.failCause(cause))),
+          ),
         );
 
       rememberCompletedLeadingMentionCommandId(input.commandId);
       yield* autoWatchThread(sourceThread.id, latestSettings);
-      if (Option.isSome(laneService)) {
+      if (Option.isSome(laneService) && !completedMentionWakeMessageIds.has(wakeMessageId)) {
         yield* laneService.value
           .recordEscalation({
             kind: "mention",
@@ -1761,9 +2259,13 @@ const make = Effect.gen(function* () {
             summary: `[${botDisplayName} Mentioned] in "${sourceThread.title}"`,
             detail: (excerpt || input.text).slice(0, 600),
             requestId: null,
-            dedupeKey: `${String(sourceThread.id)}\0mention\0${String(input.messageId)}`,
+            dedupeKey: mentionDedupeKey,
           })
           .pipe(Effect.ignore);
+        const trackedWake = pendingMentionWakes.get(wakeMessageId);
+        if (trackedWake !== undefined) {
+          trackedWake.recordedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+        }
       }
     }
 

@@ -128,6 +128,9 @@ export function partitionBotRouterInboxItems(
       existing.latestCreatedAt = item.createdAt;
       if (item.targetTitle.trim() !== "") existing.targetTitle = item.targetTitle;
     }
+    if (existing.targetTitle.trim() === "" && item.targetTitle.trim() !== "") {
+      existing.targetTitle = item.targetTitle;
+    }
     if (existing.laneThreadId === null && item.laneThreadId !== null) {
       existing.laneThreadId = item.laneThreadId;
     }
@@ -469,6 +472,65 @@ export function reconcileBotSupervisionLanesWithShells(
   return changed ? next : lanes;
 }
 
+/** Inbox kinds whose title and lifecycle follow a supervised source thread shell. */
+const SUPERVISION_INBOX_KINDS: ReadonlySet<BotRouterInboxItemKind> = new Set([
+  "milestone_ready",
+  "approval",
+  "user_input",
+  "watchdog_circuit_open",
+  "watchdog_confirmation",
+  "lane_attention",
+  "mention",
+]);
+
+/**
+ * Reconciles router inbox cards with live thread shells: supervised cards for settled, archived,
+ * or deleted targets are dropped, and live renames replace their stale target title. Keeps the
+ * original array reference when nothing changed.
+ */
+export function reconcileBotRouterInboxItemsWithShells(
+  items: ReadonlyArray<BotRouterInboxItem>,
+  environmentId: EnvironmentId,
+  shells: ReadonlyArray<BotSupervisionLiveShell>,
+  botThreadId: ThreadId | null,
+): ReadonlyArray<BotRouterInboxItem> {
+  if (items.length === 0 || shells.length === 0) return items;
+  const byId = new Map<ThreadId, BotSupervisionLiveShell>();
+  for (const shell of shells) {
+    if (shell.environmentId === environmentId) byId.set(shell.id, shell);
+  }
+  if (byId.size === 0) return items;
+  let changed = false;
+  const next: Array<BotRouterInboxItem> = [];
+  for (const item of items) {
+    if (!SUPERVISION_INBOX_KINDS.has(item.kind) || item.targetThreadId === null) {
+      next.push(item);
+      continue;
+    }
+    const shell = byId.get(item.targetThreadId);
+    if (shell === undefined) {
+      next.push(item);
+      continue;
+    }
+    const isBotSelfCard = botThreadId !== null && item.targetThreadId === botThreadId;
+    if (
+      !isBotSelfCard &&
+      (shell.deletedAt !== null || shell.archivedAt !== null || isSettledLiveShell(shell))
+    ) {
+      changed = true;
+      continue;
+    }
+    const liveTitle = shell.title.trim();
+    if (liveTitle.length > 0 && liveTitle !== item.targetTitle) {
+      changed = true;
+      next.push({ ...item, targetTitle: liveTitle });
+      continue;
+    }
+    next.push(item);
+  }
+  return changed ? next : items;
+}
+
 /** Reconciles a router overview against live shells, keeping its reference when nothing changed. */
 export function reconcileBotRouterOverviewWithShells(
   overview: BotRouterOverviewSnapshot | null,
@@ -487,7 +549,17 @@ export function reconcileBotRouterOverviewWithShells(
 ): BotRouterOverviewSnapshot | null | undefined {
   if (overview == null || !Array.isArray(overview.lanes)) return overview;
   const lanes = reconcileBotSupervisionLanesWithShells(overview.lanes, environmentId, shells);
-  return lanes === overview.lanes ? overview : { ...overview, lanes };
+  const inboxItems = Array.isArray(overview.inboxItems)
+    ? reconcileBotRouterInboxItemsWithShells(
+        overview.inboxItems,
+        environmentId,
+        shells,
+        overview.botThreadId,
+      )
+    : overview.inboxItems;
+  return lanes === overview.lanes && inboxItems === overview.inboxItems
+    ? overview
+    : { ...overview, lanes, inboxItems };
 }
 
 export interface BotSupervisionLaneSummaryCounts {
