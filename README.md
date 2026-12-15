@@ -8,7 +8,7 @@
 
 Moorage Next is a workbench for coding agents. It runs the agents on your own machine (Claude Code, Codex, OpenCode, Grok Build and others) and gives them one interface in the browser, the desktop app or the phone.
 
-It tracks the upstream T3 Code project ([github.com/pingdotgg/t3code](https://github.com/pingdotgg/t3code)) closely and merges its updates. Moorage's own features (Work Items, Knowledge, Milestones) will be built on top of it here. [MOORAGE.md](./MOORAGE.md) explains how upstream is merged, where the fork's changes live and how the fork is installed.
+It tracks the upstream T3 Code project ([github.com/pingdotgg/t3code](https://github.com/pingdotgg/t3code)) closely and merges its updates. What it adds to T3 Code so far is listed in [FEATURES.md](./FEATURES.md). [MOORAGE.md](./MOORAGE.md) explains how upstream is merged, where the fork's changes live and how the fork is installed.
 
 ## Build from source
 
