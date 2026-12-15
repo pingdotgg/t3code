@@ -80,6 +80,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { type DraftAttachment, previewDraftAttachments } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -92,6 +93,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
@@ -153,7 +155,7 @@ function useActions(): TimelineActions {
 
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
 export interface TimelineRow {
-  readonly entry: ThreadFeedEntry;
+  readonly entry: ThreadFeedEntry & { readonly pendingRecordings?: ReadonlyArray<DraftAttachment> };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
@@ -684,7 +686,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 });
 
 const UserMessage = memo(function UserMessage(props: {
-  readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+  readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
@@ -739,11 +741,13 @@ const UserMessage = memo(function UserMessage(props: {
       ? []
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  const recordings = props.entry.pendingRecordings ?? [];
+  const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
-    bubbleAttachments.length > 0 &&
+    hasAttachments &&
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
@@ -779,15 +783,21 @@ const UserMessage = memo(function UserMessage(props: {
           />
         ))}
         {fileCards === null &&
-        (text.length > 0 ||
-          bubbleAttachments.length > 0 ||
-          citations.length > 0 ||
-          body.quotes.length > 0) ? (
+        (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
           <View
             layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {recordings.map((recording) => (
+              <Pressable
+                key={recording.id}
+                layout={{ alignSelf: "flex-start" }}
+                onPress={() => previewDraftAttachments(recordings, recording.id)}
+              >
+                <VoiceMessage duration={voiceMessageDuration(recording)!} />
+              </Pressable>
+            ))}
             <UserMessageBubbleContent
               threadRef={threadRef}
               citations={citations}

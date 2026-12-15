@@ -301,26 +301,24 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
-function pendingMessageEntry(
-  pending: PendingThreadMessage,
-): Extract<ThreadFeedEntry, { type: "message" }> {
+function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
+  const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
   return {
     type: "message",
-    id: `pending-message:${pending.messageId}`,
+    id: pending.messageId,
     createdAt: pending.createdAt,
+    pendingRecordings: recordings.filter((file) => "path" in file),
     message: {
       id: pending.messageId,
       role: "user",
-      // Local files can't render as server attachments yet; an attachment-only chat names them.
       text:
         pending.text.trim().length > 0
           ? pending.text
           : pending.attachments
-              .map((attachment) =>
-                voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
-              )
+              .filter((file) => voiceMessageDuration(file) === null)
+              .map((file) => file.name)
               .join(", "),
-      attachments: [],
+      attachments: recordings.filter((file) => "type" in file),
       runId: null,
       streaming: false,
       visibility: "local",
