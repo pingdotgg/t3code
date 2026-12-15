@@ -635,14 +635,20 @@ export function ErrorNotice(h: H, m: M, message: string) {
     );
 }
 
+const DISMISS_WOKE = "dismiss-woke";
+
 /** The clock button's preset menu, anchored to the row it was opened from. */
 export function SnoozePresetMenu(
   h: H,
   m: M,
   thread: SidebarThread,
   presets: ReadonlyArray<SnoozePreset>,
+  /** The row shows Woke: apps/web's menu leads with dismissing it. */
+  woke = false,
 ) {
+  const dismissWoke = m(msg("Dismiss Woke notification"));
   const items = [
+    ...(woke ? [{ value: DISMISS_WOKE, label: dismissWoke }] : []),
     ...presets.map((preset) => ({ value: preset.id, label: preset.label })),
     { value: "custom", label: m(msg("Custom…")) },
   ];
@@ -657,13 +663,21 @@ export function SnoozePresetMenu(
     },
     onEmit: Menu.events(h, {
       onClose: () => SidebarMessage.ClosedSnoozeMenu(),
-      onPick: (value) => SidebarMessage.PickedSnoozePreset({ thread: thread.ref, presetId: value }),
+      onPick: (value) =>
+        value === DISMISS_WOKE
+          ? SidebarMessage.PressedDismissWoke({ thread: thread.ref })
+          : SidebarMessage.PickedSnoozePreset({ thread: thread.ref, presetId: value }),
     }),
     view: (menu) =>
       Menu.Popup(h, menu)
         .attr("aria-label", m(msg("Snooze thread")))
         .class("w-60")
         .children(
+          woke &&
+            Menu.Item(h, menu, { value: DISMISS_WOKE })
+              .attr("aria-label", dismissWoke)
+              .children(dismissWoke),
+          woke && Menu.Separator(h, menu),
           presets.map((preset) =>
             Menu.Item(h, menu, { value: preset.id })
               .attr("aria-label", preset.label)

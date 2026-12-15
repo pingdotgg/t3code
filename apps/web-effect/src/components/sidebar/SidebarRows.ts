@@ -19,23 +19,18 @@ import {
   Bot,
   Check,
   ChevronDown,
-  CircleAlert,
-  CircleCheck,
   CircleDashed,
   CircleDotDashed,
   Clock,
   FolderGit2,
   GitBranch,
   Laptop,
-  MessageCircleQuestion,
   Pin,
   PinOff,
-  ShieldQuestion,
   Terminal,
   TriangleAlert,
   Undo2,
   Unplug,
-  UserRound,
   Ellipsis,
 } from "lucide";
 
@@ -61,6 +56,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Icons } from "../Icons.ts";
+import { FilledIcon, type FilledIconName } from "../../ui/FilledIcons.ts";
 import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./sidebarVisuals.ts";
 import { hostPressureOf, threadHostPressureNote } from "./hostPressure.ts";
 import {
@@ -411,27 +407,34 @@ export function ProjectBadge(h: H, project: SidebarProject | undefined, size: "s
   return ProjectAvatar(h, project, size === "sm" ? 14 : 16);
 }
 
+// apps/web's TOP_STATUS_ICONS: states that ask or report draw filled, running ones outlined.
+const FILLED_STATUS_ICONS = {
+  input: "circleHelp",
+  request: "user",
+  approval: "shieldAlert",
+  failed: "circleAlert",
+  done: "circleCheck",
+  woke: "alarmClock",
+} satisfies Partial<Record<TopStatusIcon, FilledIconName>>;
+
 export function StatusIcon<Msg>(h: Html.H<Msg>, icon: TopStatusIcon, size = 16) {
-  const node =
-    icon === "working"
-      ? CircleDashed
-      : icon === "waiting"
-        ? CircleDotDashed
-        : icon === "input"
-          ? MessageCircleQuestion
-          : icon === "request"
-            ? UserRound
-            : icon === "approval"
-              ? ShieldQuestion
-              : icon === "failed"
-                ? CircleAlert
-                : icon === "done"
-                  ? CircleCheck
-                  : icon === "connection"
-                    ? Unplug
-                    : AlarmClock;
-  return LucideIcon(h, node, { size });
+  // Icons center on the line box; Inter's caps sit half a pixel above its middle.
+  const nudge = "-translate-y-[0.5px]";
+  if (icon === "working" || icon === "waiting" || icon === "connection") {
+    const node = icon === "working" ? CircleDashed : icon === "waiting" ? CircleDotDashed : Unplug;
+    return LucideIcon(h, node, { size }).attr(
+      "class",
+      `pointer-events-none shrink-0 ${nudge} ${STATUS_ICON_SIZE[size] ?? ""}`,
+    );
+  }
+  return FilledIcon(h, FILLED_STATUS_ICONS[icon], size, nudge);
 }
+
+const STATUS_ICON_SIZE: Readonly<Record<number, string>> = {
+  12: "size-3",
+  14: "size-3.5",
+  16: "size-4",
+};
 
 function RenameField(h: H, m: M, title: string, variant: "card" | "slim") {
   return h.input
@@ -501,18 +504,20 @@ function DiscardDraftButton(h: H, m: M, key: string) {
   });
 }
 
-function SnoozeButton(h: H, m: M, thread: SidebarThread) {
+/** apps/web's SnoozeMenuButton; on a woken row it is the Woke alarm, whose menu leads with Dismiss. */
+function SnoozeButton(h: H, m: M, thread: SidebarThread, woke: boolean) {
+  const label = woke ? m(msg("Woke from snooze")) : m(msg("Snooze thread"));
   return sidebarTip(h, {
     id: `snooze:${threadKey(thread.ref)}`,
-    label: m(msg("Snooze thread")),
+    label,
     element: PlainButton(h, {
       onPress: SidebarMessage.PressedSnoozeMenu({ thread: thread.ref }),
     })
-      .class(ROW_ACTION)
+      .class(ROW_ACTION, woke ? "text-info-foreground! hover:text-info-foreground!" : "")
       .attr("id", snoozeTriggerId(thread.ref))
-      .attr("aria-label", m(msg("Snooze thread")))
+      .attr("aria-label", label)
       .attr("aria-haspopup", "menu")
-      .children(LucideIcon(h, Clock, { size: 12 })),
+      .children(woke ? FilledIcon(h, "alarmClock", 12) : LucideIcon(h, Clock, { size: 12 })),
   });
 }
 
@@ -704,7 +709,7 @@ function JumpBadge<Msg>(h: Html.H<Msg>, label: string) {
 const JUMP_HINT_SLOT_CLASS =
   "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
-function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 16) {
+function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 14) {
   return (
     topStatusNode(h, topStatusOf(view, thread), iconSize) ??
     h.span.class("tabular-nums text-secondary-label").children(view.age)
@@ -725,48 +730,12 @@ function topStatusOf(
   });
 }
 
-/**
- * The thread's status, such as Working or Done, or null when only its age shows. A Woke status
- * is apps/web's button that dismisses it, when the row can send `dismissWoke`.
- */
-function topStatusNode<Msg>(
-  h: Html.H<Msg>,
-  top: ReturnType<typeof topStatusOf>,
-  iconSize = 16,
-  woke?: { readonly m: M; readonly key: string; readonly dismiss: Msg },
-) {
+/** The thread's status, such as Working or Done, or null when only its age shows. */
+function topStatusNode<Msg>(h: Html.H<Msg>, top: ReturnType<typeof topStatusOf>, iconSize = 14) {
   if (top === null) return null;
-  if (top.icon === "woke" && woke !== undefined) {
-    return WokeButton(h, woke.m, woke.key, woke.dismiss, iconSize, top.label);
-  }
   return h.span
     .class("inline-flex items-center gap-1 font-medium", top.className)
     .children(StatusIcon(h, top.icon, iconSize), top.label);
-}
-
-/** apps/web's Woke status on a woken row: pressing it dismisses the notification. */
-function WokeButton<Msg>(
-  h: Html.H<Msg>,
-  m: M,
-  key: string,
-  onPress: Msg,
-  iconSize: number,
-  label: string,
-) {
-  const dismiss = m(msg("Dismiss Woke notification"));
-  return sidebarTip(h, {
-    id: `woke:${key}`,
-    label: dismiss,
-    element: PlainButton(h, { onPress })
-      .attr("aria-label", dismiss)
-      .class(
-        "inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-      )
-      .children(
-        LucideIcon(h, AlarmClock, { size: iconSize }),
-        h.span.attr("role", "status").children(label),
-      ),
-  });
 }
 
 function PinIndicator(h: H, m: M, thread: SidebarThread) {
@@ -1094,8 +1063,6 @@ export interface CardSlots<Msg> {
   /** The status slot's hover controls, which replace the time or status. */
   readonly actions: ReadonlyArray<Slot<Msg>>;
   readonly jumpLabel: string | null;
-  /** Sent by a Woke status, which then shows as a button. */
-  readonly dismissWoke?: Msg | undefined;
 }
 
 export interface CardLook {
@@ -1207,16 +1174,9 @@ export function CardLines<Msg>(
   look: CardLook,
   slots: CardSlots<Msg>,
 ) {
-  const { layout, m } = look;
+  const { layout } = look;
   const top = topStatusOf(look, thread);
-  const status = topStatusNode(
-    h,
-    top,
-    16,
-    slots.dismissWoke === undefined
-      ? undefined
-      : { m, key: threadKey(thread.ref), dismiss: slots.dismissWoke },
-  );
+  const status = topStatusNode(h, top);
   const titleLine =
     CARD_LINES.find((line) => layout[line].some((t) => t.id === "title")) ?? "middle";
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
@@ -1292,8 +1252,6 @@ export function CardLines<Msg>(
     reservesWrappedTitle: titleWraps && !titleGrows,
   });
   const slotted = statusInSlot && status !== null ? status : timeInSlot ? look.age : null;
-  // As apps/web: a Woke button in the slot stays pressable beside the hover controls.
-  const wokeInSlot = statusInSlot && top?.icon === "woke" && slots.dismissWoke !== undefined;
   return h.div
     .class(
       "relative z-10 px-2.5 py-2",
@@ -1324,9 +1282,8 @@ export function CardLines<Msg>(
             .children(
               h.span
                 .class(
-                  "flex items-center self-center tabular-nums text-secondary-label",
-                  wokeInSlot ? "" : "pointer-events-none",
-                  slots.actions.length > 0 && !wokeInSlot
+                  "pointer-events-none flex items-center self-center tabular-nums text-secondary-label",
+                  slots.actions.length > 0
                     ? "group-hover:absolute group-hover:right-0 group-hover:opacity-0 group-has-[:focus-visible]:absolute group-has-[:focus-visible]:right-0 group-has-[:focus-visible]:opacity-0"
                     : "",
                 )
@@ -1425,7 +1382,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
               terminals: TerminalBadge(h, m, thread, view.runningTerminals),
               actions: [
                 view.hasDraft && DiscardDraftButton(h, m, threadKey(thread.ref)),
-                view.canSnooze && SnoozeButton(h, m, thread),
+                view.canSnooze && SnoozeButton(h, m, thread, view.woke),
                 sidebarTip(h, {
                   id: `settle:${threadKey(thread.ref)}`,
                   label: m(msg("Settle thread")),
@@ -1438,7 +1395,6 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
                 }),
               ],
               jumpLabel: view.jumpLabel,
-              dismissWoke: SidebarMessage.PressedDismissWoke({ thread: thread.ref }),
             },
           ),
         ),
@@ -1525,7 +1481,7 @@ export function SlimRow(
           ? []
           : [
               ...(view.hasDraft ? [DiscardDraftButton(h, m, key)] : []),
-              ...(view.canSnooze ? [SnoozeButton(h, m, thread)] : []),
+              ...(view.canSnooze ? [SnoozeButton(h, m, thread, view.woke)] : []),
               action(
                 "settle",
                 m(msg("Settle thread")),
@@ -1633,28 +1589,29 @@ export function SlimRow(
                   h.span
                     .class(
                       "inline-flex justify-end tabular-nums transition-opacity",
-                      view.woke ? "" : "group-hover:opacity-0 group-focus-within:opacity-0",
+                      actions.length > 0
+                        ? "group-hover:opacity-0 group-focus-within:opacity-0"
+                        : "",
                     )
                     .children(
                       view.woke
-                        ? WokeButton(
-                            h,
-                            m,
-                            key,
-                            SidebarMessage.PressedDismissWoke({ thread: thread.ref }),
-                            12,
-                            m(msg({ context: "thread status: woke from snooze" })`Woke`),
-                          )
+                        ? h.span
+                            .class(
+                              "inline-flex items-center gap-1 font-medium text-info-foreground",
+                            )
+                            .children(
+                              StatusIcon(h, "woke", 12),
+                              outline === null &&
+                                m(msg({ context: "thread status: woke from snooze" })`Woke`),
+                            )
                         : trailing,
                     ),
                   h.span
                     .class(
                       "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
-                      // Beside a Woke button rather than over it, as apps/web. A group member
-                      // shows no time, so its controls take their own room past its traits.
-                      view.woke || outline !== null
-                        ? "group-hover:static has-[:focus-visible]:static"
-                        : "",
+                      // A group member shows no time, so its controls take their own room past
+                      // its traits.
+                      outline !== null ? "group-hover:static has-[:focus-visible]:static" : "",
                     )
                     .children(actions),
                 ),

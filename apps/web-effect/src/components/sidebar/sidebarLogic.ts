@@ -413,7 +413,7 @@ export function resolveTopStatus(input: {
     return {
       label: m(msg({ context: "thread status: woke from snooze" })`Woke`),
       icon: "woke",
-      className: "text-warning-foreground",
+      className: "text-info-foreground",
     };
   if (input.isUnread)
     return {

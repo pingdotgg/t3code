@@ -111,6 +111,7 @@ import {
   includesThread,
   type SidebarProject,
   type SidebarThread,
+  wokeAtUnseen,
 } from "./sidebar/sidebarLogic.ts";
 import {
   ConfirmDialog,
@@ -2500,7 +2501,14 @@ export const SidebarNoDeps = SidebarDef.make({
               )
             : null,
           snoozeThread !== undefined &&
-            SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),
+            SnoozePresetMenu(
+              h,
+              m,
+              snoozeThread,
+              currentSnoozePresets(new Date(derived.now), m),
+              !sameThreadRef(h.props.selectedThread, snoozeThread.ref) &&
+                wokeAtUnseen(snoozeThread, derived.now) !== null,
+            ),
           model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
           model.confirm !== null && ConfirmDialog(h, m, model.confirm),
           model.groupDialog != null &&

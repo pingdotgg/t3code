@@ -968,3 +968,48 @@ it.effect("a row that leaves the list stops asking the host for its pull request
     ),
   );
 });
+
+it.effect("a woken thread's snooze menu leads with Dismiss Woke notification, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const woke = Locator.inside(row("Port the sidebar"), Locator.text("Woke"));
+    yield* play.expect(woke).toExist();
+    yield* play.click(
+      Locator.inside(
+        row("Port the sidebar"),
+        HtmlLocator.role("button", { name: "Woke from snooze" }),
+      ),
+    );
+    // Dismiss comes first, above the snooze presets.
+    yield* play
+      .expect(HtmlLocator.role("menuitem", { name: "Dismiss Woke notification" }))
+      .toExist();
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Dismiss Woke notification" }));
+    yield* play.expect(HtmlLocator.role("menu")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              ...shell,
+              threads: shell.threads.map((item) =>
+                item.id === ThreadId.make("thread-2")
+                  ? {
+                      ...item,
+                      updatedAt: "1969-12-31T20:00:00.000Z",
+                      snoozedAt: "1969-12-31T21:00:00.000Z",
+                      snoozedUntil: "1969-12-31T22:00:00.000Z",
+                      lastVisitedAt: "1969-12-31T20:00:00.000Z",
+                    }
+                  : item,
+              ),
+            },
+          },
+          url: "/threads/thread-1",
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
