@@ -82,7 +82,7 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
-  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
+  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
       expect(extractTerminalLinks(line)).toEqual([]);
@@ -178,6 +178,23 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text, start, end: start + path.length },
     ]);
   });
+
+  it.each([
+    ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
+    ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
+    ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
+  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
+    "leaves the makefile in %j unlinked",
+    (line) => {
+      expect(extractTerminalLinks(line)).toEqual([]);
+    },
+  );
 
   it.each([
     "│   on my main.tf line 5, in resource",
@@ -375,6 +392,38 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["src/a.ts-12-  const x = 1;", "src/a.ts-12-", "src/a.ts:12"],
+    ["./src/a.ts-12-const x = 1;", "./src/a.ts-12-const", "./src/a.ts:12"],
+    ["/repo/src/a.ts-3-}", "/repo/src/a.ts-3-", "/repo/src/a.ts:3"],
+    ["./src/a.ts-12-// comment", "./src/a.ts-12-//", "./src/a.ts:12"],
+    ["./src/a.ts-12-//comment", "./src/a.ts-12-//comment", "./src/a.ts:12"],
+  ])("offers the location of the grep context line %s as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
+    ]);
+  });
+
+  it("reads no context line from a dashed folder or a name before a colon", () => {
+    expect(
+      extractTerminalLinks("/repo/build.v1-2-debug/src/a.cs:12:3")[0]?.fallback,
+    ).toBeUndefined();
+    expect(extractTerminalLinks("/repo/a.ts-12-backup:hello")[0]?.fallback).toEqual({
+      text: "/repo/a.ts-12-backup",
+      end: 20,
+    });
+    expect(extractTerminalLinks("./src/a.css:.mt-2-5{")[0]?.fallback).toEqual({
+      text: "./src/a.css",
+      end: 11,
+    });
+  });
+
+  it.each([
     "PATH=/usr/local/bin:/usr/bin",
     "-v /tmp/app.sock:/run/app.sock:ro",
     "/opt/node-v20.1.0:/usr/bin",
@@ -396,11 +445,42 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      String.raw`src\foo.cpp(10)`,
+      ": error C2065: 'x': undeclared identifier",
+      String.raw`src\foo.cpp:10`,
+    ],
+    ["src/foo.cpp(10)", ": fatal error C1083: Cannot open include file", "src/foo.cpp:10"],
+    [
+      "src/Program.fs(10,5)",
+      ": error FS0039: The value 'x' is not defined.",
+      "src/Program.fs:10:5",
+    ],
+    ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+  ])(
+    "offers the closing location in the compiler diagnostic %s as the fallback",
+    (text, rest, fallback) => {
+      expect(extractTerminalLinks(`${text}${rest}`)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: text.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [
       "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
       "/home/dev/my play/site.yml",
     ],
+    ['    (file "/home/dev/app/build.tcl" line 12)', "/home/dev/app/build.tcl"],
+    ['    (file "scripts/build.tcl" line 12)', "scripts/build.tcl"],
+    ['    (file "build.tcl" line 12)', "build.tcl"],
   ])("opens the quoted path at the line that follows it in %s", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
@@ -422,19 +502,97 @@ describe("extractTerminalLinks", () => {
     ["./deploy.sh: 8: local: not in a function", "./deploy.sh:8"],
     ["./deploy.sh: 9: r: is read only", "./deploy.sh:9"],
     ["./deploy.sh: 10: read: arg count", "./deploy.sh:10"],
+    ["./deploy.sh: 11: TOKEN: parameter not set or null", "./deploy.sh:11"],
+    ["deploy.sh: 3: nosuchcmd: not found", "deploy.sh:3"],
   ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: line.indexOf(":") },
     ]);
   });
 
+  it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
+    expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
+    expect(extractTerminalLinks("deploy.sh: 3: nosuchcmd: not found", undefined, true)).toEqual([]);
+  });
+
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
+    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13:10"],
+    ["  _mix.sass 1:19  m()", "_mix.sass", "1:19"],
   ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:${position}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5)", "/repo/src/App.jsx", "10"],
+    [
+      "[plugin:vite:react-babel] /repo/src/App.jsx: Missing semicolon. (3:4)",
+      "/repo/src/App.jsx",
+      "3",
+    ],
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5) later", "/repo/src/App.jsx", null],
+  ])("opens the path in the Babel error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    [
+      "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
+      "App/ContentView.swift",
+      "42",
+    ],
+    ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+  ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
+    ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
+    ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
+    ["ERROR in ./src/index.js 5:0-30 later", "./src/index.js", null],
+  ])("opens the module in the webpack error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
+    ]);
+  });
+
+  it("reads no webpack position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
+      { kind: "path", text: "./src/index.js", start: 9, end: 23 },
+    ]);
+  });
+
+  it.each(["src/Main.hs", "Main.hs"])(
+    "opens the bare path %s at the start of the GHC span after it",
+    (path) => {
+      expect(extractTerminalLinks(`${path}:(10,5)-(12,3): error:`)).toEqual([
+        { kind: "path", text: `${path}:10`, start: 0, end: path.length },
+      ]);
+    },
+  );
+
+  it("offers the start of the GHC span on an absolute path as the fallback", () => {
+    const text = "/repo/src/Main.hs:(10,5)-(12,3)";
+    expect(extractTerminalLinks(`${text}: warning: [-Wincomplete-patterns]`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
+      },
     ]);
   });
 
