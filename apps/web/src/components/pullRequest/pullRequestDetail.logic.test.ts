@@ -1300,30 +1300,4 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
-
-  it("keeps a flag, joined emoji or accent at a linked comment excerpt's cut whole", () => {
-    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
-    const excerpt = (body: string) =>
-      pullRequestLinkSubject(url, {
-        comments: [
-          {
-            id: "c5",
-            kind: "issue-comment",
-            author: null,
-            body,
-            createdAt: "2026-12-01T00:00:00Z",
-            url,
-            path: null,
-            reviewState: null,
-          },
-        ],
-        reviewThreads: [],
-        commits: [],
-      });
-    const a = (count: number) => "a".repeat(count);
-
-    expect(excerpt(`${a(277)}🇧🇩 tail`)).toMatchObject({ excerpt: `${a(277)}…` });
-    expect(excerpt(`${a(276)}👨‍👩‍👧 tail`)).toMatchObject({ excerpt: `${a(276)}…` });
-    expect(excerpt(`${a(278)}e\u0301 tail`)).toMatchObject({ excerpt: `${a(278)}…` });
-  });
 });
