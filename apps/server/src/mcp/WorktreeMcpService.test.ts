@@ -259,8 +259,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
         projectId,
         title: "Worktree test thread",
         modelSelection: { instanceId: claudeInstanceId, model: "claude-test" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
+        runtimeMode: thread.runtimeMode ?? "full-access",
+        interactionMode: thread.interactionMode ?? "default",
         branch: thread.branch ?? null,
         worktreePath: thread.worktreePath ?? null,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
@@ -562,12 +562,7 @@ describe("mn_worktree_handoff", () => {
               }),
           },
         });
-        const service = yield* WorktreeMcpService.WorktreeMcpService.pipe(
-          Effect.provide(harness.layer),
-        );
-        yield* service
-          .handoff(harness.scope, { branch: "feat/hooks-disabled" })
-          .pipe(Effect.provide(harness.layer));
+        yield* runHandoff(harness, { branch: "feat/hooks-disabled" });
         expect(seenHooks).toEqual([{ _tag: "none" }]);
       }),
   );

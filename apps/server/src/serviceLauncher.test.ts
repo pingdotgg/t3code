@@ -710,7 +710,7 @@ process.exit(0);
         {
           stateDirOwnerPollMs: 10,
           writeLog: (line) => {
-            if (line.includes("owns this T3 home")) refused.resolve();
+            if (line.includes("owns this mncode home")) refused.resolve();
           },
           onChildSpawn: (child) => {
             spawnCount += 1;
@@ -794,7 +794,7 @@ process.exit(0);
           {
             stateDirOwnerPollMs: 10,
             writeLog: (line) => {
-              if (line.includes("owns this T3 home")) refused.resolve();
+              if (line.includes("owns this mncode home")) refused.resolve();
             },
             onChildSpawn: (child) => {
               child.on("message", (message) => {
