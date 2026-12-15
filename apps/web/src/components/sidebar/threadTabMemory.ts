@@ -1,4 +1,5 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
+import { createContext, use } from "react";
 
 import type { ThreadRouteTarget } from "~/threadRoutes";
 
@@ -9,33 +10,35 @@ export interface SidebarScrollAnchor {
   readonly scrollTop: number;
 }
 
-export interface SidebarTabRoute {
-  readonly target: ThreadRouteTarget;
-  readonly revealKey: string;
-}
+export type ThreadTabViews = Partial<Record<ThreadListTab, ThreadRouteTarget>>;
 
 /**
  * Where each thread list tab was left: the row at the top of the list and the page the tab
- * showed. AppSidebarLayout owns it, so drawer and Settings remounts keep it.
+ * showed. AppSidebarLayout owns it, so drawer and Settings remounts keep it. The chat layout
+ * records the pages it keeps mounted, and a tab switch goes back to the one its tab holds.
  */
 export interface SidebarThreadTabMemory {
   readonly scroll: Partial<Record<ThreadListTab, SidebarScrollAnchor>>;
-  readonly route: Partial<Record<ThreadListTab, SidebarTabRoute>>;
+  views: ThreadTabViews;
+}
+
+export const ThreadTabMemoryContext = createContext<SidebarThreadTabMemory | null>(null);
+
+export function useThreadTabMemory(): SidebarThreadTabMemory {
+  const memory = use(ThreadTabMemoryContext);
+  if (memory === null) throw new Error("AppSidebarLayout provides the thread tab memory.");
+  return memory;
 }
 
 export function createSidebarThreadTabMemory(): SidebarThreadTabMemory {
-  return { scroll: {}, route: {} };
+  return { scroll: {}, views: {} };
 }
 
-export function rememberSidebarTabRoute(
+export function rememberThreadTabViews(
   memory: SidebarThreadTabMemory,
-  tab: ThreadListTab,
-  target: ThreadRouteTarget,
-  revealKey: string,
+  views: ThreadTabViews,
 ): void {
-  if (memory.route[tab]?.revealKey !== revealKey) {
-    memory.route[tab] = { target, revealKey };
-  }
+  memory.views = views;
 }
 
 export function rememberSidebarTabScroll(

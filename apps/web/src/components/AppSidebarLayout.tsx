@@ -45,7 +45,7 @@ import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { createSidebarThreadTabMemory } from "./sidebar/threadTabMemory";
+import { createSidebarThreadTabMemory, ThreadTabMemoryContext } from "./sidebar/threadTabMemory";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
@@ -510,7 +510,7 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        {children}
+        <ThreadTabMemoryContext value={sidebarTabMemory}>{children}</ThreadTabMemoryContext>
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
