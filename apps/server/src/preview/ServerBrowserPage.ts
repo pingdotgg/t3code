@@ -978,6 +978,7 @@ type FocusCandidate = EventTarget & {
   readonly disabled?: boolean;
   readonly readOnly?: boolean;
   readonly isContentEditable?: boolean;
+  readonly parentElement?: FocusCandidate | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
   readonly focus?: () => void;
   closest(selector: string): { readonly control?: FocusCandidate | null } | null;
@@ -1049,7 +1050,12 @@ const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
 
 // Chromium can redirect a key between keydown and beforeinput. On blur, block
 // that edit in the page and notify the sender without polling across processes.
-const guardTyping = (field: FocusCandidate | null, timeout: number) => {
+const guardTyping = (target: FocusCandidate | null, timeout: number) => {
+  // fill selects the requested subtree, but the editing host receives focus.
+  let field = target;
+  if (field?.isContentEditable && field.tagName !== "INPUT" && field.tagName !== "TEXTAREA") {
+    while (field.parentElement?.isContentEditable) field = field.parentElement;
+  }
   const events = new AbortController();
   const signal = AbortSignal.any([events.signal, AbortSignal.timeout(timeout)]);
   const lost = Promise.withResolvers<void>();
@@ -1115,7 +1121,29 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     });
   }
 
-  await using guard = await pageAnswer(field.evaluateHandle(guardTyping, remaining()), remaining());
+  if (input.clear && locator !== null) {
+    // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
+    const valueOnly = await pageAnswer(
+      field.evaluate(
+        (el) =>
+          el?.tagName === "INPUT" &&
+          ["color", "date", "datetime-local", "month", "range", "time", "week"].includes(
+            el.type ?? "",
+          ),
+      ),
+      remaining(),
+    );
+    if (valueOnly) {
+      await element.fill(input.text, { timeout: remaining() });
+      return;
+    }
+  }
+
+  const guardTimeout = remaining();
+  await using guard = await pageAnswer(
+    field.evaluateHandle(guardTyping, guardTimeout),
+    guardTimeout,
+  );
   let interrupted = false;
   const interrupt = () => {
     interrupted = true;
@@ -1147,22 +1175,10 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     if (!ready) throw lostFocus();
   };
 
-  let blocked: boolean;
+  const stop = () => guard.evaluate((g) => g.stop());
   try {
     if (input.clear && locator !== null) {
-      // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
-      const valueOnly = await pageAnswer(
-        field.evaluate(
-          (el) =>
-            el?.tagName === "INPUT" &&
-            ["color", "date", "datetime-local", "month", "range", "time", "week"].includes(
-              el.type ?? "",
-            ),
-        ),
-        remaining(),
-      );
-      await element.fill(valueOnly ? input.text : "", { timeout: remaining() });
-      if (valueOnly) return;
+      await element.fill("", { timeout: remaining() });
     } else if (input.clear) {
       await requireFocus();
       await page.keyboard.press("ControlOrMeta+A");
@@ -1180,13 +1196,12 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       else await page.keyboard.type(key);
       sent += key.length;
     }
-  } finally {
-    blocked = await pageAnswer(
-      guard.evaluate((g) => g.stop()),
-      remaining(),
-    );
+  } catch (cause) {
+    // Preserve the original error even if the deadline passed or the page navigated.
+    await pageAnswer(stop(), 100).catch(() => undefined);
+    throw cause;
   }
-  if (blocked) throw lostFocus();
+  if (await pageAnswer(stop(), remaining())) throw lostFocus();
 };
 
 export const hover = async (
