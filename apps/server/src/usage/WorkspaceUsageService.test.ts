@@ -1,9 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProjectId, UsageDay, WorkspaceUsageReadError } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as WorkspaceUsageService from "./WorkspaceUsageService.ts";
@@ -504,6 +506,40 @@ describe("WorkspaceUsageService", () => {
       );
       assert.instanceOf(invalid, WorkspaceUsageReadError);
       assert.equal(invalid.reason, "invalidWindow");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("caches stats within TTL across canonical projectIds and refreshes after expiry", () =>
+    Effect.gen(function* () {
+      const p1 = ProjectId.make("project-cache-1");
+      const p2 = ProjectId.make("project-cache-2");
+      yield* seedThread({ id: "t-cache-1", projectId: p1, defaultProvider: "codex" });
+      yield* seedMessage({
+        id: "m-cache-1",
+        threadId: "t-cache-1",
+        role: "user",
+        createdAt: "2026-11-20T10:00:00.000Z",
+      });
+
+      const service = yield* WorkspaceUsageService.WorkspaceUsageService;
+      const first = yield* service.readStats({ timeZone: "UTC", projectIds: [p2, p1, p1] });
+      assert.equal(first.messages, 1);
+
+      // Mutate database within TTL: cached response should be returned for equivalent canonical key.
+      yield* seedMessage({
+        id: "m-cache-2",
+        threadId: "t-cache-1",
+        role: "assistant",
+        createdAt: "2026-11-20T10:01:00.000Z",
+      });
+      const cached = yield* service.readStats({ timeZone: "UTC", projectIds: [p1, p2] });
+      assert.equal(cached.messages, 1);
+      assert.equal(cached.readAt, first.readAt);
+
+      // After TTL expires, fresh SQLite query observes the new message.
+      yield* TestClock.adjust(Duration.seconds(61));
+      const refreshed = yield* service.readStats({ timeZone: "UTC", projectIds: [p1, p2] });
+      assert.equal(refreshed.messages, 2);
     }).pipe(Effect.provide(testLayer)),
   );
 });

@@ -23,6 +23,8 @@ import { environmentSession, sessionHasScope } from "./session";
 
 export type WorkspaceUsageRange = "all" | "30d" | "7d";
 
+const MAX_CACHED_MERGED_QUERIES = 32;
+
 interface EnvironmentWorkspaceUsageStatus {
   readonly environmentId: EnvironmentId;
   readonly isPending: boolean;
@@ -40,6 +42,33 @@ interface WorkspaceUsageQuerySpec {
 }
 
 const EMPTY_STATUSES_ATOM = Atom.make<readonly EnvironmentWorkspaceUsageStatus[]>([]);
+
+// Keeps the latest merged overview stats per connected-environment set + query so reopening a new
+// thread renders immediately without skeleton or opacity flashes while SWR refreshes in background.
+const cachedMergedUsageByKey = new Map<string, MergedWorkspaceUsageStats>();
+
+function readCachedMergedUsage(cacheKey: string): MergedWorkspaceUsageStats | null {
+  const existing = cachedMergedUsageByKey.get(cacheKey);
+  if (existing === undefined) return null;
+  cachedMergedUsageByKey.delete(cacheKey);
+  cachedMergedUsageByKey.set(cacheKey, existing);
+  return existing;
+}
+
+function writeCachedMergedUsage(cacheKey: string, merged: MergedWorkspaceUsageStats): void {
+  cachedMergedUsageByKey.delete(cacheKey);
+  cachedMergedUsageByKey.set(cacheKey, merged);
+  if (cachedMergedUsageByKey.size > MAX_CACHED_MERGED_QUERIES) {
+    const oldestKey = cachedMergedUsageByKey.keys().next().value;
+    if (oldestKey !== undefined) {
+      cachedMergedUsageByKey.delete(oldestKey);
+    }
+  }
+}
+
+export function clearWorkspaceUsageCache(): void {
+  cachedMergedUsageByKey.clear();
+}
 
 const workspaceUsageByQueryAtom = Atom.family((queryKey: string) =>
   Atom.make((get): readonly EnvironmentWorkspaceUsageStatus[] => {
@@ -120,6 +149,42 @@ export interface WorkspaceUsageView {
   readonly hasError: boolean;
 }
 
+export function resolveWorkspaceUsageViewState(input: {
+  readonly queryKey: string;
+  readonly statuses: readonly EnvironmentWorkspaceUsageStatus[];
+  readonly currentMerged: MergedWorkspaceUsageStats;
+  readonly answeredCount: number;
+  readonly stillReporting: number;
+  readonly hasError: boolean;
+  readonly cachedForCurrentKey: MergedWorkspaceUsageStats | null;
+  readonly lastAnswered: {
+    readonly queryKey: string;
+    readonly merged: MergedWorkspaceUsageStats;
+  } | null;
+}): Omit<WorkspaceUsageView, "todayDay"> {
+  const hasDataForCurrentKey = input.answeredCount > 0 || input.cachedForCurrentKey !== null;
+  const isPending =
+    !hasDataForCurrentKey && input.stillReporting > 0 && input.lastAnswered === null;
+  // Dim only when showing a different filter's previous answer while the newly selected filter loads.
+  const isRefreshing =
+    !hasDataForCurrentKey && input.stillReporting > 0 && input.lastAnswered !== null;
+  const merged =
+    input.answeredCount > 0
+      ? input.currentMerged
+      : input.cachedForCurrentKey !== null
+        ? input.cachedForCurrentKey
+        : input.lastAnswered !== null && input.stillReporting > 0
+          ? input.lastAnswered.merged
+          : input.currentMerged;
+
+  return {
+    merged,
+    isPending,
+    isRefreshing,
+    hasError: input.hasError && !hasDataForCurrentKey,
+  };
+}
+
 export function useWorkspaceUsageStats({
   range,
   selectedProjectRefs,
@@ -152,36 +217,50 @@ export function useWorkspaceUsageStats({
 
   const answeredCount = answered.length;
   const stillReporting = statuses.filter((entry) => entry.stats === null && !entry.hasError).length;
-  const isWaiting = statuses.some((entry) => entry.isPending);
   const hasError =
     answeredCount === 0 && stillReporting === 0 && statuses.some((entry) => entry.hasError);
+
+  const envScopeKey = statuses
+    .map((entry) => entry.environmentId)
+    .toSorted((left, right) => left.localeCompare(right))
+    .join(",");
+  const cacheKey = envScopeKey.length > 0 ? `${envScopeKey}\0${queryKey}` : null;
+  const cachedForCurrentKey = cacheKey === null ? null : readCachedMergedUsage(cacheKey);
+  if (
+    cacheKey !== null &&
+    answeredCount > 0 &&
+    (stillReporting === 0 || cachedForCurrentKey === null)
+  ) {
+    writeCachedMergedUsage(cacheKey, currentMerged);
+  }
 
   const [lastAnswered, setLastAnswered] = useState<{
     readonly queryKey: string;
     readonly merged: MergedWorkspaceUsageStats;
-  } | null>(null);
+  } | null>(() =>
+    cachedForCurrentKey === null ? null : { queryKey, merged: cachedForCurrentKey },
+  );
+  const resolvedCurrent = answeredCount > 0 ? currentMerged : cachedForCurrentKey;
   if (
-    answeredCount > 0 &&
-    (lastAnswered?.merged !== currentMerged || lastAnswered.queryKey !== queryKey)
+    resolvedCurrent !== null &&
+    (lastAnswered?.merged !== resolvedCurrent || lastAnswered.queryKey !== queryKey)
   ) {
-    setLastAnswered({ queryKey, merged: currentMerged });
+    setLastAnswered({ queryKey, merged: resolvedCurrent });
   }
 
-  const isPending = answeredCount === 0 && stillReporting > 0 && lastAnswered === null;
-  const isRefreshing =
-    isWaiting || (answeredCount === 0 && stillReporting > 0 && lastAnswered !== null);
-  const merged =
-    answeredCount > 0
-      ? currentMerged
-      : lastAnswered !== null && stillReporting > 0
-        ? lastAnswered.merged
-        : currentMerged;
+  const view = resolveWorkspaceUsageViewState({
+    queryKey,
+    statuses,
+    currentMerged,
+    answeredCount,
+    stillReporting,
+    hasError,
+    cachedForCurrentKey,
+    lastAnswered,
+  });
 
   return {
     todayDay,
-    merged,
-    isPending,
-    isRefreshing,
-    hasError,
+    ...view,
   };
 }
