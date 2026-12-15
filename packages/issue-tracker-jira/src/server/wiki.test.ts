@@ -30,6 +30,14 @@ describe("wiki", () => {
     expect(wikiToMarkdown(WIKI)).toBe(MARKDOWN);
   });
 
+  it("keeps a Mermaid diagram in the unlabelled block Jira accepts", () => {
+    const wiki = "{code}\nflowchart LR\n  A --> B\n{code}";
+    const markdown = "```mermaid\nflowchart LR\n  A --> B\n```";
+    expect(wikiToMarkdown(wiki)).toBe(markdown);
+    expect(wikiToMarkdown(wiki.replaceAll("code", "noformat"))).toBe(markdown);
+    expect(markdownToWiki(markdown)).toBe(wiki);
+  });
+
   it("reads what people write in Jira", () => {
     expect(
       wikiToMarkdown(
