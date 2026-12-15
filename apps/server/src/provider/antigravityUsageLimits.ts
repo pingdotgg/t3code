@@ -320,7 +320,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.scoped,
       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
       Effect.timeout(PROBE_TIMEOUT_MS),
-      Effect.catchIf(Schema.is(AntigravityAccountIneligible), Effect.fail, () =>
+      Effect.catchTags({ AntigravityAccountIneligible: (error) => Effect.fail(error) }, () =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({
             checkedAt: DateTime.formatIso(now),
