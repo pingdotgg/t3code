@@ -518,6 +518,9 @@ describe("copying a table as CSV", () => {
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
       'Case,Value\nA,"""a b"""\nB,"""a  b"""',
     );
+    expect(serializeTableElementForChat(table as unknown as Element).text).toMatch(
+      /\nB     "a  b"\n/,
+    );
   });
 
   it("keeps a definition list's term and meaning apart in a copied cell", () => {

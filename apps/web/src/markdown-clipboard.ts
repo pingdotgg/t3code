@@ -721,16 +721,26 @@ export function mathWrapperOf(element: Element | null): Element | null {
   return element?.closest(MATH_SELECTOR) ?? null;
 }
 
-/** A cell's text on one line, with each formula as its TeX. */
+/** A cell's text on one line, with each formula as its TeX and inline code as written. */
 function csvCellText(cell: Element): string {
   const parts: string[] = [];
-  collectHtmlCellText(cell, parts, false);
-  return parts.join("").replace(/[\u0001\u0002]+/g, " ");
+  collectHtmlCellText(cell, parts, false, true);
+  // Odd segments are inline code: kept as written, apart from line breaks.
+  const segments = parts.join("").split(CELL_INLINE_CODE);
+  const last = segments.length - 1;
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment.replace(/[\r\n]/g, " ");
+      let prose = segment.replace(/[\s\u0001\u0002]+/g, " ");
+      if (index === 0) prose = prose.trimStart();
+      if (index === last) prose = prose.trimEnd();
+      return prose;
+    })
+    .join("");
 }
 
 function csvCell(value: string): string {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
+  return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -798,7 +808,7 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        const text = csvCellText(cell);
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -901,6 +911,8 @@ function escapeHtml(value: string): string {
 // Markers in collected cell text: a block edge is a soft line boundary, a break is a <br>.
 const CELL_BLOCK_EDGE = "\u0001";
 const CELL_LINE_BREAK = "\u0002";
+// Wraps inline code in CSV cell text so whitespace collapsing skips it.
+const CELL_INLINE_CODE = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
@@ -913,7 +925,12 @@ function preformattedCellText(text: string): string {
 }
 
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
-function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
+function collectHtmlCellText(
+  node: Node,
+  parts: string[],
+  preformatted: boolean,
+  markInlineCode = false,
+): void {
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent ?? "";
@@ -935,6 +952,10 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(CELL_LINE_BREAK);
       continue;
     }
+    if (markInlineCode && !preformatted && element.tagName === "CODE") {
+      parts.push(CELL_INLINE_CODE, element.textContent ?? "", CELL_INLINE_CODE);
+      continue;
+    }
     if (element.tagName === "PRE") {
       const code: string[] = [];
       collectHtmlCellText(element, code, true);
@@ -946,7 +967,7 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     const separator = element.tagName === "TD" || element.tagName === "TH" ? " " : "";
     const boundary = HTML_CELL_BLOCK_TAGS.has(element.tagName) ? CELL_BLOCK_EDGE : separator;
     parts.push(boundary);
-    collectHtmlCellText(element, parts, preformatted);
+    collectHtmlCellText(element, parts, preformatted, markInlineCode);
     parts.push(boundary);
   }
 }
