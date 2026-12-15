@@ -43,6 +43,32 @@ function resetPromptStashStore() {
   removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
 }
 
+// Each imported store module is one tab; closing its channel is that tab going away.
+function stubTabChannels() {
+  const channels: BroadcastChannel[] = [];
+  let onAnswer = () => {};
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        channels.push(this);
+      }
+      override addEventListener(type: string, listener: EventListener) {
+        super.addEventListener(type, (event) => {
+          listener(event);
+          if (event instanceof MessageEvent && event.data.encoding) onAnswer();
+        });
+      }
+    },
+  );
+  return {
+    close: (tab: number) => channels[tab]?.close(),
+    /** Resolves once a waiting tab has handled the saving tab's next answer. */
+    nextAnswer: () => new Promise<void>((resolve) => (onAnswer = resolve)),
+  };
+}
+
 describe("partitionStashAttachments", () => {
   it("keeps attachments within the budget and reports dropped names in order", () => {
     const small = {
@@ -291,11 +317,55 @@ describe("promptStashStore", () => {
     }
   });
 
+  it("waits for a saving tab on an origin without Web Locks until it stops answering", async () => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("navigator", {});
+    const tabs = stubTabChannels();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.resetModules();
+    try {
+      const { usePromptStashStore: observer } = await import("./promptStashStore");
+      vi.resetModules();
+      const { usePromptStashStore: writer } = await import("./promptStashStore");
+      const prompt = "Explain ![shot.png](t3-context://v1/image/image_img-1) this";
+      writer
+        .getState()
+        .stashEntry({ ...makeEntry({ id: "saving", prompt }), pendingImageCount: 1 });
+
+      const stillSaving = async (answered: Promise<void>) => {
+        await answered;
+        vi.advanceTimersByTime(2_000);
+        expect(observer.getState().entries[0]).toMatchObject({ pendingImageCount: 1, prompt });
+      };
+      const firstAnswer = tabs.nextAnswer();
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      await stillSaving(firstAnswer);
+      // The timeout asked again; a writer that keeps answering keeps the entry pending.
+      await stillSaving(tabs.nextAnswer());
+
+      tabs.close(1);
+      vi.advanceTimersByTime(2_000);
+      await Promise.resolve();
+      expect(observer.getState().entries[0]).toMatchObject({
+        pendingImageCount: 0,
+        prompt: "Explain this",
+      });
+    } finally {
+      tabs.close(0);
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("drops inline image references when a pending image is lost across reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("window", new EventTarget());
-    // Without Web Locks nothing can vouch for the encoder, as on a plain-HTTP origin.
+    // The pre-reload module cannot drop a Web Lock in-process, but its channel can be closed.
     vi.stubGlobal("navigator", {});
+    const tabs = stubTabChannels();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.resetModules();
     try {
       const beforeReload = await import("./promptStashStore");
@@ -307,12 +377,17 @@ describe("promptStashStore", () => {
         }),
         pendingImageCount: 1,
       });
+      tabs.close(0);
       vi.resetModules();
       const afterReload = await import("./promptStashStore");
+      vi.advanceTimersByTime(2_000);
+      await Promise.resolve();
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
       expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
     } finally {
+      tabs.close(1);
+      vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.resetModules();
     }

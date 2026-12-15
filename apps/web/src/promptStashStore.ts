@@ -97,10 +97,18 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 
 const unpersistedFinalizedEntryIds = new Set<string>();
 
-// Web Locks need a secure context; without them another tab's pending count reads as abandoned.
 const imageLocks: LockManager | undefined =
   storageIsDurable && typeof navigator !== "undefined" ? navigator.locks : undefined;
 const imageLockName = (entryId: string) => `${PROMPT_STASH_STORAGE_KEY}:${entryId}`;
+
+// Web Locks need a secure context. On plain-HTTP origins the encoding tab instead answers
+// other tabs that ask about an entry; one that stops answering has closed or finished.
+const encodingChannel =
+  storageIsDurable && !imageLocks && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel(PROMPT_STASH_STORAGE_KEY)
+    : undefined;
+const ENCODING_REPLY_TIMEOUT_MS = 2_000;
+const answeredEntryIds = new Set<string>();
 
 // This tab's encodes. Each holds its entry's lock until the images are finalized or the tab dies.
 const releaseEncodingLockByEntryId = new Map<string, () => void>();
@@ -118,8 +126,28 @@ function stopEncoding(entryId: string): void {
   releaseEncodingLockByEntryId.delete(entryId);
 }
 
-// The lock frees when the writer finalizes or goes away; a count still pending then is orphaned.
-function awaitWriter(locks: LockManager, entryId: string): void {
+function writerGone(entryId: string): Promise<void> {
+  if (imageLocks) {
+    return imageLocks.request(imageLockName(entryId), () => {}).catch(() => {});
+  }
+  const channel = encodingChannel;
+  if (!channel) return Promise.resolve();
+  return new Promise((resolve) => {
+    const ask = () => {
+      answeredEntryIds.delete(entryId);
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is same-origin and takes no target origin.
+      channel.postMessage({ ask: entryId });
+      setTimeout(
+        () => (answeredEntryIds.has(entryId) ? ask() : resolve()),
+        ENCODING_REPLY_TIMEOUT_MS,
+      );
+    };
+    ask();
+  });
+}
+
+// The writer finalized or went away; a count still pending then is orphaned.
+function awaitWriter(entryId: string): void {
   if (awaitedWriterEntryIds.has(entryId)) return;
   awaitedWriterEntryIds.add(entryId);
   const settle = () => {
@@ -130,7 +158,7 @@ function awaitWriter(locks: LockManager, entryId: string): void {
     }));
     awaitedWriterEntryIds.delete(entryId);
   };
-  void locks.request(imageLockName(entryId), () => {}).then(settle, settle);
+  void writerGone(entryId).then(settle);
 }
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
@@ -171,7 +199,7 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
 /**
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
- * Another tab's pending count is kept while that tab holds the entry's lock.
+ * Another tab's pending count is kept until that tab finalizes or goes away.
  */
 function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<PromptStashEntry> {
   const stored = readStoredEntries();
@@ -195,8 +223,7 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
     if (!entry.pendingImageCount) return entry;
     // Another tab's save this tab already gave up on; storage still holds the stale count.
     if (local && !local.pendingImageCount) return local;
-    if (!imageLocks) return clearOrphanedPendingImages(entry);
-    awaitWriter(imageLocks, entry.id);
+    awaitWriter(entry.id);
     return entry;
   });
 }
@@ -295,6 +322,16 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     baseStashStorage.removeItem(LEGACY_PROMPT_STASH_STORAGE_KEY);
   } catch {}
   usePromptStashStore.setState({ entries: latestEntries([]) });
+  encodingChannel?.addEventListener(
+    "message",
+    ({ data }: MessageEvent<{ ask?: string; encoding?: string }>) => {
+      if (data.ask && releaseEncodingLockByEntryId.has(data.ask)) {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is same-origin and takes no target origin.
+        encodingChannel.postMessage({ encoding: data.ask });
+      }
+      if (data.encoding) answeredEntryIds.add(data.encoding);
+    },
+  );
   // Storage events fire only for other tabs' writes; a null key means storage was cleared.
   if (storageIsDurable && typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
