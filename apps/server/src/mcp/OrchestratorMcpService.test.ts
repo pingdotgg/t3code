@@ -46,12 +46,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   DispatchModeLimit,
@@ -1265,7 +1265,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           instanceIds.includes(instanceId)
             ? Effect.succeed({
                 instanceId,
-              } as unknown as ProviderAdapter.ProviderAdapterV2["Service"])
+              } as unknown as ProviderAdapter.ProviderAdapter["Service"])
             : Effect.fail(
                 new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
               ),
@@ -2856,7 +2856,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           [codexInstanceId, altInstanceId].map((instanceId) => ({
             instanceId,
             driver,
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () =>
               Effect.die("These tests exercise committed commands before provider execution."),
@@ -3096,7 +3096,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           {
             instanceId: codexInstanceId,
             driver,
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () => Effect.die("The child never starts: the effect worker is off."),
           },
@@ -3514,6 +3514,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       schedule: { type: "webhook", signature: null },
       projectId,
       threadId: null,
+      sendMode: "queue",
       workspaceStrategy: { type: "root" },
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "approval-required",
@@ -3746,6 +3747,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       schedule: { type: "interval", everyMs: 3_600_000 },
       projectId,
       threadId: null,
+      sendMode: "queue",
       workspaceStrategy: { type: "root" },
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "approval-required",
@@ -4476,16 +4478,10 @@ describe("OrchestratorMcpService thread list", () => {
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
-                (thread) => input.projectId === undefined || thread.projectId === input.projectId,
+                (thread) =>
+                  (input.projectId === undefined || thread.projectId === input.projectId) &&
+                  (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
               ),
-            ),
-          listActiveShellIndex: () =>
-            Effect.succeed(
-              shells.map((thread) => ({
-                ...thread,
-                mayBeLive: isLiveSubagentShell(thread),
-                hasRemoteTasks: false,
-              })),
             ),
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
@@ -4609,15 +4605,15 @@ describe("OrchestratorMcpService thread stop", () => {
   };
 
   // A provider whose turns run until they are interrupted.
-  const liveAdapter = (cwd: string): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+  const liveAdapter = (cwd: string): ProviderAdapter.ProviderAdapter["Service"] => ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         return {
           instanceId,
           driver,
@@ -4629,7 +4625,7 @@ describe("OrchestratorMcpService thread stop", () => {
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
