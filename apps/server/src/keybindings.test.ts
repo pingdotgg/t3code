@@ -276,6 +276,28 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("adds terminal history shortcuts only alongside unchanged history defaults", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const back = { key: "mod+[", command: "navigation.back", when: "!terminalFocus" } as const;
+      const forward = { key: "alt+arrowright", command: "navigation.forward" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [back, forward]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((rule) => rule.command.startsWith("navigation.")),
+        [
+          { key: "cmd+[", command: "navigation.back", when: "terminalFocus && isMac" },
+          back,
+          forward,
+        ],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("skips conflicting default keybindings on startup and logs a detailed warning", () => {
     const messages: string[] = [];
     const logger = Logger.make(({ message }) => {
