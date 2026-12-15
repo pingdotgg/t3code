@@ -8,48 +8,18 @@ import {
   type RefObject,
 } from "react";
 import { View } from "react-native";
+import {
+  computeThreadListShelfSpacerHeight,
+  insertThreadListShelfSpacer,
+  isShelfHeaderItem,
+  measureExpandedShelfContent,
+  resolveThreadListShelfExpandScrollTarget,
+  THREAD_LIST_SHELF_SPACER_KEY,
+  type ShelfAnchorListItem,
+  type ThreadListShelfSpacerItem,
+} from "./thread-list-shelf-anchor.logic";
 
-export const THREAD_LIST_SHELF_SPACER_KEY = "list-shelf-spacer";
-
-export interface ThreadListShelfSpacerItem {
-  readonly type: "list-shelf-spacer";
-  readonly key: typeof THREAD_LIST_SHELF_SPACER_KEY;
-}
-
-const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
-  type: "list-shelf-spacer",
-  key: THREAD_LIST_SHELF_SPACER_KEY,
-};
-
-function isShelfHeaderItem(item: { readonly type: string }): boolean {
-  return (
-    item.type === "list-working-shelf" ||
-    item.type === "list-snoozed-shelf" ||
-    item.type === "list-settled-shelf"
-  );
-}
-
-/** Places a single anchor spacer right before the first shelf header so shelves sit at the bottom when content is short. */
-export function insertThreadListShelfSpacer<T extends { readonly type: string }>(
-  items: ReadonlyArray<T>,
-): ReadonlyArray<T | ThreadListShelfSpacerItem> {
-  const firstShelfIndex = items.findIndex(isShelfHeaderItem);
-  if (firstShelfIndex < 0) return items;
-  return [...items.slice(0, firstShelfIndex), SHELF_SPACER_ITEM, ...items.slice(firstShelfIndex)];
-}
-
-export function computeThreadListShelfSpacerHeight(input: {
-  readonly scrollLength: number;
-  readonly contentLength: number;
-  readonly spacerInContent: number;
-  readonly nativeTopInset: number;
-}): number {
-  if (!(input.scrollLength > 0)) return 0;
-  // LegendList's contentLength already includes its header, footer, padding and bottom inset.
-  const availableHeight = Math.max(0, input.scrollLength - input.nativeTopInset);
-  const nonSpacerContent = Math.max(0, input.contentLength - input.spacerInContent);
-  return Math.max(0, Math.floor(availableHeight - nonSpacerContent));
-}
+export { insertThreadListShelfSpacer, type ThreadListShelfSpacerItem };
 
 export interface ThreadListShelfAnchorStore {
   readonly getSnapshot: () => number;
@@ -80,8 +50,12 @@ function syncThreadListShelfAnchor(input: {
   readonly list: LegendListRef | null;
   readonly store: ThreadListShelfAnchorStore;
   readonly syncingRef: RefObject<boolean>;
+  readonly pendingExpandKeyRef: RefObject<string | null>;
+  readonly pendingScrollFrameRef: RefObject<number | null>;
+  readonly expandedFooterHeight: number;
   readonly estimatedItemSize: number;
   readonly nativeTopInset: number;
+  readonly paddingBottom: number;
 }) {
   if (input.syncingRef.current) return;
   const { list, store } = input;
@@ -93,6 +67,7 @@ function syncThreadListShelfAnchor(input: {
     return;
   }
   if (!(state.scrollLength > 0)) return;
+  const data = state.data as ReadonlyArray<ShelfAnchorListItem>;
   const measuredSpacer = state.sizes.get(THREAD_LIST_SHELF_SPACER_KEY);
   const spacerStart = state.positionAtIndex(spacerIndex);
   const nextItemStart = state.positionAtIndex(spacerIndex + 1);
@@ -102,22 +77,66 @@ function syncThreadListShelfAnchor(input: {
       : spacerStart !== undefined && nextItemStart !== undefined
         ? Math.max(0, nextItemStart - spacerStart)
         : input.estimatedItemSize;
+  const expandedShelfContent = measureExpandedShelfContent({
+    data,
+    spacerIndex,
+    positionAtIndex: state.positionAtIndex,
+    sizeAtIndex: state.sizeAtIndex,
+    estimatedItemSize: input.estimatedItemSize,
+    expandedFooterHeight: input.expandedFooterHeight,
+  });
   const nextHeight = computeThreadListShelfSpacerHeight({
     scrollLength: state.scrollLength,
     contentLength: state.contentLength,
     spacerInContent,
+    expandedShelfContent,
     nativeTopInset: input.nativeTopInset,
   });
-  if (measuredSpacer === nextHeight && store.getSnapshot() === nextHeight) return;
-  input.syncingRef.current = true;
-  try {
-    store.setHeight(nextHeight);
-    if (measuredSpacer !== nextHeight) {
-      list.setItemSize(THREAD_LIST_SHELF_SPACER_KEY, { width: 0, height: nextHeight });
+  if (measuredSpacer !== nextHeight || store.getSnapshot() !== nextHeight) {
+    input.syncingRef.current = true;
+    try {
+      store.setHeight(nextHeight);
+      if (measuredSpacer !== nextHeight) {
+        list.setItemSize(THREAD_LIST_SHELF_SPACER_KEY, { width: 0, height: nextHeight });
+      }
+    } finally {
+      input.syncingRef.current = false;
     }
-  } finally {
-    input.syncingRef.current = false;
   }
+
+  const pendingExpandKey = input.pendingExpandKeyRef.current;
+  if (pendingExpandKey === null) return;
+  const pendingShelf = data.find((item) => item.key === pendingExpandKey);
+  if (!pendingShelf || !isShelfHeaderItem(pendingShelf) || pendingShelf.expanded !== true) {
+    return;
+  }
+  input.pendingExpandKeyRef.current = null;
+  const scrollTarget = resolveThreadListShelfExpandScrollTarget({
+    data,
+    shelfKey: pendingExpandKey,
+    positionAtIndex: state.positionAtIndex,
+    sizeAtIndex: state.sizeAtIndex,
+    estimatedItemSize: input.estimatedItemSize,
+    scroll: state.scroll,
+    scrollLength: state.scrollLength,
+    contentLength: state.contentLength,
+    nativeTopInset: input.nativeTopInset,
+    paddingBottom: input.paddingBottom,
+    expandedFooterHeight: input.expandedFooterHeight,
+  });
+  if (scrollTarget === null) return;
+  if (input.pendingScrollFrameRef.current !== null) {
+    cancelAnimationFrame(input.pendingScrollFrameRef.current);
+  }
+  input.pendingScrollFrameRef.current = requestAnimationFrame(() => {
+    input.pendingScrollFrameRef.current = null;
+    void list.scrollToIndex({
+      index: scrollTarget.index,
+      viewPosition: scrollTarget.viewPosition,
+      viewOffset: scrollTarget.viewOffset,
+      animated: true,
+    });
+  });
 }
 
 export function useThreadListShelfAnchor(input: {
@@ -127,23 +146,55 @@ export function useThreadListShelfAnchor(input: {
   readonly nativeTopInset: number;
   readonly paddingBottom: number;
   readonly hasShelves: boolean;
+  readonly hasExpandedFooter?: boolean;
 }): {
   readonly store: ThreadListShelfAnchorStore;
   readonly sync: () => void;
+  readonly notifyShelfToggle: (shelfKey: string, nextExpanded: boolean) => void;
+  readonly setExpandedFooterHeight: (height: number) => void;
 } {
   const [store] = useState(createThreadListShelfAnchorStore);
   const syncingRef = useRef(false);
-  const { listRef, listMounted, estimatedItemSize, nativeTopInset, paddingBottom, hasShelves } =
-    input;
+  const pendingExpandKeyRef = useRef<string | null>(null);
+  const pendingScrollFrameRef = useRef<number | null>(null);
+  const expandedFooterHeightRef = useRef(0);
+  const {
+    listRef,
+    listMounted,
+    estimatedItemSize,
+    nativeTopInset,
+    paddingBottom,
+    hasShelves,
+    hasExpandedFooter = false,
+  } = input;
 
   const sync = () => {
     syncThreadListShelfAnchor({
       list: listRef.current,
       store,
       syncingRef,
+      pendingExpandKeyRef,
+      pendingScrollFrameRef,
+      expandedFooterHeight: hasExpandedFooter ? expandedFooterHeightRef.current : 0,
       estimatedItemSize,
       nativeTopInset,
+      paddingBottom,
     });
+  };
+
+  const notifyShelfToggle = (shelfKey: string, nextExpanded: boolean) => {
+    if (nextExpanded) {
+      pendingExpandKeyRef.current = shelfKey;
+    } else if (pendingExpandKeyRef.current === shelfKey) {
+      pendingExpandKeyRef.current = null;
+    }
+  };
+
+  const setExpandedFooterHeight = (height: number) => {
+    const nextHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
+    if (expandedFooterHeightRef.current === nextHeight) return;
+    expandedFooterHeightRef.current = nextHeight;
+    sync();
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to LegendList size changes so the shelf spacer tracks viewport and content height without per-frame scroll work
@@ -173,11 +224,15 @@ export function useThreadListShelfAnchor(input: {
     ];
     return () => {
       disposed = true;
+      if (pendingScrollFrameRef.current !== null) {
+        cancelAnimationFrame(pendingScrollFrameRef.current);
+        pendingScrollFrameRef.current = null;
+      }
       for (const stop of stops) stop();
     };
   }, [listMounted, hasShelves, listRef, paddingBottom, store, sync]);
 
-  return { store, sync };
+  return { store, sync, notifyShelfToggle, setExpandedFooterHeight };
 }
 
 export const ThreadListShelfSpacer = memo(function ThreadListShelfSpacer(props: {

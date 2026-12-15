@@ -1,0 +1,162 @@
+export const THREAD_LIST_SHELF_SPACER_KEY = "list-shelf-spacer";
+
+export interface ThreadListShelfSpacerItem {
+  readonly type: "list-shelf-spacer";
+  readonly key: typeof THREAD_LIST_SHELF_SPACER_KEY;
+}
+
+export interface ShelfAnchorListItem {
+  readonly type: string;
+  readonly key: string;
+  readonly expanded?: boolean;
+}
+
+const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
+  type: "list-shelf-spacer",
+  key: THREAD_LIST_SHELF_SPACER_KEY,
+};
+
+export function isShelfHeaderItem(item: { readonly type: string }): boolean {
+  return (
+    item.type === "list-working-shelf" ||
+    item.type === "list-snoozed-shelf" ||
+    item.type === "list-settled-shelf"
+  );
+}
+
+/** Places a single anchor spacer right before the first shelf header so shelves sit at the bottom when content is short. */
+export function insertThreadListShelfSpacer<T extends { readonly type: string }>(
+  items: ReadonlyArray<T>,
+): ReadonlyArray<T | ThreadListShelfSpacerItem> {
+  const firstShelfIndex = items.findIndex(isShelfHeaderItem);
+  if (firstShelfIndex < 0) return items;
+  return [...items.slice(0, firstShelfIndex), SHELF_SPACER_ITEM, ...items.slice(firstShelfIndex)];
+}
+
+export function measureExpandedShelfContent(input: {
+  readonly data: ReadonlyArray<ShelfAnchorListItem>;
+  readonly spacerIndex: number;
+  readonly positionAtIndex: (index: number) => number | undefined;
+  readonly sizeAtIndex: (index: number) => number | undefined;
+  readonly estimatedItemSize: number;
+  readonly expandedFooterHeight?: number;
+}): number {
+  let total = input.expandedFooterHeight ?? 0;
+  let shelfExpanded = false;
+  for (let i = input.spacerIndex + 1; i < input.data.length; i++) {
+    const item = input.data[i];
+    if (!item) continue;
+    if (isShelfHeaderItem(item)) {
+      shelfExpanded = item.expanded === true;
+      continue;
+    }
+    if (!shelfExpanded && item.type !== "list-show-more") continue;
+    const start = input.positionAtIndex(i);
+    const nextStart = input.positionAtIndex(i + 1);
+    if (start !== undefined && nextStart !== undefined) {
+      total += Math.max(0, nextStart - start);
+      continue;
+    }
+    total += input.sizeAtIndex(i) ?? input.estimatedItemSize;
+  }
+  return total;
+}
+
+export function computeThreadListShelfSpacerHeight(input: {
+  readonly scrollLength: number;
+  readonly contentLength: number;
+  readonly spacerInContent: number;
+  readonly expandedShelfContent?: number;
+  readonly nativeTopInset: number;
+}): number {
+  if (!(input.scrollLength > 0)) return 0;
+  // LegendList's contentLength already includes its header, footer, padding and bottom inset.
+  const availableHeight = Math.max(0, input.scrollLength - input.nativeTopInset);
+  const collapsedContent = Math.max(
+    0,
+    input.contentLength - input.spacerInContent - (input.expandedShelfContent ?? 0),
+  );
+  return Math.max(0, Math.floor(availableHeight - collapsedContent));
+}
+
+export interface ThreadListShelfExpandScrollTarget {
+  readonly index: number;
+  readonly viewPosition: 0 | 1;
+  readonly viewOffset: number;
+}
+
+export function resolveThreadListShelfExpandScrollTarget(input: {
+  readonly data: ReadonlyArray<ShelfAnchorListItem>;
+  readonly shelfKey: string;
+  readonly positionAtIndex: (index: number) => number | undefined;
+  readonly sizeAtIndex: (index: number) => number | undefined;
+  readonly estimatedItemSize: number;
+  readonly scroll: number;
+  readonly scrollLength: number;
+  readonly contentLength: number;
+  readonly nativeTopInset: number;
+  readonly paddingBottom: number;
+  readonly expandedFooterHeight?: number;
+}): ThreadListShelfExpandScrollTarget | null {
+  if (!(input.scrollLength > 0)) return null;
+  const shelfIndex = input.data.findIndex((item) => item.key === input.shelfKey);
+  if (shelfIndex < 0) return null;
+  const shelfItem = input.data[shelfIndex];
+  if (!shelfItem || !isShelfHeaderItem(shelfItem) || shelfItem.expanded !== true) return null;
+
+  let lastRowIndex = shelfIndex;
+  for (let i = shelfIndex + 1; i < input.data.length; i++) {
+    const item = input.data[i];
+    if (!item || isShelfHeaderItem(item)) break;
+    lastRowIndex = i;
+  }
+  if (lastRowIndex === shelfIndex) return null;
+
+  const shelfTop = input.positionAtIndex(shelfIndex);
+  if (shelfTop === undefined) return null;
+  const afterLast = input.positionAtIndex(lastRowIndex + 1);
+  const lastStart = input.positionAtIndex(lastRowIndex);
+  const shelfEnd =
+    afterLast !== undefined
+      ? afterLast
+      : lastStart !== undefined
+        ? lastStart + (input.sizeAtIndex(lastRowIndex) ?? input.estimatedItemSize)
+        : undefined;
+  if (shelfEnd === undefined) return null;
+
+  const lastIndex = input.data.length - 1;
+  const lastItemStart = input.positionAtIndex(lastIndex);
+  const totalItemsHeight =
+    lastItemStart !== undefined
+      ? lastItemStart + (input.sizeAtIndex(lastIndex) ?? input.estimatedItemSize)
+      : 0;
+  const approxStartOffset = Math.max(
+    0,
+    input.contentLength -
+      totalItemsHeight -
+      (input.expandedFooterHeight ?? 0) -
+      input.paddingBottom,
+  );
+  const visibleBottom = input.scroll + input.scrollLength - input.paddingBottom;
+  if (approxStartOffset + shelfEnd <= visibleBottom) {
+    return null;
+  }
+
+  const visibleBodyHeight = Math.max(
+    0,
+    input.scrollLength - input.nativeTopInset - input.paddingBottom,
+  );
+  const shelfSpan = Math.max(0, shelfEnd - shelfTop);
+  if (shelfSpan <= visibleBodyHeight) {
+    return {
+      index: lastRowIndex,
+      viewPosition: 1,
+      viewOffset: -input.paddingBottom,
+    };
+  }
+  return {
+    index: shelfIndex,
+    viewPosition: 0,
+    viewOffset: 0,
+  };
+}

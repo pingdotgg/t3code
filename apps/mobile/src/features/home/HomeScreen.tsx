@@ -631,6 +631,7 @@ export function HomeScreen(props: HomeScreenProps) {
         : undefined,
     );
   }
+  const hasExpandedFooter = settledShelfExpanded && threadListLayout.hiddenSettledCount > 0;
   const shelfAnchor = useThreadListShelfAnchor({
     listRef,
     listMounted,
@@ -638,6 +639,7 @@ export function HomeScreen(props: HomeScreenProps) {
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
     hasShelves: homeListItems !== threadListItems,
+    hasExpandedFooter,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
@@ -741,7 +743,10 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           disabled={item.disabled}
           expanded={item.expanded}
-          onToggle={toggleWorkingShelf}
+          onToggle={() => {
+            shelfAnchor.notifyShelfToggle(item.key, !item.expanded);
+            toggleWorkingShelf();
+          }}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
@@ -752,7 +757,10 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           disabled={item.disabled}
           expanded={item.expanded}
-          onToggle={toggleSnoozedShelf}
+          onToggle={() => {
+            shelfAnchor.notifyShelfToggle(item.key, !item.expanded);
+            toggleSnoozedShelf();
+          }}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
@@ -763,7 +771,10 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           disabled={item.disabled}
           expanded={item.expanded}
-          onToggle={toggleSettledShelf}
+          onToggle={() => {
+            shelfAnchor.notifyShelfToggle(item.key, !item.expanded);
+            toggleSettledShelf();
+          }}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
@@ -1102,19 +1113,29 @@ export function HomeScreen(props: HomeScreenProps) {
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
-                    <ThreadListShowMoreRow
-                      pane={sidebarSurface ? "sidebar" : "screen"}
-                      hiddenCount={threadListLayout.hiddenSettledCount}
-                      {...(olderSettledShelf.loading
-                        ? { state: "loading" as const }
-                        : olderSettledFailed
-                          ? { state: "failed" as const }
-                          : {})}
-                      onPress={() =>
-                        showMoreOlderSettled(olderSettledShelf, olderSettledFailed, showMoreSettled)
-                      }
-                    />
+                  hasExpandedFooter ? (
+                    <View
+                      onLayout={(event) => {
+                        shelfAnchor.setExpandedFooterHeight(event.nativeEvent.layout.height);
+                      }}
+                    >
+                      <ThreadListShowMoreRow
+                        pane={sidebarSurface ? "sidebar" : "screen"}
+                        hiddenCount={threadListLayout.hiddenSettledCount}
+                        {...(olderSettledShelf.loading
+                          ? { state: "loading" as const }
+                          : olderSettledFailed
+                            ? { state: "failed" as const }
+                            : {})}
+                        onPress={() =>
+                          showMoreOlderSettled(
+                            olderSettledShelf,
+                            olderSettledFailed,
+                            showMoreSettled,
+                          )
+                        }
+                      />
+                    </View>
                   ) : null
                 }
                 ListEmptyComponent={listEmpty}
