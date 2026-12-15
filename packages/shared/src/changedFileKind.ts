@@ -31,14 +31,17 @@ const GENERATED_FILES = new Set([
   "flake.lock",
   "gemfile.lock",
   "go.sum",
+  "go.work.sum",
   "gradle.lockfile",
   "mix.lock",
+  "module.bazel.lock",
   "npm-shrinkwrap.json",
   "package-lock.json",
   "package.resolved",
   "packages.lock.json",
   "pdm.lock",
   "pipfile.lock",
+  "pixi.lock",
   "pnpm-lock.yaml",
   "podfile.lock",
   "poetry.lock",
@@ -84,7 +87,9 @@ const TEST_DIRS = new Set([
 
 const DOCS_NAME = /\.(md|mdx|markdown|rst|adoc|txt)$/i;
 // Plain-text files that tools read as config or input, not prose.
-const NOT_DOCS_NAME = /^(requirements.*|constraints.*|CMakeLists|robots|llms)\.txt$/i;
+const NOT_DOCS_NAME =
+  /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
+const REQUIREMENTS_PATH = /(^|\/)requirements\/[^/]+\.txt$/i;
 
 /**
  * Sorts a changed file by its path alone, using common naming conventions. Lockfiles and build
@@ -106,6 +111,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     return "generated";
   if (MOCK_NAME.test(name) || MOCK_PREFIX.test(name) || inDir(MOCK_DIRS)) return "mocks";
   if (TEST_NAME.test(name) || CLASS_TEST_NAME.test(name) || inDir(TEST_DIRS)) return "tests";
-  if (DOCS_NAME.test(name) && !NOT_DOCS_NAME.test(name)) return "docs";
+  if (DOCS_NAME.test(name) && !NOT_DOCS_NAME.test(name) && !REQUIREMENTS_PATH.test(path))
+    return "docs";
   return "code";
 }

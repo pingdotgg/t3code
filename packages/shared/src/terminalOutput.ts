@@ -49,6 +49,9 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 
 const LIVE_LINES = 64;
 
+// Bound the temporary split even for a flood of blank lines.
+const MAX_PLAIN_LINES = 65_536;
+
 const MAX_PENDING_ESCAPE = 64;
 
 const ESC = "\u001b";
@@ -131,8 +134,19 @@ function* previousRunCharacters(runs: Line, index: number, end: number): Generat
   }
 }
 
+// Redraws re-measure the same glyphs on every overwrite, and the Unicode lookups dominate replay.
+const nonAsciiWidths = new Map<number, number>();
+
 function characterWidth(character: string): number {
-  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(character.codePointAt(0)!);
+  const code = character.codePointAt(0)!;
+  if (code < 128) return 1;
+  let width = nonAsciiWidths.get(code);
+  if (width === undefined) {
+    width = ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(code);
+    if (nonAsciiWidths.size >= 4_096) nonAsciiWidths.clear();
+    nonAsciiWidths.set(code, width);
+  }
+  return width;
 }
 
 function textWidth(text: string): number {
@@ -161,10 +175,12 @@ function sliceLine(
   includeLeadingMarks = start === 0 && end > 0,
 ): Array<Run> {
   const out: Array<Run> = [];
+  if (start >= end && !includeLeadingMarks) return out;
   let col = 0;
   let base = 0;
   let baseEnd = 0;
   for (const run of line) {
+    if (col > end) break;
     if (ASCII.test(run.text)) {
       const runEnd = col + run.text.length;
       if (runEnd > start && col < end) {
@@ -180,6 +196,7 @@ function sliceLine(
     }
     let text = "";
     for (const character of run.text) {
+      if (col > end) break;
       const width = characterWidth(character);
       if (width > 0) {
         base = col;
@@ -245,12 +262,12 @@ function trimLineStart(runs: Array<Run>, count: number): number {
   return removedWidth;
 }
 
-function writeLine(line: Line, col: number, text: string, pen: string): Line {
+function writeLine(line: Line, col: number, text: string, pen: string, width: number): Line {
   const length = lineWidth(line);
   if (col === length) {
     const runs = line.slice();
     pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + textWidth(text));
+    lineWidths.set(runs, length + width);
     lineLengths.set(runs, lineLength(line) + text.length);
     return runs;
   }
@@ -258,7 +275,8 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
   for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + width, length, false)) pushRun(runs, run);
+  lineWidths.set(runs, Math.max(length, col + width));
   return runs;
 }
 
@@ -544,7 +562,7 @@ class Terminal {
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen);
+      line = writeLine(line, this.col, text, this.pen, width);
       this.owned.add(line);
     }
     this.col += width;
@@ -584,14 +602,14 @@ class Terminal {
 
   scrollOut(): number {
     const line = this.lines.shift()!;
-    this.settle(line);
+    this.settle(serializeLine(line));
     this.row -= 1;
     if (this.saved !== null) this.saved = { ...this.saved, row: Math.max(0, this.saved.row - 1) };
     return lineLength(line);
   }
 
-  settle(line: Line): void {
-    this.settledTail += `${serializeLine(line)}\n`;
+  settle(text: string): void {
+    this.settledTail += `${text}\n`;
     if (this.settledHead.length + this.settledTail.length > 2 * this.maxChars) {
       [this.settledHead, this.settledTail = ""] = terminalOutputTailParts(
         [this.settledHead, this.settledTail],
@@ -639,10 +657,19 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
+      case "d":
+        return this.moveTo(count - 1, this.col);
       case "H":
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "X": {
+        const line = this.lines[this.row]!;
+        const width = Math.min(count, lineWidth(line) - this.col);
+        if (width > 0)
+          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width);
+        return;
+      }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
@@ -698,8 +725,39 @@ class Terminal {
     return true;
   }
 
+  private feedPlainLines(input: string): boolean {
+    const lines = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
+    if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
+      return false;
+    }
+
+    // Only the first line can overwrite existing cells.
+    if (lines[0]) this.write(lines[0]);
+    const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
+    for (const line of this.lines.splice(0, overflow)) this.settle(serializeLine(line));
+    for (let i = 1; i < lines.length; i += 1) {
+      const text = lines[i]!;
+      if (i < lines.length - LIVE_LINES) this.settle(text);
+      else this.lines.push(text === "" ? [] : [{ pen: "", text }]);
+    }
+    this.row = this.lines.length - 1;
+    this.col = lineWidth(this.lines[this.row]!);
+    return true;
+  }
+
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    if (
+      this.pen === "" &&
+      this.saved === null &&
+      this.row === this.lines.length - 1 &&
+      input.includes("\n") &&
+      // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
+      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
+      this.feedPlainLines(input)
+    ) {
+      return "";
+    }
     let printable = 0;
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
@@ -1251,6 +1309,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     col = next;
   };
 
+  const restoreColumn = () => {
+    if (savedCol === undefined) return;
+    if (savedCol !== col) plainParts = undefined;
+    moveTo(savedCol);
+  };
+
   const clearBoundary = (at: number) => {
     if (columns[at] !== 1) return;
     suffixes.delete(at - 1);
@@ -1327,8 +1391,14 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "X" && col < length) {
+          plainParts = undefined;
+          const end = Math.min(length, col + distance);
+          clearBoundary(col);
+          clearBoundary(end);
+          if (!clearRange(col, end)) return undefined;
         } else if (command === "s") savedCol = col;
-        else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
+        else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
@@ -1366,7 +1436,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
-        else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
+        else if (replayEdits && introducer === "8") restoreColumn();
         const escapeStart = introducerIndex - 1;
         const size = escapeLength(line, escapeStart);
         index = size === -1 ? line.length : escapeStart + size;

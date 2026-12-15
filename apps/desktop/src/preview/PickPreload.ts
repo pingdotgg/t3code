@@ -774,6 +774,10 @@ function startAnnotation(
   // Mirrors the app's VoiceLevelLine: one row of bars that scrolls the level, drawn only when a
   // level arrives.
   const levelHistory = Array<number>(512).fill(0);
+  const reducedMotionQuery =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
   const drawLevel = (level: number | null) => {
     const context = levelCanvas.getContext("2d");
     if (!context) return;
@@ -791,7 +795,7 @@ function startAnnotation(
     context.setTransform(scale, 0, 0, scale, 0, 0);
     context.clearRect(0, 0, width, height);
     context.fillStyle = getComputedStyle(levelCanvas).color;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = reducedMotionQuery?.matches ?? false;
     const bars = Math.max(1, Math.floor((width + 3) / 5));
     const current = levelHistory[levelHistory.length - 1] ?? 0;
     for (let bar = 0; bar < bars; bar++) {
