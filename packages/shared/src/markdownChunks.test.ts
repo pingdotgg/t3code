@@ -181,6 +181,18 @@ describe("splitMarkdown", () => {
       "after",
     ].join("\n");
     expect(starts(multiline)).toEqual(["<details", "after"]);
+    const centred = [
+      '<div align="center">',
+      "",
+      "# Project",
+      "",
+      "Intro",
+      "",
+      "</div>",
+      "",
+      "after",
+    ];
+    expect(starts(centred.join("\n"))).toEqual(['<div align="center">', "after"]);
     const unclosed = ["<details>", "", "x".repeat(32 * 1024), "", "after"].join("\n");
     expect(starts(unclosed)).toEqual(["<details>", "after"]);
     const head = ["<details>", "", "a".repeat(8 * 1024), "", ""].join("\n");
