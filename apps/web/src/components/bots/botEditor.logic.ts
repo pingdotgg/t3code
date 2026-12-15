@@ -13,10 +13,14 @@ import type {
   RuntimeMode,
   ServerSettings,
 } from "@t3tools/contracts";
-import { DEFAULT_BOT_OWNER_GATEWAY, LEGACY_BOT_OWNER_GATEWAY } from "@t3tools/contracts";
+import {
+  DEFAULT_BOT_ALLOW_GLOBS,
+  DEFAULT_BOT_OWNER_GATEWAY,
+  LEGACY_BOT_OWNER_GATEWAY,
+} from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
-import { botLocalMcpAllowed, checkBotGlobs, DEFAULT_BOT_ALLOW_GLOBS } from "./botAbilities.logic";
+import { botLocalMcpAllowed, checkBotGlobs } from "./botAbilities.logic";
 
 const splitLines = (value: string) =>
   value
@@ -355,4 +359,12 @@ export const setOwnerGatewayInherit = (
  * bot until its owner answers; only someone who may change the bot (its owner, on this host) sees it.
  */
 export const ownerGatewayOfferShown = (bot: Bot, canOperate: boolean) =>
-  canOperate && bot.kind === "personal" && bot.ownerGatewayOffer === true;
+  canOperate &&
+  bot.kind === "personal" &&
+  bot.ownerGatewayOffer === true &&
+  // Full access includes the gateway, so its offer goes first; one card at a time.
+  bot.fullAccessOffer !== true;
+
+/** Whether to offer full access to a bot made before it was the default; like the gateway offer. */
+export const fullAccessOfferShown = (bot: Bot, canOperate: boolean) =>
+  canOperate && bot.fullAccessOffer === true;

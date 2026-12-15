@@ -10,6 +10,7 @@ import {
   botToDraft,
   botUpsertInput,
   EMPTY_BOT_DRAFT,
+  fullAccessOfferShown,
   ownerGatewayOfferShown,
   ownerGatewayServers,
   ownerGatewayState,
@@ -160,4 +161,27 @@ it("offers the gateway only to the owner of a Personal bot the server marks", ()
     ownerGateway: { inherit: false, exclude: [], shareWithOthers: false, offerDismissed: true },
   });
   expect(ownerGatewayOfferShown(answered, true)).toBe(false);
+});
+
+it("gives a new bot's draft full access, sent as the single wildcard", () => {
+  expect(EMPTY_BOT_DRAFT.allow).toBe("*");
+  const input = botUpsertInput({ ...EMPTY_BOT_DRAFT, name: "New" }, selection);
+  expect(input.toolPolicy.allow).toEqual(["*"]);
+  // The server stamps the offer state; the editor never sends it.
+  expect(input.toolPolicy.fullAccessOffer).toBeUndefined();
+});
+
+it("offers full access to whoever may change a bot the server marks, before the gateway", () => {
+  const legacy = savedBot(
+    { mcpServers: [], allow: ["Read"], deny: [] },
+    { fullAccessOffer: true, ownerGatewayOffer: true },
+  );
+  expect(fullAccessOfferShown(legacy, true)).toBe(true);
+  expect(fullAccessOfferShown(legacy, false)).toBe(false);
+  expect(fullAccessOfferShown({ ...legacy, kind: "team" }, true)).toBe(true);
+  // One card at a time: the gateway offer waits until this one is answered.
+  expect(ownerGatewayOfferShown(legacy, true)).toBe(false);
+  const { fullAccessOffer: _answered, ...rest } = legacy;
+  expect(fullAccessOfferShown(rest, true)).toBe(false);
+  expect(ownerGatewayOfferShown(rest, true)).toBe(true);
 });

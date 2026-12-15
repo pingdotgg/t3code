@@ -1,4 +1,5 @@
 import {
+  BOT_SHARED_ALLOW_GLOBS,
   BotError,
   BotId,
   DEFAULT_UNIFIED_SETTINGS,
@@ -75,6 +76,7 @@ const state = vi.hoisted(() => ({
   upsert: vi.fn(),
   setEnabled: vi.fn(),
   answerOffer: vi.fn(),
+  answerFullAccess: vi.fn(),
   remove: vi.fn(),
   message: vi.fn(),
   navigate: vi.fn(),
@@ -94,6 +96,7 @@ vi.mock("../../state/bots", () => ({
     upsert: { run: state.upsert, permissionAtom: () => allowed },
     setEnabled: { run: state.setEnabled, permissionAtom: () => allowed },
     answerOwnerGatewayOffer: { run: state.answerOffer, permissionAtom: () => allowed },
+    answerFullAccessOffer: { run: state.answerFullAccess, permissionAtom: () => allowed },
     delete: { run: state.remove, permissionAtom: () => allowed },
     message: { run: state.message, permissionAtom: () => allowed },
     skills: () => "skills",
@@ -197,6 +200,7 @@ function setup() {
   state.upsert.mockReset().mockResolvedValue(success({ bot }));
   state.setEnabled.mockReset().mockResolvedValue(success({ bot }));
   state.answerOffer.mockReset();
+  state.answerFullAccess.mockReset();
   state.remove.mockReset().mockResolvedValue(success({ id: bot.id }));
   state.message.mockReset();
   state.navigate.mockReset();
@@ -231,22 +235,8 @@ const secretRequest = (overrides: Partial<BotSecretRequest> = {}): BotSecretRequ
 const level = (ability: string, name: string) =>
   page.getByRole("group", { name: `${ability} access level` }).getByRole("button", { name });
 
-const DEFAULT_ALLOW_GLOBS = [
-  "Read",
-  "Write",
-  "Edit",
-  "Glob",
-  "Grep",
-  "mcp__t3-code__preview_*",
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__delegate_task",
-  "mcp__t3-code__task_status",
-  "mcp__t3-code__task_cancel",
-  "mcp__t3-code__t3_bot_list",
-  "mcp__t3-code__t3_bot_create",
-  "mcp__t3-code__t3_bot_message",
-  "mcp__t3-code__bot_routines",
-];
+/** A bot narrowed to what new bots got before full access was the default. */
+const DEFAULT_ALLOW_GLOBS = [...BOT_SHARED_ALLOW_GLOBS];
 
 const personalBot: Bot = {
   ...bot,
@@ -307,9 +297,9 @@ describe("BotsSection", () => {
       runtimeMode: "full-access",
       toolPolicy: {
         mcpServers: [],
-        allow: DEFAULT_ALLOW_GLOBS,
+        // A new bot gets full access, and its owner's MCP gateway.
+        allow: ["*"],
         deny: [],
-        // A new bot uses the owner's MCP gateway.
         ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
       },
       wake: { mentions: true, directMessages: true, routines: true },
@@ -494,6 +484,148 @@ describe("BotsSection", () => {
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue("mcp__custom__search\nmcp__t3-code__bot_routines");
+  });
+
+  describe("full access", () => {
+    const fullBot: Bot = {
+      ...personalBot,
+      toolPolicy: { mcpServers: [], allow: ["*"], deny: [], fullAccessOffer: "not-offered" },
+    };
+    const access = (name: string) =>
+      page.getByRole("group", { name: "Access" }).getByRole("button", { name });
+    const note = () => page.getByRole("note");
+    const openAbilities = async () => {
+      await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
+      await userEvent.click(page.getByRole("button", { name: "What it can use" }));
+    };
+
+    it("shows full access with a nudge, and one click narrows it to a preset", async () => {
+      setup();
+      state.bots = [fullBot];
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(access("Full access")).toHaveAttribute("aria-pressed", "true");
+      await expect.element(note()).toBeVisible();
+      await expect
+        .element(page.getByRole("group", { name: "Browse the web access level" }))
+        .not.toBeInTheDocument();
+      await userEvent.click(access("Files only"));
+      await expect.element(access("Files only")).toHaveAttribute("aria-pressed", "true");
+      await expect.element(note()).not.toBeInTheDocument();
+      await expect.element(level("Browse the web", "Off")).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(page.getByRole("button", { name: "Save" }));
+      expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual([
+        "Read",
+        "Glob",
+        "Grep",
+        "Write",
+        "Edit",
+      ]);
+    });
+
+    it("spells full access out for Custom, so turning one ability off narrows it", async () => {
+      setup();
+      state.bots = [fullBot];
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await userEvent.click(page.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(access("Custom"));
+      await expect.element(level("Browse the web", "On")).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(level("Browse the web", "Off"));
+      const allowed = page.getByRole("textbox", { name: "Allowed tools" });
+      await expect.element(allowed).not.toHaveValue(expect.stringContaining("*"));
+      await expect.element(allowed).toHaveValue(expect.stringContaining("Bash"));
+      await expect.element(access("Custom")).toHaveAttribute("aria-pressed", "true");
+      // And back: Full access is one click.
+      await userEvent.click(access("Full access"));
+      await expect.element(allowed).toHaveValue("*");
+    });
+
+    describe("offer for a bot made before the default", () => {
+      // The server marks such a bot until its owner answers; its gateway offer waits behind it.
+      const legacyBot: Bot = { ...personalBot, fullAccessOffer: true, ownerGatewayOffer: true };
+      const answered = (accept: boolean): Bot => {
+        const { fullAccessOffer: _offer, ...rest } = legacyBot;
+        return accept
+          ? {
+              ...rest,
+              ownerGatewayOffer: undefined as never,
+              toolPolicy: {
+                mcpServers: [],
+                allow: ["*"],
+                deny: [],
+                fullAccessOffer: "accepted",
+                ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
+              },
+            }
+          : { ...rest, toolPolicy: { ...rest.toolPolicy, fullAccessOffer: "dismissed" } };
+      };
+      const offer = () => page.getByRole("region", { name: "Full access offer" });
+      const gatewayOffer = () => page.getByRole("region", { name: "MCP gateway offer" });
+
+      it("keeps the bot's list, one card at a time, until the owner answers", async () => {
+        setup();
+        state.bots = [legacyBot];
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await expect.element(offer()).toBeVisible();
+        await expect.element(gatewayOffer()).not.toBeInTheDocument();
+        await expect.element(access("Custom")).toHaveAttribute("aria-pressed", "true");
+        await userEvent.click(page.getByRole("button", { name: "Save" }));
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual(
+          DEFAULT_ALLOW_GLOBS,
+        );
+        expect(state.answerFullAccess).not.toHaveBeenCalled();
+      });
+
+      it("gives full access when accepted, and the draft follows so a save keeps it", async () => {
+        setup();
+        state.bots = [legacyBot];
+        state.answerFullAccess.mockImplementation(async () => {
+          state.bots = [answered(true)];
+          return success({ bot: answered(true) });
+        });
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await userEvent.click(offer().getByRole("button", { name: "Give full access" }));
+        expect(state.answerFullAccess).toHaveBeenCalledWith({
+          environmentId,
+          input: { id: legacyBot.id, accept: true },
+        });
+        await expect.element(offer()).not.toBeInTheDocument();
+        await expect.element(access("Full access")).toHaveAttribute("aria-pressed", "true");
+        await expect
+          .element(page.getByRole("switch", { name: "Use your MCP gateway" }))
+          .toBeChecked();
+        await userEvent.click(page.getByRole("button", { name: "Save" }));
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual(["*"]);
+      });
+
+      it("keeps its tools and never asks again once the owner says no", async () => {
+        setup();
+        state.bots = [legacyBot];
+        state.answerFullAccess.mockImplementation(async () => {
+          state.bots = [answered(false)];
+          return success({ bot: answered(false) });
+        });
+        {
+          await using _ = await render(<BotsSection />);
+          await openAbilities();
+          await userEvent.click(offer().getByRole("button", { name: "Keep its tools" }));
+          expect(state.answerFullAccess).toHaveBeenCalledWith({
+            environmentId,
+            input: { id: legacyBot.id, accept: false },
+          });
+          await expect.element(offer()).not.toBeInTheDocument();
+          await expect.element(access("Custom")).toHaveAttribute("aria-pressed", "true");
+        }
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await expect.element(offer()).not.toBeInTheDocument();
+        // The gateway's own offer comes next.
+        await expect.element(gatewayOffer()).toBeVisible();
+      });
+    });
   });
 
   describe("MCP gateway offer for a bot made before the setting", () => {
