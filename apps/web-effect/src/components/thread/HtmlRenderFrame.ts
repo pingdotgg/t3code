@@ -234,7 +234,7 @@ export const HtmlRenderFrame = Html.component({
                             .children(LucideIcon(h, X)),
                           h.div
                             .class(
-                              "max-h-[min(86vh,calc(100vh-160px))] overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70",
+                              "max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70",
                             )
                             .children(
                               h.div.style({ zoom: String(model.zoom) }).children(
