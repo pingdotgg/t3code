@@ -11,6 +11,8 @@ import {
 } from "./chat/threadContextDrag";
 import { navigateToTarget } from "../splitView/navigateToTarget";
 import { dropSplitDrag, endSplitDrag, moveSplitDrag } from "../splitView/splitDrag";
+import { isSplit, MAX_PANES, paneCount } from "../splitView/splitLayout";
+import { useSplitViewStore } from "../splitView/splitViewStore";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
@@ -3285,6 +3287,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const splitLayout = useSplitViewStore.getState().layout;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems(
@@ -3315,8 +3318,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
-                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+                canPopout:
+                  threadPopoutsSupported &&
+                  (threadPopoutWindowsEnabled || wasPoppedOut || isSplit(splitLayout)),
                 isPoppedOut: wasPoppedOut,
+                canOpenSplit:
+                  threadKey !== routeThreadKey &&
+                  paneCount(splitLayout) < MAX_PANES &&
+                  (routeTarget !== null || isSplit(splitLayout)),
                 ...(threadKey === routeThreadKey
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
@@ -3362,6 +3371,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
             return;
+          case "open-split": {
+            const target: ThreadRouteTarget = { kind: "server", threadRef };
+            const { openAt } = useSplitViewStore.getState();
+            const opened =
+              isSplit(splitLayout) || routeTarget === null
+                ? openAt("append", target)
+                : openAt({ single: routeTarget, side: "right" }, target);
+            if (opened !== null) navigateSplitTarget(target);
+            return;
+          }
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
             else popOutThread(threadRef, messages);

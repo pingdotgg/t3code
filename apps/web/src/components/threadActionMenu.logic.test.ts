@@ -32,6 +32,13 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("offers new-session-here only when canNewSessionHere", () => {
+    const ids = (canNewSessionHere: boolean) =>
+      buildThreadActionMenuItems({ ...baseState, canNewSessionHere }).map((item) => item.id);
+    expect(ids(true)).toContain("new-session-here");
+    expect(ids(false)).not.toContain("new-session-here");
+  });
+
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {
@@ -85,6 +92,15 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  const sidebarState = { ...baseState, confirmsDelete: false };
+
+  it("offers open-split only when canOpenSplit", () => {
+    const ids = (canOpenSplit: boolean) =>
+      buildSidebarThreadMenuItems({ ...sidebarState, canOpenSplit }).map((item) => item.id);
+    expect(ids(true)).toContain("open-split");
+    expect(ids(false)).not.toContain("open-split");
+  });
+
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,

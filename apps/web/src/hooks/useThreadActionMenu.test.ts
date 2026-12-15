@@ -51,6 +51,12 @@ vi.mock("../components/ThreadGroupDialog", () => ({
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
+  use: () => null,
+}));
+vi.mock("../splitView/splitPaneContext", () => ({ SplitPaneContext: null }));
+vi.mock("../splitView/splitViewStore", () => ({
+  useSplitViewStore: (select: (state: { layout: { columns: [] } }) => unknown) =>
+    select({ layout: { columns: [] } }),
 }));
 vi.mock("../threadPopoutActions", () => ({ popOutThread: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({

@@ -7,6 +7,8 @@ import type { MessageResolver } from "../i18n/messages";
 export type ThreadActionMenuId =
   | "find"
   | "popout"
+  | "open-split"
+  | "new-session-here"
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
@@ -109,6 +111,9 @@ export interface ThreadActionMenuState {
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
+  readonly canOpenSplit?: boolean;
+  /** Only inside a split pane. */
+  readonly canNewSessionHere?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
@@ -167,6 +172,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "organize",
     "hand-off",
     "popout",
+    "open-split",
+    "new-session-here",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -484,6 +491,9 @@ export function buildSidebarThreadMenuItems(
       ),
     ],
     [
+      ...(state.canOpenSplit
+        ? [{ id: "open-split" as const, label: resolve(msg("Open in split view")) }]
+        : []),
       ...(state.canPopout
         ? [
             {
@@ -551,6 +561,15 @@ export function buildThreadActionMenuItems(
             id: "popout" as const,
             label: resolve(msg("Pop out into window")),
             icon: "square-arrow-out-up-right",
+          },
+        ]
+      : []),
+    ...(state.canNewSessionHere
+      ? [
+          {
+            id: "new-session-here" as const,
+            label: resolve(msg("New session here")),
+            icon: "message-square-plus",
           },
         ]
       : []),

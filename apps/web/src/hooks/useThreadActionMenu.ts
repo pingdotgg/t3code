@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { type M, useMessages, msg } from "gt-react";
+import { use } from "react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
@@ -66,6 +67,9 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
+import { isSplit } from "../splitView/splitLayout";
+import { SplitPaneContext } from "../splitView/splitPaneContext";
+import { useSplitViewStore } from "../splitView/splitViewStore";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown, m: M) {
@@ -117,6 +121,8 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const splitPane = use(SplitPaneContext);
+  const splitActive = useSplitViewStore((s) => isSplit(s.layout));
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -161,7 +167,9 @@ export function useThreadActionMenu(input: {
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
-        canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+        canPopout:
+          threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut || splitActive),
+        canNewSessionHere: splitPane?.active === true,
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
@@ -273,6 +281,15 @@ export function useThreadActionMenu(input: {
             to: "/projects/$projectKey",
             params: { projectKey },
           });
+          return;
+        }
+        case "new-session-here": {
+          const result = await settlePromise(() =>
+            handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId)),
+          );
+          if (result._tag === "Failure") {
+            failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
+          }
           return;
         }
         case "new-thread-on-branch": {
