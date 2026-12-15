@@ -367,6 +367,21 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh", 3],
+    ['/srv/app/deploy.sh: 12: Syntax error: "fi" unexpected', "/srv/app/deploy.sh", 12],
+  ])("opens the path of the dash error %j at its line", (line, path, row) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start: 0, end: path.length },
+    ]);
+  });
+
+  it("reads no line from a number that is not followed by a colon", () => {
+    expect(extractTerminalLinks("./deploy.sh: 3 files").map((link) => link.text)).toEqual([
+      "./deploy.sh",
+    ]);
+  });
+
   it("finds Windows absolute paths with forward slashes", () => {
     const line = "see C:/Users/someone/project/src/file.ts:42 for details";
     const path = "C:/Users/someone/project/src/file.ts:42";
