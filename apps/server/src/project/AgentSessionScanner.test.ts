@@ -1326,6 +1326,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ...pearReplies,
             record("u3", "s1", { role: "user", content: "Say plum" }),
             record("a3", "u3", reply("plum")),
+            // A prompt sent mid-turn that no reply has followed yet.
+            encodeTranscriptRecord({
+              type: "attachment",
+              uuid: "q3",
+              parentUuid: "a3",
+              attachment: { type: "queued_command", prompt: "Also lint", commandMode: "prompt" },
+            }),
           ].join("\n"),
           mtimeMs: nowMs - 60 * 1000,
         });
@@ -1340,6 +1347,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           "Say apple",
           "Say plum",
           "plum",
+          "Also lint",
         ]);
         expect(threads[0]?.omittedMessageCount).toBe(1);
       }),
