@@ -137,6 +137,12 @@ describe("document preview contents", () => {
     expect(escapedBreak.pages[0]!.html).toBe(
       "<p data-rtf-whitespace><strong>ABC</strong><br><strong>D</strong></p>",
     );
+    const separators = openRtf(bytes(String.raw`{\rtf1\uc0 A\u8232 B\u8233 \pagebb C}`));
+    if (separators.type !== "document") throw new Error("Expected document");
+    expect(separators.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>A<br>B<br></p>",
+      "<p data-rtf-whitespace>C</p>",
+    ]);
     const underlines = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\ul single} {\uldb double\uldb0  plain} {\ulw words} {\uld dotted} {\ulwave wave} {\ulc1 color}}`,

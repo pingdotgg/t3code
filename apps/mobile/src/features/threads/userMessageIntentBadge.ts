@@ -1,7 +1,7 @@
 import type { OrchestrationV2UserMessageInputIntent } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface UserMessageIntentBadgePresentation {
   readonly label: string;
@@ -11,7 +11,7 @@ export interface UserMessageIntentBadgePresentation {
 export function resolveUserMessageIntentBadge(
   intent: OrchestrationV2UserMessageInputIntent | undefined,
   unread = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): UserMessageIntentBadgePresentation | null {
   if (unread && (intent === "steer" || intent === "promoted_queued_to_steer")) {
     return {
