@@ -834,6 +834,38 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   await expect.element(editor).toHaveTextContent("Check the touch composer tests");
 });
 
+it("types into the composer when a screen reader has focused the suggested-prompt hint", async () => {
+  const thread = threadWithHistory("thread-focused-suggestion-hint", 1);
+  const runId = thread.runs[0]!.id;
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId, text: "Run the focused tests" }).pipe(Stream.concat(Stream.never)),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const hint = page.getByRole("button", { name: "Use suggested prompt" });
+  await expect.element(hint).toBeInTheDocument();
+  // Screen readers in browse mode focus the hint even though it is out of the tab order.
+  (hint.element() as HTMLElement).focus();
+  await userEvent.keyboard("hi");
+
+  const editor = page.getByTestId("composer-editor");
+  await vi.waitFor(() => expect(editor.element().textContent).toBe("hi"));
+});
+
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
   const thread = threadWithHistory("oversized-local-paste", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
