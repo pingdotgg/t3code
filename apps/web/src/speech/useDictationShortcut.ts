@@ -5,9 +5,12 @@ import { useEffect, useRef, type RefObject } from "react";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useClientSettings } from "../hooks/useSettings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 
 const HOLD_THRESHOLD_MS = 300;
+// A tap of Space stays a tap; only a held Space opens the microphone.
+const SPACE_HOLD_MS = 250;
 
 function shouldFinishDictationOnRelease(mode: "auto" | "hold" | "toggle", elapsedMs: number) {
   return mode === "hold" || (mode === "auto" && elapsedMs >= HOLD_THRESHOLD_MS);
@@ -42,17 +45,21 @@ type ShortcutInput = {
   ownsFocus?: () => boolean;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
   subscribeKeys?: (handlers: DictationKeyHandlers) => () => void;
+  /** Set while the draft is empty: Space held in its editor records until release. */
+  spaceTarget?: RefObject<HTMLElement | null> | undefined;
 };
 
 // Several editors can bind the chord; the busy one, then the focused one, then the untargeted one wins.
 const shortcutTargets = new Map<symbol, () => ShortcutInput>();
 
+const isBusy = (read: () => ShortcutInput) => {
+  const phase = read().speech.state.phase;
+  return phase !== "idle" && phase !== "error";
+};
+
 function ownsShortcut(id: symbol) {
   const entries = [...shortcutTargets];
-  const busy = entries.find(([, read]) => {
-    const phase = read().speech.state.phase;
-    return phase !== "idle" && phase !== "error";
-  });
+  const busy = entries.find(([, read]) => isBusy(read));
   if (busy) return busy[0] === id;
   const focused =
     entries.find(([, read]) => read().ownsFocus?.()) ??
@@ -103,6 +110,8 @@ type HoldPress = {
 // The held chord outlives the editor that started it: switching threads can unmount that editor.
 let held: HoldPress | null = null;
 let holdGeneration = 0;
+// A thread pop-out's keys reach its own window, so the hold listens where it started.
+let heldView: Window = window;
 
 function releaseHold(event: KeyboardEvent | null) {
   const press = held;
@@ -121,8 +130,8 @@ const releaseHoldOnBlur = () => releaseHold(null);
 
 function endHold() {
   held = null;
-  window.removeEventListener("keyup", releaseHold, true);
-  window.removeEventListener("blur", releaseHoldOnBlur);
+  heldView.removeEventListener("keyup", releaseHold, true);
+  heldView.removeEventListener("blur", releaseHoldOnBlur);
 }
 
 // Outside the hook on purpose: the React Compiler inlines a local copy of `held` in the
@@ -134,11 +143,20 @@ function cancelHold() {
   press?.recording.cancel();
 }
 
-function beginHold(press: HoldPress) {
+function spaceHoldEditor(event: KeyboardEvent) {
+  if (event.code !== "Space" || event.defaultPrevented || event.isComposing) return null;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  return isElementOfAnyWindow(event.target)
+    ? event.target.closest('[data-testid="composer-editor"]')
+    : null;
+}
+
+function beginHold(press: HoldPress, view: Window = window) {
   endHold();
   held = press;
-  window.addEventListener("keyup", releaseHold, true);
-  window.addEventListener("blur", releaseHoldOnBlur);
+  heldView = view;
+  view.addEventListener("keyup", releaseHold, true);
+  view.addEventListener("blur", releaseHoldOnBlur);
 }
 
 export function useDictationShortcut(input: ShortcutInput) {
@@ -229,6 +247,62 @@ export function useDictationShortcut(input: ShortcutInput) {
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode, subscribeKeys]);
+
+  const spaceTarget = input.spaceTarget;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the composer form's Space listener; a filled draft unmounts it and drops a pending hold
+  useEffect(() => {
+    const form = spaceTarget?.current;
+    const view = form?.ownerDocument.defaultView;
+    if (!form || !view) return;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      view.clearTimeout(timer);
+      timer = undefined;
+      view.removeEventListener("keyup", clearTimerOnRelease, true);
+      view.removeEventListener("blur", clearTimer);
+    };
+    const clearTimerOnRelease = (event: KeyboardEvent) => {
+      if (event.code === "Space") clearTimer();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const editor = spaceHoldEditor(event);
+      if (!editor) return;
+      const { speech, disabled } = current.current;
+      const idle = speech.state.phase === "idle" || speech.state.phase === "error";
+      if (idle && (!speech.available || disabled)) return;
+      // Swallow the press and its repeats so an empty draft never fills with spaces.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || !idle || held !== null || timer !== undefined) return;
+      view.addEventListener("keyup", clearTimerOnRelease, true);
+      view.addEventListener("blur", clearTimer);
+      timer = view.setTimeout(() => {
+        clearTimer();
+        const latest = current.current;
+        if (latest.disabled || !latest.speech.available) return;
+        if ([...shortcutTargets.values()].some(isBusy)) return;
+        if (!editor.contains(form.ownerDocument.activeElement)) return;
+        holdGeneration += 1;
+        beginHold(
+          {
+            generation: holdGeneration,
+            code: "Space",
+            modifiers: [],
+            startedAt: performance.now(),
+            mode: "hold",
+            starting: latest.speech.start(),
+            recording: latest.speech.bindRecording(),
+          },
+          view,
+        );
+      }, SPACE_HOLD_MS);
+    };
+    form.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      form.removeEventListener("keydown", onKeyDown, true);
+      clearTimer();
+    };
+  }, [spaceTarget]);
 
   return shortcutLabelForCommand(input.keybindings, "composer.dictation", {
     context: { terminalFocus: false, terminalOpen: input.terminalOpen },

@@ -2390,6 +2390,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const dictationSpaceHold =
+    (activePendingProgress ? activePendingProgress.customAnswer : prompt).length === 0;
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2398,6 +2400,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     // The chord is heard on the main window, so a pop-out's composer takes it only with focus.
     ...(backgroundThread || view !== window ? { targetRef: composerFormRef } : {}),
+    spaceTarget: dictationSpaceHold ? composerFormRef : undefined,
   });
   // The level row stands in for an empty draft from the first sound until the transcript lands, so
   // stopping never flashes the placeholder. A draft that already had text stays readable, and its
@@ -2461,6 +2464,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             download={speechDownload}
             state={speechInput.state}
             shortcutLabel={dictationShortcutLabel}
+            holdsSpace={dictationSpaceHold}
             rawAudio={speechInput.rawAudio}
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}

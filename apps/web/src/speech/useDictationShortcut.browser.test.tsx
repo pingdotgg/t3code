@@ -1,7 +1,7 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
 import { useDictationShortcut } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
@@ -13,10 +13,12 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  spaceTarget,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  spaceTarget?: RefObject<HTMLElement | null>;
 }) {
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -26,6 +28,7 @@ function Probe({
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
+    spaceTarget,
   });
   return null;
 }
@@ -172,4 +175,42 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.dispatchEvent(escape());
   }
   expect(speech.cancel).toHaveBeenCalledTimes(2);
+});
+
+it("records while Space is held in an empty draft, and a tap or a focus change records nothing", async () => {
+  using _timers = fakeTimers();
+  const speech = actions(true, "toggle");
+  const formRef = createRef<HTMLFormElement>();
+  await using screen = await render(
+    <form ref={formRef}>
+      <Probe speech={speech} spaceTarget={formRef} />
+      <div data-testid="composer-editor" contentEditable role="textbox" aria-label="Message" />
+    </form>,
+  );
+  const editor = screen.getByRole("textbox", { name: "Message" }).element();
+  const space = (type: "keydown" | "keyup", repeat = false) =>
+    editor.dispatchEvent(
+      new KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, cancelable: true, repeat }),
+    );
+  editor.focus();
+  expect(space("keydown")).toBe(false);
+  space("keyup");
+  vi.runAllTimers();
+  expect(speech.start).not.toHaveBeenCalled();
+
+  space("keydown");
+  editor.blur();
+  vi.runAllTimers();
+  expect(speech.start).not.toHaveBeenCalled();
+  space("keyup");
+
+  editor.focus();
+
+  space("keydown");
+  vi.runAllTimers();
+  expect(speech.start).toHaveBeenCalledOnce();
+  expect(space("keydown", true)).toBe(false);
+  space("keyup");
+  await speech.start.mock.results[0]?.value;
+  expect(speech.stop).toHaveBeenCalledOnce();
 });
