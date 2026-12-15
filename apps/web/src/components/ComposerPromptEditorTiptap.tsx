@@ -20,6 +20,7 @@ import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
+  AllSelection,
   EditorState,
   NodeSelection,
   Plugin,
@@ -943,6 +944,78 @@ function isInCode(view: EditorView): boolean {
   return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
 }
 
+function isComposingSelectAll(view: EditorView, event: KeyboardEvent) {
+  if (!view.editable || !view.composing || event.defaultPrevented || event.repeat) return false;
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  const key = event.key.toLowerCase();
+  if (key === "a") return true;
+  if (event.code !== "KeyA") return false;
+  return event.key === "Process" || (event.key.length === 1 && !/^[a-z]$/.test(key));
+}
+
+// macOS can consume Cmd+A to commit marked text while ProseMirror skips its keymap.
+const ComposerImeSelectAll = Extension.create({
+  name: "composer-ime-select-all",
+  addProseMirrorPlugins() {
+    if (!isMacPlatform(navigator.platform)) return [];
+    let preserveAllSelection = false;
+    return [
+      new Plugin({
+        appendTransaction(transactions, { selection: before }, state) {
+          if (!preserveAllSelection) return null;
+          if (
+            !(before instanceof AllSelection) ||
+            transactions.some((tr) => tr.docChanged || tr.getMeta("pointer"))
+          ) {
+            preserveAllSelection = false;
+            return null;
+          }
+          const { selection: next } = state;
+          if (!(next instanceof TextSelection)) return null;
+          preserveAllSelection = false;
+          // Delayed IME cleanup reads back only text, omitting leading rules included by atStart.
+          const range = TextSelection.between(before.$from, before.$to);
+          if (next.empty || next.from !== range.from || next.to !== range.to) return null;
+          return state.tr.setSelection(new AllSelection(state.doc));
+        },
+        view(view) {
+          const controller = new AbortController();
+          const { signal } = controller;
+          let generation = 0;
+          let pending = false;
+          const cancel = ({ type }: Event) => {
+            generation++;
+            pending = false;
+            if (type !== "keyup") preserveAllSelection = false;
+          };
+          const onKeyDown = (event: KeyboardEvent) => {
+            cancel(event);
+            pending = isComposingSelectAll(view, event);
+          };
+          const onCompositionEnd = () => {
+            if (!pending) return;
+            pending = false;
+            const current = generation;
+            // ProseMirror queues the final DOM flush in its own compositionend listener.
+            queueMicrotask(() => {
+              if (current !== generation || signal.aborted || view.isDestroyed) return;
+              if (!view.editable || view.composing || !view.hasFocus()) return;
+              view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+              preserveAllSelection = view.state.selection instanceof AllSelection;
+            });
+          };
+          for (const type of ["keyup", "blur", "pointerdown", "mousedown", "compositionstart"]) {
+            view.dom.addEventListener(type, cancel, { signal });
+          }
+          view.dom.addEventListener("keydown", onKeyDown, { signal });
+          view.dom.addEventListener("compositionend", onCompositionEnd, { signal });
+          return { destroy: () => controller.abort() };
+        },
+      }),
+    ];
+  },
+});
+
 const ChipSelectionPluginKey = new PluginKey<DecorationSet>("composer-chip-range-selection");
 
 /** Highlights chips inside a text selection; their node views draw no native highlight. */
@@ -1160,6 +1233,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    ComposerImeSelectAll,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1290,7 +1364,7 @@ function ComposerPromptEditorTiptapInner(
 
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
-  const lastKeydownCodeRef = useRef("");
+  const lastKeydownRef = useRef({ code: "", shiftKey: false });
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
@@ -1620,7 +1694,10 @@ function ComposerPromptEditorTiptapInner(
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
-            lastKeydownCodeRef.current = event.code;
+            lastKeydownRef.current = {
+              code: event.code,
+              shiftKey: event.key === "Enter" && event.shiftKey,
+            };
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
@@ -1837,12 +1914,13 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
-            // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
-            // always "Enter". Restore the real keydown's code: empty for a software keyboard.
+            // On Android and iOS (iPadOS Safari included) ProseMirror replays Enter as a made-up
+            // event whose `code` is always "Enter" and that has no modifiers. Restore the real
+            // keydown's code (empty for a software keyboard) and Shift, so Shift+Enter stays a newline.
             // A thread pop-out's keys are `KeyboardEvent`s of its own window.
             const editorWindow = view.dom.ownerDocument.defaultView ?? window;
             if (!(event instanceof editorWindow.KeyboardEvent)) {
-              Object.assign(event, { code: lastKeydownCodeRef.current });
+              Object.assign(event, lastKeydownRef.current);
             }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);

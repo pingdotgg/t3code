@@ -29,6 +29,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -589,7 +590,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
-        for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
+        for (const entry of directoryCandidateNames(
+          yield* fs.readDirectoryEntries(inRoot(modulesDir)),
+        )) {
           const manifest = `${modulesDir}/${entry}/package.json`;
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }

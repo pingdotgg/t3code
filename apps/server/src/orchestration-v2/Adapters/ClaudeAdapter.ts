@@ -174,6 +174,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -1014,6 +1015,8 @@ export interface ClaudeAgentSdkQuerySession {
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
+  /** User MCP servers left out after Claude never finished registering them. */
+  readonly unavailableMcpServers?: ReadonlyArray<string>;
 }
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
@@ -2562,15 +2565,43 @@ export const makeLayerQueryRunner = (
         ) {
           // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
           // the adapter adopts it from the init message, as it does after /clear.
+          const reopen = Effect.fnUntraced(function* (retry: ClaudeAgentSdkQueryOpenInput) {
+            const { resume, ...options } = retry.options;
+            if (resume !== undefined) return yield* openQuery(retry);
+            const sessionId = yield* random.uuidV4();
+            return yield* openQuery({ ...retry, options: { ...options, sessionId } });
+          });
+          const servers = input.options.mcpServers ?? {};
+          const userServers = Object.keys(servers).filter((name) => name !== CLAUDE_T3_MCP_SERVER);
+          // Claude answers no request while it retries one server's connect, so which server
+          // held registration twice is unknown; the last reopen keeps only T3's own server.
+          const withoutUserServers = reopen({
+            ...input,
+            options: {
+              ...input.options,
+              mcpServers: Object.fromEntries(
+                Object.entries(servers).filter(([name]) => name === CLAUDE_T3_MCP_SERVER),
+              ),
+            },
+          }).pipe(
+            Effect.map((session): ClaudeAgentSdkQuerySession => ({
+              ...session,
+              unavailableMcpServers: userServers,
+            })),
+          );
           return yield* openQuery(input).pipe(
             Effect.catchIf(
               (error) => isClaudeMcpRegistrationTimeoutError(error.cause),
-              Effect.fnUntraced(function* () {
-                const { resume, ...options } = input.options;
-                if (resume !== undefined) return yield* openQuery(input);
-                const sessionId = yield* random.uuidV4();
-                return yield* openQuery({ ...input, options: { ...options, sessionId } });
-              }),
+              () =>
+                reopen(input).pipe(
+                  Effect.catchIf(
+                    (error) =>
+                      userServers.length > 0 &&
+                      isClaudeMcpRegistrationTimeoutError(error.cause) &&
+                      error.cause.phase === "setMcpServers",
+                    () => withoutUserServers,
+                  ),
+                ),
             ),
           );
         }),
@@ -9656,9 +9687,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           // Claude names the project folder after the resolved, possibly hashed, cwd; find the session instead.
           let found: string | undefined;
-          for (const project of yield* fileSystem
-            .readDirectory(projectsDir)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))) {
+          for (const project of yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+            Effect.map(directoryCandidateNames),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          )) {
             const candidate = path.join(projectsDir, project, context.nativeThreadId, "subagents");
             if (
               yield* fileSystem
@@ -15284,7 +15316,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
           const projectsDir = yield* claudeProjectsDir;
           let newest: { readonly path: string; readonly mtime: number } | undefined;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+          for (const project of directoryCandidateNames(
+            yield* fileSystem.readDirectoryEntries(projectsDir),
+          )) {
             const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
             const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
             if (Option.isNone(info) || info.value.type !== "File") continue;
@@ -15834,6 +15868,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // title, so the last applied one stays authoritative until a turn compares again.
           if (!shouldResume) {
             appliedSessionTitles.set(nativeThreadId, turnInput.appThread.title);
+          }
+          for (const server of querySession.unavailableMcpServers ?? []) {
+            yield* mcpSessions.reportStartup(
+              turnInput.threadId,
+              adapterOptions.instanceId,
+              server,
+              {
+                canDisable: true,
+              },
+            );
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
             status: "active",
@@ -16932,9 +16976,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Any message in any transcript copy means Claude may still resume it.
           let found = false;
           let unreadable = false;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+          for (const project of directoryCandidateNames(
+            yield* fileSystem.readDirectoryEntries(projectsDir),
+          )) {
             const transcriptPath = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            // Stray files beside the project dirs fail with ENOTDIR.
             if (
               !(yield* fileSystem.exists(transcriptPath).pipe(Effect.orElseSucceed(() => false)))
             ) {
