@@ -82,8 +82,9 @@ const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 // The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
-// The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
-const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
+// The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name,
+// or the `(line:col)` of Odin.
+const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:[,:](\d+))?\)$/u;
 // The `-12-` that `grep -C` and `rg -C` put after the file name on a context line.
 const CONTEXT_LINE_POSITION_PATTERN = /^(.*?\.[\p{L}\p{N}_]+)-(\d+)-/u;
 // The `:(10,5)-(12,3)` span that GHC puts after a path for an error over several lines: kept on
