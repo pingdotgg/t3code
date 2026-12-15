@@ -382,6 +382,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const content = (
     <LegendList
       renderScrollComponent={NativeScrollView}
+      nestedScrollEnabled
       data={listItems}
       ListEmptyComponent={
         <Text className="pt-6 text-center text-sm text-foreground-muted">
