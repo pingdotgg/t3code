@@ -1080,6 +1080,43 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
+  it.each([
+    [
+      "> first quoted line\n>\n> second quoted line",
+      "first",
+      "second quoted line",
+      "> first quoted line\n>\n> second quoted line",
+    ],
+    [
+      "> - quoted item a\n> - quoted item b",
+      "item a",
+      "quoted item b",
+      "> - item a\n> - quoted item b",
+    ],
+    [
+      "> outer\n>\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "inner two",
+      "> > inner one\n> >\n> > inner two",
+    ],
+    ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
+  ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const start = texts.find((text) => text.data.includes(from))!;
+    const end = texts.find((text) => text.data.includes(to))!;
+    const range = document.createRange();
+    range.setStart(start, start.data.indexOf(from));
+    range.setEnd(end, end.data.indexOf(to) + to.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
     const markdown = splitMarkdown(
@@ -1506,6 +1543,53 @@ describe("ChatMarkdown inline code paths of another OS", () => {
     if (!chips.includes(windowsPath)) {
       expect(container.querySelector("code")?.textContent).toBe(windowsPath);
     }
+  });
+
+  // Prose drive paths link as a Markdown link to them does, through a file URL.
+  const windowsUrlPath = windowsPath.replaceAll("\\", "/");
+
+  it.each([
+    { host: "host-linux", chips: [posixPath] },
+    { host: "host-windows", chips: [windowsUrlPath, posixPath] },
+    { host: "host-older", chips: [windowsUrlPath, posixPath] },
+  ])("links prose paths on $host: $chips", async ({ host, chips }) => {
+    setup();
+    await using screen = await renderText(`See ${windowsPath} and ${posixPath}.`, {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    const { container } = screen;
+    await vi.waitFor(() =>
+      expect(
+        [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
+          chip.getAttribute("href"),
+        ),
+      ).toEqual(chips),
+    );
+    // An unlinked path still reads as written.
+    if (!chips.includes(windowsUrlPath)) {
+      expect(container.textContent).toContain(`See ${windowsPath} and`);
+    }
+  });
+
+  it.each([
+    // Unlinked `C:\…` code does not make a chip with the same name show its folder.
+    { host: "host-linux", labels: ["app.ts"] },
+    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+    { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+  ])("names chips on $host: $labels", async ({ host, labels }) => {
+    setup();
+    await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+          (chip) => chip.textContent,
+        ),
+      ).toEqual(labels),
+    );
   });
 });
 

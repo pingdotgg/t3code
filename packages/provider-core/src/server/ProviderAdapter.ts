@@ -817,6 +817,8 @@ export interface ProviderAdapterSessionRuntime {
   /** How long an idle session stays open, when the provider does useful work while idle. */
   readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
+  /** Called with the original item after the event pump has persisted or forwarded its update. */
+  readonly onTurnItemDelivered?: (item: OrchestrationV2TurnItem) => void;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,
@@ -1027,6 +1029,8 @@ export class ProviderAdapter extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /** The running process loads helpers from the installation that an update replaces. */
+    readonly requiresInstallationWhileRunning?: boolean;
     /** Captured before opening each shared runtime. */
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
