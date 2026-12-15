@@ -19,6 +19,9 @@ import { createdAt, type TeamRelayTimelineItem } from "./teamRelayChat.logic";
 /** Follow-ups from one author within this many seconds share one avatar and name. */
 const GROUP_SECONDS = 300;
 
+/** Further than this from the end, the newest message is out of view and Jump to latest shows. */
+const AWAY_FROM_END_PX = 64;
+
 /** The intro rides as the first row: a list header would sit above LegendList's align-to-end spacer. */
 const INTRO_ROW = { kind: "intro", id: "intro" } as const;
 
@@ -114,15 +117,21 @@ export function TeamRelayTimeline({
 
   const offset = intro ? 1 : 0;
   const rows = intro ? [INTRO_ROW, ...stream] : stream;
+  // Reads the list's real geometry: a row that grows or shrinks after layout (an image
+  // preview decoding) changes how far the end is without any scroll event.
+  const measureAway = () => {
+    const node = listRef.current?.getScrollableNode();
+    if (!node) return;
+    const away = node.scrollHeight - node.scrollTop - node.clientHeight > AWAY_FROM_END_PX;
+    if (away !== awayFromEnd) onAwayChange(away);
+  };
   return (
     <>
       <div className="relative min-h-0 flex-1">
         <LegendList
           ref={listRef}
-          onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-            const away = contentSize.height - contentOffset.y - layoutMeasurement.height > 64;
-            if (away !== awayFromEnd) onAwayChange(away);
-          }}
+          onScroll={measureAway}
+          onItemSizeChanged={() => requestAnimationFrame(measureAway)}
           data={rows}
           keyExtractor={(item) => item.id}
           estimatedItemSize={60}
@@ -216,28 +225,34 @@ export function TeamRelayTimeline({
             );
           }}
         />
+        {/* Floats over the list's bottom edge: a row of its own would shrink the list and push
+            the newest message out of view just as the pill appears. */}
+        {awayFromEnd ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center px-3 @md/pane:px-5">
+            <button
+              type="button"
+              className="pointer-events-auto inline-flex h-8 items-center gap-2 rounded-full border bg-messaging-elevated px-3 font-medium text-foreground text-sm shadow-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              onClick={() =>
+                void listRef.current
+                  ?.scrollToEnd({ animated: false })
+                  .then(() => requestAnimationFrame(measureAway))
+              }
+            >
+              <ArrowDownIcon aria-hidden className="size-4" />
+              {newCount > 0 ? (
+                <>
+                  <span className="rounded-full bg-primary px-1.5 font-semibold text-primary-foreground text-xs tabular-nums">
+                    {newCount}
+                  </span>
+                  {gt`New messages`}
+                </>
+              ) : (
+                gt`Jump to latest`
+              )}
+            </button>
+          </div>
+        ) : null}
       </div>
-      {awayFromEnd ? (
-        <div className="flex justify-center px-3 pt-1 @md/pane:px-5">
-          <button
-            type="button"
-            className="inline-flex h-8 items-center gap-2 rounded-full border bg-messaging-elevated px-3 font-medium text-foreground text-sm shadow-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            onClick={() => void listRef.current?.scrollToEnd({ animated: false })}
-          >
-            <ArrowDownIcon aria-hidden className="size-4" />
-            {newCount > 0 ? (
-              <>
-                <span className="rounded-full bg-primary px-1.5 font-semibold text-primary-foreground text-xs tabular-nums">
-                  {newCount}
-                </span>
-                {gt`New messages`}
-              </>
-            ) : (
-              gt`Jump to latest`
-            )}
-          </button>
-        </div>
-      ) : null}
     </>
   );
 }

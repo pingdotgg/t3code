@@ -887,6 +887,163 @@ describe("Messaging image attachments", () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    ["taller", 300, 900, 360],
+    ["shorter", 1600, 500, 113],
+  ] as const)(
+    "keeps a last-message image fully in view once it loads %s, with no Jump to latest",
+    async (_label, width, height, shown) => {
+      // The 320×240 placeholder grows or shrinks to the image's own aspect when it decodes.
+      const tall = (() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        return canvas.toDataURL("image/png").split(",")[1]!;
+      })();
+      setup({
+        history: {
+          messages: [
+            ...Array.from({ length: 40 }, (_, i) => ({
+              id: `t${i}`,
+              author: BOB,
+              createdAt: 1_765_000_000 + i,
+              content: `line ${i}`,
+              edited: false,
+              attachments: [],
+            })),
+            {
+              id: "pic",
+              author: BOB,
+              createdAt: 1_765_000_100,
+              content: "",
+              edited: false,
+              attachments: [attachment("tall.png", "image/png", "5")],
+            },
+          ],
+          activity: [],
+          hasMore: false,
+        },
+      });
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      state.run.mockImplementation(async (value) => {
+        const input = (value as { input: { _tag: string } }).input;
+        if (input._tag !== "download") return { _tag: "Success", value: {} };
+        await gate;
+        return { _tag: "Success", value: { file: { mime: "image/png", dataBase64: tall } } };
+      });
+      await using _ = await renderAt("g:general");
+      await expect.element(page.getByRole("img", { name: "Loading image tall.png" })).toBeVisible();
+      const list = document.querySelector<HTMLElement>('[aria-label="Messages"]')!;
+      await vi.waitFor(() =>
+        expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3),
+      );
+      release();
+      const open = page.getByRole("button", { name: "Open image tall.png" });
+      await expect.element(open).toBeVisible();
+      await vi.waitFor(() => expect(open.element().getBoundingClientRect().height).toBe(shown));
+      const composer = document.querySelector('[data-slot="composer-shell"]')!;
+      await vi.waitFor(() => {
+        const image = open.element().getBoundingClientRect();
+        expect(image.bottom).toBeLessThanOrEqual(list.getBoundingClientRect().bottom);
+        expect(image.bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
+        expect(page.getByRole("button", { name: "Jump to latest" }).elements()).toHaveLength(0);
+      });
+    },
+  );
+
+  it("floats Jump to latest over the list, and jumping shows the whole last image", async () => {
+    const wide = (() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1600;
+      canvas.height = 1000;
+      return canvas.toDataURL("image/png").split(",")[1]!;
+    })();
+    setup({
+      history: {
+        messages: [
+          ...Array.from({ length: 60 }, (_, i) => ({
+            id: `t${i}`,
+            author: BOB,
+            createdAt: 1_765_000_000 + i,
+            content: `line ${i}`,
+            edited: false,
+            attachments: [],
+          })),
+          {
+            id: "pic",
+            author: BOB,
+            createdAt: 1_765_000_100,
+            content: "",
+            edited: false,
+            attachments: [attachment("shot.png", "image/png", "6")],
+          },
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    serve({ "6": wide });
+    await using _ = await renderAt("g:general");
+    const open = page.getByRole("button", { name: "Open image shot.png" });
+    await expect.element(open).toBeVisible();
+    const list = document.querySelector<HTMLElement>('[aria-label="Messages"]')!;
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    await vi.waitFor(() => {
+      expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3);
+      expect(jump.elements()).toHaveLength(0);
+    });
+    const height = list.clientHeight;
+    list.scrollTop = 0;
+    await expect.element(jump).toBeVisible();
+    // The pill floats over the list instead of taking a row: the list keeps its height.
+    expect(list.clientHeight).toBe(height);
+    await userEvent.click(jump);
+    await vi.waitFor(() => {
+      expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3);
+      expect(jump.elements()).toHaveLength(0);
+      const image = open.element().getBoundingClientRect();
+      expect(image.height).toBe(225);
+      expect(image.bottom).toBeLessThanOrEqual(list.getBoundingClientRect().bottom);
+    });
+  });
+
+  it("copies and saves an image from the message's right-click menu", async () => {
+    withAttachments([attachment("image.png", "image/png", "1")]);
+    serve({ "1": PNG });
+    await using _ = await renderAt("g:general");
+    const open = page.getByRole("button", { name: "Open image image.png" });
+    await expect.element(open).toBeVisible();
+    const written: string[] = [];
+    using _write = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+      for (const item of items) written.push(...item.types);
+      for (const item of items) for (const type of item.types) await item.getType(type);
+    });
+    const clicked: string[] = [];
+    using _download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.download);
+    });
+    const rightClick = () =>
+      open
+        .element()
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(rightClick()).toBe(false);
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy image" }));
+    await vi.waitFor(() => expect(written).toContain("image/png"));
+    rightClick();
+    await userEvent.click(page.getByRole("menuitem", { name: "Save image" }));
+    await vi.waitFor(() => expect(clicked).toEqual(["image.png"]));
+    // Text right-clicked elsewhere in the row offers no image actions.
+    page
+      .getByText("look", { exact: true })
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await expect.element(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Copy image" }).elements()).toHaveLength(0);
+  });
+
   it("keeps a card for SVG, for bytes that aren't the declared type, and for a failed fetch", async () => {
     withAttachments([
       attachment("logo.svg", "image/svg+xml", "2"),
@@ -903,6 +1060,120 @@ describe("Messaging image attachments", () => {
     expect(state.run).not.toHaveBeenCalledWith(
       expect.objectContaining({ input: { _tag: "download", sha256: "2".repeat(64) } }),
     );
+  });
+});
+
+describe("Messaging message context menu", () => {
+  const message = (id: string, author: string, content: string) => ({
+    id,
+    author,
+    createdAt: 1_765_000_000,
+    content,
+    edited: false,
+    attachments: [],
+  });
+  const copied = () => {
+    const texts: string[] = [];
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementation(async (text) => {
+        texts.push(text);
+      });
+    const write = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+      for (const item of items)
+        if (item.types.includes("text/plain"))
+          texts.push(await (await item.getType("text/plain")).text());
+    });
+    onTestFinished(() => {
+      writeText.mockRestore();
+      write.mockRestore();
+    });
+    return texts;
+  };
+  const rightClick = (element: Element) =>
+    element.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 200,
+        clientY: 200,
+      }),
+    );
+
+  it("offers the toolbar's actions plus copy, edit and remove on a wide screen, instead of the native menu", async () => {
+    setup({
+      history: {
+        messages: [message("own", ME, "ship **it** today")],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const texts = copied();
+    const text = page.getByText("ship", { exact: false });
+    await expect.element(text).toBeVisible();
+    // Cancelled, so neither the browser's nor Electron's native menu opens too.
+    expect(rightClick(text.element())).toBe(false);
+    for (const name of [
+      "React with 👍",
+      "Reply in thread",
+      "Copy link",
+      "Copy text",
+      "Pin to channel",
+      "Edit",
+      "Remove",
+    ])
+      await expect.element(page.getByRole("menuitem", { name })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Copy selection" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy text" }));
+    await vi.waitFor(() => expect(texts).toEqual(["ship **it** today"]));
+    rightClick(text.element());
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+    await expect
+      .element(page.getByRole("textbox", { name: "Message #general" }))
+      .toHaveValue("ship **it** today");
+  });
+
+  it("copies just the selected text when right-clicking a selection", async () => {
+    setup({
+      history: { messages: [message("m", BOB, "alpha beta gamma")], activity: [], hasMore: false },
+    });
+    await using _ = await renderAt("g:general");
+    const texts = copied();
+    const text = page.getByText("alpha beta gamma");
+    await expect.element(text).toBeVisible();
+    const node = text.element().firstChild!;
+    const range = document.createRange();
+    range.setStart(node, 6);
+    range.setEnd(node, 10);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    rightClick(text.element());
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy selection" }));
+    await vi.waitFor(() => expect(texts).toEqual(["beta"]));
+    // Someone else's message has no Edit or Remove.
+    rightClick(text.element());
+    await expect.element(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Edit" }).elements()).toHaveLength(0);
+    expect(page.getByRole("menuitem", { name: "Remove" }).elements()).toHaveLength(0);
+  });
+
+  it.each([
+    ["Shift+F10", "{Shift>}{F10}{/Shift}"],
+    ["the context-menu key", "{ContextMenu}"],
+  ])("opens the menu from the keyboard with %s on a focused row", async (_name, keys) => {
+    setup({ history: { messages: [message("m", BOB, "hello")], activity: [], hasMore: false } });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("hello")).toBeVisible();
+    const row = document.querySelector<HTMLElement>('[data-message-id="m"]')!;
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    await userEvent.keyboard(keys);
+    const menu = page.getByRole("menu");
+    await expect.element(menu.getByRole("menuitem", { name: "Reply in thread" })).toBeVisible();
+    await vi.waitFor(() => expect(menu.element().contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   });
 });
 

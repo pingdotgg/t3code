@@ -7,28 +7,41 @@ import {
   type TeamRelayReaction,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { msg, T, useGT, type Msg } from "gt-react";
+import {
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   CheckIcon,
+  CopyIcon,
+  DownloadIcon,
   EllipsisIcon,
+  ImageIcon,
   EyeOffIcon,
   LinkIcon,
   MessageSquareReplyIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  TextSelectIcon,
   Trash2Icon,
 } from "lucide-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { m } from "~/i18n/messages";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { useMediaActions } from "../media/MediaActions";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { TeamRelayAttachments, type TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import {
@@ -61,9 +74,32 @@ const MARKDOWN_CLASSES = cn(
   "[--code-background:var(--messaging-elevated)] [&_pre]:max-w-3xl",
 );
 
-/** Phones and narrow windows: no floating toolbar; a long press or right-click opens the menu. */
-const PRESS_MENU_MEDIA = "(max-width: 639px), (hover: none)";
+/** Phones and narrow windows have no floating toolbar; a long press opens the row's menu. */
 const LONG_PRESS_MS = 500;
+
+/**
+ * What the row's own menu acts on, captured when it opens: the point or row it opens at, text
+ * selected inside the message, and the image under the pointer.
+ */
+interface RowMenu {
+  readonly anchor: HTMLElement | { readonly getBoundingClientRect: () => DOMRect };
+  readonly selection: string;
+  readonly image: { readonly name: string; readonly src: string } | null;
+}
+
+function selectionWithin(row: HTMLElement): string {
+  const selection = getSelection();
+  if (!selection || selection.isCollapsed) return "";
+  const { anchorNode, focusNode } = selection;
+  if (!anchorNode || !focusNode || !row.contains(anchorNode) || !row.contains(focusNode)) return "";
+  return selection.toString();
+}
+
+function imageAt(target: EventTarget | null): RowMenu["image"] {
+  const frame = target instanceof Element ? target.closest("[data-relay-image]") : null;
+  const src = frame?.querySelector("img")?.src;
+  return frame && src ? { name: frame.getAttribute("data-relay-image") ?? "", src } : null;
+}
 
 export interface TeamRelayMessageCapabilities {
   readonly reply: boolean;
@@ -152,21 +188,27 @@ export function TeamRelayMessageRow({
   const hasMenu =
     !item.removed && (can.reply || can.react || can.pin || can.markUnread || (own && can.edit));
   const rowRef = useRef<HTMLDivElement>(null);
-  const [pressMenu, setPressMenu] = useState(false);
+  const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
+  const openRowMenu = (anchor: RowMenu["anchor"], target: EventTarget | null) => {
+    const row = rowRef.current;
+    if (!row) return;
+    setRowMenu({ anchor, selection: selectionWithin(row), image: imageAt(target) });
+  };
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = null;
   };
   const startPress = (event: ReactPointerEvent) => {
-    if (!hasMenu || event.pointerType !== "touch") return;
+    if (item.removed || event.pointerType !== "touch") return;
+    const target = event.target;
     cancelPress();
     press.current = {
       x: event.clientX,
       y: event.clientY,
       timer: setTimeout(() => {
         press.current = null;
-        setPressMenu(true);
+        if (rowRef.current) openRowMenu(rowRef.current, target);
       }, LONG_PRESS_MS),
     };
   };
@@ -240,8 +282,17 @@ export function TeamRelayMessageRow({
         mentioned &&
           "bg-messaging-mention hover:bg-messaging-mention-me/60 has-[:focus-visible]:bg-messaging-mention-me/60 has-[[data-popup-open]]:bg-messaging-mention-me/60",
         highlighted && "bg-warning-surface ring-1 ring-warning/40 ring-inset",
-        pressMenu && (mentioned ? "bg-messaging-mention-me/60" : "bg-messaging-row-hover"),
+        rowMenu && (mentioned ? "bg-messaging-mention-me/60" : "bg-messaging-row-hover"),
       )}
+      // Focusable so Shift+F10 or the context-menu key can open its menu; not a tab stop.
+      tabIndex={-1}
+      onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+        // React bubbles events out of portalled popups; only keys pressed in the row count.
+        if (item.removed || rowMenu || !event.currentTarget.contains(event.target as Node)) return;
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        openRowMenu(event.currentTarget, event.target);
+      }}
       onPointerDown={startPress}
       onPointerMove={(event) => {
         const start = press.current;
@@ -251,17 +302,28 @@ export function TeamRelayMessageRow({
       onPointerUp={cancelPress}
       onPointerCancel={cancelPress}
       onContextMenu={(event) => {
-        if (!hasMenu || !window.matchMedia(PRESS_MENU_MEDIA).matches) return;
+        if (item.removed || !event.currentTarget.contains(event.target as Node)) return;
+        // A link keeps the native menu, which can copy its address.
+        if (event.target instanceof Element && event.target.closest("a[href]")) return;
+        // Cancelling it keeps the browser's and Electron's native menus from opening too.
         event.preventDefault();
         cancelPress();
-        setPressMenu(true);
+        if (rowMenu) return;
+        // The context-menu key reports no pointer position: open at the row instead.
+        const { clientX: x, clientY: y } = event;
+        openRowMenu(
+          x === 0 && y === 0
+            ? event.currentTarget
+            : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) },
+          event.target,
+        );
       }}
     >
       <div className="flex w-8 shrink-0 justify-center @md/pane:w-9">
         {compact ? (
           <time
             dateTime={time.toISOString()}
-            className="pt-0.5 text-2xs text-messaging-muted leading-5.5 tabular-nums opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100"
+            className="pt-0.5 text-2xs text-messaging-muted leading-5.5 tabular-nums opacity-0 group-has-[:focus-visible]/message:opacity-100 group-hover/message:opacity-100"
           >
             {timeLabel.replace(/\s?[AP]M$/iu, "")}
           </time>
@@ -379,9 +441,14 @@ export function TeamRelayMessageRow({
           />
         ) : null}
       </div>
-      {pressMenu ? (
-        <Menu open onOpenChange={setPressMenu}>
-          <MenuPopup anchor={rowRef} side="bottom" align="start" sideOffset={-8}>
+      {rowMenu ? (
+        <Menu open onOpenChange={(open) => !open && setRowMenu(null)}>
+          <MenuPopup
+            anchor={rowMenu.anchor}
+            side="bottom"
+            align="start"
+            sideOffset={rowMenu.anchor instanceof HTMLElement ? -8 : 0}
+          >
             <MessageMenuItems
               message={message}
               own={own}
@@ -390,6 +457,8 @@ export function TeamRelayMessageRow({
               handlers={handlers}
               onReact={react}
               full
+              selection={rowMenu.selection}
+              image={rowMenu.image}
             />
           </MenuPopup>
         </Menu>
@@ -420,7 +489,7 @@ function MessageToolbar({
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   return (
-    <div className="pointer-events-none absolute end-3 -top-5 z-10 flex items-center gap-0.5 rounded-lg border bg-messaging-elevated p-0.5 text-popover-foreground opacity-0 shadow-md group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 max-sm:hidden @md/pane:end-5 [@media(hover:none)]:hidden">
+    <div className="pointer-events-none absolute end-3 -top-5 z-10 flex items-center gap-0.5 rounded-lg border bg-messaging-elevated p-0.5 text-popover-foreground opacity-0 shadow-md group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 max-sm:hidden @md/pane:end-5 [@media(hover:none)]:hidden">
       {can.react && (
         <>
           {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
@@ -508,8 +577,8 @@ function ToolbarDivider() {
 }
 
 /**
- * The message's menu. `full` is the long-press menu on touch and narrow screens, where the
- * floating toolbar is hidden, so it also carries the toolbar's reactions, reply and link.
+ * The message's menu. `full` is the row's own menu (right-click, long press, Shift+F10), which
+ * also carries the toolbar's reactions, reply and link, and copying the text or an image.
  */
 function MessageMenuItems({
   message,
@@ -519,6 +588,8 @@ function MessageMenuItems({
   handlers,
   onReact,
   full,
+  selection = "",
+  image = null,
 }: {
   readonly message: TeamRelayChatMessage;
   readonly own: boolean;
@@ -527,9 +598,12 @@ function MessageMenuItems({
   readonly handlers: TeamRelayMessageHandlers;
   readonly onReact: (emoji: string) => void;
   readonly full: boolean;
+  readonly selection?: string;
+  readonly image?: RowMenu["image"];
 }) {
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard();
+  const hasText = message.content.trim() !== "";
   return (
     <>
       {full && can.react ? (
@@ -561,6 +635,20 @@ function MessageMenuItems({
           <T>Copy link</T>
         </MenuItem>
       ) : null}
+      {full && (selection || hasText || image) ? <MenuSeparator /> : null}
+      {full && selection ? (
+        <MenuItem onClick={() => copyToClipboard(selection, undefined)}>
+          <TextSelectIcon />
+          <T>Copy selection</T>
+        </MenuItem>
+      ) : null}
+      {full && hasText ? (
+        <MenuItem onClick={() => copyToClipboard(message.content, undefined)}>
+          <CopyIcon />
+          <T>Copy text</T>
+        </MenuItem>
+      ) : null}
+      {full && image ? <ImageMenuItems image={image} /> : null}
       {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
       {can.pin ? (
         <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
@@ -587,6 +675,31 @@ function MessageMenuItems({
           </MenuItem>
         </>
       ) : null}
+    </>
+  );
+}
+
+/** Copy and save for the image the row's menu opened on, through the app's media actions. */
+function ImageMenuItems({ image }: { readonly image: NonNullable<RowMenu["image"]> }) {
+  const { save, copyImage } = useMediaActions({ kind: "image", name: image.name, src: image.src });
+  const run = (action: () => Promise<void>, failure: Msg | string) =>
+    void action().catch((error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: m(failure),
+        description: thrownErrorMessage(error, m) ?? m(msg("The media action failed.")),
+      }),
+    );
+  return (
+    <>
+      <MenuItem onClick={() => run(copyImage, msg("Could not copy image"))}>
+        <ImageIcon />
+        <T>Copy image</T>
+      </MenuItem>
+      <MenuItem onClick={() => run(save, msg("Could not save image"))}>
+        <DownloadIcon />
+        <T>Save image</T>
+      </MenuItem>
     </>
   );
 }
