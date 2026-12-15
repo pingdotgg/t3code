@@ -2250,7 +2250,10 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.mapError(toPullRequestError("linkStack")), Effect.map(toStack));
     // Every layer's cached stack read is now stale, not just this one's.
     for (const layer of stack?.layers ?? [])
-      yield* invalidateRefAndEmit({ ...ref, number: layer.number }, "mutation", { project });
+      yield* invalidateRefAndEmit({ ...ref, number: layer.number }, "mutation", {
+        project,
+        bumpListings: true,
+      });
     return stack;
   });
 

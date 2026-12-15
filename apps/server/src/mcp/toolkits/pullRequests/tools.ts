@@ -796,7 +796,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     }),
     labels: Schema.optional(UpdateNames),
     stack: Schema.optional(Schema.Boolean).annotate({
-      description: "false: on another PR's branch, stay out of its native stack.",
+      description: "false: don't join the base PR's stack.",
     }),
   }),
   success: CreatePullRequestResult,
@@ -904,8 +904,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     ),
     stack: Schema.optional(
       Schema.Boolean.annotate({
-        description:
-          "Merge this PR and every open layer below it at once, first stacking a base-branch chain.",
+        description: "Merge this PR and every open stack layer below it at once.",
       }),
     ),
   }),

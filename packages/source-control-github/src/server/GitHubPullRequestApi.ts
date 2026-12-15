@@ -6,7 +6,11 @@ import {
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
-import { linkGitHubPullRequestStack, type GitHubStackBranchedError } from "./githubStackLink.ts";
+import {
+  linkGitHubPullRequestStack,
+  type GitHubStackBranchedError,
+  type GitHubStackTooTallError,
+} from "./githubStackLink.ts";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -347,6 +351,7 @@ export type GitHubPullRequestApiError =
   | GitHubMergeMethodUnavailableError
   | GitHubStackActionError
   | GitHubStackBranchedError
+  | GitHubStackTooTallError
   | GitHubRequestPolicy.GitHubApiError
   | GitHubPullRequestReadError
   | GitHubDiffCursorError

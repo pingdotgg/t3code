@@ -25,6 +25,15 @@ export class GitHubStackBranchedError extends Schema.TaggedError<GitHubStackBran
   }
 }
 
+export class GitHubStackTooTallError extends Schema.TaggedError<GitHubStackTooTallError>()(
+  "GitHubStackTooTallError",
+  { repository: Schema.String, number: Schema.Int, limit: Schema.Int },
+) {
+  override get message(): string {
+    return `PR #${this.number} sits on more than ${this.limit} open PRs, so it was not stacked.`;
+  }
+}
+
 const PullRequestRef = Schema.Struct({
   number: Schema.Int,
   head: Schema.Struct({ ref: Schema.String }),
@@ -72,9 +81,7 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
       const decoded = decodePullRequestStacksJson(`[${body}]`);
       if (Result.isFailure(decoded) || decoded.success === null)
         return yield* invalid(Result.isFailure(decoded) ? decoded.failure : undefined);
-      // Write replies carry only the API url; this is the page gh stack links to.
-      const url = `https://${input.host}/${input.repository}/stack/${decoded.success.number}`;
-      return { ...decoded.success, url };
+      return decoded.success;
     });
 
     return yield* Effect.gen(function* () {
@@ -87,7 +94,14 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
       );
       // Top first; reversed into the host's bottom-to-top order when sent.
       const above = [input.number];
-      while (above.length < MAX_LAYERS && current.base.ref !== current.base.repo.default_branch) {
+      while (current.base.ref !== current.base.repo.default_branch) {
+        // Stacking only the top of a longer chain would leave its bottom out of every merge.
+        if (above.length === MAX_LAYERS)
+          return yield* new GitHubStackTooTallError({
+            repository: input.repository,
+            number: input.number,
+            limit: MAX_LAYERS,
+          });
         const head = encodeURIComponent(`${owner}:${current.base.ref}`);
         const [below] = yield* rest(`${endpoint}/pulls?state=open&head=${head}&per_page=1`).pipe(
           Effect.flatMap((response) =>
@@ -117,6 +131,12 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
       const created = yield* rest(`${endpoint}/stacks`, { pull_requests: above.toReversed() });
       return yield* stackFrom(created.body);
     }).pipe(
+      // Host replies carry only the API url; this is the page gh stack links to.
+      Effect.map((stack) =>
+        stack === null
+          ? null
+          : { ...stack, url: `https://${input.host}/${input.repository}/stack/${stack.number}` },
+      ),
       // 404 means this host has no stacks.
       Effect.catchTags({
         GitHubApiNotFoundError: () => Effect.succeed<GitHubPullRequestStack | null>(null),
