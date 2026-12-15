@@ -92,8 +92,9 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 // that Gradle puts after `Build file '...'` and the `: line 12` that Ansible puts after
 // `appears to be in '...'`.
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: |': line )(\d+)\b/u;
-// The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
-const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
+// The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl and the `, line 3` of
+// Swift runtime errors and macOS `assert` after a bare path.
+const LINE_AFTER_PATH_PATTERN = /^(?::| on|,)? line (\d+)\b/u;
 // The `: 3: ` of dash, read only when one of dash's own messages (from its parser, `set`, `cd`,
 // `exit`, `shift`, `local`, `read` and read-only variables) runs to the end of the line:
 // `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`.

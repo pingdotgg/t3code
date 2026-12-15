@@ -438,6 +438,20 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [
+      "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
+      "App/ContentView.swift",
+      "42",
+    ],
+    ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+  ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
   it("leaves a position after a single space off the path", () => {
     const line = "compiled src/styles/main.scss 2:6 times";
     const start = line.indexOf("src/styles/main.scss");
