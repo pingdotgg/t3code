@@ -635,7 +635,7 @@ describe("composerDraftStore context persistence", () => {
       vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
         throw new Error("Storage temporarily unavailable");
       });
-      await store.syncPersistedAttachments(threadRef, [attachment]);
+      expect(await store.syncPersistedAttachments(threadRef, [attachment])).toBe(false);
 
       const draft =
         tab.useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(threadRef)];
