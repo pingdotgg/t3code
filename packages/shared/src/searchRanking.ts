@@ -161,13 +161,12 @@ export function compareRankedSearchResults<T>(
 function findInsertionIndex<T>(
   rankedEntries: RankedSearchResult<T>[],
   candidate: RankedSearchResult<T>,
-  highBound = rankedEntries.length,
 ): number {
   let low = 0;
-  let high = highBound;
+  let high = rankedEntries.length;
 
   while (low < high) {
-    const middle = (low + high) >>> 1;
+    const middle = low + Math.floor((high - low) / 2);
     const current = rankedEntries[middle];
     if (!current) {
       break;
@@ -192,63 +191,14 @@ export function insertRankedSearchResult<T>(
     return;
   }
 
-  const length = rankedEntries.length;
-  if (length >= limit) {
-    const boundary = rankedEntries[limit - 1];
-    if (boundary !== undefined) {
-      const boundaryCmp = compareRankedSearchResults(candidate, boundary);
-      if (boundaryCmp >= 0) {
-        return;
-      }
-      if (boundaryCmp < 0) {
-        const insertionIndex = findInsertionIndex(rankedEntries, candidate, limit - 1);
-        if (length === limit) {
-          for (let index = limit - 1; index > insertionIndex; index -= 1) {
-            rankedEntries[index] = rankedEntries[index - 1]!;
-          }
-          rankedEntries[insertionIndex] = candidate;
-          return;
-        }
-        rankedEntries.splice(insertionIndex, 0, candidate);
-        rankedEntries.pop();
-        return;
-      }
-    }
+  // A full list rejects most candidates with one comparison against its last entry.
+  const last = rankedEntries[limit - 1];
+  if (last !== undefined && compareRankedSearchResults(candidate, last) >= 0) {
+    return;
+  }
 
-    const insertionIndex = findInsertionIndex(rankedEntries, candidate, length);
-    if (insertionIndex >= limit) {
-      return;
-    }
-
-    rankedEntries.splice(insertionIndex, 0, candidate);
+  rankedEntries.splice(findInsertionIndex(rankedEntries, candidate), 0, candidate);
+  if (rankedEntries.length > limit) {
     rankedEntries.pop();
-    return;
   }
-
-  if (length === 0) {
-    rankedEntries.push(candidate);
-    return;
-  }
-
-  const last = rankedEntries[length - 1]!;
-  const lastCmp = compareRankedSearchResults(candidate, last);
-  if (lastCmp >= 0) {
-    rankedEntries.push(candidate);
-    return;
-  }
-
-  const insertionIndex = findInsertionIndex(
-    rankedEntries,
-    candidate,
-    lastCmp < 0 ? length - 1 : length,
-  );
-  if (insertionIndex === length) {
-    rankedEntries.push(candidate);
-    return;
-  }
-  rankedEntries.push(last);
-  for (let index = length - 1; index > insertionIndex; index -= 1) {
-    rankedEntries[index] = rankedEntries[index - 1]!;
-  }
-  rankedEntries[insertionIndex] = candidate;
 }

@@ -1951,63 +1951,42 @@ export function rankSearchGroups<G, T, M extends SearchGroupMatch>(
 
     for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
       const { group, items, limit } = groups[groupIndex]!;
-      const boundedLimit =
-        limit !== undefined && Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : undefined;
+      // Past a group's limit, the kept entries become a heap with the worst match on top.
+      const bound = limit !== undefined && limit < items.length ? Math.max(0, limit) : undefined;
+      const kept: Array<IndexedRankedSearchItem<T, M>> = [];
+      let heapBuilt = false;
       let best = -1;
-
-      if (boundedLimit !== undefined && boundedLimit < items.length) {
-        const heap: Array<IndexedRankedSearchItem<T, M>> = [];
-        let heapBuilt = false;
-        let matchCount = 0;
-        for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-          const item = items[itemIndex]!;
-          const match = score(item, options, group);
-          if (match === null) continue;
-          matchCount += 1;
-          if (!hasStrong && match.strong) hasStrong = true;
-          const groupClass = matchClass(match.groupQuality ?? match.quality);
-          if (groupClass > best) best = groupClass;
-          if (boundedLimit === 0) continue;
-
-          if (heap.length < boundedLimit) {
-            heap.push({ item, match, order: itemIndex });
-            continue;
-          }
-          if (!heapBuilt) {
-            for (let index = (heap.length >>> 1) - 1; index >= 0; index -= 1) {
-              siftDownWorstHeap(heap, index);
-            }
-            heapBuilt = true;
-          }
-          // `itemIndex` strictly increases, so equal matches lose to earlier entries.
-          if (compareSearchGroupMatches(match, heap[0]!.match) < 0) {
-            heap[0] = { item, match, order: itemIndex };
-            siftDownWorstHeap(heap, 0);
-          }
+      for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+        const item = items[itemIndex]!;
+        const match = score(item, options, group);
+        if (match === null) continue;
+        if (match.strong) hasStrong = true;
+        best = Math.max(best, matchClass(match.groupQuality ?? match.quality));
+        if (bound === undefined || kept.length < bound) {
+          kept.push({ item, match, order: itemIndex });
+          continue;
         }
-        if (matchCount === 0) continue;
-        heap.sort(compareIndexedSearchItems);
-        matchedGroups.push({
-          group,
-          items: heap.map(({ item, match }) => ({ item, match })),
-          best,
-          order: groupIndex,
-        });
-      } else {
-        const collected: Array<RankedSearchItem<T, M>> = [];
-        for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-          const item = items[itemIndex]!;
-          const match = score(item, options, group);
-          if (match === null) continue;
-          if (!hasStrong && match.strong) hasStrong = true;
-          const groupClass = matchClass(match.groupQuality ?? match.quality);
-          if (groupClass > best) best = groupClass;
-          collected.push({ item, match });
+        if (bound === 0) continue;
+        if (!heapBuilt) {
+          for (let index = (kept.length >>> 1) - 1; index >= 0; index -= 1) {
+            siftDownWorstHeap(kept, index);
+          }
+          heapBuilt = true;
         }
-        if (collected.length === 0) continue;
-        collected.sort((left, right) => compareSearchGroupMatches(left.match, right.match));
-        matchedGroups.push({ group, items: collected, best, order: groupIndex });
+        // `itemIndex` strictly increases, so equal matches lose to earlier entries.
+        if (compareSearchGroupMatches(match, kept[0]!.match) < 0) {
+          kept[0] = { item, match, order: itemIndex };
+          siftDownWorstHeap(kept, 0);
+        }
       }
+      if (best < 0) continue;
+      kept.sort(compareIndexedSearchItems);
+      matchedGroups.push({
+        group,
+        items: kept.map(({ item, match }) => ({ item, match })),
+        best,
+        order: groupIndex,
+      });
     }
 
     return { hasStrong, matchedGroups };
@@ -2028,14 +2007,8 @@ export function rankSearchItems<
 >(
   items: ReadonlyArray<T>,
   score: (item: T, options: { readonly typos: boolean }) => M | null,
-  options?: { readonly limit?: number },
 ): ReadonlyArray<RankedSearchItem<T, M>> {
-  return (
-    rankSearchGroups(
-      [{ group: null, items, ...(options?.limit !== undefined ? { limit: options.limit } : {}) }],
-      score,
-    )[0]?.ranked ?? []
-  );
+  return rankSearchGroups([{ group: null, items }], score)[0]?.ranked ?? [];
 }
 
 export interface SearchTermsMatch {

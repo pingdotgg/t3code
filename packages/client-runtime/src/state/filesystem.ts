@@ -95,7 +95,15 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   };
 }
 
-const BROWSE_BOUNDARY_MARKERS = [" ", "-", "_", "."] as const;
+// Position penalties stay under 1000 for 255-character names, so tiers never overlap.
+const BROWSE_SCORE_TIERS = {
+  exactBase: 0,
+  prefixBase: 1000,
+  boundaryBase: 2000,
+  includesBase: 3000,
+  fuzzyBase: 4000,
+  boundaryMarkers: [" ", "-", "_", "."],
+} as const;
 
 function isAscii(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
@@ -127,16 +135,10 @@ export function filterFilesystemBrowseEntries(
         continue;
       }
       const lowerName = entry.name.toLowerCase();
-      // Position penalties stay under 1000 for 255-character names, so tiers never overlap.
       const rawScore = scoreQueryMatch({
+        ...BROWSE_SCORE_TIERS,
         value: lowerName,
         query: lowerQuery,
-        exactBase: 0,
-        prefixBase: 1000,
-        boundaryBase: 2000,
-        includesBase: 3000,
-        fuzzyBase: 4000,
-        boundaryMarkers: BROWSE_BOUNDARY_MARKERS,
       });
       let score = rawScore;
       const nameIsAscii = isAscii(entry.name);
@@ -146,14 +148,9 @@ export function filterFilesystemBrowseEntries(
           : entry.name.normalize("NFC").toLowerCase();
         if (lowerNormalizedName !== lowerName || lowerNormalizedQuery !== lowerQuery) {
           const normalizedScore = scoreQueryMatch({
+            ...BROWSE_SCORE_TIERS,
             value: lowerNormalizedName,
             query: lowerNormalizedQuery,
-            exactBase: 0,
-            prefixBase: 1000,
-            boundaryBase: 2000,
-            includesBase: 3000,
-            fuzzyBase: 4000,
-            boundaryMarkers: BROWSE_BOUNDARY_MARKERS,
           });
           score =
             rawScore === null
