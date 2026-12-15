@@ -1,4 +1,4 @@
-import { claudeBackgroundWakeResultLabel } from "../../../src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts";
+import { claudeBackgroundWakeResultLabel } from "../../../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import type { OrchestratorFixtureInput } from "../shared.ts";
 
 export const CLAUDE_BACKGROUND_TASK_AFTER_ROOT_PROMPT = [
