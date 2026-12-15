@@ -603,6 +603,22 @@ it("follows the environment's word timings on the audio clock and estimates them
     expect(provider.secondsAt(5)).toBe(1);
     provider.stop();
 
+    // One timing spans unspaced Chinese sentences; seeking into the second reads again instead.
+    const cjk = "测试通过了。现在可以合并。";
+    const unspaced = createTimedWords({
+      text: cjk,
+      load: async () => ({
+        words: [{ start: 0, end: cjk.length, startSeconds: 0, endSeconds: 3 }],
+        done: true,
+      }),
+      clock,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unspaced.secondsAt(0)).toBe(0);
+    const tapped = readAloudTapAtShown(cjk, cjk, cjk.indexOf("合并"))?.from ?? -1;
+    expect(unspaced.secondsAt(tapped)).toBeUndefined();
+    unspaced.stop();
+
     seconds = 2.5;
     const estimated = createTimedWords({
       text: "one two three.",
