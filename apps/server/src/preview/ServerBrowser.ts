@@ -1080,14 +1080,15 @@ const make = Effect.gen(function* () {
   };
 
   const report = (tab: ServerTab, navStatus: PreviewNavStatus) => {
+    if (tab.closing || tab.crash) return;
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
     void tab.cdp
       .send("Page.getNavigationHistory")
       .catch(() => null)
       .then((history) => {
-        // A status the dead page still had in flight must not replace the crash.
-        if (tab.crash) return;
+        // A status the dead or closing page still had in flight must not be reported.
+        if (tab.closing || tab.crash) return;
         if (
           navStatus._tag === "Success" &&
           (tab.navigationGeneration !== generation || tab.loadError !== loadError)
@@ -1110,6 +1111,7 @@ const make = Effect.gen(function* () {
   };
 
   const reportLoaded = async (tab: ServerTab) => {
+    if (tab.closing || tab.crash) return;
     const url = tab.page.url();
     // Chromium's error page loads after `requestfailed` and must not clear LoadFailed.
     if (url === "about:blank" || url.startsWith("chrome-error://")) return;
@@ -1118,6 +1120,8 @@ const make = Effect.gen(function* () {
     const loadError = tab.loadError;
     const title = truncatePreviewTitle(await tab.page.title().catch(() => ""));
     if (
+      tab.closing ||
+      tab.crash ||
       tab.navigationGeneration !== generation ||
       tab.loadError !== loadError ||
       tab.loading ||
@@ -1135,6 +1139,7 @@ const make = Effect.gen(function* () {
   // A title change fires no page event, so one watch per document reports the next one. It
   // answers through a binding: a desktop guest stays painted while any command is unanswered.
   const watchTitle = async (tab: ServerTab, title: string) => {
+    if (tab.closing || tab.crash) return;
     // Chromium keeps one world per name and document, so a new document gets a new context.
     const world = await tab.cdp
       .send("Page.getFrameTree")
@@ -1151,7 +1156,7 @@ const make = Effect.gen(function* () {
           .then(() => world),
       )
       .catch(() => null);
-    if (!world) return;
+    if (!world || tab.closing || tab.crash) return;
     const watch = { contextId: world.executionContextId, title };
     if (tab.titleWatch?.contextId === watch.contextId && tab.titleWatch.title === title) return;
     tab.titleWatch = watch;

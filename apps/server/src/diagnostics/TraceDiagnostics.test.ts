@@ -351,6 +351,17 @@ describe("TraceDiagnostics", () => {
           startMs: 8_900,
           durationMs: 600_000,
         },
+        {
+          name: "ws.rpc.sourceControl.toolsSubscribe",
+          traceId: "trace-source-control-tools-stream",
+          spanId: "span-source-control-tools-stream",
+          startMs: 8_950,
+          durationMs: 311_621,
+          attributes: {
+            "rpc.system.name": "effect_rpc",
+            "rpc.method": "sourceControl.toolsSubscribe",
+          },
+        },
       ];
       const diagnostics = aggregateLines([
         ...longLived.map(record),

@@ -38,6 +38,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -404,6 +405,7 @@ const cleanupFixture = (
       readonly options: Parameters<GitManager.GitManager["Service"]["branchPullRequest"]>[1];
     }> = [];
     const backgroundGitWorkFlags: Array<boolean> = [];
+    const backgroundVcsProcessFlags: Array<boolean> = [];
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
@@ -615,7 +617,8 @@ const cleanupFixture = (
         subscribeMerges: Effect.succeed(Stream.suspend(() => merges)),
         // An unavailable listing keeps the per-branch fallback for fixtures that do not set one.
         list: () =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            backgroundVcsProcessFlags.push(yield* VcsProcess.Background);
             pullRequestListCalls += 1;
             return (
               pullRequestListResult ?? {
@@ -695,7 +698,8 @@ const cleanupFixture = (
           input: { branch: string },
           options?: Parameters<GitManager.GitManager["Service"]["branchPullRequest"]>[1],
         ) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            backgroundVcsProcessFlags.push(yield* VcsProcess.Background);
             branchPullRequestCalls.push({ branch: input.branch, options });
             return branchPullRequests[input.branch] ?? null;
           }),
@@ -830,6 +834,10 @@ const cleanupFixture = (
       backgroundGitWorkFlags: () => [...backgroundGitWorkFlags],
       clearBackgroundGitWorkFlags: () => {
         backgroundGitWorkFlags.length = 0;
+      },
+      backgroundVcsProcessFlags: () => [...backgroundVcsProcessFlags],
+      clearBackgroundVcsProcessFlags: () => {
+        backgroundVcsProcessFlags.length = 0;
       },
       threadBranches: () => threads.map((thread) => thread.branch),
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
@@ -7310,6 +7318,8 @@ it.effect(
 
         expect(fixture.backgroundGitWorkFlags().length).toBeGreaterThan(0);
         expect(fixture.backgroundGitWorkFlags().every(Boolean)).toBe(true);
+        expect(fixture.backgroundVcsProcessFlags().length).toBeGreaterThan(0);
+        expect(fixture.backgroundVcsProcessFlags().every(Boolean)).toBe(true);
         expect(
           fixture.branchPullRequestCalls().every((call) => call.options?.refresh !== true),
         ).toBe(true);
@@ -7341,11 +7351,85 @@ it.effect(
 
         fixture.clearBranchPullRequestCalls();
         fixture.clearBackgroundGitWorkFlags();
+        fixture.clearBackgroundVcsProcessFlags();
         yield* fixture.service.runNow;
         expect(fixture.backgroundGitWorkFlags().some((flag) => !flag)).toBe(true);
+        expect(fixture.backgroundVcsProcessFlags().length).toBeGreaterThan(0);
+        expect(fixture.backgroundVcsProcessFlags().some((flag) => !flag)).toBe(true);
         expect(fixture.branchPullRequestCalls().some((call) => call.options?.freshGitState)).toBe(
           true,
         );
+      }),
+    ),
+);
+
+it.effect(
+  "does not re-sweep on unrelated session stops after a repository-level merged-branch git failure",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture(disabledCleanup, { autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, [
+          "remote",
+          "add",
+          "origin",
+          `${fixture.repo}/missing-remote`,
+        ]);
+
+        const release = yield* Deferred.make<void>();
+        const delivered = yield* Deferred.make<void>();
+        const stopped: OrchestrationV2DomainEvent = {
+          id: EventId.make("event:repo-failure-unrelated-session-stop"),
+          type: "provider-session.updated",
+          threadId: ThreadId.make("thread-1"),
+          occurredAt: at(0),
+          payload: {
+            id: ProviderSessionId.make("session-1"),
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            status: "stopped",
+            cwd: fixture.worktree,
+            model: null,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: at(-DAY_MS),
+            updatedAt: at(0),
+            lastError: null,
+          },
+        };
+
+        yield* fixture.activate(
+          Stream.fromEffect(Deferred.await(release)).pipe(
+            Stream.flatMap(() => Stream.make(stopped)),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+            ),
+          ),
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+
+        const initialReport = yield* fixture.service.latestReport;
+        expect(initialReport?.entries).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: "branch",
+              outcome: "failed",
+              path: null,
+              projectPath: fixture.repo,
+            }),
+          ]),
+        );
+
+        const readsAfterStartup = fixture.snapshotReads();
+        yield* Deferred.succeed(release, undefined);
+        yield* Deferred.await(delivered);
+        yield* fixture.service.drain;
+        expect(fixture.snapshotReads()).toBe(readsAfterStartup);
       }),
     ),
 );

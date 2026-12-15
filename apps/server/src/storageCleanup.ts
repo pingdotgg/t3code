@@ -83,6 +83,7 @@ import {
 } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { worktreeStartShaConfigKey } from "./vcs/worktreeBranchConfig.ts";
 import { type Gitlink, makeWorktreeFileInspection } from "./vcs/worktreeFileInspection.ts";
@@ -4242,7 +4243,6 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
-            waitingOnSession = true;
             entries.push({
               ...projectEntry,
               reason: cleanupFailureReason(error),
@@ -5591,6 +5591,7 @@ const make = Effect.gen(function* () {
         const startedAt = yield* Clock.monotonicTimeNanos;
         const exit = yield* sweep("automatic").pipe(
           Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+          Effect.provideService(VcsProcess.Background, true),
           Effect.exit,
         );
         const finishedAt = yield* Clock.monotonicTimeNanos;
