@@ -1,10 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { textDirection } from "~/textDirection";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Navigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
 import { isElectron } from "~/env";
+import { textDirection } from "~/textDirection";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
