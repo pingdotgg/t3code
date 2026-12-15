@@ -1622,16 +1622,6 @@ const make = Effect.gen(function* () {
       )
         return true;
       const later = records.runs.filter((candidate) => candidate.ordinal > run.ordinal);
-      if (input.action === "archive") {
-        if (later.length > 0 || records.thread.archivedAt !== null) return true;
-        yield* dispatch({
-          type: "thread.archive",
-          commandId: CommandId.make(`server:archive-after-run:${input.runId}:${sequence}`),
-          threadId: input.threadId,
-          expectedLatestRunId: run.id,
-        });
-        return true;
-      }
       const cancelledMessageIds = later
         .filter((candidate) => candidate.status === "cancelled")
         .map((candidate) => candidate.userMessageId);
@@ -1650,6 +1640,18 @@ const make = Effect.gen(function* () {
         (candidate) =>
           candidate.status !== "cancelled" || !steeredMessageIds.has(candidate.userMessageId),
       );
+      const latest = latestRun(records);
+      if (latest === undefined) return true;
+      if (input.action === "archive") {
+        if (following.length > 0 || records.thread.archivedAt !== null) return true;
+        yield* dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`server:archive-after-run:${input.runId}:${sequence}`),
+          threadId: input.threadId,
+          expectedLatestRunId: latest.id,
+        });
+        return true;
+      }
       if (following.length > 0) {
         const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
           messageRunIds: following.map((candidate) => candidate.id),
@@ -1687,8 +1689,6 @@ const make = Effect.gen(function* () {
         )
           return true;
       }
-      const latest = latestRun(records);
-      if (latest === undefined) return true;
       return yield* orchestrator
         .settleThreadIfUnchanged({
           commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
