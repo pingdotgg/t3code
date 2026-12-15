@@ -473,8 +473,8 @@ export function filterKeybindingRows(
     .split(/[+\s]+/)
     .filter(Boolean)
     .map(shortcutSearchToken);
-  // The plus key is written as cmd++ in the config and ⌘+ on macOS.
-  if (/[+⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
+  // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
+  if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
     return (
       matches(row.command) ||
