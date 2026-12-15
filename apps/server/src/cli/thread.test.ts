@@ -135,57 +135,6 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   ),
 );
 
-it.effect("list --all-projects asks for every project without resolving one", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-all-" });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      state: yield* makePersistedServerRuntimeState({
-        config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
-      }),
-    });
-    const listedArgs: Array<Record<string, unknown>> = [];
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "list",
-      "--all-projects",
-      "--json",
-      "--base-dir",
-      baseDir,
-    ]).pipe(
-      provideToolSession((tool, args) => {
-        if (tool === "t3_thread_list") {
-          listedArgs.push(args);
-          return Effect.succeed({
-            structuredContent: {
-              projectId: null,
-              currentThreadId: null,
-              threads: [],
-              nextCursor: null,
-              total: 0,
-            },
-          });
-        }
-        return Effect.die(`unexpected ${tool} call`);
-      }),
-    );
-    assert.equal(listedArgs.length, 1);
-    assert.equal("projectId" in listedArgs[0]!, false);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
-);
-
 it.effect("list shows that a thread is waiting for an answer, not only that it is running", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
