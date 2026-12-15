@@ -3,9 +3,11 @@ import { repositoryKey } from "@t3tools/client-runtime/moorage-repositories";
 import type { EnvironmentId, MoorageArtifact } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  CheckIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
   PencilIcon,
+  RotateCcwIcon,
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
@@ -18,7 +20,7 @@ import { PanelHeader } from "../panel/PanelHeader";
 import { WorkItemWhere } from "../panel/WorkItemWhere";
 import { useProducts } from "../products/store";
 import { ArtifactAge } from "./ArtifactAge";
-import { bringBack, remove } from "./change";
+import { bringBack, remove, setFixed } from "./change";
 import { useMayChangeArtifacts } from "./data";
 import { readFile } from "./files";
 import { isPicture, labelOf, NEW_NOTE, sizeOf, type Artifact, type Kind } from "./kinds";
@@ -162,6 +164,8 @@ export function ArtifactView({
   const next = index < 0 ? undefined : list[index + 1];
   const name = `${labelOf(artifact)} ${number}`;
   const writable = kind === "note" && !inBin && mayChange;
+  // Undefined for anything but a Snap, and on a server from before Snaps could be fixed.
+  const fixed = kind === "snap" ? artifact.fixed : undefined;
 
   return (
     <article aria-label={name} className="@container/item h-full min-h-0 bg-background">
@@ -204,15 +208,33 @@ export function ArtifactView({
           >
             <div className="min-w-0 flex-[1_1_14rem]">
               <p className="text-sm font-semibold">
-                {inBin ? "It is in the bin" : (NOW[kind] ?? "Nothing for you to do")}
+                {inBin
+                  ? "It is in the bin"
+                  : fixed
+                    ? "It is fixed"
+                    : (NOW[kind] ?? "Nothing for you to do")}
               </p>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 {inBin
                   ? "Bring it back to change it or to use it."
-                  : "An agent gets it when you send it to a thread."}
+                  : fixed
+                    ? fixed.what || "Nobody said what fixed it."
+                    : "An agent gets it when you send it to a thread."}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
+              {!inBin && mayChange && fixed !== undefined ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void setFixed(environmentId, artifact, fixed === null ? { what: "" } : null)
+                  }
+                >
+                  {fixed === null ? <CheckIcon /> : <RotateCcwIcon />}
+                  {fixed === null ? "Mark fixed" : "Reopen"}
+                </Button>
+              ) : null}
               {!inBin ? (
                 <Button size="sm" variant="outline" onClick={() => setSending(true)}>
                   <MessageSquarePlusIcon />

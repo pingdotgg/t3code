@@ -62,6 +62,7 @@ import { labelOf, lookOf, madeIn, SHOW_GROUPS, showLook, type Artifact, type Sho
 import { OpenArtifact } from "./OpenArtifact";
 import { ReadMore } from "./ReadMore";
 import { usePageServers } from "./server";
+import { SnapState } from "./SnapState";
 import { useMakerName } from "./useMakerName";
 
 const SnapDialog = lazy(() =>
@@ -243,6 +244,7 @@ function Card({ environmentId, artifact, selected, onOpen, onBringBack }: EntryP
           <span className="flex items-center gap-2 text-sm">
             <Icon aria-label={label} className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
+            <SnapState artifact={artifact} />
           </span>
           <span className="mt-1 flex h-5 items-center gap-2 text-xs text-muted-foreground">
             <span className="tabular-nums">{artifact.number}</span>
@@ -542,7 +544,7 @@ function ArtifactsMain({
             <div>
               <ArtifactHead bin={bin} />
               {shown.map((artifact) => (
-                <ArtifactRow key={artifact.number} {...entry(artifact)} />
+                <ArtifactRow key={artifact.number} {...entry(artifact)} showsSnapState />
               ))}
             </div>
           ) : (

@@ -190,6 +190,22 @@ export async function addNotePicture(environmentId: EnvironmentId, number: numbe
   return answered(await run(artifactsEnvironment.addNotePicture, { environmentId, input })).key;
 }
 
+/** Marks a Snap fixed, or opens it again with null. */
+export async function setFixed(
+  environmentId: EnvironmentId,
+  { number, revision, title }: Artifact,
+  fixed: { readonly what: string } | null,
+) {
+  const input = { number, expectedRevision: revision, fixed };
+  const result = await run(artifactsEnvironment.update, { environmentId, input });
+  if (result._tag === "Failure")
+    toastManager.add({
+      type: "error",
+      title: fixed ? `“${title}” was not marked fixed` : `“${title}” was not reopened`,
+      description: reasonOf(squashAtomCommandFailure(result)),
+    });
+}
+
 export async function bringBack(environmentId: EnvironmentId, { number, title }: Artifact) {
   const result = await run(artifactsEnvironment.bringBack, {
     environmentId,
