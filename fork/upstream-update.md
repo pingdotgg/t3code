@@ -42,10 +42,14 @@ only commits. `main` stays as it was.
   On a conflict, keep upstream's code and re-apply that commit's two small edits. If upstream reworked
   the code, keep the commit's tests (`claude_background_task_wake/output.ts` and the "release a
   finished background task" adapter test) and make them pass.
-- **Linear.** Adds project and milestone drill-down (`issues.browse`) and Start chat / Run pipeline
-  from an issue to upstream's Issues (`packages/issue-tracker-linear`, `IssueService`, the Issues page
-  and panel, the mobile Issues tab). Keep upstream's Issues behaviour and re-apply those additions.
-  Never bring back a separate Linear page, route, tab, package or connection.
+- **Linear and issue launch.** Adds Linear's project and milestone drill-down (`issues.browse`) and
+  Start chat / Run pipeline from any tracker's issue to upstream's Issues (`issue-launch` in
+  client-runtime, `issueLaunch.ts` in shared, `IssueLaunchService`, the Issues page and panel, the
+  mobile and Nitro issue screens). Keep upstream's Issues behaviour and re-apply those additions.
+  Never bring back a separate Linear page, route, tab, package or connection. In upstream files keep
+  the composer context kinds `issue` and the legacy `linear-issue` (old messages still hold it), the
+  `issueBranchTemplates` server setting, `issueLaunch` in the server config, `issueType` in the issue
+  detail, and the optional `issue` on `start_pipeline` and `t3_thread_launch`.
 - **Host capacity.** Admits new turns only while the machine has headroom and shows waiting turns as
   Queued. Upstream ships the memory and load warnings itself.
 - **Multi-repo projects.** Cherry-picks of upstream's open series #35921, #35923, #35924 and #35925,
