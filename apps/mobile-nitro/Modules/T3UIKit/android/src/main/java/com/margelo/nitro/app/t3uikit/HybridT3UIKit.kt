@@ -327,7 +327,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     AndroidNavigationChrome.setComposeAction(title) { onPress.callAndForget() }
   }
 
-  override fun setAlertButtonTitles(cancel: String, ok: String) {
+  override fun setNativeButtonTitles(
+    cancel: String,
+    ok: String,
+    show: String,
+    hide: String,
+    close: String,
+  ) {
     cancelTitle = cancel
     okTitle = ok
   }

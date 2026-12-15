@@ -170,7 +170,7 @@ private final class ModalScreenController: UIViewController, UIAdaptivePresentat
       let close = UIBarButtonItem(
         image: UIImage(systemName: "xmark"),
         primaryAction: UIAction { [weak self] _ in self?.onDismiss?.callAndForget(()) })
-      close.accessibilityLabel = "Close"
+      close.accessibilityLabel = HybridT3UIKit.closeTitle
       close.sharesBackground = false
       root.navigationItem.leftBarButtonItem = close
       // apps/mobile's form sheets default to standard centered titles unless they host search.
@@ -178,9 +178,11 @@ private final class ModalScreenController: UIViewController, UIAdaptivePresentat
         root.navigationItem.style = .navigator
       }
     } else {
-      root.navigationItem.leftBarButtonItem = UIBarButtonItem(
+      let close = UIBarButtonItem(
         systemItem: .close,
         primaryAction: UIAction { [weak self] _ in self?.onDismiss?.callAndForget(()) })
+      close.accessibilityLabel = HybridT3UIKit.closeTitle
+      root.navigationItem.leftBarButtonItem = close
     }
   }
 

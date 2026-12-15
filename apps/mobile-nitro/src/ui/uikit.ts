@@ -32,10 +32,16 @@ export function chooseOption(
   return native.chooseOption(title, [...options]);
 }
 
-/** See T3UIKit.setAlertButtonTitles. */
-export function setAlertButtonTitles(cancel: string, ok: string): void {
+/** See T3UIKit.setNativeButtonTitles. */
+export function setNativeButtonTitles(
+  cancel: string,
+  ok: string,
+  show: string,
+  hide: string,
+  close: string,
+): void {
   native ??= new T3UIKit();
-  native.setAlertButtonTitles(cancel, ok);
+  native.setNativeButtonTitles(cancel, ok, show, hide, close);
 }
 
 /** See T3UIKit.installComposeTab: the compose button that floats beside the tab bar. */

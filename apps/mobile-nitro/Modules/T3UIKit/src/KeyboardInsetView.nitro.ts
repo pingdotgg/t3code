@@ -22,4 +22,6 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /** The scroll-to-latest button's label, in the app's language. */
+  scrollToEndLabel: string;
 }

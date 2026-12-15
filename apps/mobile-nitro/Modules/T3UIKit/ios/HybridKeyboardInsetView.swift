@@ -17,6 +17,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  var scrollToEndLabel: String = "" {
+    didSet { view.scrollToEndLabel = scrollToEndLabel }
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -52,6 +56,10 @@ final class KeyboardInsetHostView: UIView {
 
   var contentRise: CGFloat = 0 {
     didSet { if contentRise != oldValue { setNeedsLayout() } }
+  }
+
+  var scrollToEndLabel = "" {
+    didSet { scrollToEnd.accessibilityLabel = scrollToEndLabel }
   }
 
   override init(frame: CGRect) {
@@ -316,9 +324,7 @@ final class KeyboardInsetHostView: UIView {
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
     configuration.baseForegroundColor = .label
     configuration.cornerStyle = .capsule
-    let button = UIButton(configuration: configuration)
-    button.accessibilityLabel = "Scroll to latest"
-    return button
+    return UIButton(configuration: configuration)
   }
 
   private func updateScrollToEnd() {

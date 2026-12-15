@@ -78,6 +78,18 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.statusIconColor = cssColor(statusIconColor) }
   }
 
+  var moreActionsLabel: String = "" {
+    didSet { view.moreActionsLabel = moreActionsLabel }
+  }
+
+  var dismissKeyboardLabel: String = "" {
+    didSet { view.dismissKeyboardLabel = dismissKeyboardLabel }
+  }
+
+  var statusHint: String = "" {
+    didSet { view.statusHint = statusHint }
+  }
+
   func afterUpdate() {
     view.applyIfNeeded()
   }
@@ -127,6 +139,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var statusSymbol = "" { didSet { if statusSymbol != oldValue { dirty = true } } }
   var statusColor: UIColor? { didSet { if statusColor != oldValue { dirty = true } } }
   var statusIconColor: UIColor? { didSet { if statusIconColor != oldValue { dirty = true } } }
+  var moreActionsLabel = "" { didSet { if moreActionsLabel != oldValue { dirty = true } } }
+  var dismissKeyboardLabel = "" { didSet { if dismissKeyboardLabel != oldValue { dirty = true } } }
+  var statusHint = "" { didSet { if statusHint != oldValue { dirty = true } } }
   var onStatusTitlePressed: (any Callback<(), Void>)?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
@@ -642,7 +657,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
           }
         ])
         let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-        button.accessibilityLabel = "More actions"
+        button.accessibilityLabel = moreActionsLabel
         actionButtons = [button]
       } else {
         actionButtons = actions.map { action in
@@ -676,13 +691,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
             }
           ])
           let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-          button.accessibilityLabel = menuTitle ?? "More"
+          button.accessibilityLabel = menuTitle ?? moreActionsLabel
           actionButtons.append(button)
         }
       }
       item.rightBarButtonItems = actionButtons.reversed() + others
-    } else if !groupTrailing, hasOverflowMenu, let menuButton = actionButtons.last {
-      let nextLabel = menuTitle ?? "More"
+    } else if let menuButton = actionButtons.last, groupTrailing || hasOverflowMenu {
+      let nextLabel = groupTrailing ? moreActionsLabel : menuTitle ?? moreActionsLabel
       if menuButton.accessibilityLabel != nextLabel {
         menuButton.accessibilityLabel = nextLabel
       }
@@ -803,14 +818,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       !keyboardDismissItems.contains { $0 === button }
     }
     if wantsDismiss {
-      if keyboardDismissItems.isEmpty {
+      if keyboardDismissItems.first?.accessibilityLabel != dismissKeyboardLabel {
         let dismiss = UIBarButtonItem(
           image: UIImage(systemName: "keyboard.chevron.compact.down"),
-          primaryAction: UIAction(title: "Dismiss keyboard") { _ in
+          primaryAction: UIAction(title: dismissKeyboardLabel) { _ in
             UIApplication.shared.sendAction(
               #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
           })
-        dismiss.accessibilityLabel = "Dismiss keyboard"
+        dismiss.accessibilityLabel = dismissKeyboardLabel
         if #available(iOS 26.0, *) { dismiss.sharesBackground = false }
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.0, *) { dismiss.visibilityPriority = .high }
@@ -890,6 +905,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let iconColor = statusIconColor ?? labelColor
     statusView.configure(
       title: title,
+      hint: statusHint,
       progress: statusProgress,
       symbol: statusSymbol.isEmpty ? "wifi.slash" : statusSymbol,
       labelColor: labelColor,
@@ -1127,7 +1143,6 @@ private final class StatusTitleView: UIView {
     super.init(frame: frame)
     translatesAutoresizingMaskIntoConstraints = false
     isAccessibilityElement = true
-    accessibilityHint = "Opens environment settings"
     accessibilityTraits = .button
 
     if #available(iOS 26.0, *) {
@@ -1188,12 +1203,13 @@ private final class StatusTitleView: UIView {
   }
 
   func configure(
-    title: String, progress: Bool, symbol: String, labelColor: UIColor, iconColor: UIColor,
+    title: String, hint: String, progress: Bool, symbol: String, labelColor: UIColor, iconColor: UIColor,
     onPress: @escaping () -> Void
   ) {
     self.onPress = onPress
     iconView.image = UIImage(systemName: symbol)
     accessibilityLabel = title
+    accessibilityHint = hint
     label.text = title
     label.textColor = labelColor
     iconView.tintColor = iconColor
