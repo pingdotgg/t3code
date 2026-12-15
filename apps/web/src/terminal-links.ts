@@ -82,6 +82,8 @@ const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
+// The `-12-` that `grep -C` and `rg -C` put after the file name on a context line.
+const CONTEXT_LINE_POSITION_PATTERN = /(\.[\p{L}\p{N}_]+)-(\d+)-.*$/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 // The `:line 29` that .NET stack frames put there; the candidate stops at the space, so the
@@ -306,6 +308,7 @@ function collectMatches(
         ? text
             .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
             .replace(BRACKETED_POSITION_PATTERN, toPosition)
+            .replace(CONTEXT_LINE_POSITION_PATTERN, "$1:$2")
             .replace(LINE_WORD_PATTERN, (word) => {
               const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
               return row ? `:${row[1]}` : word;

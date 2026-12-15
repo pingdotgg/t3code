@@ -375,6 +375,22 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["src/a.ts-12-  const x = 1;", "src/a.ts-12-", "src/a.ts:12"],
+    ["./src/a.ts-12-const x = 1;", "./src/a.ts-12-const", "./src/a.ts:12"],
+    ["/repo/src/a.ts-3-}", "/repo/src/a.ts-3-", "/repo/src/a.ts:3"],
+  ])("offers the location of the grep context line %s as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
+    ]);
+  });
+
+  it.each([
     "PATH=/usr/local/bin:/usr/bin",
     "-v /tmp/app.sock:/run/app.sock:ro",
     "/opt/node-v20.1.0:/usr/bin",
