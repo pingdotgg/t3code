@@ -76,13 +76,29 @@ fork's file.
     (`claimPreviewRecording`) and `orchestration-v2/EffectWorker.ts` (`attachment.cleanup`, before
     files are deleted). A merge that drops one of these lines breaks no type. It fails in
     `ArtifactHooks.test.ts` or `McpHttpServer.test.ts`.
-  - Wiring: `server.ts` (the layer), `ws.ts` (the handlers, and the new tag among the assets that need
-    no workspace), `assets/AssetAccess.ts` (signed addresses), `auth/RpcAuthorization.ts`,
+  - Wiring: `server.ts` (the layer, and the share links' route beside the guest routes),
+    `mcp/McpHttpServer.ts` (the artifact comment tools, one line in `layerTools`), `ws.ts` (the
+    handlers, and the new tag among the assets that need no workspace), `assets/AssetAccess.ts`
+    (signed addresses), `auth/RpcAuthorization.ts`,
     `observability/RpcInstrumentation.ts`, `environment/ServerEnvironment.ts` (the capability) and
     `persistence/Sqlite.ts` (two functions exported).
   - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
     `packages/contracts/src`.
   - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
+  - `SECURITY.md` names the share link among the principals.
+- Versions, comments and share links of artifacts. An agent's file made again under the same name in
+  its thread is the next version; each version keeps its own number, its own comments and its own
+  share link, and lists show only the newest (`newest`). A person's files never become versions,
+  since pasted pictures share one name. Agents read and write comments through their own tool group,
+  `artifact_comments` and `artifact_comment`, and only on what their own thread made.
+  A share link is `<share id>.<signature>` signed with a server secret of its own, so nothing that
+  opens it is stored and no session, RPC or MCP route accepts it. Every request to
+  `/api/moorage/shared/<link>` asks the share again: an ended, switched-off or binned one gets the
+  same 404, and the file is served with T3 Code's sandbox for pages. Making one needs `access:write`
+  and reading, as a guest link does. Unlike a guest link it needs neither T3 Connect nor the Labs
+  switch: the link uses the address the app reaches the server at, so it opens wherever that address
+  can be reached without signing in (the tailnet, the network, a public address), and not through a
+  relay that wants a sign-in.
 - Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
   server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
   a message travels as an ordinary T3 Code attachment, so it also reaches a thread on another server.
