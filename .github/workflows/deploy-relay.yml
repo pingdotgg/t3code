@@ -79,7 +79,7 @@ jobs:
           if [ "${FORCE_DEPLOY}" = "true" ]; then
             echo "Force deploy requested; gating through staging."
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
-          elif sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$plan_log" | grep -Eq '^[[:space:]]*Plan: (no changes|no resources)[[:space:]]*$'; then
+          elif sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$plan_log" | grep -Eq '(^|INFO:[[:space:]]+)Plan: (no changes|no resources)[[:space:]]*$'; then
             echo "No production relay changes detected."
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
           else

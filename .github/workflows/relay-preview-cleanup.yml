@@ -180,7 +180,9 @@ jobs:
             | jq -s '[.[].workflow_runs[] | {id, head_branch, head_sha, pr_numbers: [.pull_requests[]?.number]}]')
           [ "$(echo "$waiting" | jq 'length')" -gt 0 ] || exit 0
           for pr in $(echo "$NUMBERS" | jq -r '.[]'); do
-            pr_meta=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json headRefName,headRefOid) || continue
+            pr_meta=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state,headRefName,headRefOid) || continue
+            pr_state=$(echo "$pr_meta" | jq -r '.state')
+            [ "$pr_state" = "OPEN" ] && continue
             head_ref=$(echo "$pr_meta" | jq -r '.headRefName')
             head_sha=$(echo "$pr_meta" | jq -r '.headRefOid')
             ids=$(echo "$waiting" | jq -r --argjson pr "$pr" --arg head_ref "$head_ref" --arg head_sha "$head_sha" '
