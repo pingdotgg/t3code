@@ -1,11 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
+import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   AuthEnvironmentScope,
   AuthSessionId,
@@ -38,44 +42,53 @@ import type * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
-import * as AssetSigner from "../src/assets/AssetSigner.ts";
-import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
+import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
+import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfigModule from "../src/config.ts";
-import * as TraceDiagnostics from "../src/diagnostics/TraceDiagnostics.ts";
 import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as Keybindings from "../src/keybindings.ts";
-import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
+import * as EventLoopMonitor from "../src/observability/EventLoopMonitor.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
+import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as OrchestrationCommandReceipts from "../src/persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
+import * as PullRequestFilesViewed from "../src/persistence/PullRequestFilesViewed.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
-import * as PreviewManager from "../src/preview/Manager.ts";
-import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
 import * as ExternalLauncher from "../src/process/externalLauncher.ts";
+import * as ProcessRunner from "../src/processRunner.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
+import * as ProjectCloneTracker from "../src/project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
+import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
+import * as PullRequestProviderRegistry from "../src/pullRequest/PullRequestProviderRegistry.ts";
+import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.ts";
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
@@ -83,37 +96,31 @@ import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetry
 import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "../src/review/ReviewService.ts";
+import * as SecretResolver from "../src/secrets/SecretResolver.ts";
+import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "../src/serverRuntimeStartup.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
+import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
+import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
+import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
+import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
+import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
+import * as VcsProjectConfig from "../src/vcs/VcsProjectConfig.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
-import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
-// oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
-import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
+import * as KnownWorkspaces from "../src/workspace/KnownWorkspaces.ts";
+import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
+import { layerThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
+import * as TaskFolders from "../src/workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
-import {
-  layerWsRpcTestDefaults,
-  makeAnalyticsService,
-  makeDirectEndpoints,
-  makeEnvironmentAuth,
-  makeExternalLauncher,
-  makeGitWorkflowService,
-  makeManagedProjectFolders,
-  makeProjectEnrichmentService,
-  makeRemoteOpenTargets,
-  makeServerBrowser,
-  makeServerEnvironment,
-  makeSessionStore,
-  makeUsageLimitSources,
-  makeVcsProcess,
-  unusedMethod,
-} from "../testkit/WsRpcTestLayers.ts";
 import { FLEET_PROJECT_IDENTITY } from "./TransferBudgetV2Fixture.integration.ts";
 import type { WireTransportMode } from "./WireTransferBenchmarkReport.integration.ts";
 
@@ -131,34 +138,38 @@ function makeBenchmarkProviderInstance(provider: ServerProvider): ProviderInstan
     displayName: provider.displayName,
     enabled: provider.enabled,
     snapshot: {
-      resolveMaintenance: () =>
+      resolveMaintenance: Effect.fn("wireBench.ProviderInstance.resolveMaintenance")(() =>
         Effect.succeed(
           makeManualOnlyProviderMaintenanceCapabilities({
             provider: provider.driver,
             packageName: null,
           }),
         ),
+      ),
       getSnapshot: Effect.succeed(provider),
       refresh: Effect.succeed(provider),
       streamChanges: Stream.empty,
-      applyUsageLimits: () => Effect.void,
+      applyUsageLimits: Effect.fn("wireBench.ProviderInstance.applyUsageLimits")(() => Effect.void),
     },
-    snapshotForCwd: unusedMethod,
+    snapshotForCwd: Effect.fn("wireBench.ProviderInstance.snapshotForCwd")(() =>
+      Effect.die("snapshotForCwd is not exercised by wire benchmarks"),
+    ),
     orchestrationAdapter: {
       instanceId: provider.instanceId,
       driver: provider.driver,
-      getCapabilities: unusedMethod,
-      planSelectionTransition: unusedMethod,
-      openSession: unusedMethod,
+      getCapabilities: Effect.fn("wireBench.ProviderInstance.getCapabilities")(() =>
+        Effect.succeed(CodexProviderCapabilities),
+      ),
+      planSelectionTransition: Effect.fn("wireBench.ProviderInstance.planSelectionTransition")(() =>
+        Effect.succeed({ type: "apply_on_next_turn" as const }),
+      ),
+      openSession: Effect.fn("wireBench.ProviderInstance.openSession")(() =>
+        Effect.die("openSession is not exercised by wire benchmarks"),
+      ),
     },
-    textGeneration: {
-      generateTranscriptionPostProcessing: unusedMethod,
-      generateCommitMessage: unusedMethod,
-      generatePrContent: unusedMethod,
-      generateBranchName: unusedMethod,
-      generateThreadTitle: unusedMethod,
-      generateReviewGuide: unusedMethod,
-    },
+    textGeneration: fromRunner("wire-benchmark", () =>
+      Effect.die("textGeneration is not exercised by wire benchmarks"),
+    ),
   };
 }
 
@@ -194,7 +205,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     .filter((provider) => provider.driver === CODEX_PROVIDER || provider.driver === CLAUDE_PROVIDER)
     .map(makeBenchmarkProviderInstance);
 
-  const stagePlatform = Layer.mergeAll(
+  const stageRoot = Layer.mergeAll(
     NodeCrypto.layer,
     FetchHttpClient.layer,
     SqlitePersistence.layerMemory,
@@ -202,52 +213,73 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       prefix: `t3-wire-bench-cfg-${input.mode}-`,
     }),
     ManagedPolicy.layerTest(),
-    DesktopTelemetryReceiver.layerTest(),
-    layerWsRpcTestDefaults,
+    FeatureFlags.layer,
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
-  const stageCore = Layer.mergeAll(
+  const stageHarness = Layer.mergeAll(
     ServerSecretStore.layer,
     ProviderReplayHarness.layerWithRegistry(
       { name: `wire-benchmark-${input.mode}` },
       ProviderAdapterRegistry.layerFromAdapters([]),
       { runEffectWorker: false, databaseLayer: SqlitePersistence.layerMemory },
     ),
-  ).pipe(Layer.provideMerge(stagePlatform));
+  ).pipe(Layer.provideMerge(stageRoot));
 
-  const stageBaseOverrides = Layer.mergeAll(
-    Keybindings.layer,
-    AssetSigner.layer,
-    WorkspacePreviewRevisions.layer,
+  const stagePlatform = Layer.mergeAll(
+    DesktopTelemetryReceiver.layerTest(),
+    ProcessRunner.layer,
     WorkspacePaths.layer,
+    T3ProjectFileLoader.layer,
+    McpProviderSessions.layer,
+    EventLoopMonitor.layer,
+    ServerLifecycleEvents.layer,
+    ThreadViewers.layer,
+    CommandOutputHub.layer,
+    WorktreeSetupTracker.layer,
+    ProviderInstallationGate.layer,
+    SourceControlRateLimit.layer,
+    PullRequestReadCache.layer,
+    VcsProjectConfig.layer,
+    TaskFolderStore.layer,
+    LayoutCommandApprovals.layer,
+    Layer.succeed(
+      VcsProcess.VcsProcess,
+      VcsProcess.VcsProcess.of({
+        run: Effect.fn("wireBench.VcsProcess.run")((proc) =>
+          Effect.fail(
+            new VcsProcessSpawnError({
+              operation: proc.operation,
+              command: proc.command,
+              cwd: proc.cwd,
+              cause: "No VCS subprocesses in wire benchmark",
+            }),
+          ),
+        ),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(stageHarness));
+
+  const stageBaseServices = Layer.mergeAll(
+    Keybindings.layer,
     DocumentText.layer,
-    AgentMcpServers.layer,
-    PreviewManager.layer,
-    TraceDiagnostics.layer,
-    ThreadSearch.layer,
     OrchestrationEventStore.layer,
     OrchestrationCommandReceipts.layer,
     ProjectStore.layer,
-    LayoutCommandApprovalWrites.layer,
-    ProviderInstallationGate.layer,
     IdAllocator.layer,
     HostPowerMonitor.layer,
-    CommandOutputHub.layer,
+    GitVcsDriver.layer,
+    PullRequestFilesViewed.layer,
     NativeTelemetryClient.layerTest({
       readHistory: () => Effect.succeed(input.telemetrySnapshots),
     }),
     ResourceAttribution.layer,
     Layer.succeed(
       AnalyticsService.AnalyticsService,
-      makeAnalyticsService({
-        record: () => Effect.succeed(false),
+      AnalyticsService.AnalyticsService.of({
+        record: Effect.fn("wireBench.AnalyticsService.record")(() => Effect.succeed(false)),
         flush: Effect.void,
-        recordOwners: () => Effect.void,
+        recordOwners: Effect.fn("wireBench.AnalyticsService.recordOwners")(() => Effect.void),
       }),
-    ),
-    Layer.succeed(
-      ServerBrowser.ServerBrowser,
-      makeServerBrowser({ profileReporter: Effect.succeed(() => Effect.void) }),
     ),
     Layer.effect(
       ProviderRegistry.ProviderRegistry,
@@ -258,7 +290,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
           streamChanges: Stream.fromQueue(input.providerChanges),
         }),
       ),
-    ),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
     Layer.effect(
       ProviderInstanceRegistry.ProviderInstanceRegistry,
       Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (base) =>
@@ -267,27 +299,13 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
           listInstances: Effect.succeed(benchmarkInstances),
         }),
       ),
-    ),
-    Layer.succeed(
-      VcsProcess.VcsProcess,
-      makeVcsProcess({
-        run: (proc) =>
-          Effect.fail(
-            new VcsProcessSpawnError({
-              operation: proc.operation,
-              command: proc.command,
-              cwd: proc.cwd,
-              cause: "No VCS subprocesses in wire benchmark",
-            }),
-          ),
-      }),
-    ),
+    ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(input.benchEnvId),
     }),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
-      makeServerEnvironment({
+      ServerEnvironment.ServerEnvironment.of({
         getEnvironmentId: Effect.succeed(input.benchEnvId),
         getDescriptor: Effect.succeed({
           environmentId: input.benchEnvId,
@@ -306,35 +324,6 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
             environmentThemes: true,
           },
         }),
-      }),
-    ),
-    Layer.succeed(
-      EnvironmentAuth.EnvironmentAuth,
-      makeEnvironmentAuth({
-        getDescriptor: () =>
-          Effect.succeed({
-            policy: "loopback-browser",
-            bootstrapMethods: [],
-            sessionMethods: ["browser-session-cookie"],
-            sessionCookieName: "wire-bench-session",
-          }),
-        authenticateWebSocketUpgrade: () =>
-          Effect.succeed({
-            sessionId: AuthSessionId.make(`wire-bench-${input.mode}`),
-            subject: input.sessionSubject,
-            method: "bearer-access-token",
-            scopes: [...AuthEnvironmentScope.literals],
-          }),
-      }),
-    ),
-    Layer.succeed(
-      SessionStore.SessionStore,
-      makeSessionStore({
-        cookieName: "wire-bench-session",
-        legacyCookieName: undefined,
-        markConnected: () => Effect.void,
-        markDisconnected: () => Effect.void,
-        awaitInvalidation: () => Effect.never,
       }),
     ),
     Layer.succeed(TerminalManager.TerminalManager, input.terminalManager),
@@ -365,186 +354,94 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       }),
     ),
     Layer.succeed(
-      WorkflowRuntime.WorkflowDefinitions,
-      WorkflowRuntime.WorkflowDefinitions.of({
-        read: Effect.succeed({
-          revision: 0,
-          problem: null,
-          directory: input.terminalCwd,
-          single: false,
-          files: [],
-          problems: [],
-        }),
-        save: unusedMethod,
-        remove: unusedMethod,
-      }),
-    ),
-    Layer.succeed(
       UsageLimitSources.UsageLimitSources,
-      makeUsageLimitSources({
+      UsageLimitSources.UsageLimitSources.of({
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
         refresh: Effect.void,
+        consumeResetCredit: Effect.fn("wireBench.UsageLimitSources.consumeResetCredit")(() =>
+          Effect.succeed({ outcome: "noCredit" as const }),
+        ),
       }),
     ),
-    Layer.succeed(
+    Layer.effect(
       ExternalLauncher.ExternalLauncher,
-      makeExternalLauncher({
-        resolveAvailableEditors: () =>
-          Deferred.await(input.lateEditorsGate).pipe(
-            Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+      Effect.map(ExternalLauncher.ExternalLauncher, (base) =>
+        ExternalLauncher.ExternalLauncher.of({
+          ...base,
+          resolveAvailableEditors: Effect.fn("wireBench.ExternalLauncher.resolveAvailableEditors")(
+            () =>
+              Deferred.await(input.lateEditorsGate).pipe(
+                Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+              ),
           ),
-        resolveSettledAvailableEditors: () =>
-          Deferred.await(input.lateEditorsGate).pipe(
-            Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+          resolveSettledAvailableEditors: Effect.fn(
+            "wireBench.ExternalLauncher.resolveSettledAvailableEditors",
+          )(() =>
+            Deferred.await(input.lateEditorsGate).pipe(
+              Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+            ),
           ),
-        resolveFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
-        resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
-      }),
-    ),
+          resolveFileManagerRevealKind: Effect.fn(
+            "wireBench.ExternalLauncher.resolveFileManagerRevealKind",
+          )(() => Effect.succeed("file-explorer" as const)),
+          resolveSettledFileManagerRevealKind: Effect.fn(
+            "wireBench.ExternalLauncher.resolveSettledFileManagerRevealKind",
+          )(() => Effect.succeed("file-explorer" as const)),
+        }),
+      ),
+    ).pipe(Layer.provide(ExternalLauncher.layer)),
     Layer.succeed(
       RemoteOpenTargets.RemoteOpenTargets,
-      makeRemoteOpenTargets({
-        resolveTargets: () =>
+      RemoteOpenTargets.RemoteOpenTargets.of({
+        resolveTargets: Effect.fn("wireBench.RemoteOpenTargets.resolveTargets")(() =>
           Deferred.await(input.lateRemoteTargetsGate).pipe(
             Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
           ),
-        resolveSettledTargets: () =>
+        ),
+        resolveSettledTargets: Effect.fn("wireBench.RemoteOpenTargets.resolveSettledTargets")(() =>
           Deferred.await(input.lateRemoteTargetsGate).pipe(
             Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
           ),
+        ),
       }),
     ),
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
-      makeDirectEndpoints({
-        resolveAvailable: () =>
+      DirectEndpoints.DirectEndpoints.of({
+        resolveAvailable: Effect.fn("wireBench.DirectEndpoints.resolveAvailable")(() =>
           Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
-        resolve: () =>
+        ),
+        resolve: Effect.fn("wireBench.DirectEndpoints.resolve")(() =>
           Deferred.await(input.lateDirectEndpointsGate).pipe(
             Effect.as([
               { kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" },
               { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },
             ]),
           ),
+        ),
       }),
     ),
-    Layer.succeed(
-      ManagedProjectFolders.ManagedProjectFolders,
-      makeManagedProjectFolders({
-        scratchRoot: Effect.succeedNone,
-        namedProjectsRoot: input.terminalCwd,
-      }),
-    ),
-    Layer.effect(
-      ProjectEnrichmentService.ProjectEnrichmentService,
-      Effect.gen(function* () {
-        const changes = yield* PubSub.unbounded<ProjectEnrichmentService.ProjectEnrichmentChange>();
-        const available: ProjectEnrichmentService.ProjectEnrichment = {
-          repositoryIdentity: FLEET_PROJECT_IDENTITY,
-          faviconPath: null,
-          repositoryIdentityResolved: true,
-        };
-        return makeProjectEnrichmentService({
-          peek: () => Effect.succeed(available),
-          request: () => Effect.void,
-          getAvailable: () => Effect.succeed(available),
-          readRepositoryIdentity: () => Effect.succeed(FLEET_PROJECT_IDENTITY),
-          invalidate: () => Effect.void,
-          refreshRepositoryIdentity: () => Effect.void,
-          subscribeChanges: PubSub.subscribe(changes),
-        });
-      }),
-    ),
-    Layer.effect(
-      WorkspaceEntries.WorkspaceEntries,
-      Effect.map(WorkspaceEntries.WorkspaceEntries, (base) =>
-        WorkspaceEntries.WorkspaceEntries.of({
-          ...base,
-          list: Effect.fn("wireBench.WorkspaceEntries.list")(() =>
-            Effect.succeed({ entries: input.workspaceEntriesFixture, truncated: false }),
-          ),
-        }),
-      ),
-    ),
-    Layer.effect(
-      PullRequestService.PullRequestService,
-      Effect.map(PullRequestService.PullRequestService, (base) =>
-        PullRequestService.PullRequestService.of({
-          ...base,
-          diff: Effect.fn("wireBench.PullRequestService.diff")(() =>
-            Effect.succeed(input.prDiffFixture),
-          ),
-        }),
-      ),
-    ),
-    Layer.effect(
-      ReviewService.ReviewService,
-      Effect.map(ReviewService.ReviewService, (base) =>
-        ReviewService.ReviewService.of({
-          ...base,
-          getDiffPreview: Effect.fn("wireBench.ReviewService.getDiffPreview")(() =>
-            Effect.succeed(input.reviewDiffFixture),
-          ),
-        }),
-      ),
-    ),
-    Layer.succeed(
-      GitWorkflowService.GitWorkflowService,
-      makeGitWorkflowService({
-        localStatus: () => Effect.sync(input.getCurrentVcsLocalStatus),
-        repositoryRoot: () => Effect.succeed(input.benchWorkspaceRoot),
-        currentBranch: () => Effect.sync(() => input.getCurrentVcsLocalStatus().refName),
-        readStatusRefreshRefs: () => Effect.sync(input.getVcsRefStamp),
-        readStatusPoll: (_cwd, branch) =>
-          Effect.sync(() => ({
-            inputStamp: input.getVcsRefStamp(),
-            inputStampAfterLookup: Effect.succeed(input.getVcsRefStamp()),
-            refsGeneration: 1,
-            details: {
-              isRepo: true,
-              branch,
-              hasPrimaryRemote: true,
-              defaultBranch: "main",
-              isDefaultBranch: false,
-              upstreamRef: "origin/feat/wire-transfer-benchmarks",
-              hasUpstream: true,
-              aheadCount: 4,
-              behindCount: 0,
-              aheadOfDefaultCount: 4,
-            },
-          })),
-        readRefSnapshot: () => Effect.sync(() => `${input.getVcsRefStamp()}\0wt`),
-        upstreamDivergence: () =>
-          Effect.succeed({
-            refName: "feat/wire-transfer-benchmarks",
-            aheadCount: 4,
-            behindCount: 0,
-            details: {
-              isRepo: true,
-              hasPrimaryRemote: true,
-              defaultBranch: "main",
-              isDefaultBranch: false,
-              branch: "feat/wire-transfer-benchmarks",
-              upstreamRef: "origin/feat/wire-transfer-benchmarks",
-              hasUpstream: true,
-              aheadCount: 4,
-              behindCount: 0,
-              aheadOfDefaultCount: 4,
-            },
-          }),
-        remoteStatus: () => Effect.succeed(input.vcsRemoteStatus),
-        invalidateLocalStatus: () => Effect.void,
-        invalidateRemoteStatus: () => Effect.void,
-        invalidateStatus: () => Effect.void,
-        headPath: () => Effect.succeed(null),
-      }),
-    ),
-  ).pipe(Layer.provideMerge(stageCore));
+  ).pipe(Layer.provideMerge(stagePlatform));
 
-  const stageSettingsAndRuntime = Layer.mergeAll(
+  const stageVcsAndSettings = Layer.mergeAll(
     ServerSettings.layer,
     CommandReceiptStore.layerFromApplicationReceipts,
+    VcsDriverRegistry.layer,
+    Layer.effect(
+      SessionStore.SessionStore,
+      Effect.map(SessionStore.SessionStore, (base) =>
+        SessionStore.SessionStore.of({
+          ...base,
+          markConnected: Effect.fn("wireBench.SessionStore.markConnected")(() => Effect.void),
+          markDisconnected: Effect.fn("wireBench.SessionStore.markDisconnected")(() => Effect.void),
+          awaitInvalidation: Effect.fn("wireBench.SessionStore.awaitInvalidation")(
+            () => Effect.never,
+          ),
+        }),
+      ),
+    ).pipe(Layer.provide(SessionStore.layer)),
+    PairingGrantStore.layer,
     Layer.effect(
       ResourceTelemetry.ResourceTelemetry,
       Effect.map(ResourceTelemetry.ResourceTelemetry, (service) =>
@@ -558,11 +455,16 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
       ),
     ).pipe(Layer.provide(ResourceTelemetry.layer)),
-  ).pipe(Layer.provideMerge(stageBaseOverrides));
+  ).pipe(Layer.provideMerge(stageBaseServices));
 
-  const stageMidServices = Layer.mergeAll(
+  const stageAuthAndDrivers = Layer.mergeAll(
+    SecretResolver.layer,
     BackgroundPolicy.layer,
     LegacyV1ThreadImporter.layer,
+    SourceControlBuiltInDrivers.layer,
+    PullRequestProviderRegistry.layer,
+    RepositoryIdentityResolver.layer,
+    ProjectFaviconResolver.layer,
     Layer.effect(
       EnvironmentTheme.EnvironmentThemeService,
       Effect.map(EnvironmentTheme.EnvironmentThemeService, (base) =>
@@ -572,9 +474,193 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
       ),
     ).pipe(Layer.provide(EnvironmentTheme.layer)),
-  ).pipe(Layer.provideMerge(stageSettingsAndRuntime));
+    Layer.effect(
+      EnvironmentAuth.EnvironmentAuth,
+      Effect.map(EnvironmentAuth.EnvironmentAuth, (base) =>
+        EnvironmentAuth.EnvironmentAuth.of({
+          ...base,
+          getDescriptor: Effect.fn("wireBench.EnvironmentAuth.getDescriptor")(() =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "wire-bench-session",
+            }),
+          ),
+          authenticateWebSocketUpgrade: Effect.fn(
+            "wireBench.EnvironmentAuth.authenticateWebSocketUpgrade",
+          )(() =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make(`wire-bench-${input.mode}`),
+              subject: input.sessionSubject,
+              method: "bearer-access-token",
+              scopes: [...AuthEnvironmentScope.literals],
+            }),
+          ),
+        }),
+      ),
+    ).pipe(Layer.provide(EnvironmentAuth.layer)),
+  ).pipe(Layer.provideMerge(stageVcsAndSettings));
 
-  return Layer.mergeAll(
+  const stageGitAndEnrichment = Layer.mergeAll(
+    CheckpointStore.layer,
+    SourceControlProviderRegistry.layer,
+    Layer.effect(
+      GitWorkflowService.GitWorkflowService,
+      Effect.map(GitWorkflowService.GitWorkflowService, (base) =>
+        GitWorkflowService.GitWorkflowService.of({
+          ...base,
+          localStatus: Effect.fn("wireBench.GitWorkflow.localStatus")(() =>
+            Effect.sync(input.getCurrentVcsLocalStatus),
+          ),
+          repositoryRoot: Effect.fn("wireBench.GitWorkflow.repositoryRoot")(() =>
+            Effect.succeed(input.benchWorkspaceRoot),
+          ),
+          currentBranch: Effect.fn("wireBench.GitWorkflow.currentBranch")(() =>
+            Effect.sync(() => input.getCurrentVcsLocalStatus().refName),
+          ),
+          readStatusRefreshRefs: Effect.fn("wireBench.GitWorkflow.readStatusRefreshRefs")(() =>
+            Effect.sync(input.getVcsRefStamp),
+          ),
+          readStatusPoll: Effect.fn("wireBench.GitWorkflow.readStatusPoll")((_cwd, branch) =>
+            Effect.sync(() => ({
+              inputStamp: input.getVcsRefStamp(),
+              inputStampAfterLookup: Effect.succeed(input.getVcsRefStamp()),
+              refsGeneration: 1,
+              details: {
+                isRepo: true,
+                branch,
+                hasPrimaryRemote: true,
+                defaultBranch: "main",
+                isDefaultBranch: false,
+                upstreamRef: "origin/feat/wire-transfer-benchmarks",
+                hasUpstream: true,
+                aheadCount: 4,
+                behindCount: 0,
+                aheadOfDefaultCount: 4,
+              },
+            })),
+          ),
+          readRefSnapshot: Effect.fn("wireBench.GitWorkflow.readRefSnapshot")(() =>
+            Effect.sync(() => `${input.getVcsRefStamp()}\0wt`),
+          ),
+          upstreamDivergence: Effect.fn("wireBench.GitWorkflow.upstreamDivergence")(() =>
+            Effect.succeed({
+              refName: "feat/wire-transfer-benchmarks",
+              aheadCount: 4,
+              behindCount: 0,
+              details: {
+                isRepo: true,
+                hasPrimaryRemote: true,
+                defaultBranch: "main",
+                isDefaultBranch: false,
+                branch: "feat/wire-transfer-benchmarks",
+                upstreamRef: "origin/feat/wire-transfer-benchmarks",
+                hasUpstream: true,
+                aheadCount: 4,
+                behindCount: 0,
+                aheadOfDefaultCount: 4,
+              },
+            }),
+          ),
+          remoteStatus: Effect.fn("wireBench.GitWorkflow.remoteStatus")(() =>
+            Effect.succeed(input.vcsRemoteStatus),
+          ),
+          invalidateLocalStatus: Effect.fn("wireBench.GitWorkflow.invalidateLocalStatus")(
+            () => Effect.void,
+          ),
+          invalidateRemoteStatus: Effect.fn("wireBench.GitWorkflow.invalidateRemoteStatus")(
+            () => Effect.void,
+          ),
+          invalidateStatus: Effect.fn("wireBench.GitWorkflow.invalidateStatus")(() => Effect.void),
+          headPath: Effect.fn("wireBench.GitWorkflow.headPath")(() => Effect.succeed(null)),
+        }),
+      ),
+    ).pipe(Layer.provide(GitWorkflowService.layerGitOnly)),
+    Layer.effect(
+      ProjectEnrichmentService.ProjectEnrichmentService,
+      Effect.gen(function* () {
+        const base = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+        const changes = yield* PubSub.unbounded<ProjectEnrichmentService.ProjectEnrichmentChange>();
+        const available: ProjectEnrichmentService.ProjectEnrichment = {
+          repositoryIdentity: FLEET_PROJECT_IDENTITY,
+          faviconPath: null,
+          repositoryIdentityResolved: true,
+        };
+        return ProjectEnrichmentService.ProjectEnrichmentService.of({
+          ...base,
+          peek: Effect.fn("wireBench.ProjectEnrichment.peek")(() => Effect.succeed(available)),
+          request: Effect.fn("wireBench.ProjectEnrichment.request")(() => Effect.void),
+          getAvailable: Effect.fn("wireBench.ProjectEnrichment.getAvailable")(() =>
+            Effect.succeed(available),
+          ),
+          readRepositoryIdentity: Effect.fn("wireBench.ProjectEnrichment.readRepositoryIdentity")(
+            () => Effect.succeed(FLEET_PROJECT_IDENTITY),
+          ),
+          invalidate: Effect.fn("wireBench.ProjectEnrichment.invalidate")(() => Effect.void),
+          refreshRepositoryIdentity: Effect.fn(
+            "wireBench.ProjectEnrichment.refreshRepositoryIdentity",
+          )(() => Effect.void),
+          subscribeChanges: PubSub.subscribe(changes),
+        });
+      }),
+    ).pipe(Layer.provide(ProjectEnrichmentService.layer)),
+  ).pipe(Layer.provideMerge(stageAuthAndDrivers));
+
+  const stageProjectsAndWorkspaces = Layer.mergeAll(
+    ProjectService.layer,
+    SourceControlRepositoryService.layer,
+    TaskFolders.layer,
+    KnownWorkspaces.layer,
+    Layer.effect(
+      WorkspaceEntries.WorkspaceEntries,
+      Effect.map(WorkspaceEntries.WorkspaceEntries, (base) =>
+        WorkspaceEntries.WorkspaceEntries.of({
+          ...base,
+          list: Effect.fn("wireBench.WorkspaceEntries.list")(() =>
+            Effect.succeed({ entries: input.workspaceEntriesFixture, truncated: false }),
+          ),
+        }),
+      ),
+    ).pipe(Layer.provide(WorkspaceEntries.layer)),
+  ).pipe(Layer.provideMerge(stageGitAndEnrichment));
+
+  const stageProjectDerived = Layer.mergeAll(
+    ProjectCloneTracker.layer,
+    ProjectSetupScriptRunner.layer,
+    TextGeneration.layer,
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (base) =>
+        ManagedProjectFolders.ManagedProjectFolders.of({
+          ...base,
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: input.terminalCwd,
+        }),
+      ),
+    ).pipe(Layer.provide(ManagedProjectFolders.layer)),
+    Layer.effect(
+      PullRequestService.PullRequestService,
+      Effect.map(PullRequestService.PullRequestService, (base) =>
+        PullRequestService.PullRequestService.of({
+          ...base,
+          diff: Effect.fn("wireBench.PullRequestService.diff")(() =>
+            Effect.succeed(input.prDiffFixture),
+          ),
+        }),
+      ),
+    ).pipe(Layer.provide(PullRequestService.layer)),
+    Layer.effect(
+      ReviewService.ReviewService,
+      Effect.map(ReviewService.ReviewService, (base) =>
+        ReviewService.ReviewService.of({
+          ...base,
+          getDiffPreview: Effect.fn("wireBench.ReviewService.getDiffPreview")(() =>
+            Effect.succeed(input.reviewDiffFixture),
+          ),
+        }),
+      ),
+    ).pipe(Layer.provide(ReviewService.layer)),
     Layer.effect(
       ThreadManagementService.ThreadManagementService,
       Effect.gen(function* () {
@@ -684,7 +770,11 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         });
       }),
     ).pipe(Layer.provide(ThreadManagementService.layerWithLegacyImporter)),
-    ProjectService.layer,
+  ).pipe(Layer.provideMerge(stageProjectsAndWorkspaces));
+
+  return Layer.mergeAll(
+    ThreadLaunchService.layer,
+    layerThreadWorktreeRestore,
     VcsStatusBroadcaster.layer.pipe(
       Layer.provide(
         Layer.succeed(
@@ -693,5 +783,5 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         ),
       ),
     ),
-  ).pipe(Layer.provideMerge(stageMidServices));
+  ).pipe(Layer.provideMerge(stageProjectDerived));
 }
