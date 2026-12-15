@@ -18,6 +18,7 @@ import { withoutParentSpan } from "../../serverActivation.ts";
 import { ArtifactFileMissingError } from "./ArtifactBytes.ts";
 import type * as ArtifactCapture from "./ArtifactCapture.ts";
 import { cutTitle } from "./artifactKind.ts";
+import { makeReadSiteFolder } from "./artifactSite.ts";
 import * as ArtifactOrigin from "./ArtifactOrigin.ts";
 import { type ArtifactSource, attachmentKey, screenshotKey } from "./ArtifactSource.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
@@ -58,13 +59,16 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const readSiteFolder = yield* makeReadSiteFolder;
   const scope = yield* Effect.scope;
 
   const heldPath = (attachmentId: string) => path.join(store.heldDir, path.basename(attachmentId));
   const attachmentPath = (attachmentId: string) =>
     resolveAttachmentPathById({ attachmentsDir: config.attachmentsDir, attachmentId });
 
-  const sourcePath = Effect.fn("ArtifactKeeper.sourcePath")(function* ({ file }: ArtifactSource) {
+  const sourcePath = Effect.fn("ArtifactKeeper.sourcePath")(function* ({
+    file,
+  }: ArtifactSource & { readonly file: { readonly type: "attachment" | "screenshot" | "shown" } }) {
     switch (file.type) {
       case "attachment":
         return attachmentPath(file.attachmentId) ?? heldPath(file.attachmentId);
@@ -103,34 +107,59 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const keepSource = Effect.fn("ArtifactKeeper.keepSource")(function* (source: ArtifactSource) {
-    // First, because an agent may write over a picture it shows as soon as its turn goes on.
-    const staged = yield* store.stage(yield* sourcePath(source));
+  const draftOf = Effect.fn("ArtifactKeeper.draftOf")(function* (
+    source: ArtifactSource,
+    title: string,
+  ) {
     const { threadId } = source;
     const thread = threadId === null ? null : yield* origin.thread(threadId);
+    return {
+      kind: source.kind,
+      title,
+      madeBy: yield* makerOf(source),
+      madeAt: source.madeAt,
+      thread:
+        threadId === null
+          ? null
+          : { id: threadId, title: thread?.title ?? null, exists: thread?.exists ?? false },
+      runId: source.runId,
+      messageId: source.messageId,
+      attachmentId: source.file.type === "attachment" ? source.file.attachmentId : null,
+      projectId: thread?.projectId ?? null,
+      repositoryKey: thread === null ? null : yield* origin.repositoryKey(thread.projectId),
+    } satisfies ArtifactStore.ArtifactDraft;
+  });
+
+  const keepSource = Effect.fn("ArtifactKeeper.keepSource")(function* (source: ArtifactSource) {
+    const { file } = source;
+    if (file.type === "site") {
+      const site = yield* readSiteFolder(file.folder, file.workspaceRoot);
+      if (site === null) {
+        yield* Effect.logInfo("A linked folder is not a website that is kept", {
+          folder: file.folder,
+        });
+        return yield* store.forget(source.key);
+      }
+      const files = yield* Effect.forEach(site.files, ({ path, mimeType, filePath }) =>
+        Effect.map(store.stage(filePath), (staged) => ({ path, mimeType, staged })),
+      );
+      yield* store.keepSite({
+        sourceKey: source.key,
+        draft: yield* draftOf(source, site.title),
+        entry: site.entry,
+        files,
+      });
+      return;
+    }
+    // First, because an agent may write over a picture it shows as soon as its turn goes on.
+    const staged = yield* store.stage(yield* sourcePath({ ...source, file }));
     yield* store.keep({
       sourceKey: source.key,
       file: { name: source.fileName, mimeType: source.mimeType, staged },
-      draft: {
-        kind: source.kind,
-        title: source.title,
-        madeBy: yield* makerOf(source),
-        madeAt: source.madeAt,
-        thread:
-          threadId === null
-            ? null
-            : { id: threadId, title: thread?.title ?? null, exists: thread?.exists ?? false },
-        runId: source.runId,
-        messageId: source.messageId,
-        attachmentId: source.file.type === "attachment" ? source.file.attachmentId : null,
-        projectId: thread?.projectId ?? null,
-        repositoryKey: thread === null ? null : yield* origin.repositoryKey(thread.projectId),
-      },
+      draft: yield* draftOf(source, source.title),
     });
-    if (source.file.type === "attachment") {
-      yield* fileSystem
-        .remove(heldPath(source.file.attachmentId), { force: true })
-        .pipe(Effect.ignore);
+    if (file.type === "attachment") {
+      yield* fileSystem.remove(heldPath(file.attachmentId), { force: true }).pipe(Effect.ignore);
     }
   }, Effect.scoped);
 

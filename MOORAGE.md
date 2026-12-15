@@ -91,6 +91,23 @@ fork's file.
   `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
   `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
   and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
+- Websites and prototypes are artifacts of the kind `website`. A finished reply of an agent that
+  links an `index.html` inside its thread's workspace, as a Markdown link or a path in code, keeps
+  that file's folder as one website: its pages, scripts, styles, pictures, fonts and data, up to 500
+  files and 50 MB, without hidden files, `node_modules` or links that point out of the folder
+  (`artifactSite.ts`). A folder with a `package.json` is a project's own app that needs its own dev
+  server, and is not kept; neither is a folder outside the workspace. Each file is kept once, like
+  every other (`artifact_site_files`, step 2 of `moorage.sqlite`); the artifact's `sha256` is a digest
+  of the site's paths and their bytes and names no file. The same site linked again in its thread is
+  the same artifact; a changed one is a new artifact. It runs from one signed address that ends in a
+  path in the site, so links between its pages work, and every page carries T3 Code's sandbox
+  policy without `allow-same-origin`, in the app's frame and in a new tab. A script in it runs in an
+  origin of its own: it can't read the sign-in cookie or the app's storage, the server asks a
+  session of every call that gives the app's data, and other artifacts need addresses of their own.
+  It may still load from the web, as T3 Code's drawn pages do. An address lasts an hour, like T3 Code's own, so
+  a link clicked in a site left open longer finds nothing until the site is opened again. A website
+  can't be sent to a thread or saved as one file yet. `docs/internals/04_environment-auth.md` names
+  this exception to "one file per address".
 - Products and Projects, a part of their own. Ours alone: `apps/server/src/moorage/products/`,
   `packages/contracts/src/moorageProducts.ts`, `packages/client-runtime/src/moorageProducts.ts`,
   `packages/client-runtime/src/state/moorageProducts.ts`, `apps/web/src/moorage/products/` and

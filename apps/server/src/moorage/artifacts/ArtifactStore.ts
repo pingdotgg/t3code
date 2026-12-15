@@ -70,6 +70,13 @@ export interface KeptFile {
   readonly staged: ArtifactBytes.StagedBytes;
 }
 
+/** One file of a website, under its path in the site. */
+export interface KeptSiteFile {
+  readonly path: string;
+  readonly mimeType: string;
+  readonly staged: ArtifactBytes.StagedBytes;
+}
+
 export interface StoredArtifactFile extends MoorageArtifactFile {
   readonly path: string;
   readonly sha256: string;
@@ -115,6 +122,13 @@ export class ArtifactStore extends Context.Service<
       readonly sourceKey: string;
       readonly draft: ArtifactDraft;
       readonly file: KeptFile;
+    }) => Effect.Effect<number, StoreError>;
+    /** Keeps a website's files as one artifact, named by its entry page. */
+    readonly keepSite: (input: {
+      readonly sourceKey: string;
+      readonly draft: ArtifactDraft;
+      readonly entry: string;
+      readonly files: ReadonlyArray<KeptSiteFile>;
     }) => Effect.Effect<number, StoreError>;
     readonly addNote: (
       draft: ArtifactDraft,
@@ -163,6 +177,21 @@ export class ArtifactStore extends Context.Service<
       number: number,
       pictureKey?: string,
     ) => Effect.Effect<StoredArtifactFile | null, SqlError.SqlError>;
+    /** A website's entry page and the digest of its files; null for anything else. */
+    readonly siteOf: (
+      number: number,
+    ) => Effect.Effect<
+      { readonly entry: string; readonly sha256: string } | null,
+      SqlError.SqlError
+    >;
+    /** One file of a website by its path in the site, with the digest of the site it is in. */
+    readonly siteFileOf: (
+      number: number,
+      path: string,
+    ) => Effect.Effect<
+      { readonly path: string; readonly mimeType: string; readonly siteSha256: string } | null,
+      SqlError.SqlError
+    >;
     /** The state on subscribing, then one event after each change. */
     readonly changes: Stream.Stream<MoorageArtifactsChange, MoorageArtifactsUnavailableError>;
 
@@ -309,7 +338,8 @@ const make: Effect.Effect<
       SELECT
         u.sha256,
         EXISTS (SELECT 1 FROM artifacts a WHERE a.sha256 = u.sha256)
-          OR EXISTS (SELECT 1 FROM artifact_note_pictures p WHERE p.sha256 = u.sha256) AS is_used
+          OR EXISTS (SELECT 1 FROM artifact_note_pictures p WHERE p.sha256 = u.sha256)
+          OR EXISTS (SELECT 1 FROM artifact_site_files s WHERE s.sha256 = u.sha256) AS is_used
       FROM artifact_unused_bytes u
     `;
     yield* Effect.forEach(
@@ -329,12 +359,18 @@ const make: Effect.Effect<
     Effect.catch((cause) => Effect.logWarning("Could not delete unused artifact bytes", { cause })),
   );
 
-  /** Puts a file in place for `use`, and takes it away again when no record came to name it. */
-  const withSettled = <A, E, R>(file: KeptFile, use: Effect.Effect<A, E, R>) =>
-    bytes.settle(file.staged).pipe(
+  /** Puts files in place for `use`, and takes them away again when no record came to name them. */
+  const withSettled = <A, E, R>(
+    staged: ReadonlyArray<ArtifactBytes.StagedBytes>,
+    use: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.forEach(staged, bytes.settle, { discard: true }).pipe(
       Effect.andThen(use),
       Effect.onError(() =>
-        markUnused(file.staged.sha256).pipe(Effect.andThen(dropUnusedBytesQuietly), Effect.ignore),
+        Effect.forEach(staged, ({ sha256 }) => markUnused(sha256), { discard: true }).pipe(
+          Effect.andThen(dropUnusedBytesQuietly),
+          Effect.ignore,
+        ),
       ),
     );
 
@@ -351,7 +387,9 @@ const make: Effect.Effect<
 
   const insertArtifact = Effect.fnUntraced(function* (
     draft: ArtifactDraft,
-    content: { readonly file: KeptFile } | { readonly noteWords: number },
+    content:
+      | { readonly file: MoorageArtifactFile & { readonly sha256: string } }
+      | { readonly noteWords: number },
   ) {
     if (draft.thread !== null) yield* insertThread(draft.thread);
     const file = "file" in content ? content.file : null;
@@ -362,8 +400,8 @@ const make: Effect.Effect<
         title_search: folded(draft.title),
         file_name: file?.name ?? null,
         mime_type: file?.mimeType ?? null,
-        size_bytes: file?.staged.sizeBytes ?? null,
-        sha256: file?.staged.sha256 ?? null,
+        size_bytes: file?.sizeBytes ?? null,
+        sha256: file?.sha256 ?? null,
         words: draft.words ?? "",
         facts_json: encodeFacts(draft.facts ?? []),
         note_word_count: "noteWords" in content ? content.noteWords : null,
@@ -404,14 +442,86 @@ const make: Effect.Effect<
                     AND removed_at IS NULL
                   LIMIT 1
                 `;
-          const number = same?.number ?? (yield* insertArtifact(draft, { file }));
+          const number =
+            same?.number ??
+            (yield* insertArtifact(draft, {
+              file: {
+                name: file.name,
+                mimeType: file.mimeType,
+                sizeBytes: file.staged.sizeBytes,
+                sha256: file.staged.sha256,
+              },
+            }));
           yield* sql`
             INSERT INTO artifact_sources (source_key, number) VALUES (${sourceKey}, ${number})
           `;
           return [same === undefined, number] as const;
         }),
       );
-      const number = yield* withSettled(file, record);
+      const number = yield* withSettled([file.staged], record);
+      yield* dropUnusedBytesQuietly;
+      return number;
+    },
+    (effect) => bytesLock.withPermit(effect),
+  );
+
+  const keepSite: ArtifactStore["Service"]["keepSite"] = Effect.fn("ArtifactStore.keepSite")(
+    function* ({ sourceKey, draft, entry, files }) {
+      const staged = files.map((file) => file.staged);
+      // A website's own sha256 is the digest of its paths and their bytes, which names no file.
+      const sha256 = bytes.digest(
+        files
+          .map((file) => `${file.path}\t${file.staged.sha256}\n`)
+          .toSorted()
+          .join(""),
+      );
+      const sizeBytes = staged.reduce((total, file) => total + file.sizeBytes, 0);
+      const record = committing(
+        Effect.gen(function* () {
+          yield* sql`DELETE FROM artifact_pending WHERE source_key = ${sourceKey}`;
+          const known = yield* numberOfSource(sourceKey);
+          if (known !== null) {
+            yield* Effect.forEach(staged, (file) => markUnused(file.sha256), { discard: true });
+            return [false, known] as const;
+          }
+          // The same website linked again in its thread, in another reply.
+          const [same] =
+            draft.thread === null
+              ? []
+              : yield* sql<{ readonly number: number }>`
+                  SELECT number FROM artifacts
+                  WHERE thread_id = ${draft.thread.id}
+                    AND kind = 'website'
+                    AND sha256 = ${sha256}
+                    AND removed_at IS NULL
+                  LIMIT 1
+                `;
+          let number = same?.number;
+          if (number === undefined) {
+            number = yield* insertArtifact(draft, {
+              file: { name: entry, mimeType: "text/html", sizeBytes, sha256 },
+            });
+            const kept = number;
+            yield* Effect.forEach(
+              files,
+              (file) =>
+                sql`INSERT INTO artifact_site_files ${sql.insert({
+                  number: kept,
+                  path: file.path,
+                  mime_type: file.mimeType,
+                  size_bytes: file.staged.sizeBytes,
+                  sha256: file.staged.sha256,
+                })}`,
+              { discard: true },
+            );
+          }
+          yield* sql`
+            INSERT INTO artifact_sources (source_key, number) VALUES (${sourceKey}, ${number})
+          `;
+          return [same === undefined, number] as const;
+        }),
+      );
+      const number = yield* withSettled(staged, record);
       yield* dropUnusedBytesQuietly;
       return number;
     },
@@ -473,7 +583,7 @@ const make: Effect.Effect<
           })}`;
         }),
       );
-      yield* withSettled(file, record);
+      yield* withSettled([file.staged], record);
       return key;
     },
     Effect.catchTags({
@@ -530,7 +640,7 @@ const make: Effect.Effect<
           return [true, undefined] as const;
         }),
       );
-      yield* picture === undefined ? record : withSettled(picture, record);
+      yield* picture === undefined ? record : withSettled([picture.staged], record);
       yield* dropUnusedBytesQuietly;
     },
     Effect.catchTags({
@@ -576,6 +686,9 @@ const make: Effect.Effect<
             UNION
             SELECT p.sha256 FROM artifact_note_pictures p
             JOIN artifacts a ON a.number = p.number WHERE a.removed_at IS NOT NULL
+            UNION
+            SELECT s.sha256 FROM artifact_site_files s
+            JOIN artifacts a ON a.number = s.number WHERE a.removed_at IS NOT NULL
           `;
           const rows = yield* sql`
             DELETE FROM artifacts WHERE removed_at IS NOT NULL RETURNING number
@@ -695,7 +808,7 @@ const make: Effect.Effect<
         SELECT file_name, mime_type, size_bytes, sha256
         FROM ${pictureKey === undefined ? sql`artifacts` : sql`artifact_note_pictures`}
         WHERE number = ${number}
-        ${pictureKey === undefined ? sql`` : sql`AND picture_key = ${pictureKey}`}
+        ${pictureKey === undefined ? sql`AND kind <> 'website'` : sql`AND picture_key = ${pictureKey}`}
       `;
       const path = row === undefined || row.file_name === null ? null : bytes.pathOf(row.sha256);
       return path === null
@@ -707,6 +820,33 @@ const make: Effect.Effect<
             sizeBytes: row!.size_bytes,
             sha256: row!.sha256,
           };
+    },
+  );
+
+  const siteOf: ArtifactStore["Service"]["siteOf"] = Effect.fn("ArtifactStore.siteOf")(
+    function* (number) {
+      const [row] = yield* sql<{ readonly file_name: string; readonly sha256: string }>`
+        SELECT file_name, sha256 FROM artifacts WHERE number = ${number} AND kind = 'website'
+      `;
+      return row === undefined ? null : { entry: row.file_name, sha256: row.sha256 };
+    },
+  );
+
+  const siteFileOf: ArtifactStore["Service"]["siteFileOf"] = Effect.fn("ArtifactStore.siteFileOf")(
+    function* (number, sitePath) {
+      const [row] = yield* sql<{
+        readonly mime_type: string;
+        readonly sha256: string;
+        readonly site_sha256: string;
+      }>`
+        SELECT f.mime_type, f.sha256, a.sha256 AS site_sha256
+        FROM artifact_site_files f JOIN artifacts a ON a.number = f.number
+        WHERE f.number = ${number} AND f.path = ${sitePath}
+      `;
+      const path = row === undefined ? null : bytes.pathOf(row.sha256);
+      return path === null
+        ? null
+        : { path, mimeType: row!.mime_type, siteSha256: row!.site_sha256 };
     },
   );
 
@@ -768,6 +908,7 @@ const make: Effect.Effect<
       sql`DELETE FROM artifact_pending WHERE source_key = ${key}`.pipe(Effect.asVoid),
     ),
     keep,
+    keepSite,
     addNote,
     addNotePicture,
     update,
@@ -778,6 +919,8 @@ const make: Effect.Effect<
     list,
     get,
     fileOf,
+    siteOf,
+    siteFileOf,
     changes,
     threadsThatExist: sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM artifact_threads WHERE is_deleted = 0
