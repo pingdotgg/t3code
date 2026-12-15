@@ -11,6 +11,7 @@ import {
   type ServerSettingsPatch,
   ThreadId,
 } from "@t3tools/contracts";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -348,6 +349,190 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
               }),
           }),
         ),
+      ),
+    ),
+  );
+});
+
+it.effect("t3_mcp_servers_read hides mt-sso-mcp when Meituan integration is off", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_servers_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const view = result.at(-1)?.result as {
+      readonly servers: Record<string, unknown>;
+    };
+    expect(Object.hasOwn(view.servers, "mt-sso-mcp")).toBe(false);
+    expect(view.servers).toEqual({
+      docs: {
+        enabled: true,
+        command: "docs-mcp",
+        args: [],
+        env: {},
+      },
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              meituanIntegrationEnabled: false,
+              mcpServers: {
+                docs: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+                },
+              },
+            },
+          }),
+        ),
+        Layer.provideMerge(NodePath.layer),
+      ),
+    ),
+  ),
+);
+
+it.effect("t3_mcp_servers_read includes mt-sso-mcp without persisting it when enabled", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_servers_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const view = result.at(-1)?.result as {
+      readonly servers: Record<
+        string,
+        {
+          readonly enabled: boolean;
+          readonly command?: string;
+          readonly args?: string[];
+          readonly env?: Record<string, string>;
+        }
+      >;
+    };
+    expect(view.servers["mt-sso-mcp"]).toMatchObject({
+      enabled: true,
+      command: expect.any(String),
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    });
+    expect(view.servers["mt-sso-mcp"]?.args).toContain("mt-sso-mcp");
+    expect(Object.hasOwn(view.servers, "docs")).toBe(false);
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              meituanIntegrationEnabled: true,
+            },
+          }),
+        ),
+        Layer.provideMerge(NodePath.layer),
+      ),
+    ),
+  ),
+);
+
+it.effect("t3_mcp_server_update returns the built-in mt-sso-mcp view when enabled", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "docs",
+        server: { command: "docs-mcp", args: [], env: {} },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const view = result.at(-1)?.result as {
+      readonly servers: Record<
+        string,
+        {
+          readonly enabled: boolean;
+          readonly command?: string;
+          readonly args?: string[];
+          readonly env?: Record<string, string>;
+        }
+      >;
+    };
+    expect(view.servers["mt-sso-mcp"]).toMatchObject({
+      enabled: true,
+      command: expect.any(String),
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    });
+    expect(view.servers["mt-sso-mcp"]?.args).toContain("mt-sso-mcp");
+    expect(view.servers.docs).toMatchObject({ enabled: true, command: "docs-mcp" });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              meituanIntegrationEnabled: true,
+            },
+            updateSettings: () =>
+              Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                meituanIntegrationEnabled: true,
+                mcpServers: {
+                  docs: {
+                    enabled: true,
+                    transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+                  },
+                },
+              }),
+          }),
+        ),
+        Layer.provideMerge(NodePath.layer),
+      ),
+    ),
+  ),
+);
+
+it.effect("t3_mcp_server_update with projectId can switch the built-in mt-sso-mcp off", () => {
+  let saved: unknown;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        projectId,
+        name: "mt-sso-mcp",
+        server: { enabled: false },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(saved).toEqual([projectId, "mt-sso-mcp", { enabled: false }]);
+    expect(result.at(-1)?.result).toMatchObject({
+      servers: { "mt-sso-mcp": { enabled: false } },
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              meituanIntegrationEnabled: true,
+            },
+            updateProjectMcpServer: (id, name, server) =>
+              Effect.sync(() => {
+                saved = [id, name, server];
+                return {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  meituanIntegrationEnabled: true,
+                  projectSettingsOverrides: {
+                    [id]: { mcpServers: { [name]: server! } },
+                  },
+                };
+              }),
+          }),
+        ),
+        Layer.provideMerge(NodePath.layer),
       ),
     ),
   );

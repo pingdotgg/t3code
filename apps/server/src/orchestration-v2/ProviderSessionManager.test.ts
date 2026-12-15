@@ -14,7 +14,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ProviderSessionId,
+  ProviderSessionId,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
@@ -674,6 +674,7 @@ function layerTest(input: {
     readonly resume: Deferred.Deferred<void>;
   };
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
+  readonly mcpProviderSessionsLayer?: Layer.Layer<McpProviderSessions.McpProviderSessions>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
@@ -776,6 +777,7 @@ function layerTest(input: {
       ).pipe(Layer.provideMerge(layerRealGit)),
     ),
   );
+  const layerMcpProviderSessions = input.mcpProviderSessionsLayer ?? McpProviderSessions.layer;
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
@@ -783,7 +785,7 @@ function layerTest(input: {
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
-    McpProviderSessions.layer,
+    layerMcpProviderSessions,
     ThreadCommandExecutor.layer,
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
@@ -791,9 +793,7 @@ function layerTest(input: {
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          (input.registryLayer ?? layerRegistry).pipe(
-            Layer.provideMerge(McpProviderSessions.layer),
-          ),
+          (input.registryLayer ?? layerRegistry).pipe(Layer.provideMerge(layerMcpProviderSessions)),
           CommandOutputHub.layer.pipe(
             Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
           ),
@@ -2950,6 +2950,974 @@ it.effect(
           }),
         ),
         Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 reopens an idle single-thread session when agent tools change",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-meituan-toggle");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = () =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const firstRuntime = yield* open();
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        const first = (yield* Ref.get(mcpConfigs)).at(-1);
+        assert.isFalse(
+          first?.tools?.servers.some((server) => server.name === "mt-sso-mcp") ?? true,
+        );
+        assert.strictEqual(yield* open(), firstRuntime);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ meituanIntegrationEnabled: true });
+        yield* open();
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        const enabled = (yield* Ref.get(mcpConfigs)).at(-1);
+        assert.isTrue(
+          enabled?.tools?.servers.some((server) => server.name === "mt-sso-mcp") ?? false,
+        );
+        const secondRuntime = yield* open();
+        assert.strictEqual(yield* open(), secondRuntime);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+
+        yield* settings!.updateSettings({ meituanIntegrationEnabled: false });
+        yield* open();
+        assert.equal((yield* Ref.get(state)).openCount, 3);
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
+        const disabled = (yield* Ref.get(mcpConfigs)).at(-1);
+        assert.isFalse(
+          disabled?.tools?.servers.some((server) => server.name === "mt-sso-mcp") ?? true,
+        );
+        yield* manager.close(providerSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            mcpConfigs,
+            serverSettingsLayer: settingsLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 never revokes a replacement credential when attaching to a released session",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      // -1 disarmed; n > 0 skips n reads then pauses on the next one.
+      const pauseArmed = yield* Ref.make(-1);
+      const readPaused = yield* Deferred.make<void>();
+      const resumeRead = yield* Deferred.make<void>();
+      const pausingSessionsLayer = Layer.effect(
+        McpProviderSessions.McpProviderSessions,
+        Effect.gen(function* () {
+          const delegate = yield* McpProviderSessions.McpProviderSessions;
+          return McpProviderSessions.McpProviderSessions.of({
+            ...delegate,
+            read: (threadId) =>
+              Effect.gen(function* () {
+                const remaining = yield* Ref.get(pauseArmed);
+                if (remaining === 0) {
+                  yield* Ref.set(pauseArmed, -1);
+                  yield* Deferred.succeed(readPaused, undefined);
+                  yield* Deferred.await(resumeRead);
+                } else if (remaining > 0) {
+                  yield* Ref.set(pauseArmed, remaining - 1);
+                }
+                return yield* delegate.read(threadId);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(McpProviderSessions.layer));
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-stale-attach");
+        const firstSessionId = ProviderSessionId.make("provider-session-stale-attach-first");
+        const replacementSessionId = ProviderSessionId.make(
+          "provider-session-stale-attach-replacement",
+        );
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: firstSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const firstCredential = yield* mcpSessions.read(threadId);
+        assert.isDefined(firstCredential);
+
+        // Skip the attach prepare read and pause on the post-reuse read.
+        yield* Ref.set(pauseArmed, 1);
+        const staleOpen = yield* manager
+          .open({
+            threadId,
+            providerSessionId: firstSessionId,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(readPaused);
+
+        // Release the session the stale open observed, then open a replacement for the thread.
+        yield* manager.close(firstSessionId);
+        yield* manager.open({
+          threadId,
+          providerSessionId: replacementSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const replacementCredential = yield* mcpSessions.read(threadId);
+        assert.isDefined(replacementCredential);
+        assert.notEqual(
+          replacementCredential?.providerSessionId,
+          firstCredential?.providerSessionId,
+        );
+        const replacementToken = replacementCredential?.authorizationHeader.replace(
+          /^Bearer\s+/,
+          "",
+        );
+        assert.isDefined(replacementToken);
+        // A capability change would make a stale prepare revoke and reissue the credential.
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ enableAgentBrowserAccess: false });
+
+        yield* Deferred.succeed(resumeRead, undefined);
+        yield* Fiber.join(staleOpen);
+
+        const current = yield* mcpSessions.read(threadId);
+        assert.equal(current?.providerSessionId, replacementCredential?.providerSessionId);
+        assert.isDefined(yield* registry.resolve(replacementToken!));
+        assert.isTrue(yield* manager.isLive(replacementSessionId));
+        assert.isFalse(yield* manager.isLive(firstSessionId));
+        yield* manager.close(replacementSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            mcpConfigs,
+            serverSettingsLayer: settingsLayer,
+            mcpProviderSessionsLayer: pausingSessionsLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 skips re-reading tools while a single-thread session has a busy turn",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-busy-toggle");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const credential = yield* mcpSessions.read(threadId);
+        assert.isDefined(credential);
+        const token = credential?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(token);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "turn",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ meituanIntegrationEnabled: true });
+        const reopened = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.strictEqual(reopened, runtime);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        const after = yield* mcpSessions.read(threadId);
+        assert.equal(after?.providerSessionId, credential?.providerSessionId);
+        assert.isFalse(
+          after?.tools?.servers.some((server) => server.name === "mt-sso-mcp") ?? true,
+        );
+        assert.isDefined(yield* registry.resolve(token!));
+        yield* manager.close(providerSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            serverSettingsLayer: settingsLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 refreshes an idle shared-session thread while a sibling thread is busy",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const turnStarted = yield* Deferred.make<void>();
+      const turnGate = yield* Deferred.make<void>();
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const busyThreadId = ThreadId.make("thread-provider-session-manager-shared-busy");
+        const idleThreadId = ThreadId.make("thread-provider-session-manager-shared-idle");
+        const providerSessionId = ProviderSessionId.make("provider-session-shared-meituan-toggle");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: busyThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: idleThreadId, now }),
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId: busyThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const idleRuntime = yield* manager.open({
+          threadId: idleThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.strictEqual(idleRuntime, runtime);
+        const busyCredential = yield* mcpSessions.read(busyThreadId);
+        assert.isDefined(busyCredential);
+        const busyToken = busyCredential?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(busyToken);
+        const hasSso = (config: McpProviderSession.McpProviderSessionConfig | undefined) =>
+          config?.tools?.servers.some((server) => server.name === "mt-sso-mcp") ?? false;
+
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId: busyThreadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${busyThreadId}`,
+        });
+        const runId = idAllocator.derive.run({ threadId: busyThreadId, ordinal: 1 });
+        const turnFiber = yield* runtime
+          .startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(busyThreadId)).thread,
+            threadId: busyThreadId,
+            runId,
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: yield* idAllocator.allocate.message({
+                threadId: busyThreadId,
+                ordinal: 1,
+              }),
+              text: "turn",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(turnStarted);
+        assert.isFalse(hasSso(yield* mcpSessions.read(idleThreadId)));
+
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ meituanIntegrationEnabled: true });
+        yield* manager.open({
+          threadId: idleThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isTrue(hasSso(yield* mcpSessions.read(idleThreadId)));
+        yield* manager.open({
+          threadId: busyThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isFalse(hasSso(yield* mcpSessions.read(busyThreadId)));
+        assert.equal(
+          (yield* mcpSessions.read(busyThreadId))?.providerSessionId,
+          busyCredential?.providerSessionId,
+        );
+        assert.isDefined(yield* registry.resolve(busyToken!));
+
+        yield* settings!.updateSettings({ meituanIntegrationEnabled: false });
+        yield* manager.open({
+          threadId: idleThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isFalse(hasSso(yield* mcpSessions.read(idleThreadId)));
+        assert.isDefined(yield* registry.resolve(busyToken!));
+        assert.equal(
+          (yield* mcpSessions.read(busyThreadId))?.providerSessionId,
+          busyCredential?.providerSessionId,
+        );
+
+        yield* Deferred.succeed(turnGate, undefined);
+        yield* Fiber.join(turnFiber);
+        yield* manager.close(providerSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            serverSettingsLayer: settingsLayer,
+            startTurn: Deferred.succeed(turnStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(turnGate)),
+              Effect.asVoid,
+            ),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 skips a late shared-session prepare after its session was closed and replaced",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const readCount = yield* Ref.make(0);
+      const pauses = yield* Ref.make(
+        new Map<
+          number,
+          { readonly paused: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> }
+        >(),
+      );
+      const setConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig>
+      >([]);
+      const holderPaused = yield* Deferred.make<void>();
+      const holderResume = yield* Deferred.make<void>();
+      const replacementPaused = yield* Deferred.make<void>();
+      const replacementResume = yield* Deferred.make<void>();
+      yield* Ref.set(
+        pauses,
+        new Map([
+          [4, { paused: holderPaused, resume: holderResume }],
+          [7, { paused: replacementPaused, resume: replacementResume }],
+        ]),
+      );
+      const pausingSessionsLayer = Layer.effect(
+        McpProviderSessions.McpProviderSessions,
+        Effect.gen(function* () {
+          const delegate = yield* McpProviderSessions.McpProviderSessions;
+          return McpProviderSessions.McpProviderSessions.of({
+            ...delegate,
+            read: (threadId) =>
+              Effect.gen(function* () {
+                const count = yield* Ref.updateAndGet(readCount, (value) => value + 1);
+                const pause = (yield* Ref.get(pauses)).get(count);
+                if (pause !== undefined) {
+                  yield* Deferred.succeed(pause.paused, undefined);
+                  yield* Deferred.await(pause.resume);
+                }
+                return yield* delegate.read(threadId);
+              }),
+            set: (config) =>
+              Ref.update(setConfigs, (configs) => [...configs, config]).pipe(
+                Effect.andThen(delegate.set(config)),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(McpProviderSessions.layer));
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const holderThreadId = ThreadId.make("thread-provider-session-manager-race-holder");
+        const threadId = ThreadId.make("thread-provider-session-manager-race-replacement");
+        const firstSessionId = ProviderSessionId.make("provider-session-race-first");
+        const replacementSessionId = ProviderSessionId.make("provider-session-race-replacement");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: holderThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId: holderThreadId,
+          providerSessionId: firstSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const firstCredential = yield* mcpSessions.read(holderThreadId);
+        assert.isDefined(firstCredential);
+        const holderProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: holderThreadId,
+          providerSessionId: firstSessionId,
+          now,
+          nativeThreadId: `native-${holderThreadId}`,
+        });
+        const holderRunId = idAllocator.derive.run({ threadId: holderThreadId, ordinal: 1 });
+        const holderTurn = yield* runtime
+          .startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(holderThreadId)).thread,
+            threadId: holderThreadId,
+            runId: holderRunId,
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: idAllocator.derive.runAttempt({ runId: holderRunId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId: holderRunId }),
+            providerThread: holderProviderThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: yield* idAllocator.allocate.message({
+                threadId: holderThreadId,
+                ordinal: 1,
+              }),
+              text: "holder",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(holderPaused);
+
+        const replacementOpen = yield* manager
+          .open({
+            threadId,
+            providerSessionId: replacementSessionId,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        const targetOpen = yield* manager
+          .open({
+            threadId,
+            providerSessionId: firstSessionId,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        for (let index = 0; index < 50; index += 1) yield* Effect.yieldNow;
+
+        yield* manager.close(firstSessionId);
+        yield* Fiber.interrupt(holderTurn);
+
+        yield* Deferred.await(replacementPaused);
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ enableAgentBrowserAccess: false });
+        yield* Deferred.succeed(replacementResume, undefined);
+        const replacementRuntime = yield* Fiber.join(replacementOpen);
+        assert.isDefined(replacementRuntime);
+        yield* Fiber.join(targetOpen);
+
+        assert.isTrue(yield* manager.isLive(replacementSessionId));
+        assert.isFalse(yield* manager.isLive(firstSessionId));
+        const replacementConfig = (yield* Ref.get(setConfigs)).at(-1);
+        assert.isDefined(replacementConfig);
+        assert.notEqual(replacementConfig?.providerSessionId, firstCredential?.providerSessionId);
+        const replacementToken = replacementConfig?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(replacementToken);
+        assert.isDefined(yield* registry.resolve(replacementToken!));
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.providerSessionId,
+          replacementConfig?.providerSessionId,
+        );
+        yield* manager.close(replacementSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: CodexCapabilities,
+            idleTimeoutMs: 60_000,
+            serverSettingsLayer: settingsLayer,
+            mcpProviderSessionsLayer: pausingSessionsLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 clears a credential prepared after its session was closed without a replacement",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const readCount = yield* Ref.make(0);
+      const stalePaused = yield* Deferred.make<void>();
+      const staleResume = yield* Deferred.make<void>();
+      const setConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig>
+      >([]);
+      const pausingSessionsLayer = Layer.effect(
+        McpProviderSessions.McpProviderSessions,
+        Effect.gen(function* () {
+          const delegate = yield* McpProviderSessions.McpProviderSessions;
+          return McpProviderSessions.McpProviderSessions.of({
+            ...delegate,
+            read: (threadId) =>
+              Effect.gen(function* () {
+                const count = yield* Ref.updateAndGet(readCount, (value) => value + 1);
+                if (count === 3) {
+                  yield* Deferred.succeed(stalePaused, undefined);
+                  yield* Deferred.await(staleResume);
+                }
+                return yield* delegate.read(threadId);
+              }),
+            set: (config) =>
+              Ref.update(setConfigs, (configs) => [...configs, config]).pipe(
+                Effect.andThen(delegate.set(config)),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(McpProviderSessions.layer));
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-race-clear");
+        const providerSessionId = ProviderSessionId.make("provider-session-race-clear");
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const staleOpen = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(stalePaused);
+
+        yield* manager.close(providerSessionId);
+        yield* Deferred.succeed(staleResume, undefined);
+        yield* Fiber.join(staleOpen);
+
+        const issued = (yield* Ref.get(setConfigs)).at(-1);
+        assert.isDefined(issued);
+        const issuedToken = issued?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(issuedToken);
+        assert.isUndefined(yield* registry.resolve(issuedToken!));
+        assert.isUndefined(yield* mcpSessions.read(threadId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            mcpProviderSessionsLayer: pausingSessionsLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 retries a deferred single-thread tool reopen on the next idle open",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pauseReads = yield* Ref.make(-1);
+      const readPaused = yield* Deferred.make<void>();
+      const resumeRead = yield* Deferred.make<void>();
+      const turnStarted = yield* Deferred.make<void>();
+      const turnGate = yield* Deferred.make<void>();
+      const pausingSessionsLayer = Layer.effect(
+        McpProviderSessions.McpProviderSessions,
+        Effect.gen(function* () {
+          const delegate = yield* McpProviderSessions.McpProviderSessions;
+          return McpProviderSessions.McpProviderSessions.of({
+            ...delegate,
+            read: (threadId) =>
+              Effect.gen(function* () {
+                const shouldPause = yield* Ref.modify(pauseReads, (remaining) => [
+                  remaining === 0,
+                  remaining > 0 ? remaining - 1 : -1,
+                ]);
+                if (shouldPause) {
+                  yield* Deferred.succeed(readPaused, undefined);
+                  yield* Deferred.await(resumeRead);
+                }
+                return yield* delegate.read(threadId);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(McpProviderSessions.layer));
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-deferred-reopen");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = () =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const firstRuntime = yield* open();
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ meituanIntegrationEnabled: true });
+
+        // Skip the prepare read and pause on the post-reuse read, when attach has finished.
+        yield* Ref.set(pauseReads, 1);
+        const deferredOpen = yield* open().pipe(Effect.forkScoped);
+        yield* Deferred.await(readPaused);
+
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const turnFiber = yield* firstRuntime
+          .startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+            threadId,
+            runId,
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+              text: "hold the session",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(turnStarted);
+        yield* Deferred.succeed(resumeRead, undefined);
+
+        assert.strictEqual(yield* Fiber.join(deferredOpen), firstRuntime);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.isTrue(
+          (yield* mcpSessions.read(threadId))?.tools?.servers.some(
+            (server) => server.name === "mt-sso-mcp",
+          ) ?? false,
+        );
+
+        const subscription = yield* firstRuntime.subscribeEvents!();
+        const terminalSeen = yield* subscription.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: `native-turn-${threadId}`,
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        assert.isTrue(Option.isSome(yield* Fiber.join(terminalSeen)));
+        yield* Deferred.succeed(turnGate, undefined);
+        yield* Fiber.join(turnFiber);
+
+        const reopened = yield* open();
+        assert.notStrictEqual(reopened, firstRuntime);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.isTrue(
+          (yield* mcpSessions.read(threadId))?.tools?.servers.some(
+            (server) => server.name === "mt-sso-mcp",
+          ) ?? false,
+        );
+        yield* manager.close(providerSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            serverSettingsLayer: settingsLayer,
+            mcpProviderSessionsLayer: pausingSessionsLayer,
+            startTurn: Deferred.succeed(turnStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(turnGate)),
+              Effect.asVoid,
+            ),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 revokes a credential issued by an interrupted already-attached prepare",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const armed = yield* Ref.make(false);
+      const paused = yield* Deferred.make<void>();
+      const neverResume = yield* Deferred.make<void>();
+      const captured = yield* Ref.make<McpProviderSession.McpProviderSessionConfig | undefined>(
+        undefined,
+      );
+      const pausingSessionsLayer = Layer.effect(
+        McpProviderSessions.McpProviderSessions,
+        Effect.gen(function* () {
+          const delegate = yield* McpProviderSessions.McpProviderSessions;
+          return McpProviderSessions.McpProviderSessions.of({
+            ...delegate,
+            set: (config) =>
+              Effect.gen(function* () {
+                if (yield* Ref.getAndSet(armed, false)) {
+                  yield* Ref.set(captured, config);
+                  yield* Deferred.succeed(paused, undefined);
+                  yield* Deferred.await(neverResume);
+                }
+                return yield* delegate.set(config);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(McpProviderSessions.layer));
+      const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          settingsBox.service = service;
+          return service;
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ meituanIntegrationEnabled: false })));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-interrupted-reattach");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const firstCredential = yield* mcpSessions.read(threadId);
+        assert.isDefined(firstCredential);
+
+        const settings = settingsBox.service;
+        assert.isDefined(settings);
+        yield* settings!.updateSettings({ enableAgentBrowserAccess: false });
+        yield* Ref.set(armed, true);
+        const openFiber = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(paused);
+        const issuedConfig = yield* Ref.get(captured);
+        assert.isDefined(issuedConfig);
+        assert.notEqual(issuedConfig?.providerSessionId, firstCredential?.providerSessionId);
+        const issuedToken = issuedConfig?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(issuedToken);
+        assert.isDefined(yield* registry.resolve(issuedToken!));
+
+        yield* Fiber.interrupt(openFiber);
+
+        assert.isUndefined(yield* registry.resolve(issuedToken!));
+        assert.isUndefined(yield* mcpSessions.read(threadId));
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        yield* manager.close(providerSessionId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            serverSettingsLayer: settingsLayer,
+            mcpProviderSessionsLayer: pausingSessionsLayer,
+          }),
+        ),
       );
     }),
 );

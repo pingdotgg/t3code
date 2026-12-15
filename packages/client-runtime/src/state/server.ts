@@ -1877,6 +1877,7 @@ export function createServerEnvironmentAtoms<R, E>(
       return {
         mcpServers: settings?.mcpServers ?? null,
         disabledSkills: settings?.disabledSkills ?? null,
+        meituanIntegrationEnabled: settings?.meituanIntegrationEnabled ?? false,
         projectToolOverrides:
           settings === null
             ? null
