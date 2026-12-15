@@ -58,7 +58,7 @@ describe("socketFrameParts", () => {
     expect(rejoined).toBe(large);
   });
 
-  it("fills every part when long ASCII runs sit between multi-byte text", () => {
+  it("fills every part when ASCII runs border multi-byte text", () => {
     const payload = SOCKET_FRAME_PART_BYTES - 1;
     const encoder = new TextEncoder();
     for (const frame of [
