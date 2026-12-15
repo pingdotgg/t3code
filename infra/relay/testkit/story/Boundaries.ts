@@ -47,23 +47,13 @@ import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpoint
 import * as HookForwarder from "../../src/hooks/HookForwarder.ts";
 import * as HookInbox from "../../src/hooks/HookInbox.ts";
 import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
-import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "../../src/hooks/upstream.ts";
+import * as Upstream from "../../src/hooks/upstream.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
-import { makePgliteRelayDb } from "../PGliteRelayDb.ts";
-import {
-  getTestKeys,
-  TEST_CLERK_AUDIENCE,
-  TEST_CLERK_WEBHOOK_SECRET,
-  TEST_NAMESPACE,
-  TEST_RELAY_ISSUER,
-  TEST_T3CHAT_BASE_URL,
-  TEST_T3CHAT_SECRET,
-  TEST_TUNNEL_DOMAIN,
-  type TestHostIdentity,
-} from "./Crypto.ts";
+import * as PGliteRelayDb from "../PGliteRelayDb.ts";
+import * as Crypto from "./Crypto.ts";
 
-const UNREACHABLE_HOOK_STATUSES = new Set([502, 503, 504, TUNNEL_OFFLINE_STATUS]);
+const UNREACHABLE_HOOK_STATUSES = new Set([502, 503, 504, Upstream.TUNNEL_OFFLINE_STATUS]);
 const BUSY_HOOK_STATUSES = new Set([429, 500]);
 
 const HostRelayHealthClaims = Schema.Struct({
@@ -440,7 +430,7 @@ const makeFakeIdentityProvider = () => {
     users.set(userId, { primaryEmail, verifiedEmails });
     sessionTokens.set(sessionToken, {
       sub: userId,
-      aud: options?.audience === undefined ? TEST_CLERK_AUDIENCE : options.audience,
+      aud: options?.audience === undefined ? Crypto.TEST_CLERK_AUDIENCE : options.audience,
     });
     oauthTokens.set(oauthToken, { sub: userId });
     return { userId, sessionToken, oauthToken, primaryEmail, verifiedEmails };
@@ -502,7 +492,7 @@ export interface RecordedExternalRequest {
 export interface HostResponderOptions {
   readonly descriptor?: Record<string, unknown>;
   readonly onHook?: (request: RecordedExternalRequest) => Response | Effect.Effect<Response>;
-  readonly signWithHost?: TestHostIdentity;
+  readonly signWithHost?: Crypto.TestHostIdentity;
   readonly overrideMintResponse?: Record<string, unknown>;
   readonly overrideHealthResponse?: Record<string, unknown>;
 }
@@ -547,7 +537,7 @@ const makeFakeExternalHttp = (
 
   const registerHost = (
     hostname: string,
-    host: TestHostIdentity,
+    host: Crypto.TestHostIdentity,
     options?: HostResponderOptions,
   ) => {
     const signer = options?.signWithHost ?? host;
@@ -582,7 +572,7 @@ const makeFakeExternalHttp = (
             token: proofToken,
             publicKey: cloudMintPublicKey,
             typ: RELAY_HEALTH_REQUEST_TYP,
-            issuer: TEST_RELAY_ISSUER,
+            issuer: Crypto.TEST_RELAY_ISSUER,
             audience: `t3-env:${host.environmentId}`,
           }).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.result);
           if (Result.isFailure(verified)) {
@@ -598,7 +588,7 @@ const makeFakeExternalHttp = (
               {
                 iss: `t3-env:${host.environmentId}`,
                 sub: host.environmentId,
-                aud: TEST_RELAY_ISSUER,
+                aud: Crypto.TEST_RELAY_ISSUER,
                 jti: NodeCrypto.randomUUID(),
                 iat: now,
                 exp: now + 60,
@@ -618,7 +608,7 @@ const makeFakeExternalHttp = (
             token: proofToken,
             publicKey: cloudMintPublicKey,
             typ: RELAY_MINT_REQUEST_TYP,
-            issuer: TEST_RELAY_ISSUER,
+            issuer: Crypto.TEST_RELAY_ISSUER,
             audience: `t3-env:${host.environmentId}`,
           }).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.result);
           if (Result.isFailure(verified)) {
@@ -634,7 +624,7 @@ const makeFakeExternalHttp = (
               {
                 iss: `t3-env:${host.environmentId}`,
                 sub: host.environmentId,
-                aud: TEST_RELAY_ISSUER,
+                aud: Crypto.TEST_RELAY_ISSUER,
                 jti: NodeCrypto.randomUUID(),
                 iat: now,
                 exp: expSeconds,
@@ -772,7 +762,7 @@ const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
     }).pipe(Effect.orDie);
 
   const deliver = (baseUrl: string, hook: HookInboxStore.HeldHook) =>
-    sendUpstream(baseUrl, hook).pipe(
+    Upstream.sendUpstream(baseUrl, hook).pipe(
       Effect.result,
       Effect.map((result): HookInboxStore.DeliveryOutcome => {
         if (Result.isFailure(result) || Option.isNone(result.success)) return "unreachable";
@@ -846,9 +836,9 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   };
   const spans: Array<Tracer.NativeSpan> = [];
 
-  const keys = getTestKeys();
+  const keys = Crypto.getTestKeys();
   const config: RelayConfiguration.RelayConfiguration["Service"] = {
-    relayIssuer: TEST_RELAY_ISSUER,
+    relayIssuer: Crypto.TEST_RELAY_ISSUER,
     apns: {
       teamId: "TESTTEAM12",
       keyId: "TESTKEY123",
@@ -860,22 +850,22 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     apnsDeliveryJobSigningSecret: Redacted.make("apns-story-delivery-secret"),
     clerkSecretKey: Redacted.make("sk_test_story"),
     clerkPublishableKey: "pk_test_story",
-    clerkJwtAudience: TEST_CLERK_AUDIENCE,
-    clerkWebhookSigningSecret: Redacted.make(TEST_CLERK_WEBHOOK_SECRET),
+    clerkJwtAudience: Crypto.TEST_CLERK_AUDIENCE,
+    clerkWebhookSigningSecret: Redacted.make(Crypto.TEST_CLERK_WEBHOOK_SECRET),
     cloudMintPrivateKey: Redacted.make(keys.cloudMintPrivateKey),
     cloudMintPublicKey: keys.cloudMintPublicKey,
-    managedEndpointBaseDomain: TEST_TUNNEL_DOMAIN,
-    managedEndpointNamespace: TEST_NAMESPACE,
+    managedEndpointBaseDomain: Crypto.TEST_TUNNEL_DOMAIN,
+    managedEndpointNamespace: Crypto.TEST_NAMESPACE,
     managedEndpointCleanupMode: "enabled",
     legacyManagedEndpointCleanupMode: "off",
     t3Chat: {
-      baseUrl: TEST_T3CHAT_BASE_URL,
-      linkSecret: Redacted.make(TEST_T3CHAT_SECRET),
+      baseUrl: Crypto.TEST_T3CHAT_BASE_URL,
+      linkSecret: Redacted.make(Crypto.TEST_T3CHAT_SECRET),
     },
     ...options.config,
   };
 
-  const pglite = yield* makePgliteRelayDb;
+  const pglite = yield* PGliteRelayDb.makePgliteRelayDb;
   const identity = makeFakeIdentityProvider();
   const cloudflare = makeFakeCloudflare(logBoundaryCall);
   const http = makeFakeExternalHttp(config.cloudMintPublicKey, logBoundaryCall);
@@ -1018,7 +1008,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const fetch = Effect.fn("RelayStory.fetch")(function* (pathOrUrl: string, init?: RequestInit) {
     const url = pathOrUrl.startsWith("http")
       ? pathOrUrl
-      : `${TEST_RELAY_ISSUER}${pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`}`;
+      : `${Crypto.TEST_RELAY_ISSUER}${pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`}`;
     const headers = new Headers(init?.headers);
     if (!headers.has("host")) {
       headers.set("host", new URL(url).host);

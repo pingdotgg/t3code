@@ -7,21 +7,9 @@ import * as Option from "effect/Option";
 
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
-import {
-  relayEnvironmentCredentials,
-  relayEnvironmentLinks,
-  relayHostRequests,
-} from "../src/persistence/schema.ts";
-import {
-  Cloudflare,
-  DEFAULT_START_TIME,
-  Dpop,
-  External,
-  Host,
-  randomJti,
-  Story,
-  User,
-} from "../testkit/story/Story.ts";
+import * as RelaySchema from "../src/persistence/schema.ts";
+import * as Crypto from "../testkit/story/Crypto.ts";
+import * as Story from "../testkit/story/Story.ts";
 
 describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   const story = Story.make({ name: "auth-and-linking" });
@@ -29,25 +17,25 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   it.effect(
     "authenticates via session JWT or OAuth fallback and surfaces Cloudflare pauses with Retry-After",
     () => {
-      const alice = User.ref("user_auth");
-      const pausedHost = Host.ref("env-paused");
+      const alice = Story.User.ref("user_auth");
+      const pausedHost = Story.Host.ref("env-paused");
       return story(
-        User.listEnvironments(alice, { auth: "none" }),
+        Story.User.listEnvironments(alice, { auth: "none" }),
         Story.status(401),
 
-        User.listEnvironments(alice, { auth: "invalid" }),
+        Story.User.listEnvironments(alice, { auth: "invalid" }),
         Story.status(401),
 
-        User.listEnvironments(alice, { auth: "session" }),
+        Story.User.listEnvironments(alice, { auth: "session" }),
         Story.ok({ environments: [] }),
 
-        User.listEnvironments(alice, { auth: "oauth" }),
+        Story.User.listEnvironments(alice, { auth: "oauth" }),
         Story.ok({ environments: [] }),
 
-        Cloudflare.pauseFor("45 seconds"),
-        User.startLink(alice),
+        Story.Cloudflare.pauseFor("45 seconds"),
+        Story.User.startLink(alice),
         Story.ok(),
-        User.completeLink(alice, pausedHost),
+        Story.User.completeLink(alice, pausedHost),
         Story.status(503),
         Story.header("retry-after", "45"),
       );
@@ -57,31 +45,31 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   it.effect(
     "links managed and publish-only hosts, transfers ownership on re-link, and guards proofs",
     () => {
-      const owner = User.ref("user_owner");
-      const coworker = User.ref("user_coworker");
-      const box = Host.ref("env-managed-1", { label: "Mac Studio" });
-      const coworkerBox = Host.ref("env-coworker-1", { label: "Coworker Box" });
-      const publishOnly = Host.ref("env-publish-only");
-      const fresh = Host.ref("env-tampered");
-      const impostor = Host.impostorOf(box);
-      const replayJti = randomJti();
+      const owner = Story.User.ref("user_owner");
+      const coworker = Story.User.ref("user_coworker");
+      const box = Story.Host.ref("env-managed-1", { label: "Mac Studio" });
+      const coworkerBox = Story.Host.ref("env-coworker-1", { label: "Coworker Box" });
+      const publishOnly = Story.Host.ref("env-publish-only");
+      const fresh = Story.Host.ref("env-tampered");
+      const impostor = Story.Host.impostorOf(box);
+      const replayJti = Crypto.randomJti();
 
       return story(
         // Managed link provisions tunnel + DNS.
-        User.link(owner, box),
+        Story.User.link(owner, box),
         Story.expect("tunnel + DNS allocated", ({ ctx }) => {
           expect(ctx.cloudflare.tunnels.size).toBe(1);
           expect(ctx.cloudflare.dnsRecords.size).toBe(1);
         }),
 
         // Re-linking the same proven host key under coworker revokes owner's link.
-        User.link(coworker, box),
+        Story.User.link(coworker, box),
         Story.expect("ownership switched to coworker", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
               .select()
-              .from(relayEnvironmentLinks)
-              .where(eq(relayEnvironmentLinks.environmentId, box.id)),
+              .from(RelaySchema.relayEnvironmentLinks)
+              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
           ).pipe(
             Effect.map((rows) => {
               expect(rows.find((r) => r.userId === owner.userId)?.revokedAt).not.toBeNull();
@@ -91,9 +79,9 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         ),
 
         // Restore owner and link a publish-only host (no tunnel allocated).
-        User.link(owner, box),
-        User.link(coworker, coworkerBox),
-        User.link(owner, publishOnly, {
+        Story.User.link(owner, box),
+        Story.User.link(coworker, coworkerBox),
+        Story.User.link(owner, publishOnly, {
           managedTunnelsEnabled: false,
           endpoint: {
             httpBaseUrl: "http://127.0.0.1:3773",
@@ -107,7 +95,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
             endpoint: { providerKind: "manual" },
           });
         }),
-        User.listEnvironments(owner),
+        Story.User.listEnvironments(owner),
         Story.response("owner sees both linked hosts", (res) => {
           const ids = (
             res.body as { readonly environments: ReadonlyArray<{ readonly environmentId: string }> }
@@ -118,32 +106,32 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         }),
 
         // Tampered environmentId is rejected.
-        User.startLink(owner, { managedTunnelsEnabled: false }),
+        Story.User.startLink(owner, { managedTunnelsEnabled: false }),
         Story.ok(),
-        User.completeLink(owner, fresh, {
+        Story.User.completeLink(owner, fresh, {
           managedTunnelsEnabled: false,
           tamperEnvironmentId: "env-evil",
         }),
         Story.status(400),
 
         // Replayed proof jti is rejected even against a fresh challenge.
-        User.completeLink(owner, fresh, { managedTunnelsEnabled: false, jti: replayJti }),
+        Story.User.completeLink(owner, fresh, { managedTunnelsEnabled: false, jti: replayJti }),
         Story.ok(),
-        User.startLink(owner, { managedTunnelsEnabled: false }),
+        Story.User.startLink(owner, { managedTunnelsEnabled: false }),
         Story.ok(),
-        User.completeLink(owner, fresh, { managedTunnelsEnabled: false, jti: replayJti }),
+        Story.User.completeLink(owner, fresh, { managedTunnelsEnabled: false, jti: replayJti }),
         Story.status(400, { reason: "replayed_nonce" }),
 
         // Active link refuses a swapped Ed25519 host key.
-        User.startLink(owner),
+        Story.User.startLink(owner),
         Story.ok(),
-        User.completeLink(owner, impostor),
+        Story.User.completeLink(owner, impostor),
         Story.status(400, { reason: "environment_key_mismatch" }),
 
         // Unlink revokes DB link + credential and clears held hook inbox even if Cloudflare delete fails,
         // without touching coworker's link.
-        Cloudflare.failTunnelOp("tunnel.delete"),
-        User.unlink(owner, box),
+        Story.Cloudflare.failTunnelOp("tunnel.delete"),
+        Story.User.unlink(owner, box),
         Story.status(500),
         Story.expect("owner revoked, hook inbox cleared, coworker intact", (state) =>
           Effect.gen(function* () {
@@ -151,15 +139,15 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
             const ownerRows = yield* Effect.promise(() =>
               state.ctx.db
                 .select()
-                .from(relayEnvironmentLinks)
-                .where(eq(relayEnvironmentLinks.environmentId, box.id)),
+                .from(RelaySchema.relayEnvironmentLinks)
+                .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
             );
             expect(ownerRows.find((r) => r.userId === owner.userId)?.revokedAt).not.toBeNull();
             const coworkerRows = yield* Effect.promise(() =>
               state.ctx.db
                 .select()
-                .from(relayEnvironmentLinks)
-                .where(eq(relayEnvironmentLinks.environmentId, coworkerBox.id)),
+                .from(RelaySchema.relayEnvironmentLinks)
+                .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, coworkerBox.id)),
             );
             expect(coworkerRows[0]?.revokedAt).toBeNull();
 
@@ -182,13 +170,13 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   it.effect(
     "enforces DPoP token exchange, access-token hash binding, clock windows, and replay protection",
     () => {
-      const alice = User.ref("user_dpop");
-      const box = Host.ref("env-dpop");
-      const dpop = Dpop.ref("mobile");
+      const alice = Story.User.ref("user_dpop");
+      const box = Story.Host.ref("env-dpop");
+      const dpop = Story.Dpop.ref("mobile");
 
       return story(
-        User.link(alice, box),
-        User.exchangeDpop(alice, {
+        Story.User.link(alice, box),
+        Story.User.exchangeDpop(alice, {
           dpop,
           scope: "environment:connect environment:status",
           jti: "exchange-jti-1",
@@ -196,7 +184,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.ok(),
 
         // Replaying the exact exchange proof fails.
-        User.exchangeDpop(alice, {
+        Story.User.exchangeDpop(alice, {
           dpop,
           scope: "environment:connect environment:status",
           replayLast: true,
@@ -204,19 +192,19 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.status(401),
 
         // Missing ath or stale proof outside ±300s is rejected.
-        User.checkStatus(alice, box, { dpop, missingAth: true }),
+        Story.User.checkStatus(alice, box, { dpop, missingAth: true }),
         Story.status(401),
-        User.checkStatus(alice, box, { dpop, iatOffsetSeconds: -301 }),
+        Story.User.checkStatus(alice, box, { dpop, iatOffsetSeconds: -301 }),
         Story.status(401),
 
         // Future-skewed proof (+250s within ±300s tolerance) succeeds once and stays rejected
         // past +300s until its own window closes.
-        User.checkStatus(alice, box, { dpop, iatOffsetSeconds: 250, jti: "future-jti-1" }),
+        Story.User.checkStatus(alice, box, { dpop, iatOffsetSeconds: 250, jti: "future-jti-1" }),
         Story.ok({ status: "online" }),
 
         Story.advance("310 seconds"),
         Story.cron(),
-        User.checkStatus(alice, box, { dpop, replayLast: true }),
+        Story.User.checkStatus(alice, box, { dpop, replayLast: true }),
         Story.status(401),
       );
     },
@@ -225,8 +213,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   it.effect(
     "caches environment credential acceptances for 30s and rejections for minutes, and prunes old revoked credentials",
     () => {
-      const alice = User.ref("user_creds");
-      const box = Host.ref("env-creds");
+      const alice = Story.User.ref("user_creds");
+      const box = Story.Host.ref("env-creds");
 
       const authIs = (expected: boolean) =>
         Story.expect(`credential authenticates = ${String(expected)}`, (state) =>
@@ -244,16 +232,16 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         );
 
       return story(
-        User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
         authIs(true),
 
         // Revoking directly in DB still hits the 30s positive cache.
         Story.do("revoke credential directly in DB", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
-              .update(relayEnvironmentCredentials)
-              .set({ revokedAt: DateTime.formatIso(DateTime.makeUnsafe(DEFAULT_START_TIME)) })
-              .where(eq(relayEnvironmentCredentials.environmentId, box.id)),
+              .update(RelaySchema.relayEnvironmentCredentials)
+              .set({ revokedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME)) })
+              .where(eq(RelaySchema.relayEnvironmentCredentials.environmentId, box.id)),
           ),
         ),
         authIs(true),
@@ -265,9 +253,9 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.do("restore credential in DB", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
-              .update(relayEnvironmentCredentials)
+              .update(RelaySchema.relayEnvironmentCredentials)
               .set({ revokedAt: null })
-              .where(eq(relayEnvironmentCredentials.environmentId, box.id)),
+              .where(eq(RelaySchema.relayEnvironmentCredentials.environmentId, box.id)),
           ),
         ),
         Story.advance("5 minutes"),
@@ -281,7 +269,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
               DateTime.formatIso(DateTime.makeUnsafe(nowMs - days * 86_400_000));
             const pubKey = state.ensureHost(box).publicKeyPem;
             yield* Effect.promise(() =>
-              state.ctx.db.insert(relayEnvironmentCredentials).values([
+              state.ctx.db.insert(RelaySchema.relayEnvironmentCredentials).values([
                 {
                   credentialId: "cred-old-revoked",
                   environmentId: "env-old",
@@ -306,7 +294,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         ),
         Story.cron(),
         Story.expect("only 31d revoked credential pruned", ({ ctx }) =>
-          Effect.promise(() => ctx.db.select().from(relayEnvironmentCredentials)).pipe(
+          Effect.promise(() => ctx.db.select().from(RelaySchema.relayEnvironmentCredentials)).pipe(
             Effect.map((rows) => {
               const ids = rows.map((r) => r.credentialId);
               expect(ids).not.toContain("cred-old-revoked");
@@ -321,22 +309,22 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   it.effect(
     "drives headless host enrollment across approval, key guards, poll replay, and post-approval lifetimes",
     () => {
-      const owner = User.ref("user_host_owner", { email: "owner@example.test" });
-      const stranger = User.ref("user_stranger", { email: "stranger@example.test" });
-      const box = Host.ref("env-headless-1");
-      const attacker = Host.impostorOf(box);
+      const owner = Story.User.ref("user_host_owner", { email: "owner@example.test" });
+      const stranger = Story.User.ref("user_stranger", { email: "stranger@example.test" });
+      const box = Story.Host.ref("env-headless-1");
+      const attacker = Story.Host.impostorOf(box);
       const seenIps: Array<string> = [];
 
       return story(
-        User.exists(owner),
-        User.exists(stranger),
+        Story.User.exists(owner),
+        Story.User.exists(stranger),
 
         // IP rate limit rejects before verifying proof and returns Retry-After.
-        External.setRateLimit("allowHostRequestCreate", (key) => {
+        Story.External.setRateLimit("allowHostRequestCreate", (key) => {
           seenIps.push(key);
           return false;
         }),
-        Host.requestEnrollment(box, { ip: "203.0.113.10", rawProof: "unverified-proof" }),
+        Story.Host.requestEnrollment(box, { ip: "203.0.113.10", rawProof: "unverified-proof" }),
         Story.status(429),
         Story.header(
           "retry-after",
@@ -345,53 +333,53 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.expect("rate limiter saw caller IP", () => {
           expect(seenIps).toEqual(["203.0.113.10"]);
         }),
-        External.setRateLimit("allowHostRequestCreate", () => true),
+        Story.External.setRateLimit("allowHostRequestCreate", () => true),
 
         // Create enrollment request; strangers cannot list, approve, or reject it.
-        Host.requestEnrollment(box),
+        Story.Host.requestEnrollment(box),
         Story.ok({ status: "pending", challenge: null }),
-        User.listHostRequests(stranger),
+        Story.User.listHostRequests(stranger),
         Story.ok({ requests: [] }),
-        User.approveHostRequest(stranger, box),
+        Story.User.approveHostRequest(stranger, box),
         Story.status(404),
-        User.rejectHostRequest(stranger, box),
+        Story.User.rejectHostRequest(stranger, box),
         Story.status(404),
 
         // Delayed approval at day 6 + wrong thumbprint, forged poll, and replayed poll guards.
         Story.advance("6 days"),
-        User.listHostRequests(owner),
+        Story.User.listHostRequests(owner),
         Story.ok(),
-        User.approveHostRequest(owner, box, { thumbprintFrom: attacker }),
+        Story.User.approveHostRequest(owner, box, { thumbprintFrom: attacker }),
         Story.status(400),
-        Host.pollEnrollment(box, { signer: attacker }),
+        Story.Host.pollEnrollment(box, { signer: attacker }),
         Story.status(400),
-        Host.pollEnrollment(box),
+        Story.Host.pollEnrollment(box),
         Story.ok(),
-        Host.pollEnrollment(box, { replayLast: true }),
+        Story.Host.pollEnrollment(box, { replayLast: true }),
         Story.status(400),
 
         // Approval grants a fresh 7-day lifetime, so polling on day 8 still yields a challenge.
-        User.approveHostRequest(owner, box),
+        Story.User.approveHostRequest(owner, box),
         Story.ok(),
         Story.advance("2 days"),
-        Host.pollEnrollment(box),
+        Story.Host.pollEnrollment(box),
         Story.response("polling yields non-null challenge", (res) => {
           expect(res.status).toBe(200);
           expect((res.body as { readonly challenge: string | null }).challenge).not.toBeNull();
         }),
 
         // Key-swapped link and bad challenge fail without burning the approval.
-        Host.linkEnrollment(box, { signer: attacker }),
+        Story.Host.linkEnrollment(box, { signer: attacker }),
         Story.status(400),
-        Host.linkEnrollment(box, { challenge: "not-a-valid-challenge" }),
+        Story.Host.linkEnrollment(box, { challenge: "not-a-valid-challenge" }),
         Story.status(400),
 
         // Valid link completes once; subsequent poll reports linked and relink returns 409.
-        Host.linkEnrollment(box),
+        Story.Host.linkEnrollment(box),
         Story.ok({ cloudUserId: owner.userId }),
-        Host.pollEnrollment(box),
+        Story.Host.pollEnrollment(box),
         Story.ok({ status: "linked", challenge: null }),
-        Host.linkEnrollment(box),
+        Story.Host.linkEnrollment(box),
         Story.status(409),
       );
     },
@@ -400,64 +388,64 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   it.effect(
     "enforces headless enrollment terminal states, concurrent approve races, retries, and pending caps",
     () => {
-      const owner = User.ref("user_enroll_edges", { email: "owner@example.test" });
-      const failBox = Host.ref("env-headless-fail");
-      const cancelBox = Host.ref("env-cancel");
-      const raceBox = Host.ref("env-race");
-      const retryBox = Host.ref("env-retry");
-      const capHosts = Array.from({ length: 10 }, (_, idx) => Host.ref(`env-cap-${idx}`));
+      const owner = Story.User.ref("user_enroll_edges", { email: "owner@example.test" });
+      const failBox = Story.Host.ref("env-headless-fail");
+      const cancelBox = Story.Host.ref("env-cancel");
+      const raceBox = Story.Host.ref("env-race");
+      const retryBox = Story.Host.ref("env-retry");
+      const capHosts = Array.from({ length: 10 }, (_, idx) => Story.Host.ref(`env-cap-${idx}`));
       let firstRetryId = "";
       let changedRetryId = "";
 
       return story(
-        User.exists(owner),
+        Story.User.exists(owner),
 
         // Failed link after approval spends the approval (retry returns 409).
-        Host.requestEnrollment(failBox),
+        Story.Host.requestEnrollment(failBox),
         Story.ok(),
-        User.approveHostRequest(owner, failBox),
+        Story.User.approveHostRequest(owner, failBox),
         Story.ok(),
-        Host.pollEnrollment(failBox),
+        Story.Host.pollEnrollment(failBox),
         Story.ok(),
-        Cloudflare.failTunnelOp("tunnel.create"),
-        Host.linkEnrollment(failBox),
+        Story.Cloudflare.failTunnelOp("tunnel.create"),
+        Story.Host.linkEnrollment(failBox),
         Story.status(503),
-        Cloudflare.clearFailures(),
-        Host.linkEnrollment(failBox),
+        Story.Cloudflare.clearFailures(),
+        Story.Host.linkEnrollment(failBox),
         Story.status(409),
 
         // Cancel is terminal; late approve fails with 409.
-        Host.requestEnrollment(cancelBox),
+        Story.Host.requestEnrollment(cancelBox),
         Story.ok(),
-        Host.cancelEnrollment(cancelBox),
+        Story.Host.cancelEnrollment(cancelBox),
         Story.ok({ status: "cancelled" }),
-        User.approveHostRequest(owner, cancelBox),
+        Story.User.approveHostRequest(owner, cancelBox),
         Story.status(409),
 
         // Concurrent approvals allow only one winner; reject transitions to rejected.
-        Host.requestEnrollment(raceBox),
+        Story.Host.requestEnrollment(raceBox),
         Story.ok(),
-        User.approveHostRequestConcurrently(owner, raceBox, 2),
+        Story.User.approveHostRequestConcurrently(owner, raceBox, 2),
         Story.expect("exactly one 200 and one 409", (state) => {
           expect(state.lastConcurrentStatuses).toEqual([200, 409]);
         }),
-        User.rejectHostRequest(owner, raceBox),
+        Story.User.rejectHostRequest(owner, raceBox),
         Story.ok(),
-        Host.pollEnrollment(raceBox),
+        Story.Host.pollEnrollment(raceBox),
         Story.ok({ status: "rejected", challenge: null }),
 
         // Identical retries reuse requestId; changing address creates a new request.
-        Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
+        Story.Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
         Story.response("capture initial requestId", (res) => {
           expect(res.status).toBe(200);
           firstRetryId = (res.body as { readonly requestId: string }).requestId;
         }),
-        Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
+        Story.Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
         Story.response("retry reuses requestId", (res) => {
           expect(res.status).toBe(200);
           expect((res.body as { readonly requestId: string }).requestId).toBe(firstRetryId);
         }),
-        Host.requestEnrollment(retryBox, { address: "other@example.test" }),
+        Story.Host.requestEnrollment(retryBox, { address: "other@example.test" }),
         Story.response("changed address gets new requestId", (res) => {
           expect(res.status).toBe(200);
           changedRetryId = (res.body as { readonly requestId: string }).requestId;
@@ -466,17 +454,17 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
 
         // Filling 10 pending requests caps an 11th at 429 without cancelling retryBox's pending request.
         ...capHosts.flatMap((host) => [
-          Host.requestEnrollment(host, { address: "cap@example.test" }),
+          Story.Host.requestEnrollment(host, { address: "cap@example.test" }),
           Story.ok(),
         ]),
-        Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
+        Story.Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
         Story.status(429),
         Story.expect("existing request on other@example.test remains pending", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
               .select()
-              .from(relayHostRequests)
-              .where(eq(relayHostRequests.requestId, changedRetryId)),
+              .from(RelaySchema.relayHostRequests)
+              .where(eq(RelaySchema.relayHostRequests.requestId, changedRetryId)),
           ).pipe(
             Effect.map((rows) => {
               expect(rows[0]?.status).toBe("pending");
@@ -486,7 +474,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
 
         // Expiry after 8 days hides the request and refuses approval.
         Story.advance("8 days"),
-        User.approveHostRequest(owner, retryBox),
+        Story.User.approveHostRequest(owner, retryBox),
         Story.status(404),
       );
     },

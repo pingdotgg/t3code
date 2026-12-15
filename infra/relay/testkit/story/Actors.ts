@@ -22,93 +22,70 @@ import * as TestClock from "effect/testing/TestClock";
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
 import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../../src/environments/ManagedEndpointReaper.ts";
-import {
-  relayEnvironmentLinks,
-  relayManagedEndpointAllocations,
-} from "../../src/persistence/schema.ts";
-import type { HostResponderOptions } from "./Boundaries.ts";
-import {
-  makeActivityState,
-  signActivityPublishProof,
-  signClerkWebhook,
-  signHostActionProof,
-  signHostCreateProof,
-  signLinkProof,
-  signRecoveryProof,
-  tamperJwtPayload,
-  TEST_NAMESPACE,
-  TEST_RELAY_ISSUER,
-  TEST_TUNNEL_DOMAIN,
-} from "./Crypto.ts";
-import { partial, summarize } from "./Match.ts";
-import { StepFailed } from "./Report.ts";
-import {
-  ALL_ENABLED_PREFERENCES,
-  type DevicePreferences,
-  type DeviceRef,
-  type DpopRef,
-  failStep,
-  type HostRef,
-  type StoryResponse,
-  type StoryState,
-  type StoryStep,
-  type UserRef,
-} from "./Runner.ts";
-
+import * as RelaySchema from "../../src/persistence/schema.ts";
+import type * as Boundaries from "./Boundaries.ts";
+import * as Crypto from "./Crypto.ts";
+import * as Match from "./Match.ts";
+import type * as Report from "./Report.ts";
+import * as Runner from "./Runner.ts";
 const encodeJson = (value: unknown) => JSON.stringify(value);
 
 const step = (
   kind: string,
   summary: string,
-  run: (state: StoryState) => Effect.Effect<void, StepFailed>,
-): StoryStep => ({ kind, summary, run });
+  run: (state: Runner.StoryState) => Effect.Effect<void, Report.StepFailed>,
+): Runner.StoryStep => ({ kind, summary, run });
 
-const requireResponse = (state: StoryState): Effect.Effect<StoryResponse, StepFailed> =>
+const requireResponse = (
+  state: Runner.StoryState,
+): Effect.Effect<Runner.StoryResponse, Report.StepFailed> =>
   state.lastResponse !== undefined
     ? Effect.succeed(state.lastResponse)
-    : Effect.fail(failStep({ message: "no HTTP response recorded yet" }));
+    : Effect.fail(Runner.failStep({ message: "no HTTP response recorded yet" }));
 
-const DEFAULT_DPOP: DpopRef = { _tag: "DpopRef", name: "default" };
+const DEFAULT_DPOP: Runner.DpopRef = { _tag: "DpopRef", name: "default" };
 
 // ── Core Story assertions, clock, crons, queues ─────────────────────────────────────────────
 
-export const ok = (bodyMatcher?: unknown): StoryStep => status(200, bodyMatcher);
+export const ok = (bodyMatcher?: unknown): Runner.StoryStep => status(200, bodyMatcher);
 
-export const status = (expectedStatus: number, bodyMatcher?: unknown): StoryStep =>
+export const status = (expectedStatus: number, bodyMatcher?: unknown): Runner.StoryStep =>
   step(
     "status",
-    bodyMatcher === undefined ? `${expectedStatus}` : `${expectedStatus} ${summarize(bodyMatcher)}`,
+    bodyMatcher === undefined
+      ? `${expectedStatus}`
+      : `${expectedStatus} ${Match.summarize(bodyMatcher)}`,
     (state) =>
       Effect.gen(function* () {
         const res = yield* requireResponse(state);
         if (res.status !== expectedStatus) {
-          return yield* failStep({
+          return yield* Runner.failStep({
             label: "HTTP status",
             message: `expected HTTP ${expectedStatus}, got ${res.status}`,
             expected: String(expectedStatus),
             actual: String(res.status),
-            detail: `body: ${summarize(res.body)}`,
+            detail: `body: ${Match.summarize(res.body)}`,
           });
         }
-        if (bodyMatcher !== undefined && !partial(bodyMatcher, res.body)) {
-          return yield* failStep({
+        if (bodyMatcher !== undefined && !Match.partial(bodyMatcher, res.body)) {
+          return yield* Runner.failStep({
             label: "HTTP body",
             message: `HTTP ${res.status} body did not match`,
-            expected: summarize(bodyMatcher),
-            actual: summarize(res.body),
+            expected: Match.summarize(bodyMatcher),
+            actual: Match.summarize(res.body),
           });
         }
       }),
   );
 
-export const header = (name: string, expected: string | RegExp | null): StoryStep =>
-  step("header", `${name} = ${expected === null ? "absent" : summarize(expected)}`, (state) =>
+export const header = (name: string, expected: string | RegExp | null): Runner.StoryStep =>
+  step("header", `${name} = ${expected === null ? "absent" : Match.summarize(expected)}`, (state) =>
     Effect.gen(function* () {
       const res = yield* requireResponse(state);
       const actual = res.headers.get(name);
       if (expected === null) {
         if (actual !== null) {
-          return yield* failStep({
+          return yield* Runner.failStep({
             label: `header ${name}`,
             message: `expected header '${name}' to be absent`,
             expected: "absent",
@@ -120,10 +97,10 @@ export const header = (name: string, expected: string | RegExp | null): StorySte
       const matched =
         expected instanceof RegExp ? actual !== null && expected.test(actual) : actual === expected;
       if (!matched) {
-        return yield* failStep({
+        return yield* Runner.failStep({
           label: `header ${name}`,
           message: `header '${name}' did not match`,
-          expected: summarize(expected),
+          expected: Match.summarize(expected),
           actual: actual === null ? "absent" : encodeJson(actual),
         });
       }
@@ -132,8 +109,8 @@ export const header = (name: string, expected: string | RegExp | null): StorySte
 
 export const response = <E = never>(
   label: string,
-  check: (res: StoryResponse, state: StoryState) => void | Effect.Effect<void, E>,
-): StoryStep =>
+  check: (res: Runner.StoryResponse, state: Runner.StoryState) => void | Effect.Effect<void, E>,
+): Runner.StoryStep =>
   step("response", label, (state) =>
     Effect.gen(function* () {
       const res = yield* requireResponse(state);
@@ -141,23 +118,23 @@ export const response = <E = never>(
       if (Effect.isEffect(result)) {
         yield* result.pipe(
           Effect.mapError((error) =>
-            failStep({ message: error instanceof Error ? error.message : String(error) }),
+            Runner.failStep({ message: error instanceof Error ? error.message : String(error) }),
           ),
         );
       }
     }),
   );
 
-export const advance = (by: Duration.Input): StoryStep =>
+export const advance = (by: Duration.Input): Runner.StoryStep =>
   step("advance", `+${typeof by === "string" ? by : String(by)}`, () => TestClock.adjust(by));
 
-export const cron = (): StoryStep =>
+export const cron = (): Runner.StoryStep =>
   step("cron", "run scheduled cron jobs", (state) => state.ctx.runCron().pipe(Effect.orDie));
 
-export const reap = (expected?: Record<string, unknown>): StoryStep =>
+export const reap = (expected?: Record<string, unknown>): Runner.StoryStep =>
   step(
     "reap",
-    expected === undefined ? "sweep managed tunnels" : `sweep → ${summarize(expected)}`,
+    expected === undefined ? "sweep managed tunnels" : `sweep → ${Match.summarize(expected)}`,
     (state) =>
       Effect.gen(function* () {
         const result = yield* state.ctx
@@ -166,18 +143,18 @@ export const reap = (expected?: Record<string, unknown>): StoryStep =>
           )
           .pipe(Effect.orDie);
         state.lastSweep = result;
-        if (expected !== undefined && !partial(expected, result)) {
-          return yield* failStep({
+        if (expected !== undefined && !Match.partial(expected, result)) {
+          return yield* Runner.failStep({
             label: "reaper sweep",
             message: "reaper sweep result did not match",
-            expected: summarize(expected),
-            actual: summarize(result),
+            expected: Match.summarize(expected),
+            actual: Match.summarize(result),
           });
         }
       }),
   );
 
-export const drainApns = (): StoryStep =>
+export const drainApns = (): Runner.StoryStep =>
   step("drain", "APNs delivery queue", (state) =>
     Effect.gen(function* () {
       const { batch } = yield* state.ctx.drainApnsQueue().pipe(Effect.orDie);
@@ -189,19 +166,19 @@ export const drainFcm = (expected?: {
   readonly processed?: number;
   readonly acked?: number;
   readonly retried?: number;
-}): StoryStep =>
+}): Runner.StoryStep =>
   step(
     "drain",
-    expected === undefined ? "FCM delivery queue" : `FCM queue → ${summarize(expected)}`,
+    expected === undefined ? "FCM delivery queue" : `FCM queue → ${Match.summarize(expected)}`,
     (state) =>
       Effect.gen(function* () {
         const result = yield* state.ctx.drainFcmQueue().pipe(Effect.orDie);
-        if (expected !== undefined && !partial(expected, result)) {
-          return yield* failStep({
+        if (expected !== undefined && !Match.partial(expected, result)) {
+          return yield* Runner.failStep({
             label: "FCM drain",
             message: "FCM queue drain result did not match",
-            expected: summarize(expected),
-            actual: summarize(result),
+            expected: Match.summarize(expected),
+            actual: Match.summarize(result),
           });
         }
       }),
@@ -209,15 +186,15 @@ export const drainFcm = (expected?: {
 
 export const expectStep = <E = never>(
   label: string,
-  check: (state: StoryState) => void | Effect.Effect<void, E>,
-): StoryStep =>
+  check: (state: Runner.StoryState) => void | Effect.Effect<void, E>,
+): Runner.StoryStep =>
   step("expect", label, (state) =>
     Effect.gen(function* () {
       const out = check(state);
       if (Effect.isEffect(out)) {
         yield* out.pipe(
           Effect.mapError((error) =>
-            failStep({ message: error instanceof Error ? error.message : String(error) }),
+            Runner.failStep({ message: error instanceof Error ? error.message : String(error) }),
           ),
         );
       }
@@ -226,15 +203,15 @@ export const expectStep = <E = never>(
 
 export const doStep = <E = never>(
   label: string,
-  action: (state: StoryState) => void | Effect.Effect<void, E>,
-): StoryStep =>
+  action: (state: Runner.StoryState) => void | Effect.Effect<void, E>,
+): Runner.StoryStep =>
   step("do", label, (state) =>
     Effect.gen(function* () {
       const out = action(state);
       if (Effect.isEffect(out)) {
         yield* out.pipe(
           Effect.mapError((error) =>
-            failStep({ message: error instanceof Error ? error.message : String(error) }),
+            Runner.failStep({ message: error instanceof Error ? error.message : String(error) }),
           ),
         );
       }
@@ -244,7 +221,7 @@ export const doStep = <E = never>(
 // ── DPoP handle ─────────────────────────────────────────────────────────────────────────────
 
 export const Dpop = {
-  ref: (name: string): DpopRef => ({ _tag: "DpopRef", name }),
+  ref: (name: string): Runner.DpopRef => ({ _tag: "DpopRef", name }),
 };
 
 // ── User actor ──────────────────────────────────────────────────────────────────────────────
@@ -258,13 +235,13 @@ export const User = {
       readonly sessionToken?: string;
       readonly oauthToken?: string;
     },
-  ): UserRef => ({
+  ): Runner.UserRef => ({
     _tag: "UserRef",
     userId,
     ...options,
   }),
 
-  exists: (user: UserRef): StoryStep =>
+  exists: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `create ${user.userId}`, (state) =>
       Effect.sync(() => {
         state.ensureUser(user);
@@ -272,9 +249,9 @@ export const User = {
     ),
 
   listEnvironments: (
-    user: UserRef,
+    user: Runner.UserRef,
     options?: { readonly auth?: "session" | "oauth" | "none" | "invalid" },
-  ): StoryStep => {
+  ): Runner.StoryStep => {
     const auth = options?.auth ?? "session";
     return step("user", `${user.userId} lists environments (${auth})`, (state) =>
       Effect.gen(function* () {
@@ -292,13 +269,13 @@ export const User = {
   },
 
   startLink: (
-    user: UserRef,
+    user: Runner.UserRef,
     options?: {
       readonly notificationsEnabled?: boolean;
       readonly liveActivitiesEnabled?: boolean;
       readonly managedTunnelsEnabled?: boolean;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("user", `${user.userId} requests link challenge`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -320,10 +297,10 @@ export const User = {
     ),
 
   completeLink: (
-    user: UserRef,
-    host: HostRef,
+    user: Runner.UserRef,
+    host: Runner.HostRef,
     options?: {
-      readonly signer?: HostRef;
+      readonly signer?: Runner.HostRef;
       readonly tamperEnvironmentId?: string;
       readonly challenge?: string;
       readonly jti?: string;
@@ -338,19 +315,19 @@ export const User = {
       };
       readonly registerResponder?: boolean;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("user", `${user.userId} completes link for ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
         const hostIdentity = state.ensureHost(host);
         const challenge = options?.challenge ?? state.lastChallenge;
         if (!challenge) {
-          return yield* failStep({
+          return yield* Runner.failStep({
             message: "no link challenge available; call User.startLink first",
           });
         }
         const now = yield* state.nowSeconds;
-        let proof = yield* signLinkProof({
+        let proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
           challenge,
@@ -370,7 +347,7 @@ export const User = {
           ...(options?.endpoint === undefined ? {} : { endpoint: options.endpoint }),
         });
         if (options?.tamperEnvironmentId !== undefined) {
-          proof = tamperJwtPayload(proof, { environmentId: options.tamperEnvironmentId });
+          proof = Crypto.tamperJwtPayload(proof, { environmentId: options.tamperEnvironmentId });
         }
         state.lastLinkProof = proof;
         const res = yield* state.http("POST", "/v1/client/environment-links", {
@@ -392,8 +369,8 @@ export const User = {
     ),
 
   link: (
-    user: UserRef,
-    host: HostRef,
+    user: Runner.UserRef,
+    host: Runner.HostRef,
     options?: {
       readonly notificationsEnabled?: boolean;
       readonly liveActivitiesEnabled?: boolean;
@@ -406,14 +383,14 @@ export const User = {
       };
       readonly registerResponder?: boolean;
     },
-  ): ReadonlyArray<StoryStep> => [
+  ): ReadonlyArray<Runner.StoryStep> => [
     User.startLink(user, options),
     ok(),
     User.completeLink(user, host, options),
     ok(),
   ],
 
-  unlink: (user: UserRef, host: HostRef): StoryStep =>
+  unlink: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
     step("user", `${user.userId} unlinks ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -423,7 +400,7 @@ export const User = {
       }),
     ),
 
-  releaseTunnel: (user: UserRef, host: HostRef): StoryStep =>
+  releaseTunnel: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
     step("user", `${user.userId} releases tunnel for ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -434,15 +411,15 @@ export const User = {
     ),
 
   exchangeDpop: (
-    user: UserRef,
+    user: Runner.UserRef,
     options?: {
-      readonly dpop?: DpopRef;
+      readonly dpop?: Runner.DpopRef;
       readonly clientId?: RelayPublicClientId;
       readonly scope?: string;
       readonly jti?: string;
       readonly replayLast?: boolean;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step(
       "user",
       `${user.userId} exchanges DPoP token${options?.replayLast ? " (replay)" : ""}`,
@@ -461,7 +438,7 @@ export const User = {
             const iat = yield* state.nowSeconds;
             proof = session.key.signProof({
               method: "POST",
-              url: `${TEST_RELAY_ISSUER}/v1/client/dpop-token`,
+              url: `${Crypto.TEST_RELAY_ISSUER}/v1/client/dpop-token`,
               iat,
               ...(options?.jti === undefined ? {} : { jti: options.jti }),
             });
@@ -472,7 +449,7 @@ export const User = {
             subject_token: identity.sessionToken,
             subject_token_type: RelayJwtSubjectTokenType,
             requested_token_type: RelayAccessTokenType,
-            resource: TEST_RELAY_ISSUER,
+            resource: Crypto.TEST_RELAY_ISSUER,
             scope,
             client_id: clientId,
           });
@@ -490,16 +467,16 @@ export const User = {
     ),
 
   checkStatus: (
-    user: UserRef,
-    host: HostRef,
+    user: Runner.UserRef,
+    host: Runner.HostRef,
     options?: {
-      readonly dpop?: DpopRef;
+      readonly dpop?: Runner.DpopRef;
       readonly missingAth?: boolean;
       readonly iatOffsetSeconds?: number;
       readonly jti?: string;
       readonly replayLast?: boolean;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("user", `${user.userId} checks status of ${host.id}`, (state) =>
       state
         .dpopHttp(
@@ -512,7 +489,11 @@ export const User = {
         .pipe(Effect.asVoid),
     ),
 
-  connect: (user: UserRef, host: HostRef, options?: { readonly dpop?: DpopRef }): StoryStep =>
+  connect: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly dpop?: Runner.DpopRef },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} connects to ${host.id}`, (state) =>
       Effect.gen(function* () {
         const dpopRef = options?.dpop ?? DEFAULT_DPOP;
@@ -524,10 +505,10 @@ export const User = {
     ),
 
   registerDevice: (
-    user: UserRef,
-    device: DeviceRef,
-    options?: { readonly dpop?: DpopRef },
-  ): StoryStep =>
+    user: Runner.UserRef,
+    device: Runner.DeviceRef,
+    options?: { readonly dpop?: Runner.DpopRef },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} registers ${device.platform} device ${device.deviceId}`, (state) =>
       state
         .dpopHttp(user, options?.dpop ?? DEFAULT_DPOP, "POST", "/v1/mobile/devices", {
@@ -557,11 +538,11 @@ export const User = {
     ),
 
   registerLiveActivity: (
-    user: UserRef,
-    deviceOrId: DeviceRef | string,
+    user: Runner.UserRef,
+    deviceOrId: Runner.DeviceRef | string,
     activityPushToken: string,
-    options?: { readonly dpop?: DpopRef },
-  ): StoryStep => {
+    options?: { readonly dpop?: Runner.DpopRef },
+  ): Runner.StoryStep => {
     const deviceId = typeof deviceOrId === "string" ? deviceOrId : deviceOrId.deviceId;
     return step("user", `${user.userId} registers Live Activity for ${deviceId}`, (state) =>
       state
@@ -572,7 +553,7 @@ export const User = {
     );
   },
 
-  listDevices: (user: UserRef, version: "v1" | "v2" = "v2"): StoryStep =>
+  listDevices: (user: Runner.UserRef, version: "v1" | "v2" = "v2"): Runner.StoryStep =>
     step("user", `${user.userId} lists devices (${version})`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -582,7 +563,7 @@ export const User = {
       }),
     ),
 
-  listHostRequests: (user: UserRef): StoryStep =>
+  listHostRequests: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} lists host requests`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -593,10 +574,10 @@ export const User = {
     ),
 
   approveHostRequest: (
-    user: UserRef,
-    host: HostRef,
-    options?: { readonly thumbprintFrom?: HostRef },
-  ): StoryStep =>
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly thumbprintFrom?: Runner.HostRef },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} approves enrollment for ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -614,7 +595,11 @@ export const User = {
       }),
     ),
 
-  approveHostRequestConcurrently: (user: UserRef, host: HostRef, count = 2): StoryStep =>
+  approveHostRequestConcurrently: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    count = 2,
+  ): Runner.StoryStep =>
     step("user", `${user.userId} races ${count} approvals for ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -637,7 +622,7 @@ export const User = {
       }),
     ),
 
-  rejectHostRequest: (user: UserRef, host: HostRef): StoryStep =>
+  rejectHostRequest: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
     step("user", `${user.userId} rejects enrollment for ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -648,7 +633,7 @@ export const User = {
       }),
     ),
 
-  createT3ChatLinkUrl: (user: UserRef): StoryStep =>
+  createT3ChatLinkUrl: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} creates T3 Chat link URL`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -658,7 +643,7 @@ export const User = {
       }),
     ),
 
-  getT3ChatLink: (user: UserRef): StoryStep =>
+  getT3ChatLink: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} reads T3 Chat link`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -668,7 +653,7 @@ export const User = {
       }),
     ),
 
-  unlinkT3Chat: (user: UserRef): StoryStep =>
+  unlinkT3Chat: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} unlinks T3 Chat`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
@@ -682,13 +667,13 @@ export const User = {
 // ── Host actor ──────────────────────────────────────────────────────────────────────────────
 
 export const Host = {
-  ref: (id: string, options?: { readonly label?: string }): HostRef => ({
+  ref: (id: string, options?: { readonly label?: string }): Runner.HostRef => ({
     _tag: "HostRef",
     id: EnvironmentId.make(id),
     label: options?.label ?? id,
   }),
 
-  impostorOf: (host: HostRef): HostRef => ({
+  impostorOf: (host: Runner.HostRef): Runner.HostRef => ({
     _tag: "HostRef",
     id: host.id,
     label: `${host.label} (impostor)`,
@@ -696,11 +681,13 @@ export const Host = {
   }),
 
   respondWith: (
-    host: HostRef,
+    host: Runner.HostRef,
     options:
       | { readonly offline: true }
-      | (Omit<HostResponderOptions, "signWithHost"> & { readonly signWithHost?: HostRef }),
-  ): StoryStep =>
+      | (Omit<Boundaries.HostResponderOptions, "signWithHost"> & {
+          readonly signWithHost?: Runner.HostRef;
+        }),
+  ): Runner.StoryStep =>
     step("host", `configure responder for ${host.id}`, (state) =>
       Effect.sync(() => {
         const linked = state.getLinkedHost(host);
@@ -709,8 +696,11 @@ export const Host = {
           return;
         }
         const hostIdentity = state.ensureHost(host);
-        const { signWithHost, ...rest } = options as Omit<HostResponderOptions, "signWithHost"> & {
-          readonly signWithHost?: HostRef;
+        const { signWithHost, ...rest } = options as Omit<
+          Boundaries.HostResponderOptions,
+          "signWithHost"
+        > & {
+          readonly signWithHost?: Runner.HostRef;
         };
         state.ctx.http.registerHost(linked.hostname, hostIdentity, {
           ...rest,
@@ -720,9 +710,9 @@ export const Host = {
     ),
 
   setPreferences: (
-    host: HostRef,
+    host: Runner.HostRef,
     prefs: { readonly holdWebhooksWhileOffline: boolean },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step(
       "host",
       `${host.id} sets holdWebhooksWhileOffline=${String(prefs.holdWebhooksWhileOffline)}`,
@@ -739,7 +729,7 @@ export const Host = {
         }),
     ),
 
-  wakeHooks: (host: HostRef): StoryStep =>
+  wakeHooks: (host: Runner.HostRef): Runner.StoryStep =>
     step("host", `${host.id} wakes held webhook inbox`, (state) =>
       Effect.gen(function* () {
         const linked = state.getLinkedHost(host);
@@ -750,14 +740,14 @@ export const Host = {
     ),
 
   registerRecovery: (
-    host: HostRef,
+    host: Runner.HostRef,
     options?: {
-      readonly cloudUser?: UserRef;
+      readonly cloudUser?: Runner.UserRef;
       readonly origin?: RelayManagedEndpointOrigin;
       readonly proofOrigin?: RelayManagedEndpointOrigin;
       readonly tunnelId?: string;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("host", `${host.id} registers tunnel recovery`, (state) =>
       Effect.gen(function* () {
         const hostIdentity = state.ensureHost(host);
@@ -767,7 +757,7 @@ export const Host = {
         const origin = options?.origin ?? { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
         const proofOrigin = options?.proofOrigin ?? origin;
         const now = yield* state.nowSeconds;
-        const proof = yield* signRecoveryProof({
+        const proof = yield* Crypto.signRecoveryProof({
           host: hostIdentity,
           cloudUserId,
           nowSeconds: now,
@@ -786,12 +776,12 @@ export const Host = {
     ),
 
   recoverTunnel: (
-    host: HostRef,
+    host: Runner.HostRef,
     options?: {
-      readonly cloudUser?: UserRef;
+      readonly cloudUser?: Runner.UserRef;
       readonly origin?: RelayManagedEndpointOrigin;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("host", `${host.id} recovers managed tunnel`, (state) =>
       Effect.gen(function* () {
         const hostIdentity = state.ensureHost(host);
@@ -799,7 +789,7 @@ export const Host = {
         const cloudUserId = (options?.cloudUser ?? linked.owner).userId;
         const origin = options?.origin ?? { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
         const now = yield* state.nowSeconds;
-        const proof = yield* signRecoveryProof({
+        const proof = yield* Crypto.signRecoveryProof({
           host: hostIdentity,
           cloudUserId,
           nowSeconds: now,
@@ -829,13 +819,13 @@ export const Host = {
     ),
 
   publishActivity: (
-    host: HostRef,
+    host: Runner.HostRef,
     threadId: string,
     options?: Partial<RelayAgentActivityState> & {
       readonly overrideBodyState?: RelayAgentActivityState;
       readonly jti?: string;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step(
       "host",
       `${host.id} publishes ${options?.phase ?? "running"} activity on ${threadId}`,
@@ -846,11 +836,11 @@ export const Host = {
           const nowMs = yield* Clock.currentTimeMillis;
           const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
           const { overrideBodyState, jti, ...stateOverrides } = options ?? {};
-          const activity = makeActivityState(host.id, threadId, {
+          const activity = Crypto.makeActivityState(host.id, threadId, {
             updatedAt: nowIso,
             ...stateOverrides,
           });
-          const proof = yield* signActivityPublishProof({
+          const proof = yield* Crypto.signActivityPublishProof({
             host: hostIdentity,
             threadId,
             state: activity,
@@ -875,13 +865,13 @@ export const Host = {
     ),
 
   requestEnrollment: (
-    host: HostRef,
+    host: Runner.HostRef,
     options?: {
       readonly address?: string;
       readonly ip?: string;
       readonly rawProof?: string;
     },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step(
       "host",
       `${host.id} requests enrollment${options?.address ? ` (${options.address})` : ""}`,
@@ -891,7 +881,7 @@ export const Host = {
           const now = yield* state.nowSeconds;
           const proof =
             options?.rawProof ??
-            (yield* signHostCreateProof({
+            (yield* Crypto.signHostCreateProof({
               host: hostIdentity,
               nowSeconds: now,
               address: options?.address ?? "Owner@Example.Test",
@@ -914,9 +904,9 @@ export const Host = {
     ),
 
   pollEnrollment: (
-    host: HostRef,
-    options?: { readonly signer?: HostRef; readonly replayLast?: boolean },
-  ): StoryStep =>
+    host: Runner.HostRef,
+    options?: { readonly signer?: Runner.HostRef; readonly replayLast?: boolean },
+  ): Runner.StoryStep =>
     step("host", `${host.id} polls enrollment${options?.replayLast ? " (replay)" : ""}`, (state) =>
       Effect.gen(function* () {
         const hostIdentity = state.ensureHost(host);
@@ -926,7 +916,7 @@ export const Host = {
           proof = enrollment.lastPollProof;
         } else {
           const now = yield* state.nowSeconds;
-          proof = yield* signHostActionProof({
+          proof = yield* Crypto.signHostActionProof({
             host: hostIdentity,
             ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
             requestId: enrollment.requestId,
@@ -946,13 +936,13 @@ export const Host = {
       }),
     ),
 
-  cancelEnrollment: (host: HostRef): StoryStep =>
+  cancelEnrollment: (host: Runner.HostRef): Runner.StoryStep =>
     step("host", `${host.id} cancels enrollment`, (state) =>
       Effect.gen(function* () {
         const hostIdentity = state.ensureHost(host);
         const enrollment = state.getEnrollment(host);
         const now = yield* state.nowSeconds;
-        const proof = yield* signHostActionProof({
+        const proof = yield* Crypto.signHostActionProof({
           host: hostIdentity,
           requestId: enrollment.requestId,
           action: "cancel",
@@ -966,19 +956,21 @@ export const Host = {
     ),
 
   linkEnrollment: (
-    host: HostRef,
-    options?: { readonly signer?: HostRef; readonly challenge?: string },
-  ): StoryStep =>
+    host: Runner.HostRef,
+    options?: { readonly signer?: Runner.HostRef; readonly challenge?: string },
+  ): Runner.StoryStep =>
     step("host", `${host.id} links via enrollment`, (state) =>
       Effect.gen(function* () {
         const enrollment = state.getEnrollment(host);
         const challenge = options?.challenge ?? enrollment.challenge;
         if (!challenge) {
-          return yield* failStep({ message: "no enrollment challenge available; poll first" });
+          return yield* Runner.failStep({
+            message: "no enrollment challenge available; poll first",
+          });
         }
         const hostIdentity = state.ensureHost(options?.signer ?? host);
         const now = yield* state.nowSeconds;
-        const proof = yield* signLinkProof({
+        const proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           challenge,
           nowSeconds: now,
@@ -1004,9 +996,9 @@ export const Device = {
       readonly apsEnvironment?: "sandbox" | "production";
       readonly pushToken?: string | null;
       readonly pushToStartToken?: string | null;
-      readonly preferences?: Partial<DevicePreferences>;
+      readonly preferences?: Partial<Runner.DevicePreferences>;
     },
-  ): DeviceRef => ({
+  ): Runner.DeviceRef => ({
     _tag: "DeviceRef",
     deviceId,
     label: options?.label ?? deviceId,
@@ -1019,7 +1011,7 @@ export const Device = {
     ...(options?.pushToStartToken === undefined
       ? {}
       : { pushToStartToken: options.pushToStartToken }),
-    preferences: { ...ALL_ENABLED_PREFERENCES, ...options?.preferences },
+    preferences: { ...Runner.ALL_ENABLED_PREFERENCES, ...options?.preferences },
   }),
 
   android: (
@@ -1029,9 +1021,9 @@ export const Device = {
       readonly androidApiLevel?: number;
       readonly appVersion?: string;
       readonly pushToken?: string | null;
-      readonly preferences?: Partial<DevicePreferences>;
+      readonly preferences?: Partial<Runner.DevicePreferences>;
     },
-  ): DeviceRef => ({
+  ): Runner.DeviceRef => ({
     _tag: "DeviceRef",
     deviceId,
     label: options?.label ?? deviceId,
@@ -1039,7 +1031,7 @@ export const Device = {
     androidApiLevel: options?.androidApiLevel ?? 35,
     appVersion: options?.appVersion ?? "2.4.0",
     pushToken: options?.pushToken === undefined ? `fcm-${deviceId}` : options.pushToken,
-    preferences: { ...ALL_ENABLED_PREFERENCES, ...options?.preferences },
+    preferences: { ...Runner.ALL_ENABLED_PREFERENCES, ...options?.preferences },
   }),
 };
 
@@ -1047,7 +1039,7 @@ export const Device = {
 
 export const Hook = {
   send: (
-    host: HostRef | null,
+    host: Runner.HostRef | null,
     options: {
       readonly method?: string;
       readonly hookId?: string;
@@ -1058,7 +1050,7 @@ export const Hook = {
       readonly headers?: Record<string, string>;
       readonly body?: BodyInit | null;
     } = {},
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step(
       "hook",
       `${(options.method ?? "POST").toUpperCase()} ${options.pathOverride ?? `${host?.id ?? options.endpointKeyOverride ?? "unknown"}/${options.hookId ?? "hook-1"}`}`,
@@ -1083,7 +1075,7 @@ export const Hook = {
         }),
     ),
 
-  drainInbox: (host: HostRef): StoryStep =>
+  drainInbox: (host: Runner.HostRef): Runner.StoryStep =>
     step("hook", `drain held inbox for ${host.id}`, (state) =>
       Effect.gen(function* () {
         const key = state.getLinkedHost(host).endpointKey!;
@@ -1096,14 +1088,14 @@ export const Webhook = {
   clerk: (
     payload: Record<string, unknown>,
     options?: { readonly invalidSignature?: boolean },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step(
       "webhook",
       `clerk ${String(payload.type ?? "event")}${options?.invalidSignature ? " (bad sig)" : ""}`,
       (state) =>
         Effect.gen(function* () {
           const now = yield* state.nowSeconds;
-          const signed = signClerkWebhook(payload, now, options);
+          const signed = Crypto.signClerkWebhook(payload, now, options);
           yield* state.http("POST", "/v1/webhooks/clerk", {
             headers: signed.headers,
             body: signed.body,
@@ -1118,7 +1110,7 @@ export const Telemetry = {
     signal: "metrics" | "traces" | "logs",
     body: unknown,
     options?: { readonly ip?: string },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("telemetry", `POST ${signal}`, (state) =>
       state
         .http("POST", `/v1/mobile/observe/${projectId}/v1/${signal}`, {
@@ -1135,7 +1127,7 @@ export const Telemetry = {
 // ── External boundary controls ──────────────────────────────────────────────────────────────
 
 export const Cloudflare = {
-  pauseFor: (duration: Duration.Input): StoryStep =>
+  pauseFor: (duration: Duration.Input): Runner.StoryStep =>
     step("cloudflare", `pause API for ${String(duration)}`, (state) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -1150,7 +1142,7 @@ export const Cloudflare = {
       }),
     ),
 
-  setConnections: (host: HostRef, connections: number): StoryStep =>
+  setConnections: (host: Runner.HostRef, connections: number): Runner.StoryStep =>
     step("cloudflare", `${host.id} connections = ${connections}`, (state) =>
       Effect.sync(() => {
         const tunnelId = state.getLinkedHost(host).tunnelId!;
@@ -1161,7 +1153,7 @@ export const Cloudflare = {
   failTunnelOp: (
     op: string,
     options?: { readonly once?: boolean; readonly cause?: unknown },
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("cloudflare", `fail ${op}${options?.once ? " once" : ""}`, (state) =>
       Effect.sync(() => {
         let remaining = options?.once ? 1 : Number.POSITIVE_INFINITY;
@@ -1186,7 +1178,7 @@ export const Cloudflare = {
       }),
     ),
 
-  clearFailures: (): StoryStep =>
+  clearFailures: (): Runner.StoryStep =>
     step("cloudflare", "clear injected failures", (state) =>
       Effect.sync(() => {
         state.ctx.cloudflare.onTunnelOp = undefined;
@@ -1202,7 +1194,8 @@ export const Cloudflare = {
     readonly recoveryEnabled: boolean;
     readonly nameOverride?: string;
     readonly userId?: string;
-  }): StoryStep => Cloudflare.seedManagedTunnels([spec], `seed tunnel ${spec.id} (${spec.status})`),
+  }): Runner.StoryStep =>
+    Cloudflare.seedManagedTunnels([spec], `seed tunnel ${spec.id} (${spec.status})`),
 
   seedManagedTunnels: (
     specs: ReadonlyArray<{
@@ -1215,16 +1208,18 @@ export const Cloudflare = {
       readonly userId?: string;
     }>,
     label?: string,
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("cloudflare", label ?? `seed ${specs.length} managed tunnels`, (state) =>
       Effect.gen(function* () {
-        const prefix = `t3coderelay-managedendpoint-${TEST_NAMESPACE}-`;
+        const prefix = `t3coderelay-managedendpoint-${Crypto.TEST_NAMESPACE}-`;
         const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const linkRows: Array<typeof relayEnvironmentLinks.$inferInsert> = [];
-        const allocationRows: Array<typeof relayManagedEndpointAllocations.$inferInsert> = [];
+        const linkRows: Array<typeof RelaySchema.relayEnvironmentLinks.$inferInsert> = [];
+        const allocationRows: Array<
+          typeof RelaySchema.relayManagedEndpointAllocations.$inferInsert
+        > = [];
         for (const spec of specs) {
           const name = spec.nameOverride ?? `${prefix}${spec.suffix}`;
-          const hostname = `${TEST_NAMESPACE}-${spec.suffix}.${TEST_TUNNEL_DOMAIN}`;
+          const hostname = `${Crypto.TEST_NAMESPACE}-${spec.suffix}.${Crypto.TEST_TUNNEL_DOMAIN}`;
           state.ctx.cloudflare.tunnels.set(spec.id, {
             id: spec.id,
             name,
@@ -1272,9 +1267,11 @@ export const Cloudflare = {
           });
         }
         if (linkRows.length > 0) {
-          yield* Effect.promise(() => state.ctx.db.insert(relayEnvironmentLinks).values(linkRows));
           yield* Effect.promise(() =>
-            state.ctx.db.insert(relayManagedEndpointAllocations).values(allocationRows),
+            state.ctx.db.insert(RelaySchema.relayEnvironmentLinks).values(linkRows),
+          );
+          yield* Effect.promise(() =>
+            state.ctx.db.insert(RelaySchema.relayManagedEndpointAllocations).values(allocationRows),
           );
         }
       }),
@@ -1282,28 +1279,30 @@ export const Cloudflare = {
 };
 
 export const External = {
-  setT3ChatLink: (user: UserRef, link: RelayT3ChatLink | null): StoryStep =>
+  setT3ChatLink: (user: Runner.UserRef, link: RelayT3ChatLink | null): Runner.StoryStep =>
     step("external", `set T3 Chat link for ${user.userId}`, (state) =>
       Effect.sync(() => {
         state.ctx.http.t3ChatLinks.set(user.userId, link);
       }),
     ),
 
-  setApnsResponder: (fn: Parameters<StoryState["ctx"]["http"]["setApnsResponder"]>[0]): StoryStep =>
+  setApnsResponder: (
+    fn: Parameters<Runner.StoryState["ctx"]["http"]["setApnsResponder"]>[0],
+  ): Runner.StoryStep =>
     step("external", fn ? "configure APNs responder" : "reset APNs responder", (state) =>
       Effect.sync(() => {
         state.ctx.http.setApnsResponder(fn);
       }),
     ),
 
-  setSourceMap: (key: string, map: string): StoryStep =>
+  setSourceMap: (key: string, map: string): Runner.StoryStep =>
     step("external", `register source map ${key}`, (state) =>
       Effect.sync(() => {
         state.ctx.sourceMaps.set(key, map);
       }),
     ),
 
-  failNextEmail: (message = "smtp transient"): StoryStep =>
+  failNextEmail: (message = "smtp transient"): Runner.StoryStep =>
     step("external", `fail next email (${message})`, (state) =>
       Effect.sync(() => {
         state.ctx.emails.failNext(new Error(message));
@@ -1311,16 +1310,18 @@ export const External = {
     ),
 
   setRateLimit: (
-    limiter: keyof StoryState["ctx"]["rateLimits"],
+    limiter: keyof Runner.StoryState["ctx"]["rateLimits"],
     fn: (key: string) => boolean,
-  ): StoryStep =>
+  ): Runner.StoryStep =>
     step("external", `configure rate limit ${limiter}`, (state) =>
       Effect.sync(() => {
         state.ctx.rateLimits[limiter] = fn;
       }),
     ),
 
-  clearRecorded: (kind: "apns" | "fcm" | "axiom" | "spans" | "hookInboxCleared"): StoryStep =>
+  clearRecorded: (
+    kind: "apns" | "fcm" | "axiom" | "spans" | "hookInboxCleared",
+  ): Runner.StoryStep =>
     step("external", `clear recorded ${kind}`, (state) =>
       Effect.sync(() => {
         if (kind === "apns") state.ctx.http.apnsRequests.length = 0;

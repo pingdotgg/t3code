@@ -7,23 +7,9 @@ import * as Stream from "effect/Stream";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
 import * as DeliveryAttempts from "../src/agentActivity/DeliveryAttempts.ts";
-import {
-  relayAgentActivityRows,
-  relayEnvironmentLinks,
-  relayLiveActivities,
-  relayMobileDevices,
-} from "../src/persistence/schema.ts";
-import {
-  ALL_ENABLED_PREFERENCES,
-  DEFAULT_START_TIME,
-  Device,
-  External,
-  Host,
-  makeActivityState,
-  randomJti,
-  Story,
-  User,
-} from "../testkit/story/Story.ts";
+import * as RelaySchema from "../src/persistence/schema.ts";
+import * as Crypto from "../testkit/story/Crypto.ts";
+import * as Story from "../testkit/story/Story.ts";
 
 const decodeJson = (text: string) => JSON.parse(text) as Record<string, unknown>;
 
@@ -33,9 +19,9 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   it.effect(
     "keeps v1 devices iOS-only while v2 lists all platforms, rejects pruned Live Activity devices, and avoids spurious remote-starts",
     () => {
-      const alice = User.ref("user_devices");
-      const box = Host.ref("env-ios-1");
-      const iphone = Device.ios("ios-1", {
+      const alice = Story.User.ref("user_devices");
+      const box = Story.Host.ref("env-ios-1");
+      const iphone = Story.Device.ios("ios-1", {
         label: "Julius iPhone",
         appVersion: "2.4.0",
         bundleId: "com.t3tools.t3code",
@@ -43,16 +29,19 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         pushToken: "apns-push-1",
         pushToStartToken: "apns-pts-1",
       });
-      const pixel = Device.android("android-1", { label: "Pixel 9", pushToken: "fcm-token-1" });
+      const pixel = Story.Device.android("android-1", {
+        label: "Pixel 9",
+        pushToken: "fcm-token-1",
+      });
 
       return story(
-        User.registerDevice(alice, iphone),
+        Story.User.registerDevice(alice, iphone),
         Story.ok(),
-        User.registerDevice(alice, pixel),
+        Story.User.registerDevice(alice, pixel),
         Story.ok(),
 
         // v1 stays iOS-only; v2 lists both platforms.
-        User.listDevices(alice, "v1"),
+        Story.User.listDevices(alice, "v1"),
         Story.response("v1 returns only iOS", (res) => {
           expect(res.status).toBe(200);
           expect(
@@ -61,7 +50,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             ).devices.map((d) => d.deviceId),
           ).toEqual(["ios-1"]);
         }),
-        User.listDevices(alice, "v2"),
+        Story.User.listDevices(alice, "v2"),
         Story.response("v2 returns iOS and Android", (res) => {
           expect(res.status).toBe(200);
           expect(
@@ -72,20 +61,20 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
 
         // Live Activity registration for a missing/pruned device returns 404.
-        User.registerLiveActivity(alice, "pruned-device", "la-token-orphan"),
+        Story.User.registerLiveActivity(alice, "pruned-device", "la-token-orphan"),
         Story.status(404),
 
         // Re-registering an iOS device with an active Live Activity does not remote-start a duplicate.
-        User.link(alice, box, { managedTunnelsEnabled: false }),
-        Host.publishActivity(box, "thread-1"),
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.Host.publishActivity(box, "thread-1"),
         Story.ok(),
         Story.drainApns(),
-        User.registerLiveActivity(alice, iphone, "la-token-1"),
+        Story.User.registerLiveActivity(alice, iphone, "la-token-1"),
         Story.ok(),
         Story.drainApns(),
-        External.clearRecorded("apns"),
+        Story.External.clearRecorded("apns"),
 
-        User.registerDevice(alice, iphone),
+        Story.User.registerDevice(alice, iphone),
         Story.ok(),
         Story.drainApns(),
         Story.expect("no duplicate Live Activity start push sent", ({ ctx }) => {
@@ -104,55 +93,55 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   it.effect(
     "verifies publish signatures, delivers iOS APNs with dynamic bundle/env, deduplicates attempts, handles 410 invalidation, and reclaims expired leases",
     () => {
-      const alice = User.ref("user_apns");
-      const box = Host.ref("env-apns-1");
-      const prodPhone = Device.ios("ios-prod", {
+      const alice = Story.User.ref("user_apns");
+      const box = Story.Host.ref("env-apns-1");
+      const prodPhone = Story.Device.ios("ios-prod", {
         label: "Prod iPhone",
         bundleId: "com.t3tools.t3code",
         apsEnvironment: "production",
         pushToken: "push-prod-1",
         pushToStartToken: "pts-prod-1",
       });
-      const pushOnlyPad = Device.ios("ios-push-only", {
+      const pushOnlyPad = Story.Device.ios("ios-push-only", {
         label: "Push-only iPad",
         bundleId: "com.t3tools.t3code.dev",
         apsEnvironment: "sandbox",
         pushToken: "push-only-1",
         preferences: { liveActivitiesEnabled: false },
       });
-      const quietPhone = Device.ios("ios-quiet", {
+      const quietPhone = Story.Device.ios("ios-quiet", {
         label: "Quiet iPhone",
         pushToken: "push-quiet-1",
         preferences: { liveActivitiesEnabled: false, notificationsEnabled: false },
       });
-      const fixedJti = randomJti();
+      const fixedJti = Crypto.randomJti();
 
       return story(
-        User.link(alice, box, { managedTunnelsEnabled: false }),
-        User.registerDevice(alice, prodPhone),
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, prodPhone),
         Story.ok(),
-        User.registerDevice(alice, pushOnlyPad),
+        Story.User.registerDevice(alice, pushOnlyPad),
         Story.ok(),
-        User.registerDevice(alice, quietPhone),
+        Story.User.registerDevice(alice, quietPhone),
         Story.ok(),
-        User.registerLiveActivity(alice, prodPhone, "la-prod-token-1"),
+        Story.User.registerLiveActivity(alice, prodPhone, "la-prod-token-1"),
         Story.ok(),
         Story.drainApns(),
-        External.clearRecorded("apns"),
+        Story.External.clearRecorded("apns"),
 
         // Tampered state, rate-limited publish, and replayed jti are rejected.
-        Host.publishActivity(box, "thread-1", {
-          overrideBodyState: makeActivityState(box.id, "thread-1", { headline: "Tampered" }),
+        Story.Host.publishActivity(box, "thread-1", {
+          overrideBodyState: Crypto.makeActivityState(box.id, "thread-1", { headline: "Tampered" }),
         }),
         Story.status(401),
-        External.setRateLimit("allowAgentActivityPublish", () => false),
-        Host.publishActivity(box, "thread-1"),
+        Story.External.setRateLimit("allowAgentActivityPublish", () => false),
+        Story.Host.publishActivity(box, "thread-1"),
         Story.status(429),
-        External.setRateLimit("allowAgentActivityPublish", () => true),
+        Story.External.setRateLimit("allowAgentActivityPublish", () => true),
 
-        Host.publishActivity(box, "thread-1", { jti: fixedJti }),
+        Story.Host.publishActivity(box, "thread-1", { jti: fixedJti }),
         Story.ok(),
-        Host.publishActivity(box, "thread-1", { jti: fixedJti }),
+        Story.Host.publishActivity(box, "thread-1", { jti: fixedJti }),
         Story.status(401),
 
         // Draining delivers production Live Activity update; quiet device gets nothing; redelivery is deduplicated.
@@ -183,9 +172,9 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ),
 
         // Completion sends sandbox alert push to push-only iPad and still skips quiet device.
-        External.clearRecorded("apns"),
+        Story.External.clearRecorded("apns"),
         Story.advance("5 seconds"),
-        Host.publishActivity(box, "thread-1", { phase: "completed", headline: "All green" }),
+        Story.Host.publishActivity(box, "thread-1", { phase: "completed", headline: "All green" }),
         Story.ok(),
         Story.drainApns(),
         Story.expect("push-only iPad receives sandbox alert", ({ ctx }) => {
@@ -199,25 +188,25 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
 
         // APNs 410 Unregistered clears the dead Live Activity token in Postgres.
-        External.setApnsResponder((req) =>
+        Story.External.setApnsResponder((req) =>
           req.url.includes("la-prod-token-1")
             ? new Response('{"reason":"Unregistered"}', { status: 410 })
             : new Response("{}", { status: 200, headers: { "apns-id": "ok-id" } }),
         ),
         Story.advance("5 seconds"),
-        Host.publishActivity(box, "thread-2", {
+        Story.Host.publishActivity(box, "thread-2", {
           phase: "waiting_for_approval",
           headline: "Need approval",
         }),
         Story.ok(),
         Story.drainApns(),
-        External.setApnsResponder(undefined),
+        Story.External.setApnsResponder(undefined),
         Story.expect("410 invalidated Live Activity token", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
               .select()
-              .from(relayLiveActivities)
-              .where(eq(relayLiveActivities.deviceId, "ios-prod")),
+              .from(RelaySchema.relayLiveActivities)
+              .where(eq(RelaySchema.relayLiveActivities.deviceId, "ios-prod")),
           ).pipe(
             Effect.map((rows) => {
               expect(rows[0]?.activityPushToken).toBeNull();
@@ -280,20 +269,20 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   it.effect(
     "routes Android activity through FCM with user_hash, silent registration replays, batch coalescing, and rotated-token drops",
     () => {
-      const alice = User.ref("user_fcm");
-      const box = Host.ref("env-fcm-1");
-      const modern = Device.android("android-modern", {
+      const alice = Story.User.ref("user_fcm");
+      const box = Story.Host.ref("env-fcm-1");
+      const modern = Story.Device.android("android-modern", {
         label: "Modern Pixel",
         appVersion: "2.4.0",
         pushToken: "fcm-modern-v1",
       });
-      const legacy = Device.android("android-legacy", {
+      const legacy = Story.Device.android("android-legacy", {
         label: "Legacy Pixel",
         androidApiLevel: 34,
         appVersion: "2.3.0",
         pushToken: "fcm-legacy-v1",
       });
-      const muted = Device.android("android-off", {
+      const muted = Story.Device.android("android-off", {
         label: "Muted Pixel",
         pushToken: "fcm-off-v1",
         preferences: { liveActivitiesEnabled: false, notificationsEnabled: false },
@@ -313,15 +302,15 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         );
 
       return story(
-        User.link(alice, box, { managedTunnelsEnabled: false }),
-        Host.publishActivity(box, "thread-a"),
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.Host.publishActivity(box, "thread-a"),
         Story.ok(),
 
-        User.registerDevice(alice, modern),
+        Story.User.registerDevice(alice, modern),
         Story.ok(),
-        User.registerDevice(alice, legacy),
+        Story.User.registerDevice(alice, legacy),
         Story.ok(),
-        User.registerDevice(alice, muted),
+        Story.User.registerDevice(alice, muted),
         Story.ok(),
 
         // Registration replay sends user_hash on 2.4.0, user_id on 2.3.0, and silent clear on muted device.
@@ -340,12 +329,12 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
 
         // Burst two updates before draining: queue coalesces to latest completion alert; muted gets nothing.
-        External.clearRecorded("fcm"),
+        Story.External.clearRecorded("fcm"),
         Story.advance("5 seconds"),
-        Host.publishActivity(box, "thread-a", { phase: "running", headline: "Step 2" }),
+        Story.Host.publishActivity(box, "thread-a", { phase: "running", headline: "Step 2" }),
         Story.ok(),
         Story.advance("2 seconds"),
-        Host.publishActivity(box, "thread-a", { phase: "completed", headline: "Finished" }),
+        Story.Host.publishActivity(box, "thread-a", { phase: "completed", headline: "Finished" }),
         Story.ok(),
         Story.drainFcm(),
         Story.expect("burst coalesced to 1 completion alert", ({ ctx }) => {
@@ -357,9 +346,9 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
 
         // Rotating push token before queue drain drops stale queued job.
-        External.clearRecorded("fcm"),
+        Story.External.clearRecorded("fcm"),
         Story.advance("5 seconds"),
-        Host.publishActivity(box, "thread-b", {
+        Story.Host.publishActivity(box, "thread-b", {
           phase: "waiting_for_approval",
           headline: "Approve me",
         }),
@@ -367,9 +356,9 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.do("rotate modern device token before drain", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
-              .update(relayMobileDevices)
+              .update(RelaySchema.relayMobileDevices)
               .set({ pushToken: "fcm-modern-v2" })
-              .where(eq(relayMobileDevices.deviceId, "android-modern")),
+              .where(eq(RelaySchema.relayMobileDevices.deviceId, "android-modern")),
           ),
         ),
         Story.drainFcm(),
@@ -387,21 +376,21 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",
     () => {
       const daysAgo = (days: number) =>
-        DateTime.formatIso(DateTime.makeUnsafe(DEFAULT_START_TIME - days * 86_400_000));
+        DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME - days * 86_400_000));
       const minutesAgo = (minutes: number) =>
-        DateTime.formatIso(DateTime.makeUnsafe(DEFAULT_START_TIME - minutes * 60_000));
+        DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME - minutes * 60_000));
       const envPrune = EnvironmentId.make("env-prune");
 
       return story(
         Story.do("seed expired and fresh rows across activity, devices, LA, and links", ({ ctx }) =>
           Effect.gen(function* () {
             yield* Effect.promise(() =>
-              ctx.db.insert(relayAgentActivityRows).values([
+              ctx.db.insert(RelaySchema.relayAgentActivityRows).values([
                 {
                   environmentId: envPrune,
                   environmentPublicKey: "pk-prune",
                   threadId: "done-old",
-                  stateJson: makeActivityState(envPrune, "done-old", {
+                  stateJson: Crypto.makeActivityState(envPrune, "done-old", {
                     phase: "completed",
                     headline: "Done",
                     updatedAt: minutesAgo(31),
@@ -413,7 +402,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   environmentId: envPrune,
                   environmentPublicKey: "pk-prune",
                   threadId: "active-expired",
-                  stateJson: makeActivityState(envPrune, "active-expired", {
+                  stateJson: Crypto.makeActivityState(envPrune, "active-expired", {
                     phase: "running",
                     headline: "Stuck",
                     updatedAt: minutesAgo(24 * 60 + 1),
@@ -425,7 +414,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   environmentId: envPrune,
                   environmentPublicKey: "pk-prune",
                   threadId: "active-fresh",
-                  stateJson: makeActivityState(envPrune, "active-fresh", {
+                  stateJson: Crypto.makeActivityState(envPrune, "active-fresh", {
                     phase: "running",
                     headline: "Live",
                     updatedAt: minutesAgo(2),
@@ -436,7 +425,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               ]),
             );
             yield* Effect.promise(() =>
-              ctx.db.insert(relayMobileDevices).values([
+              ctx.db.insert(RelaySchema.relayMobileDevices).values([
                 {
                   userId: "user_prune",
                   deviceId: "dev-dead-31d",
@@ -445,7 +434,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   iosMajorVersion: 18,
                   pushToken: null,
                   pushToStartToken: null,
-                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  preferencesJson: Story.ALL_ENABLED_PREFERENCES,
                   createdAt: daysAgo(60),
                   updatedAt: daysAgo(31),
                 },
@@ -457,7 +446,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   iosMajorVersion: 18,
                   pushToken: null,
                   pushToStartToken: null,
-                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  preferencesJson: Story.ALL_ENABLED_PREFERENCES,
                   createdAt: daysAgo(60),
                   updatedAt: daysAgo(31),
                 },
@@ -469,7 +458,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   iosMajorVersion: 18,
                   pushToken: null,
                   pushToStartToken: null,
-                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  preferencesJson: Story.ALL_ENABLED_PREFERENCES,
                   createdAt: daysAgo(60),
                   updatedAt: daysAgo(29),
                 },
@@ -481,14 +470,14 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   iosMajorVersion: 18,
                   pushToken: "healthy-token",
                   pushToStartToken: null,
-                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  preferencesJson: Story.ALL_ENABLED_PREFERENCES,
                   createdAt: daysAgo(60),
                   updatedAt: daysAgo(45),
                 },
               ]),
             );
             yield* Effect.promise(() =>
-              ctx.db.insert(relayLiveActivities).values([
+              ctx.db.insert(RelaySchema.relayLiveActivities).values([
                 {
                   userId: "user_prune",
                   deviceId: "dev-dead-31d",
@@ -525,7 +514,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               ]),
             );
             yield* Effect.promise(() =>
-              ctx.db.insert(relayEnvironmentLinks).values([
+              ctx.db.insert(RelaySchema.relayEnvironmentLinks).values([
                 {
                   userId: "user_prune",
                   environmentId: "env-revoked-old",
@@ -566,12 +555,12 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.expect("only fresh/active/recent records survive cron pruning", ({ ctx }) =>
           Effect.gen(function* () {
             const remainingActivity = yield* Effect.promise(() =>
-              ctx.db.select().from(relayAgentActivityRows),
+              ctx.db.select().from(RelaySchema.relayAgentActivityRows),
             );
             expect(remainingActivity.map((r) => r.threadId)).toEqual(["active-fresh"]);
 
             const remainingDevices = yield* Effect.promise(() =>
-              ctx.db.select().from(relayMobileDevices),
+              ctx.db.select().from(RelaySchema.relayMobileDevices),
             );
             expect(remainingDevices.map((d) => d.deviceId).toSorted()).toEqual([
               "dev-armed-31d",
@@ -582,13 +571,13 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             const healthyLa = yield* Effect.promise(() =>
               ctx.db
                 .select()
-                .from(relayLiveActivities)
-                .where(eq(relayLiveActivities.deviceId, "dev-healthy")),
+                .from(RelaySchema.relayLiveActivities)
+                .where(eq(RelaySchema.relayLiveActivities.deviceId, "dev-healthy")),
             );
             expect(healthyLa[0]?.lastAggregateJson).toBeNull();
 
             const remainingLinks = yield* Effect.promise(() =>
-              ctx.db.select().from(relayEnvironmentLinks),
+              ctx.db.select().from(RelaySchema.relayEnvironmentLinks),
             );
             expect(remainingLinks.map((l) => l.environmentId)).toEqual(["env-revoked-recent"]);
           }),

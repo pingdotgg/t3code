@@ -8,7 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe, expect } from "vite-plus/test";
 
-import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./previewTunnelSweep.ts";
+import * as PreviewTunnelSweep from "./previewTunnelSweep.ts";
 
 const KEY = "0123456789abcdef";
 const TUNNEL_NAME = `t3coderelay-managedendpoint-pr-42-${KEY}`;
@@ -67,7 +67,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
     zoneExists: true,
   });
   const { test: testWithZone } = Test.make({
-    providers: PreviewTunnelSweepProvider(withZone.layer),
+    providers: PreviewTunnelSweep.PreviewTunnelSweepProvider(withZone.layer),
     state: inMemoryState(),
   });
 
@@ -76,7 +76,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
     (stack) =>
       Effect.gen(function* () {
         yield* stack.deploy(
-          PreviewTunnelSweep("Sweep", {
+          PreviewTunnelSweep.PreviewTunnelSweep("Sweep", {
             stage: "pr-42",
             tunnelZoneName: "tunnels.example.com",
             workerName: "relay-pr-42",
@@ -105,7 +105,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
     zoneExists: false,
   });
   const { test: testWithoutZone } = Test.make({
-    providers: PreviewTunnelSweepProvider(withoutZone.layer),
+    providers: PreviewTunnelSweep.PreviewTunnelSweepProvider(withoutZone.layer),
     state: inMemoryState(),
   });
 
@@ -114,7 +114,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
     (stack) =>
       Effect.gen(function* () {
         yield* stack.deploy(
-          PreviewTunnelSweep("Sweep", {
+          PreviewTunnelSweep.PreviewTunnelSweep("Sweep", {
             stage: "pr-42",
             tunnelZoneName: "tunnels.example.com",
             workerName: "relay-pr-42",
@@ -136,7 +136,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
     zoneExists: true,
   });
   const { test: testProdGuard } = Test.make({
-    providers: PreviewTunnelSweepProvider(prodGuard.layer),
+    providers: PreviewTunnelSweep.PreviewTunnelSweepProvider(prodGuard.layer),
     state: inMemoryState(),
   });
 
@@ -145,7 +145,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
     (stack) =>
       Effect.gen(function* () {
         yield* stack.deploy(
-          PreviewTunnelSweep("ProdSweep", {
+          PreviewTunnelSweep.PreviewTunnelSweep("ProdSweep", {
             stage: "prod",
             tunnelZoneName: "tunnels.example.com",
             workerName: "relay-prod",

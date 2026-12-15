@@ -32,8 +32,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import RelayStack from "../alchemy.run.ts";
-import { PreviewTunnelSweepProvider } from "../src/previewTunnelSweep.ts";
-import { makeTestDpopKey, makeTestHost } from "../testkit/story/Story.ts";
+import * as PreviewTunnelSweep from "../src/previewTunnelSweep.ts";
+import * as Crypto from "../testkit/story/Crypto.ts";
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);
@@ -175,7 +175,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
   expect(badBearer.status).toBe(401);
 
   const clerkSession = yield* acquireLiveClerkSession();
-  const host = makeTestHost(EnvironmentId.make(`env-live-e2e-${NodeCrypto.randomUUID()}`));
+  const host = Crypto.makeTestHost(EnvironmentId.make(`env-live-e2e-${NodeCrypto.randomUUID()}`));
   let linkedCreated = false;
 
   const unlinkCleanup = Effect.suspend(() =>
@@ -264,7 +264,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     ).toBe(true);
 
     // 5. Real ES256 DPoP token exchange + replay rejection + DPoP status check.
-    const dpopKey = makeTestDpopKey();
+    const dpopKey = Crypto.makeTestDpopKey();
     const tokenUrl = `${baseUrl}/v1/client/dpop-token`;
     const exchangeProof = dpopKey.signProof({
       method: "POST",
@@ -358,7 +358,7 @@ describe.skipIf(!LIVE_DEPLOY)("Live relay stage E2E (Alchemy deploy + destroy)",
       Cloudflare.providers(),
       Drizzle.providers(),
       Planetscale.providers(),
-      PreviewTunnelSweepProvider(),
+      PreviewTunnelSweep.PreviewTunnelSweepProvider(),
     ),
     state: Cloudflare.state(),
   });

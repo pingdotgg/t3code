@@ -4,28 +4,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as MobileTelemetry from "../src/mobileTelemetry/MobileTelemetry.ts";
-import {
-  relayAccountDeletions,
-  relayAgentActivityRows,
-  relayDeliveryAttempts,
-  relayEnvironmentCredentials,
-  relayEnvironmentLinks,
-  relayLiveActivities,
-  relayManagedEndpointAllocations,
-  relayManagedTunnelLimits,
-  relayMobileDevices,
-} from "../src/persistence/schema.ts";
-import {
-  Cloudflare,
-  Device,
-  External,
-  Host,
-  makeActivityState,
-  Story,
-  Telemetry,
-  User,
-  Webhook,
-} from "../testkit/story/Story.ts";
+import * as RelaySchema from "../src/persistence/schema.ts";
+import * as Crypto from "../testkit/story/Crypto.ts";
+import * as Story from "../testkit/story/Story.ts";
 
 const START_TIME_ISO = "2026-11-24T12:00:00.000Z";
 const START_TIME = Date.parse(START_TIME_ISO);
@@ -61,30 +42,30 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
   it.effect(
     "verifies Clerk webhooks, tears down all user resources + active tunnels + T3 Chat, waits for token expiry, and retries or abandons email notices",
     () => {
-      const doomed = User.ref("user_doomed", { email: "doomed@example.test" });
-      const survivor = User.ref("user_survivor", { email: "survivor@example.test" });
-      const doomedBox = Host.ref("env-doomed");
-      const survivorBox = Host.ref("env-survivor");
-      const doomedPhone = Device.ios("doomed-ios", {
+      const doomed = Story.User.ref("user_doomed", { email: "doomed@example.test" });
+      const survivor = Story.User.ref("user_survivor", { email: "survivor@example.test" });
+      const doomedBox = Story.Host.ref("env-doomed");
+      const survivorBox = Story.Host.ref("env-survivor");
+      const doomedPhone = Story.Device.ios("doomed-ios", {
         label: "Doomed iPhone",
         pushToken: "doomed-apns",
       });
 
       return story(
-        External.setT3ChatLink(doomed, { email: "doomed@t3.chat", plan: "pro" }),
-        User.link(doomed, doomedBox),
-        User.link(survivor, survivorBox),
+        Story.External.setT3ChatLink(doomed, { email: "doomed@t3.chat", plan: "pro" }),
+        Story.User.link(doomed, doomedBox),
+        Story.User.link(survivor, survivorBox),
         // Keep an active connector attached to prove deletion force-disconnects tunnels.
-        Cloudflare.setConnections(doomedBox, 1),
-        User.registerDevice(doomed, doomedPhone),
+        Story.Cloudflare.setConnections(doomedBox, 1),
+        Story.User.registerDevice(doomed, doomedPhone),
         Story.ok(),
-        User.registerLiveActivity(doomed, doomedPhone, "doomed-la"),
+        Story.User.registerLiveActivity(doomed, doomedPhone, "doomed-la"),
         Story.ok(),
         Story.do("seed tunnel limit, activity row, and delivery attempt for doomed user", (state) =>
           Effect.gen(function* () {
             const pubKey = state.ensureHost(doomedBox).publicKeyPem.trim();
             yield* Effect.promise(() =>
-              state.ctx.db.insert(relayManagedTunnelLimits).values({
+              state.ctx.db.insert(RelaySchema.relayManagedTunnelLimits).values({
                 userId: doomed.userId,
                 maxTunnels: 5,
                 createdAt: START_TIME_ISO,
@@ -92,11 +73,11 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
               }),
             );
             yield* Effect.promise(() =>
-              state.ctx.db.insert(relayAgentActivityRows).values({
+              state.ctx.db.insert(RelaySchema.relayAgentActivityRows).values({
                 environmentId: doomedBox.id,
                 environmentPublicKey: pubKey,
                 threadId: "thread-doomed",
-                stateJson: makeActivityState(doomedBox.id, "thread-doomed", {
+                stateJson: Crypto.makeActivityState(doomedBox.id, "thread-doomed", {
                   updatedAt: START_TIME_ISO,
                 }),
                 updatedAt: START_TIME_ISO,
@@ -104,7 +85,7 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
               }),
             );
             yield* Effect.promise(() =>
-              state.ctx.db.insert(relayDeliveryAttempts).values({
+              state.ctx.db.insert(RelaySchema.relayDeliveryAttempts).values({
                 id: "att-doomed",
                 createdAt: START_TIME_ISO,
                 userId: doomed.userId,
@@ -119,16 +100,16 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         ),
 
         // Bad Svix signature returns 401; non-deletion event returns 204.
-        Webhook.clerk(
+        Story.Webhook.clerk(
           { type: "user.deleted", data: { id: doomed.userId } },
           { invalidSignature: true },
         ),
         Story.status(401),
-        Webhook.clerk({ type: "user.updated", data: { id: doomed.userId } }),
+        Story.Webhook.clerk({ type: "user.updated", data: { id: doomed.userId } }),
         Story.status(204),
 
         // Valid user.deleted records the deletion with primary email.
-        Webhook.clerk({
+        Story.Webhook.clerk({
           type: "user.deleted",
           data: {
             id: doomed.userId,
@@ -157,36 +138,36 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
                 Promise.all([
                   state.ctx.db
                     .select()
-                    .from(relayEnvironmentLinks)
-                    .where(eq(relayEnvironmentLinks.userId, doomed.userId)),
+                    .from(RelaySchema.relayEnvironmentLinks)
+                    .where(eq(RelaySchema.relayEnvironmentLinks.userId, doomed.userId)),
                   state.ctx.db
                     .select()
-                    .from(relayEnvironmentCredentials)
-                    .where(eq(relayEnvironmentCredentials.environmentId, doomedBox.id)),
+                    .from(RelaySchema.relayEnvironmentCredentials)
+                    .where(eq(RelaySchema.relayEnvironmentCredentials.environmentId, doomedBox.id)),
                   state.ctx.db
                     .select()
-                    .from(relayAgentActivityRows)
-                    .where(eq(relayAgentActivityRows.environmentId, doomedBox.id)),
+                    .from(RelaySchema.relayAgentActivityRows)
+                    .where(eq(RelaySchema.relayAgentActivityRows.environmentId, doomedBox.id)),
                   state.ctx.db
                     .select()
-                    .from(relayMobileDevices)
-                    .where(eq(relayMobileDevices.userId, doomed.userId)),
+                    .from(RelaySchema.relayMobileDevices)
+                    .where(eq(RelaySchema.relayMobileDevices.userId, doomed.userId)),
                   state.ctx.db
                     .select()
-                    .from(relayLiveActivities)
-                    .where(eq(relayLiveActivities.userId, doomed.userId)),
+                    .from(RelaySchema.relayLiveActivities)
+                    .where(eq(RelaySchema.relayLiveActivities.userId, doomed.userId)),
                   state.ctx.db
                     .select()
-                    .from(relayDeliveryAttempts)
-                    .where(eq(relayDeliveryAttempts.userId, doomed.userId)),
+                    .from(RelaySchema.relayDeliveryAttempts)
+                    .where(eq(RelaySchema.relayDeliveryAttempts.userId, doomed.userId)),
                   state.ctx.db
                     .select()
-                    .from(relayManagedTunnelLimits)
-                    .where(eq(relayManagedTunnelLimits.userId, doomed.userId)),
+                    .from(RelaySchema.relayManagedTunnelLimits)
+                    .where(eq(RelaySchema.relayManagedTunnelLimits.userId, doomed.userId)),
                   state.ctx.db
                     .select()
-                    .from(relayManagedEndpointAllocations)
-                    .where(eq(relayManagedEndpointAllocations.userId, doomed.userId)),
+                    .from(RelaySchema.relayManagedEndpointAllocations)
+                    .where(eq(RelaySchema.relayManagedEndpointAllocations.userId, doomed.userId)),
                 ]),
               );
               for (const rows of emptyChecks) expect(rows).toEqual([]);
@@ -194,16 +175,16 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
               const survivorLinks = yield* Effect.promise(() =>
                 state.ctx.db
                   .select()
-                  .from(relayEnvironmentLinks)
-                  .where(eq(relayEnvironmentLinks.userId, survivor.userId)),
+                  .from(RelaySchema.relayEnvironmentLinks)
+                  .where(eq(RelaySchema.relayEnvironmentLinks.userId, survivor.userId)),
               );
               expect(survivorLinks).toHaveLength(1);
 
               const deletionRow = yield* Effect.promise(() =>
                 state.ctx.db
                   .select()
-                  .from(relayAccountDeletions)
-                  .where(eq(relayAccountDeletions.userId, doomed.userId)),
+                  .from(RelaySchema.relayAccountDeletions)
+                  .where(eq(RelaySchema.relayAccountDeletions.userId, doomed.userId)),
               );
               expect(deletionRow[0]?.completedAt).toBeNull();
               expect(state.ctx.emails.sent).toEqual([]);
@@ -212,14 +193,14 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
 
         // After tokens expire (+65m), transient email error records notifyFailedAt and retries once.
         Story.advance("65 minutes"),
-        External.failNextEmail("smtp transient"),
+        Story.External.failNextEmail("smtp transient"),
         Story.cron(),
         Story.expect("completedAt and notifyFailedAt set after email failure", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
               .select()
-              .from(relayAccountDeletions)
-              .where(eq(relayAccountDeletions.userId, doomed.userId)),
+              .from(RelaySchema.relayAccountDeletions)
+              .where(eq(RelaySchema.relayAccountDeletions.userId, doomed.userId)),
           ).pipe(
             Effect.map((rows) => {
               expect(rows[0]?.completedAt).not.toBeNull();
@@ -249,7 +230,7 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
             DateTime.makeUnsafe(START_TIME - 25 * 60 * 60 * 1_000),
           );
           return Effect.promise(() =>
-            ctx.db.insert(relayAccountDeletions).values({
+            ctx.db.insert(RelaySchema.relayAccountDeletions).values({
               userId: "user_old_notice",
               requestedAt: staleAt,
               completedAt: staleAt,
@@ -263,8 +244,8 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
           Effect.promise(() =>
             ctx.db
               .select()
-              .from(relayAccountDeletions)
-              .where(eq(relayAccountDeletions.userId, "user_old_notice")),
+              .from(RelaySchema.relayAccountDeletions)
+              .where(eq(RelaySchema.relayAccountDeletions.userId, "user_old_notice")),
           ).pipe(
             Effect.map((rows) => {
               expect(rows[0]?.notifyEmail).toBeNull();
@@ -280,15 +261,15 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
     "forwards mobile telemetry to Axiom, symbolicates stacktraces from OTA or build source maps, and enforces body/rate limits",
     () =>
       story(
-        External.setSourceMap(`android/ota/${UPDATE_ID}.map`, SOURCE_MAP),
-        External.setSourceMap(`ios/build/${BUILD_ID}.map`, SOURCE_MAP),
+        Story.External.setSourceMap(`android/ota/${UPDATE_ID}.map`, SOURCE_MAP),
+        Story.External.setSourceMap(`ios/build/${BUILD_ID}.map`, SOURCE_MAP),
 
         // 1. Routes metrics, traces, and logs to their respective Axiom datasets.
-        Telemetry.send(PROJECT_ID, "metrics", { resourceMetrics: [] }),
+        Story.Telemetry.send(PROJECT_ID, "metrics", { resourceMetrics: [] }),
         Story.ok(),
-        Telemetry.send(PROJECT_ID, "traces", { resourceMetrics: [] }),
+        Story.Telemetry.send(PROJECT_ID, "traces", { resourceMetrics: [] }),
         Story.ok(),
-        Telemetry.send(PROJECT_ID, "logs", { resourceMetrics: [] }),
+        Story.Telemetry.send(PROJECT_ID, "logs", { resourceMetrics: [] }),
         Story.ok(),
         Story.expect("forwarded all 3 OTLP signals to Axiom datasets", ({ ctx }) => {
           expect(
@@ -317,8 +298,8 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         }),
 
         // 2. Symbolicates JS exceptions using OTA update source map first, falling back to build map.
-        External.clearRecorded("axiom"),
-        Telemetry.send(PROJECT_ID, "logs", {
+        Story.External.clearRecorded("axiom"),
+        Story.Telemetry.send(PROJECT_ID, "logs", {
           resourceLogs: [
             exceptionResource([
               otelStr("os.type", "linux"),
@@ -372,15 +353,15 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         }),
 
         // 3. Oversized body returns 413 and rate-limited request returns 429 without calling Axiom.
-        External.clearRecorded("axiom"),
-        Telemetry.send(
+        Story.External.clearRecorded("axiom"),
+        Story.Telemetry.send(
           PROJECT_ID,
           "logs",
           "x".repeat(MobileTelemetry.MOBILE_TELEMETRY_MAX_BODY_BYTES + 1),
         ),
         Story.status(413),
-        External.setRateLimit("allowMobileTelemetry", () => false),
-        Telemetry.send(PROJECT_ID, "logs", { resourceLogs: [] }),
+        Story.External.setRateLimit("allowMobileTelemetry", () => false),
+        Story.Telemetry.send(PROJECT_ID, "logs", { resourceLogs: [] }),
         Story.status(429),
         Story.expect("rejected telemetry never reaches Axiom", ({ ctx }) => {
           expect(ctx.http.axiomRequests).toEqual([]);

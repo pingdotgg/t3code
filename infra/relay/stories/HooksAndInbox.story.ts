@@ -5,15 +5,16 @@ import * as Effect from "effect/Effect";
 
 import * as HookForwarder from "../src/hooks/HookForwarder.ts";
 import * as RelayRuntime from "../src/runtime.ts";
-import { External, Hook, Host, Story, TEST_RELAY_ISSUER, User } from "../testkit/story/Story.ts";
+import * as Crypto from "../testkit/story/Crypto.ts";
+import * as Story from "../testkit/story/Story.ts";
 
 describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
   it.effect(
     "forwards exact bytes, signed delivery proofs, filtered headers, upstream errors, size caps, rate limits, and redacts tokens from spans",
     () => {
       const story = Story.make({ name: "hooks-forwarding", recordSpans: true });
-      const alice = User.ref("user_hooks");
-      const box = Host.ref("env-hooks-1");
+      const alice = Story.User.ref("user_hooks");
+      const box = Story.Host.ref("env-hooks-1");
       const binaryBody = new Uint8Array([0, 255, 10, 13, 0x7b, 0x22, 0xc3, 0x28]);
       const secretToken = "tok%2Fen-super-secret";
       const seenRateKeys: Array<string> = [];
@@ -28,22 +29,22 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
       });
 
       return story(
-        User.link(alice, box),
-        Host.respondWith(box, {
+        Story.User.link(alice, box),
+        Story.Host.respondWith(box, {
           onHook: () =>
             new Response('{"accepted":true}', {
               status: 200,
               headers: { "content-type": "application/json" },
             }),
         }),
-        External.setRateLimit("allowHook", (key) => {
+        Story.External.setRateLimit("allowHook", (key) => {
           seenRateKeys.push(key);
           return true;
         }),
 
         // 1. Exact binary bytes, query string, encoded token, filtered headers, and signed delivery JWT.
-        External.clearRecorded("spans"),
-        Hook.send(box, {
+        Story.External.clearRecorded("spans"),
+        Story.Hook.send(box, {
           hookId: "hook-1",
           token: secretToken,
           query: "a=1&b=two%20words",
@@ -93,7 +94,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
               publicKey: state.ctx.config.cloudMintPublicKey,
               token: sent.headers["x-t3-relay-delivery"]!,
               typ: RELAY_HOOK_DELIVERY_TYP,
-              issuer: TEST_RELAY_ISSUER,
+              issuer: Crypto.TEST_RELAY_ISSUER,
               audience: `t3-env:${box.id}`,
             }).pipe(Effect.provide(RelayRuntime.layerWebcrypto));
             expect(claims).toMatchObject({
@@ -117,8 +118,8 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           "/v1/%68ooks/:key/hook-1/super-secret",
           "/v1/hooks/:key/hook-1/super-secret;x=1",
         ].flatMap((pathOverride) => [
-          External.clearRecorded("spans"),
-          Hook.send(box, { pathOverride, body: "{}" }),
+          Story.External.clearRecorded("spans"),
+          Story.Hook.send(box, { pathOverride, body: "{}" }),
           assertNoSecretInSpans,
         ]),
 
@@ -126,26 +127,26 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         Story.do("reset seen rate keys", () => {
           seenRateKeys.length = 0;
         }),
-        Hook.send(box, { token: "real-token", body: "{}" }),
-        Hook.send(box, { token: "guessed-token", body: "{}" }),
+        Story.Hook.send(box, { token: "real-token", body: "{}" }),
+        Story.Hook.send(box, { token: "guessed-token", body: "{}" }),
         Story.expect("two distinct sha256 rate keys", () => {
           expect(new Set(seenRateKeys).size).toBe(2);
           expect(seenRateKeys[0]).toMatch(/^[0-9a-f]{64}$/);
         }),
-        External.setRateLimit("allowHook", () => false),
-        Hook.send(box, { token: "real", body: "{}" }),
+        Story.External.setRateLimit("allowHook", () => false),
+        Story.Hook.send(box, { token: "real", body: "{}" }),
         Story.status(429),
-        External.setRateLimit("allowHook", () => true),
+        Story.External.setRateLimit("allowHook", () => true),
 
         // 3. Upstream errors pass through with sandbox CSP, nosniff, and stripped set-cookie.
-        Host.respondWith(box, {
+        Story.Host.respondWith(box, {
           onHook: () =>
             new Response('{"error":"bad_signature"}', {
               status: 401,
               headers: { "content-type": "application/json", "set-cookie": "x=1" },
             }),
         }),
-        Hook.send(box, { method: "GET" }),
+        Story.Hook.send(box, { method: "GET" }),
         Story.status(401, { error: "bad_signature" }),
         Story.header("content-type", "application/json"),
         Story.header("set-cookie", null),
@@ -154,14 +155,14 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         Story.header("content-security-policy", "sandbox; default-src 'none'"),
 
         // 4. Rejects bodies > 1 MiB by content-length or when streamed; unknown key returns 404.
-        Hook.send(box, {
+        Story.Hook.send(box, {
           headers: { "content-length": String(HookForwarder.RELAY_HOOK_MAX_BODY_BYTES + 1) },
           body: "x",
         }),
         Story.status(413),
-        Hook.send(box, { body: new Uint8Array(HookForwarder.RELAY_HOOK_MAX_BODY_BYTES + 1) }),
+        Story.Hook.send(box, { body: new Uint8Array(HookForwarder.RELAY_HOOK_MAX_BODY_BYTES + 1) }),
         Story.status(413, { error: "payload_too_large" }),
-        Hook.send(null, { endpointKeyOverride: "deadbeefdeadbeef", body: "{}" }),
+        Story.Hook.send(null, { endpointKeyOverride: "deadbeefdeadbeef", body: "{}" }),
         Story.status(404),
       );
     },
@@ -171,24 +172,24 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
     "holds offline webhooks in real SQLite HookInboxStore only after opt-in, replays FIFO on wake, and isolates opt-out clearing",
     () => {
       const story = Story.make({ name: "hooks-offline-inbox" });
-      const alice = User.ref("user_held_hooks");
-      const boxA = Host.ref("env-hold-a");
-      const boxB = Host.ref("env-hold-b");
+      const alice = Story.User.ref("user_held_hooks");
+      const boxA = Story.Host.ref("env-hold-a");
+      const boxB = Story.Host.ref("env-hold-b");
       let boxAStatus = 530;
 
       return story(
-        User.link(alice, boxA),
-        User.link(alice, boxB),
-        Host.respondWith(boxA, {
+        Story.User.link(alice, boxA),
+        Story.User.link(alice, boxB),
+        Story.Host.respondWith(boxA, {
           onHook: () =>
             boxAStatus === 200
               ? new Response('{"ok":true}', { status: 200 })
               : new Response("", { status: boxAStatus }),
         }),
-        Host.respondWith(boxB, { onHook: () => new Response("", { status: 530 }) }),
+        Story.Host.respondWith(boxB, { onHook: () => new Response("", { status: 530 }) }),
 
         // Without opt-in, offline host acts as plain proxy (503, nothing held).
-        Hook.send(boxA, { body: "{}" }),
+        Story.Hook.send(boxA, { body: "{}" }),
         Story.status(503),
         Story.expect("no inbox created before opt-in", (state) => {
           expect(state.ctx.hookInbox.stores.has(state.getLinkedHost(boxA).endpointKey!)).toBe(
@@ -197,9 +198,9 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         }),
 
         // Opt both hosts in to holding webhooks while offline.
-        Host.setPreferences(boxA, { holdWebhooksWhileOffline: true }),
+        Story.Host.setPreferences(boxA, { holdWebhooksWhileOffline: true }),
         Story.ok({ holdWebhooksWhileOffline: true }),
-        Host.setPreferences(boxB, { holdWebhooksWhileOffline: true }),
+        Story.Host.setPreferences(boxB, { holdWebhooksWhileOffline: true }),
         Story.ok({ holdWebhooksWhileOffline: true }),
 
         // All cloudflared offline statuses (502, 503, 504, 530) hold and answer 202.
@@ -207,7 +208,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           Story.do(`set boxA offline with ${offlineStatus}`, () => {
             boxAStatus = offlineStatus;
           }),
-          Hook.send(boxA, {
+          Story.Hook.send(boxA, {
             token: "tok%2Fen",
             query: `seq=${offlineStatus}`,
             headers: {
@@ -218,7 +219,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           }),
           Story.status(202),
         ]),
-        Hook.send(boxB, { hookId: "hook-b", body: "b" }),
+        Story.Hook.send(boxB, { hookId: "hook-b", body: "b" }),
         Story.status(202),
 
         // BoxA comes online, wakes its inbox, and draining delivers all 4 held webhooks FIFO.
@@ -226,9 +227,9 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           boxAStatus = 200;
           state.ctx.http.hostHookRequests.set(state.getLinkedHost(boxA).hostname, []);
         }),
-        Host.wakeHooks(boxA),
+        Story.Host.wakeHooks(boxA),
         Story.ok({ pending: true }),
-        Hook.drainInbox(boxA),
+        Story.Hook.drainInbox(boxA),
         Story.expect("4 held webhooks delivered FIFO with fresh delivery headers", (state) => {
           const delivered =
             state.ctx.http.hostHookRequests.get(state.getLinkedHost(boxA).hostname) ?? [];
@@ -245,8 +246,8 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         }),
 
         // Opting boxA back out clears only boxA's inbox, leaving boxB untouched.
-        External.clearRecorded("hookInboxCleared"),
-        Host.setPreferences(boxA, { holdWebhooksWhileOffline: false }),
+        Story.External.clearRecorded("hookInboxCleared"),
+        Story.Host.setPreferences(boxA, { holdWebhooksWhileOffline: false }),
         Story.ok(),
         Story.expect("only boxA inbox cleared", (state) => {
           expect(state.ctx.hookInbox.clearedEndpoints).toEqual([

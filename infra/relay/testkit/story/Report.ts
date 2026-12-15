@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { clip } from "./Match.ts";
+import * as Match from "./Match.ts";
 
 export const StepReport = Schema.Struct({
   step: Schema.Number,
@@ -61,13 +61,13 @@ export const renderReport = (input: {
   if (input.exchanges.length > 0) {
     lines.push("  recent http exchanges");
     for (const exchange of input.exchanges.slice(-8)) {
-      lines.push(`    ${exchange.method} ${clip(exchange.path, 96)} → ${exchange.status}`);
+      lines.push(`    ${exchange.method} ${Match.clip(exchange.path, 96)} → ${exchange.status}`);
     }
   }
   if (input.boundaryCalls.length > 0) {
     lines.push("  recent boundary calls");
     for (const call of input.boundaryCalls.slice(-10)) {
-      lines.push(`    ${clip(call, 112)}`);
+      lines.push(`    ${Match.clip(call, 112)}`);
     }
   }
   return lines.join("\n");

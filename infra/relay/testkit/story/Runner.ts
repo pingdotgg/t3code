@@ -17,34 +17,16 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { managedEndpointTunnelNamePrefix } from "../../src/deploymentConfig.ts";
+import * as DeploymentConfig from "../../src/deploymentConfig.ts";
 import type * as ManagedEndpointReaper from "../../src/environments/ManagedEndpointReaper.ts";
-import {
-  type FakeIdentityUser,
-  makeRelayTestContext,
-  type RelayContextOptions,
-  type RelayTestContext,
-} from "./Boundaries.ts";
-import {
-  makeTestDpopKey,
-  makeTestHost,
-  TEST_NAMESPACE,
-  TEST_RELAY_ISSUER,
-  type TestDpopKey,
-  type TestHostIdentity,
-} from "./Crypto.ts";
-import {
-  type RecordedExchange,
-  renderReport,
-  StepFailed,
-  type StepReport,
-  StoryFailure,
-} from "./Report.ts";
+import * as Boundaries from "./Boundaries.ts";
+import * as Crypto from "./Crypto.ts";
+import * as Report from "./Report.ts";
 
 export const DEFAULT_START_TIME = Date.parse("2026-07-01T12:00:00.000Z");
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
-const isStepFailed = Schema.is(StepFailed);
+const isStepFailed = Schema.is(Report.StepFailed);
 const encodeJson = (value: unknown) => JSON.stringify(value);
 
 export interface StoryResponse {
@@ -129,24 +111,24 @@ export interface HostEnrollmentState {
 }
 
 export interface DpopSessionState {
-  readonly key: TestDpopKey;
+  readonly key: Crypto.TestDpopKey;
   accessToken?: string;
   lastExchangeProof?: string;
   lastResourceProof?: string;
 }
 
 export interface StoryState {
-  readonly ctx: RelayTestContext;
+  readonly ctx: Boundaries.RelayTestContext;
   readonly startTime: number;
-  readonly exchanges: Array<RecordedExchange>;
+  readonly exchanges: Array<Report.RecordedExchange>;
   lastResponse: StoryResponse | undefined;
   lastChallenge: string | undefined;
   lastLinkProof: string | undefined;
   lastSweep: ManagedEndpointReaper.ManagedEndpointSweepResult | undefined;
   lastApnsBatch: ReadonlyArray<unknown>;
   lastConcurrentStatuses: ReadonlyArray<number>;
-  readonly ensureUser: (ref: UserRef) => FakeIdentityUser;
-  readonly ensureHost: (ref: HostRef) => TestHostIdentity;
+  readonly ensureUser: (ref: UserRef) => Boundaries.FakeIdentityUser;
+  readonly ensureHost: (ref: HostRef) => Crypto.TestHostIdentity;
   readonly ensureDpop: (ref: DpopRef) => DpopSessionState;
   readonly getLinkedHost: (ref: HostRef) => LinkedHostState;
   readonly setLinkedHost: (ref: HostRef, state: LinkedHostState) => void;
@@ -187,18 +169,18 @@ export interface StoryState {
 export interface StoryStep {
   readonly kind: string;
   readonly summary: string;
-  readonly run: (state: StoryState) => Effect.Effect<void, StepFailed>;
+  readonly run: (state: StoryState) => Effect.Effect<void, Report.StepFailed>;
 }
 
 export type Steps = StoryStep | ReadonlyArray<StoryStep>;
 
-export interface StoryOptions extends RelayContextOptions {
+export interface StoryOptions extends Boundaries.RelayContextOptions {
   readonly name?: string;
   readonly startTime?: number | string;
 }
 
 export interface StoryRunner {
-  (...steps: ReadonlyArray<Steps>): Effect.Effect<void, StoryFailure>;
+  (...steps: ReadonlyArray<Steps>): Effect.Effect<void, Report.StoryFailure>;
 }
 
 export const failStep = (input: {
@@ -207,24 +189,24 @@ export const failStep = (input: {
   readonly actual?: string;
   readonly label?: string;
   readonly detail?: string;
-}) => new StepFailed(input);
+}) => new Report.StepFailed(input);
 
 const endpointKeyFromTunnelName = (tunnelName: string | null): string | null => {
   if (!tunnelName) return null;
-  const prefix = managedEndpointTunnelNamePrefix(TEST_NAMESPACE);
+  const prefix = DeploymentConfig.managedEndpointTunnelNamePrefix(Crypto.TEST_NAMESPACE);
   return tunnelName.startsWith(prefix) ? tunnelName.slice(prefix.length) : null;
 };
 
-const toStepFailed = (cause: Cause.Cause<StepFailed>): StepFailed => {
+const toStepFailed = (cause: Cause.Cause<Report.StepFailed>): Report.StepFailed => {
   const squashed = Cause.squash(cause);
   if (isStepFailed(squashed)) return squashed;
   if (squashed instanceof Error) {
-    return new StepFailed({
+    return new Report.StepFailed({
       message: squashed.message,
       detail: squashed.message,
     });
   }
-  return new StepFailed({ message: String(squashed), detail: String(squashed) });
+  return new Report.StepFailed({ message: String(squashed), detail: String(squashed) });
 };
 
 const runStory = Effect.fn("RelayStory.run")(function* (
@@ -237,16 +219,16 @@ const runStory = Effect.fn("RelayStory.run")(function* (
       : (options.startTime ?? DEFAULT_START_TIME);
   yield* TestClock.setTime(startTime);
 
-  const ctx = yield* makeRelayTestContext(options);
+  const ctx = yield* Boundaries.makeRelayTestContext(options);
   const steps: ReadonlyArray<StoryStep> = input.flat();
-  const exchanges: Array<RecordedExchange> = [];
-  const users = new Map<string, FakeIdentityUser>();
-  const hosts = new Map<HostRef, TestHostIdentity>();
+  const exchanges: Array<Report.RecordedExchange> = [];
+  const users = new Map<string, Boundaries.FakeIdentityUser>();
+  const hosts = new Map<HostRef, Crypto.TestHostIdentity>();
   const dpops = new Map<string, DpopSessionState>();
   const linkedHosts = new Map<string, LinkedHostState>();
   const enrollments = new Map<string, HostEnrollmentState>();
 
-  const ensureUser = (ref: UserRef): FakeIdentityUser => {
+  const ensureUser = (ref: UserRef): Boundaries.FakeIdentityUser => {
     const existing = users.get(ref.userId);
     if (existing) return existing;
     const created = ctx.identity.addUser(ref.userId, {
@@ -259,10 +241,10 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     return created;
   };
 
-  const ensureHost = (ref: HostRef): TestHostIdentity => {
+  const ensureHost = (ref: HostRef): Crypto.TestHostIdentity => {
     const existing = hosts.get(ref);
     if (existing) return existing;
-    const created = makeTestHost(ref.id);
+    const created = Crypto.makeTestHost(ref.id);
     hosts.set(ref, created);
     return created;
   };
@@ -270,7 +252,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
   const ensureDpop = (ref: DpopRef): DpopSessionState => {
     const existing = dpops.get(ref.name);
     if (existing) return existing;
-    const created: DpopSessionState = { key: makeTestDpopKey() };
+    const created: DpopSessionState = { key: Crypto.makeTestDpopKey() };
     dpops.set(ref.name, created);
     return created;
   };
@@ -305,7 +287,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     const iat = yield* nowSeconds;
     const proof = session.key.signProof({
       method: "POST",
-      url: `${TEST_RELAY_ISSUER}/v1/client/dpop-token`,
+      url: `${Crypto.TEST_RELAY_ISSUER}/v1/client/dpop-token`,
       iat,
     });
     const form = new URLSearchParams({
@@ -313,7 +295,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
       subject_token: user.sessionToken,
       subject_token_type: RelayJwtSubjectTokenType,
       requested_token_type: RelayAccessTokenType,
-      resource: TEST_RELAY_ISSUER,
+      resource: Crypto.TEST_RELAY_ISSUER,
       scope,
       client_id: clientId,
     });
@@ -351,7 +333,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     const upper = method.toUpperCase();
     const url = path.startsWith("http")
       ? path
-      : `${TEST_RELAY_ISSUER}${path.startsWith("/") ? path : `/${path}`}`;
+      : `${Crypto.TEST_RELAY_ISSUER}${path.startsWith("/") ? path : `/${path}`}`;
     let proof: string;
     if (opts?.replayLast && session.lastResourceProof) {
       proof = session.lastResourceProof;
@@ -442,7 +424,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     recordLinkResponse,
   };
 
-  const reports: Array<StepReport> = steps.map((step, index) => ({
+  const reports: Array<Report.StepReport> = steps.map((step, index) => ({
     step: index + 1,
     kind: step.kind,
     status: "not-run",
@@ -458,14 +440,14 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     }
     const failure = toStepFailed(exit.cause);
     reports[index] = { ...reports[index]!, status: "failed" };
-    const rendered = renderReport({
+    const rendered = Report.renderReport({
       failure,
       steps: reports,
       exchanges,
       boundaryCalls: ctx.boundaryCalls,
     });
     const label = options.name ? `${options.name} ` : "";
-    return yield* new StoryFailure({
+    return yield* new Report.StoryFailure({
       step: index + 1,
       message: `Story ${label}failed at step ${index + 1} (${step.kind}): ${failure.message}\n${rendered}`,
       reason: failure.message,

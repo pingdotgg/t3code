@@ -6,22 +6,9 @@ import * as Result from "effect/Result";
 
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
-import {
-  relayEnvironmentLinks,
-  relayManagedEndpointAllocations,
-  relayManagedTunnelLimits,
-} from "../src/persistence/schema.ts";
-import {
-  Cloudflare,
-  decodeBase64UrlJson,
-  Dpop,
-  External,
-  Host,
-  Story,
-  TEST_T3CHAT_SECRET,
-  User,
-  verifyHmacSha256Base64Url,
-} from "../testkit/story/Story.ts";
+import * as RelaySchema from "../src/persistence/schema.ts";
+import * as Crypto from "../testkit/story/Crypto.ts";
+import * as Story from "../testkit/story/Story.ts";
 
 const TUNNEL_START = "2026-08-25T12:00:00.000Z";
 
@@ -31,18 +18,18 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   it.effect(
     "checks health and mints one-time credentials with mutual Ed25519 verification and rejects tampering or manual endpoints",
     () => {
-      const alice = User.ref("user_connect");
-      const box = Host.ref("env-connect-1", { label: "Connect Box" });
-      const wrongHost = Host.impostorOf(box);
-      const manual = Host.ref("env-manual-1");
-      const dpop = Dpop.ref("connect-mobile");
+      const alice = Story.User.ref("user_connect");
+      const box = Story.Host.ref("env-connect-1", { label: "Connect Box" });
+      const wrongHost = Story.Host.impostorOf(box);
+      const manual = Story.Host.ref("env-manual-1");
+      const dpop = Story.Dpop.ref("connect-mobile");
 
       return story(
-        User.link(alice, box),
-        User.checkStatus(alice, box, { dpop }),
+        Story.User.link(alice, box),
+        Story.User.checkStatus(alice, box, { dpop }),
         Story.ok({ environmentId: box.id, status: "online" }),
 
-        User.connect(alice, box, { dpop }),
+        Story.User.connect(alice, box, { dpop }),
         Story.response("returns signed bootstrap credential and endpoint", (res, state) => {
           expect(res.status).toBe(200);
           expect(res.body).toMatchObject({
@@ -53,7 +40,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
 
         // Unsigned descriptor mutation in health response is rejected.
-        Host.respondWith(box, {
+        Story.Host.respondWith(box, {
           overrideHealthResponse: {
             environmentId: box.id,
             status: "online",
@@ -68,16 +55,16 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
             proof: "not-matching-descriptor",
           },
         }),
-        User.checkStatus(alice, box, { dpop }),
+        Story.User.checkStatus(alice, box, { dpop }),
         Story.status(502),
 
         // Mint response signed by a different host key is rejected.
-        Host.respondWith(box, { signWithHost: wrongHost }),
-        User.connect(alice, box, { dpop }),
+        Story.Host.respondWith(box, { signWithHost: wrongHost }),
+        Story.User.connect(alice, box, { dpop }),
         Story.status(502),
 
         // Manual (non-managed) endpoint is rejected before calling the host.
-        User.link(alice, manual, {
+        Story.User.link(alice, manual, {
           managedTunnelsEnabled: false,
           endpoint: {
             httpBaseUrl: "http://127.0.0.1:3773",
@@ -86,11 +73,11 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           },
           registerResponder: false,
         }),
-        User.checkStatus(alice, manual, { dpop }),
+        Story.User.checkStatus(alice, manual, { dpop }),
         Story.status(403),
 
         // A tunnel released with markReleased reports offlineReason: "tunnel_released".
-        Host.respondWith(box, { offline: true }),
+        Story.Host.respondWith(box, { offline: true }),
         Story.do("mark tunnel released via ManagedEndpointProvider", ({ ctx }) =>
           ctx
             .run(
@@ -108,24 +95,24 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
               }),
             ),
         ),
-        User.checkStatus(alice, box, { dpop }),
+        Story.User.checkStatus(alice, box, { dpop }),
         Story.ok({ status: "offline", offlineReason: "tunnel_released" }),
 
         // Stale/mismatched managed endpoint URL is rejected before calling the host.
         Story.do("mutate link endpoint to stale URL", ({ ctx }) =>
           Effect.promise(() =>
             ctx.db
-              .update(relayEnvironmentLinks)
+              .update(RelaySchema.relayEnvironmentLinks)
               .set({ endpointHttpBaseUrl: "https://stale.example.test" })
               .where(
                 and(
-                  eq(relayEnvironmentLinks.userId, alice.userId),
-                  eq(relayEnvironmentLinks.environmentId, box.id),
+                  eq(RelaySchema.relayEnvironmentLinks.userId, alice.userId),
+                  eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id),
                 ),
               ),
           ),
         ),
-        User.connect(alice, box, { dpop }),
+        Story.User.connect(alice, box, { dpop }),
         Story.status(403),
       );
     },
@@ -134,21 +121,21 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   it.effect(
     "provisions with checkpointed retries, enforces loopback origins, releases without deleting DNS, and recovers or force-disconnects",
     () => {
-      const owner = User.ref("user_tunnel_lifecycle");
-      const other = User.ref("user_tunnel_other");
-      const box = Host.ref("env-lifecycle-1");
+      const owner = Story.User.ref("user_tunnel_lifecycle");
+      const other = Story.User.ref("user_tunnel_other");
+      const box = Story.Host.ref("env-lifecycle-1");
       let initialTunnelId = "";
       let initialBaseUrl = "";
       let callsBeforeSecondRecover = 0;
 
       return story(
-        User.exists(owner),
-        User.exists(other),
+        Story.User.exists(owner),
+        Story.User.exists(other),
 
         // Non-loopback origin is rejected before calling Cloudflare.
-        User.startLink(owner),
+        Story.User.startLink(owner),
         Story.ok(),
-        User.completeLink(owner, box, {
+        Story.User.completeLink(owner, box, {
           origin: { localHttpHost: "192.168.1.50", localHttpPort: 3773 },
         }),
         Story.status(400),
@@ -157,7 +144,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
 
         // Checkpointed retry: tunnel.putConfiguration fails once; retry reuses the checkpointed tunnel.
-        Cloudflare.failTunnelOp("tunnel.putConfiguration", { once: true }),
+        Story.Cloudflare.failTunnelOp("tunnel.putConfiguration", { once: true }),
         Story.do("first provision fails after creating tunnel", ({ ctx }) =>
           Effect.result(
             ctx.run(
@@ -197,7 +184,9 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // Full HTTP link safely replaces leftover unlinked allocation.
-        User.link(owner, box, { origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 } }),
+        Story.User.link(owner, box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        }),
         Story.do("record initial tunnel and URL", (state) => {
           initialTunnelId = state.getLinkedHost(box).tunnelId!;
           initialBaseUrl = state.getLinkedHost(box).endpoint.httpBaseUrl;
@@ -205,14 +194,16 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
 
         // Recovery registration rejects mismatched origin or wrong owner, and updates ingress on valid port change.
-        Host.registerRecovery(box, {
+        Story.Host.registerRecovery(box, {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 5432 },
           proofOrigin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         }),
         Story.status(401),
-        Host.registerRecovery(box, { cloudUser: other }),
+        Story.Host.registerRecovery(box, { cloudUser: other }),
         Story.status(401),
-        Host.registerRecovery(box, { origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 } }),
+        Story.Host.registerRecovery(box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+        }),
         Story.ok({ status: "ready" }),
         Story.expect("Cloudflare ingress updated to port 4884", ({ ctx }) => {
           expect(ctx.cloudflare.tunnels.get(initialTunnelId)?.ingress[0]?.service).toBe(
@@ -221,15 +212,15 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
 
         // Active connector (1022) blocks gentle release; once dropped, release deletes tunnel but keeps DNS.
-        Cloudflare.setConnections(box, 1),
-        User.releaseTunnel(owner, box),
+        Story.Cloudflare.setConnections(box, 1),
+        Story.User.releaseTunnel(owner, box),
         Story.ok({ ok: false }),
         Story.expect("tunnel still alive while connected", ({ ctx }) => {
           expect(ctx.cloudflare.tunnels.get(initialTunnelId)?.deletedAt).toBeNull();
         }),
 
-        Cloudflare.setConnections(box, 0),
-        User.releaseTunnel(owner, box),
+        Story.Cloudflare.setConnections(box, 0),
+        Story.User.releaseTunnel(owner, box),
         Story.ok({ ok: true }),
         Story.expect("tunnel deleted while DNS preserved", ({ ctx }) => {
           expect(ctx.cloudflare.tunnels.get(initialTunnelId)?.deletedAt).not.toBeNull();
@@ -237,9 +228,13 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
 
         // Registering recovery on a released tunnel returns recovery_required; recovering mints a fresh tunnel on the same DNS hostname.
-        Host.registerRecovery(box, { origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 } }),
+        Story.Host.registerRecovery(box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+        }),
         Story.ok({ status: "recovery_required" }),
-        Host.recoverTunnel(box, { origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 } }),
+        Story.Host.recoverTunnel(box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+        }),
         Story.response("fresh tunnel reuses original DNS hostname", (res) => {
           expect(res.status).toBe(200);
           const body = res.body as {
@@ -254,7 +249,9 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.do("snapshot Cloudflare call count", ({ ctx }) => {
           callsBeforeSecondRecover = ctx.cloudflare.calls.length;
         }),
-        Host.recoverTunnel(box, { origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 } }),
+        Story.Host.recoverTunnel(box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+        }),
         Story.ok(),
         Story.expect("no tunnel mutations on idempotent recovery", ({ ctx }) => {
           const ops = ctx.cloudflare.calls.slice(callsBeforeSecondRecover).map((c) => c.op);
@@ -263,7 +260,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
 
         // Forced deprovision disconnects active connectors and removes both tunnel and DNS.
-        Cloudflare.setConnections(box, 2),
+        Story.Cloudflare.setConnections(box, 2),
         Story.do("force deprovision active tunnel", (state) =>
           Effect.gen(function* () {
             const activeTunnelId = state.getLinkedHost(box).tunnelId!;
@@ -294,13 +291,15 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   it.effect(
     "enforces managed tunnel limits under concurrency, raises caps via T3 Chat plans, and honors manual DB overrides",
     () => {
-      const alice = User.ref("user_limits", { email: "limits@example.test" });
-      const concurrentHosts = Array.from({ length: 5 }, (_, idx) => Host.ref(`env-cap-${idx + 1}`));
-      const fourth = Host.ref("env-cap-pro-4");
-      const fifth = Host.ref("env-cap-override-5");
+      const alice = Story.User.ref("user_limits", { email: "limits@example.test" });
+      const concurrentHosts = Array.from({ length: 5 }, (_, idx) =>
+        Story.Host.ref(`env-cap-${idx + 1}`),
+      );
+      const fourth = Story.Host.ref("env-cap-pro-4");
+      const fifth = Story.Host.ref("env-cap-override-5");
 
       return story(
-        User.exists(alice),
+        Story.User.exists(alice),
 
         // Concurrent provisioning of 5 environments enforces default cap of 3.
         Story.do("race 5 concurrent provisions", ({ ctx }) =>
@@ -333,17 +332,21 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // T3 Chat link URL signs HMAC-SHA256 verifiable with raw Web Crypto.
-        User.createT3ChatLinkUrl(alice),
+        Story.User.createT3ChatLinkUrl(alice),
         Story.response("HMAC-signed T3 Chat link URL", (res) =>
           Effect.gen(function* () {
             expect(res.status).toBe(200);
             const url = new URL((res.body as { readonly url: string }).url);
             expect(`${url.origin}${url.pathname}`).toBe("https://t3.chat/link/t3code");
             const [payloadB64 = "", sigB64 = ""] = (url.searchParams.get("token") ?? "").split(".");
-            expect(yield* verifyHmacSha256Base64Url(TEST_T3CHAT_SECRET, payloadB64, sigB64)).toBe(
-              true,
-            );
-            expect(decodeBase64UrlJson(payloadB64)).toMatchObject({
+            expect(
+              yield* Crypto.verifyHmacSha256Base64Url(
+                Crypto.TEST_T3CHAT_SECRET,
+                payloadB64,
+                sigB64,
+              ),
+            ).toBe(true);
+            expect(Crypto.decodeBase64UrlJson(payloadB64)).toMatchObject({
               v: 1,
               sub: alice.userId,
               email: "limits@example.test",
@@ -352,10 +355,10 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // Linking T3 Chat pro plan raises the cap so a 4th environment provisions cleanly.
-        External.setT3ChatLink(alice, { email: "limits@t3.chat", plan: "pro" }),
-        User.getT3ChatLink(alice),
+        Story.External.setT3ChatLink(alice, { email: "limits@t3.chat", plan: "pro" }),
+        Story.User.getT3ChatLink(alice),
         Story.ok({ available: true, link: { email: "limits@t3.chat", plan: "pro" } }),
-        User.link(alice, fourth),
+        Story.User.link(alice, fourth),
         Story.expect("4th tunnel allocated under pro plan", ({ ctx }) => {
           expect(ctx.cloudflare.tunnels.size).toBe(4);
         }),
@@ -365,7 +368,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           Effect.gen(function* () {
             const nowIso = DateTime.formatIso(yield* DateTime.now);
             yield* Effect.promise(() =>
-              ctx.db.insert(relayManagedTunnelLimits).values({
+              ctx.db.insert(RelaySchema.relayManagedTunnelLimits).values({
                 userId: alice.userId,
                 maxTunnels: 4,
                 createdAt: nowIso,
@@ -396,7 +399,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // Unlinking T3 Chat forwards to T3 Chat with the shared secret.
-        User.unlinkT3Chat(alice),
+        Story.User.unlinkT3Chat(alice),
         Story.ok(),
         Story.expect("T3 Chat unlink forwarded", ({ ctx }) => {
           expect(ctx.http.t3ChatUnlinks).toEqual([alice.userId]);
@@ -409,28 +412,28 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     "reaps expired recoverable tunnels while skipping recent, other-stage, and legacy tunnels",
     () =>
       story(
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "tun-expired-down",
           suffix: "0000000000000001",
           status: "down",
           timestamp: "2026-08-25T10:00:00.000Z",
           recoveryEnabled: true,
         }),
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "tun-expired-inactive",
           suffix: "0000000000000002",
           status: "inactive",
           timestamp: "2026-08-25T10:00:00.000Z",
           recoveryEnabled: true,
         }),
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "tun-recent",
           suffix: "0000000000000003",
           status: "down",
           timestamp: "2026-08-25T11:58:00.000Z",
           recoveryEnabled: true,
         }),
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "tun-other-stage",
           suffix: "0000000000000004",
           status: "down",
@@ -438,7 +441,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           recoveryEnabled: true,
           nameOverride: "t3coderelay-managedendpoint-other-0000000000000004",
         }),
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "tun-legacy-skipped",
           suffix: "0000000000000005",
           status: "down",
@@ -465,14 +468,14 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         config: { legacyManagedEndpointCleanupMode: "enabled" },
       });
       return legacyStory(
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "legacy-recent",
           suffix: "1111111111111111",
           status: "down",
           timestamp: "2026-08-20T12:00:00.000Z",
           recoveryEnabled: false,
         }),
-        Cloudflare.seedManagedTunnel({
+        Story.Cloudflare.seedManagedTunnel({
           id: "legacy-old",
           suffix: "2222222222222222",
           status: "down",
@@ -484,8 +487,10 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           Effect.promise(() =>
             ctx.db
               .select()
-              .from(relayManagedEndpointAllocations)
-              .where(eq(relayManagedEndpointAllocations.environmentId, "env-legacy-old")),
+              .from(RelaySchema.relayManagedEndpointAllocations)
+              .where(
+                eq(RelaySchema.relayManagedEndpointAllocations.environmentId, "env-legacy-old"),
+              ),
           ).pipe(
             Effect.map((rows) => {
               expect(ctx.cloudflare.tunnels.get("legacy-old")?.deletedAt).not.toBeNull();
@@ -505,7 +510,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       config: { managedEndpointCleanupMode: "dry-run" },
     });
     return dryStory(
-      Cloudflare.seedManagedTunnel({
+      Story.Cloudflare.seedManagedTunnel({
         id: "dry-expired",
         suffix: "3333333333333333",
         status: "down",
@@ -521,7 +526,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
 
   it.effect("truncates reaper sweeps on Cloudflare 429 before attempting every wave", () =>
     story(
-      Cloudflare.seedManagedTunnels(
+      Story.Cloudflare.seedManagedTunnels(
         Array.from({ length: 12 }, (_, idx) => ({
           id: `rl-${idx + 1}`,
           suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
@@ -530,7 +535,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           recoveryEnabled: true,
         })),
       ),
-      Cloudflare.failTunnelOp("tunnel.delete", {
+      Story.Cloudflare.failTunnelOp("tunnel.delete", {
         cause: { _tag: "TooManyRequests", status: 429 },
       }),
       Story.reap({ truncated: true, deleted: 0 }),
@@ -544,7 +549,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   it.effect("rotates reaper attempt budgets across down and inactive statuses over sweeps", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
     return story(
-      Cloudflare.seedManagedTunnels(
+      Story.Cloudflare.seedManagedTunnels(
         (["down", "inactive"] as const).flatMap((status) =>
           Array.from({ length: limit }, (_, idx) => ({
             id: `${status}-${idx}`,
