@@ -180,7 +180,12 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
       },
     });
     if (result._tag === "Success" && selection.modelSelection) {
-      reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
+      reconcileAnswerModel(
+        ref,
+        selection.modelSelection,
+        result.value.sequence,
+        request.responseCapability === "live",
+      );
     }
     return result;
   });
