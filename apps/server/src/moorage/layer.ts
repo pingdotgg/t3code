@@ -7,6 +7,7 @@ import * as ArtifactKeeper from "./artifacts/ArtifactKeeper.ts";
 import * as ArtifactOrigin from "./artifacts/ArtifactOrigin.ts";
 import * as Artifacts from "./artifacts/Artifacts.ts";
 import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
+import * as Snaps from "./artifacts/Snaps.ts";
 import * as MoorageDatabase from "./MoorageDatabase.ts";
 
 const layerHooks = Layer.effect(
@@ -25,7 +26,7 @@ const layerCollecting = Layer.effectDiscard(
  * Everything Moorage Next keeps on the server itself. When its storage does not open, the server
  * starts without it: threads go on, and the calls that need it say why they can't answer.
  */
-export const layer = Layer.mergeAll(Artifacts.layer, layerHooks, layerCollecting).pipe(
+export const layer = Layer.mergeAll(Artifacts.layer, Snaps.layer, layerHooks, layerCollecting).pipe(
   Layer.provideMerge(ArtifactKeeper.layer),
   Layer.provideMerge(ArtifactStore.layer),
   Layer.provide(ArtifactOrigin.layer),

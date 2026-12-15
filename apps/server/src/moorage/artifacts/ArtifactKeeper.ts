@@ -125,6 +125,7 @@ const make = Effect.gen(function* () {
         attachmentId: source.file.type === "attachment" ? source.file.attachmentId : null,
         projectId: thread?.projectId ?? null,
         repositoryKey: thread === null ? null : yield* origin.repositoryKey(thread.projectId),
+        ...(source.facts && { facts: source.facts }),
       },
     });
     if (source.file.type === "attachment") {

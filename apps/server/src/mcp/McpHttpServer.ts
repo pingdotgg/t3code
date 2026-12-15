@@ -41,6 +41,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
+import * as SnapTools from "../moorage/artifacts/SnapTools.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1694,6 +1695,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadToolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
+  servedToolkitRegistration(SnapTools.SnapToolkit, SnapTools.layer),
   layerProjectRegistration,
   layerFeedbackToolkit,
   layerEnvironmentToolkit,

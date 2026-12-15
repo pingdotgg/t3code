@@ -27,6 +27,8 @@ export const ArtifactSource = Schema.Struct({
   makerThreadId: Schema.NullOr(ThreadId),
   runId: Schema.NullOr(RunId),
   messageId: Schema.NullOr(MessageId),
+  /** Where a Snap was taken, as its maker's app reported it. */
+  facts: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
 });
 export type ArtifactSource = typeof ArtifactSource.Type;
 
