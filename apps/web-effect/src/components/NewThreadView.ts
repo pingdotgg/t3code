@@ -125,6 +125,8 @@ import { GetSourceControlWriteAccess } from "../queries/GetSourceControlWriteAcc
 import { ListIgnoredFiles } from "../queries/ListIgnoredFiles.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { GetLinkedEnvironmentIds } from "../queries/GetLinkedEnvironmentIds.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { previewFilesOf } from "./preview/PreviewComposerInbox.ts";
@@ -1693,9 +1695,25 @@ const loadBalancingSendWarning = (m: Messages, pending: boolean, unreadableThrea
 const mentionedEnvironments = (model: NewThreadModel, mentions: ReadonlyArray<ThreadMention>) =>
   mentions.map((mention) => mention.environmentId ?? model.selectedEnvironmentId);
 
-/** apps/web's candidate filter: a machine can read every attached thread only if they're on it. */
-const readsEveryThread = (environmentId: EnvironmentId, threads: ReadonlyArray<EnvironmentId>) =>
-  threads.every((thread) => thread === environmentId);
+/**
+ * apps/web's environmentsReadingEveryThread: the candidates whose agent can read every attached
+ * thread. A machine holding all of them comes first; only without one does the draft's machine
+ * count through the machines it links to.
+ */
+export const machinesReadingEveryThread = (
+  candidates: ReadonlyArray<EnvironmentId>,
+  threads: ReadonlyArray<EnvironmentId>,
+  draftEnvironmentId: EnvironmentId,
+  linked: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<EnvironmentId> => {
+  const owners = candidates.filter((id) => threads.every((thread) => thread === id));
+  if (owners.length > 0) return owners;
+  return candidates.filter(
+    (id) =>
+      id === draftEnvironmentId &&
+      threads.every((thread) => thread === id || linked.includes(thread)),
+  );
+};
 
 /** The draft project's scoped key, or "" without one. */
 const draftProjectKey = (
@@ -2098,6 +2116,16 @@ export const NewThreadViewNoDeps = Html.component({
     catalog: {
       query: LiveComposerCatalog,
       args: ({ model }) => ({ environmentId: model.selectedEnvironmentId }),
+      restore: false,
+      dropPrevious: true,
+    },
+    // apps/web's useLinkedEnvironments for the draft's machine, whose agent reads linked threads.
+    draftLinks: {
+      query: GetLinkedEnvironmentIds,
+      args: ({ model, queries }) =>
+        offersLinkedEnvironments(Option.getOrNull(AsyncResult.value(queries.config)))
+          ? { environmentId: model.selectedEnvironmentId }
+          : undefined,
       restore: false,
       dropPrevious: true,
     },
@@ -2657,20 +2685,23 @@ export const NewThreadViewNoDeps = Html.component({
             }),
           );
         // apps/web's needsLoadBalancing: no machine is picked yet, so nothing is sent.
+        const linked = Option.getOrElse(AsyncResult.value($.queries.draftLinks), () => []);
+        const readers = (candidates: ReadonlyArray<EnvironmentId>) =>
+          machinesReadingEveryThread(candidates, threads, $.model.selectedEnvironmentId, linked);
         if (unbalanced) {
           const machines = projectEnvironments($.props, projectOf($.model, $.props, facts), false);
           return handBack(
             $.model.machineCheck === "checking",
-            threads.length > 0 &&
-              !machines.some((env) => readsEveryThread(env.environmentId, threads)),
+            threads.length > 0 && readers(machines.map((env) => env.environmentId)).length === 0,
           );
         }
         // apps/web's refreshBeforeSend: the machines that can read every attached thread are
         // checked again first. Attachments stay on the machine they were uploaded to.
         const args = machineCheckArgs($.model, $.props, facts, balancing, $.reads.now, true);
         if (args !== null && attachments.length === 0) {
+          const reading = readers(args.candidates.map((candidate) => candidate.environmentId));
           const candidates = args.candidates.filter((candidate) =>
-            readsEveryThread(candidate.environmentId, threads),
+            reading.includes(candidate.environmentId),
           );
           if (candidates.length === 0) return handBack(false, threads.length > 0);
           return $.evolve({ heldSend: { submission, moving: false }, error: null }).run(
@@ -5133,6 +5164,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
     Layer.mergeAll(
       LiveServerConfig.layer,
       LiveComposerCatalog.layer,
+      GetLinkedEnvironmentIds.layer,
       LiveWorktreeRepositories.layer,
       LiveVcsStatus.layer,
       LiveClientSettings.layer,

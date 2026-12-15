@@ -47,6 +47,7 @@ import {
   ReadDraftAttachments,
   RefreshWorktreeRepositories,
   RememberWorktreeChoice,
+  machinesReadingEveryThread,
 } from "./NewThreadView.ts";
 import { ProjectFileCopies } from "./newThread/AddProjectToMachineDialog.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
@@ -1434,4 +1435,19 @@ describe("NewThreadView", () => {
       }),
     );
   });
+});
+
+it("auto balance counts the draft machine's links when no machine holds every attached thread, as apps/web (#56052)", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const read = (
+    threads: ReadonlyArray<EnvironmentId>,
+    draft: EnvironmentId,
+    linked: ReadonlyArray<EnvironmentId>,
+  ) => machinesReadingEveryThread([local, remote], threads, draft, linked);
+  // A machine holding every thread wins, even when the draft's machine links to it.
+  assert.deepStrictEqual(read([remote], local, [remote]), [remote]);
+  assert.deepStrictEqual(read([local, remote], local, [remote]), [local]);
+  assert.deepStrictEqual(read([local, remote], local, []), []);
+  assert.deepStrictEqual(read([local, remote], remote, []), []);
 });
