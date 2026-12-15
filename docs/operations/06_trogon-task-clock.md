@@ -26,22 +26,34 @@ to other consumers with the administrator.
 
 ## Select the clock
 
-Install these entries in the server secret store under the environment's state directory.
-Use owner-only permissions for the files and directory. Keep credentials out of the URL.
+In the target environment, configure a [secret provider](../user/secrets.md)
+under **Settings → Secrets**. Store the complete multiline NATS `.creds` file
+for the mapped principal as one value in that provider. Make sure the server
+can read it unattended.
 
-| Secret file                     | Contents                                                      |
-| ------------------------------- | ------------------------------------------------------------- |
-| `secrets/trogon-nats-url.bin`   | A UTF-8 NATS endpoint such as `tls://broker.example.org:4222` |
-| `secrets/trogon-nats-creds.bin` | Raw NATS credentials file for this principal                  |
+Set these variables in the server environment (or `service.env` for an installed
+service). This example uses a 1Password provider created with the name `work`.
 
-Remote connections require TLS and credentials. For an isolated local test, a loopback
-`nats://` endpoint can run without credentials.
+```dotenv
+T3CODE_TASK_CLOCK=trogon
+T3CODE_TROGON_OWNER=west
+T3CODE_TROGON_NATS_URL=tls://broker.example.org:4222
+T3CODE_TROGON_NATS_CREDS_PROVIDER=work
+T3CODE_TROGON_NATS_CREDS_REF=op://vault/scheduler/credentials
+```
 
-Set `T3CODE_TASK_CLOCK=trogon` and `T3CODE_TROGON_OWNER=west` in the server
-environment and restart. Enabled timers are registered automatically. Check the next
+Use the provider ID (the key under `secretProviders` in the environment's
+`settings.json`) and a reference in that provider's format. Keep credential
+contents out of the URL and environment.
+Remote connections require TLS and credentials. For an isolated loopback test
+with `nats://127.0.0.1:4222`, omit both credential variables.
+
+Restart the server. Enabled timers are registered automatically. Check the next
 run in Scheduled Tasks and check server logs for scheduler retries. A saved change
 can take time to reach the scheduler. During an outage the server retries pending
-changes and keeps the local timer disabled.
+changes and keeps the local timer disabled. The resolver caches secret reads,
+including failed reads. Restart the server after rotating credentials or
+restoring access to the provider.
 
 Intervals follow the scheduler's fixed cadence. Fixed times use the server's IANA
 time zone. A delivery more than ten minutes late is recorded as missed. Exactly
@@ -49,9 +61,10 @@ ten minutes is still on time. On reconnection a backlog can contain several slot
 
 ## Switch back
 
-Set `T3CODE_TASK_CLOCK=local` and restart. Leave the original NATS secrets in place
-until cleanup completes. Local timers resume immediately and the server removes
-its external schedules in the background. Verify that a read-only query of
+Set `T3CODE_TASK_CLOCK=local` and restart. Keep the broker URL, provider,
+and secret reference available until cleanup completes. Local timers
+resume immediately and the server removes its external schedules in the
+background. Verify that a read-only query of
 `SELECT count(*) FROM trogon_task_schedules` in the environment's database returns
 zero before retiring the credentials or selecting another owner.
 

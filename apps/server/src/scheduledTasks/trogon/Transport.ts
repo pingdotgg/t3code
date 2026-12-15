@@ -4,17 +4,20 @@ import {
   credsAuthenticator,
   Match,
   type NatsConnection,
+  type NodeConnectionOptions,
 } from "@nats-io/transport-node";
-import { ScheduledTaskError } from "@t3tools/contracts";
+import { ScheduledTaskError, SecretReference } from "@t3tools/contracts";
+import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Env from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
+import { requireSettingsSecret } from "../../secrets/settingsSecretValue.ts";
 
 export type Config = { readonly owner: string };
 
@@ -41,16 +44,11 @@ export const readConfig = Effect.gen(function* () {
   Effect.catchTags({ ConfigError: () => error("Could not load the scheduler configuration.") }),
 );
 
-export const connect = Effect.fn("Trogon.connect")(function* ({ owner }: Config) {
-  if (!validOwner(owner)) return yield* error("Invalid scheduler owner.");
-  const secrets = yield* ServerSecretStore;
-  const [endpoint, credentials] = yield* Effect.all([
-    secrets.get("trogon-nats-url"),
-    secrets.get("trogon-nats-creds"),
-  ]).pipe(Effect.mapError(() => error("Could not read scheduler secrets.")));
-  const url = Option.isSome(endpoint)
-    ? URL.parse(new TextDecoder().decode(endpoint.value).trim())
-    : null;
+const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
+
+export const connectionOptions = Effect.gen(function* () {
+  const endpoint = yield* Env.String("T3CODE_TROGON_NATS_URL").pipe(Env.withDefault(""));
+  const url = URL.parse(endpoint.trim());
   if (
     !url ||
     !["nats:", "tls:"].includes(url.protocol) ||
@@ -61,24 +59,47 @@ export const connect = Effect.fn("Trogon.connect")(function* ({ owner }: Config)
     url.hash ||
     (url.pathname && url.pathname !== "/")
   ) {
-    return yield* error("Set trogon-nats-url to a NATS endpoint without credentials.");
+    return yield* error("Set T3CODE_TROGON_NATS_URL to a NATS endpoint without credentials.");
   }
+
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!local && Option.isNone(credentials)) {
-    return yield* error("Remote schedulers require trogon-nats-creds.");
+  const options: NodeConnectionOptions = {
+    servers: url.host,
+    ...(local && url.protocol === "nats:" ? { ignoreClusterUpdates: true } : { tls: {} }),
+  };
+  const provider = yield* Env.String("T3CODE_TROGON_NATS_CREDS_PROVIDER").pipe(Env.option);
+  const reference = yield* Env.String("T3CODE_TROGON_NATS_CREDS_REF").pipe(Env.option);
+  if (local && Option.isNone(provider) && Option.isNone(reference)) return options;
+
+  const credentials = decodeSecretReference({
+    provider: Option.getOrUndefined(provider),
+    reference: Option.getOrUndefined(reference),
+  });
+  if (Option.isNone(credentials)) {
+    return yield* error(
+      "Set both T3CODE_TROGON_NATS_CREDS_PROVIDER and T3CODE_TROGON_NATS_CREDS_REF.",
+    );
   }
+  const value = yield* requireSettingsSecret(yield* SecretResolver, credentials.value).pipe(
+    Effect.mapError(() =>
+      error("Could not resolve the scheduler credentials. Check Settings → Secrets."),
+    ),
+  );
+  // The NATS parser expects a newline after the last delimiter, which secret providers may trim.
+  const bytes = new TextEncoder().encode(value.replaceAll("\r\n", "\n").trimEnd() + "\n");
+  return { ...options, authenticator: credsAuthenticator(bytes) };
+}).pipe(
+  Effect.catchTags({
+    ConfigError: () => error("Could not load the scheduler connection settings."),
+  }),
+);
+
+export const connect = Effect.fn("Trogon.connect")(function* ({ owner }: Config) {
+  if (!validOwner(owner)) return yield* error("Invalid scheduler owner.");
+  const options = yield* connectionOptions;
   return yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () =>
-        connectNats({
-          servers: url.host,
-          name: `t3code_due_${owner}`,
-          ...(local && url.protocol === "nats:" ? { ignoreClusterUpdates: true } : { tls: {} }),
-          ...(Option.isSome(credentials)
-            ? { authenticator: credsAuthenticator(credentials.value) }
-            : {}),
-          timeout: 5_000,
-        }),
+      try: () => connectNats({ ...options, name: `t3code_due_${owner}`, timeout: 5_000 }),
       catch: () => error("Could not connect to the scheduler."),
     }),
     (nc) => Effect.promise(() => nc.close()),

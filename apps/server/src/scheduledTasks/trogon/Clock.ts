@@ -1,11 +1,11 @@
 import { ScheduledTaskError } from "@t3tools/contracts";
+import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { TaskClock, type Tasks, type OnOccurrence } from "../TaskClock.ts";
 import { deliver, interruptedDelivery } from "./Delivery.ts";
@@ -42,7 +42,7 @@ export const layer = Layer.effect(
           "Switch to the local clock and finish removing timers before changing scheduler owners.",
       });
     }
-    const secrets = yield* ServerSecretStore;
+    const secrets = yield* SecretResolver;
     const updates = yield* Queue.sliding<void>(1);
     const invalidate = Queue.offer(updates, undefined).pipe(Effect.asVoid);
     return TaskClock.of({
@@ -78,7 +78,7 @@ export const layer = Layer.effect(
           return yield* Transport.consume(nc, config, (delivery) =>
             deliver(sql, owner, tasks, onOccurrence, delivery, invalidate),
           ).pipe(Effect.raceFirst(reconcile));
-        }).pipe(Effect.provideService(ServerSecretStore, secrets), Effect.scoped, retry);
+        }).pipe(Effect.provideService(SecretResolver, secrets), Effect.scoped, retry);
         yield* forkParked(run);
       }),
     });

@@ -5,9 +5,17 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
-import { acceptsConsumer, handleDelivery, readConfig, type Delivery } from "./Transport.ts";
+import * as SecretResolverTestkit from "../../secrets/SecretResolver.testkit.ts";
+import {
+  acceptsConsumer,
+  connectionOptions,
+  handleDelivery,
+  readConfig,
+  type Delivery,
+} from "./Transport.ts";
 
 const config = { owner: "west" };
 
@@ -39,6 +47,58 @@ it.effect("requires an explicit owner token when opting in to Trogon", () =>
     yield* configured({ T3CODE_TASK_CLOCK: "trogon", T3CODE_TROGON_OWNER: "west.*" }).pipe(
       Effect.flip,
     );
+  }),
+);
+
+const local = { T3CODE_TROGON_NATS_URL: "nats://127.0.0.1:4222" };
+const remote = { T3CODE_TROGON_NATS_URL: "nats://broker.example.org:4222" };
+const credentials = {
+  T3CODE_TROGON_NATS_CREDS_PROVIDER: "work",
+  T3CODE_TROGON_NATS_CREDS_REF: "op://vault/scheduler/credentials",
+};
+
+const layerSecrets = SecretResolverTestkit.layerTest((references) =>
+  references.map(({ provider, reference }) =>
+    provider === credentials.T3CODE_TROGON_NATS_CREDS_PROVIDER &&
+    reference === credentials.T3CODE_TROGON_NATS_CREDS_REF
+      ? "fixture"
+      : undefined,
+  ),
+);
+
+const optionsFor = (env: Record<string, string>) =>
+  connectionOptions.pipe(
+    Effect.provide(
+      Layer.merge(ConfigProvider.layer(ConfigProvider.fromEnv({ env })), layerSecrets),
+    ),
+  );
+
+it.effect("requires a named credential and TLS outside loopback", () =>
+  Effect.gen(function* () {
+    const options = yield* optionsFor({ ...remote, ...credentials });
+    assert.equal(options.servers, "broker.example.org:4222");
+    assert.deepEqual(options.tls, {});
+    assert.isFunction(options.authenticator);
+    yield* optionsFor(remote).pipe(Effect.flip);
+
+    const loopback = yield* optionsFor(local);
+    assert.isTrue(loopback.ignoreClusterUpdates);
+    assert.isUndefined(loopback.authenticator);
+  }),
+);
+
+it.effect("rejects unsafe endpoints and never drops a configured credential on loopback", () =>
+  Effect.gen(function* () {
+    for (const env of [
+      {},
+      { T3CODE_TROGON_NATS_URL: "nats://user@localhost:4222" },
+      { T3CODE_TROGON_NATS_URL: "nats://localhost:4222?option=1" },
+      { ...local, T3CODE_TROGON_NATS_CREDS_PROVIDER: "work" },
+      { ...local, T3CODE_TROGON_NATS_CREDS_REF: credentials.T3CODE_TROGON_NATS_CREDS_REF },
+      { ...local, ...credentials, T3CODE_TROGON_NATS_CREDS_PROVIDER: "missing" },
+    ]) {
+      yield* optionsFor(env).pipe(Effect.flip);
+    }
   }),
 );
 
