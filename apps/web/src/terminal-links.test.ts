@@ -223,6 +223,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["src/lib.rs:/// Returns the sum", { text: "src/lib.rs", end: 10 }],
+    ["src/a.js://TODO: fix", { text: "src/a.js", end: 8 }],
+    ["src/my_lib.rs:/// Returns the sum", { text: "src/my_lib.rs", end: 13 }],
+    [
+      "./src/lib.rs:/// Returns the sum",
+      { text: "./src/lib.rs:///", end: 16, fallback: { text: "./src/lib.rs", end: 12 } },
+    ],
+    [
+      "/repo/src/main.rs://! Crate docs",
+      { text: "/repo/src/main.rs://", end: 20, fallback: { text: "/repo/src/main.rs", end: 17 } },
+    ],
+  ])("links the file of the grep match %s whose comment has no space", (line, link) => {
+    expect(extractTerminalLinks(line)[0]).toEqual({ kind: "path", start: 0, ...link });
+  });
+
+  it.each([
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
     ["[(https://example.com/docs).]", "https://example.com/docs"],
     ["(note: (./src/app.ts).)", "./src/app.ts"],
@@ -257,6 +273,7 @@ describe("extractTerminalLinks", () => {
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["render@", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"],
     [
       "    at main (",
       "file:///c%3A/my%20app/boom.mjs:10:15",
@@ -368,6 +385,17 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
+    ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
+    ["./app.log: 3: not found in cache", "./app.log"],
+    ["./app.log: 3: started", "./app.log"],
+  ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: line.indexOf(":") },
+    ]);
+  });
 
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
