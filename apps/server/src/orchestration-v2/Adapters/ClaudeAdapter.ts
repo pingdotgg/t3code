@@ -436,6 +436,8 @@ const CLAUDE_SUBAGENT_TRANSCRIPT_POLL = "1 second";
 const CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS = 10;
 // Claude Code can take about three seconds to register a shell as a movable task.
 const STEER_TOOL_GRACE_MS = 3_000;
+// The SDK's control requests have no timer of their own, and steer control waits on them uninterruptibly.
+const STEER_CONTROL_TIMEOUT = "15 seconds";
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
@@ -6279,6 +6281,8 @@ interface ActiveClaudeTurnContext {
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
       readonly appContextOffered: ReadonlyMap<string, string> | undefined;
       readonly appContextBefore: ReadonlyMap<string, string> | undefined;
+      // What the thread had delivered when the steer was offered, to roll back to after the turn.
+      readonly appContextSeen: ReadonlyMap<string, string> | undefined;
       // As offered, so Send now can offer it again at priority "now".
       readonly userMessage: SDKUserMessage;
     }
@@ -11460,6 +11464,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.appContextOffered === dropped.appContextOffered
           ) {
             context.appContextOffered = dropped.appContextBefore;
+          }
+          // The ended turn recorded the steer's notes as delivered.
+          if (
+            context.steersClosed &&
+            dropped.appContextOffered !== undefined &&
+            deliveredAppContext.get(context.nativeThreadId) === dropped.appContextOffered
+          ) {
+            deliveredAppContext.set(context.nativeThreadId, dropped.appContextSeen ?? new Map());
           }
           if (dropped.pdfReservation.delivered && !dropped.pdfReservation.refunded) {
             dropped.pdfReservation.refund();
@@ -16914,6 +16926,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pdfReservation,
               appContextOffered,
               appContextBefore,
+              appContextSeen: seenAppContext,
               userMessage,
             });
             yield* Ref.update(steeredTurns, (current) => {
@@ -16970,10 +16983,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               detail,
               payload: cause,
             });
+          const bounded = <A, E>(request: Effect.Effect<A, E>, detail: string) =>
+            request.pipe(
+              Effect.mapError(protocolError(detail)),
+              Effect.timeoutOrElse({
+                duration: STEER_CONTROL_TIMEOUT,
+                orElse: () => Effect.fail(protocolError(detail)("timed out")),
+              }),
+            );
+          // A later steer left out the app notes this one carries, so they would never arrive.
+          if (
+            input.action === "withdraw" &&
+            steer.appContextOffered !== undefined &&
+            [...context.pendingSteers.keys()].indexOf(uuid) < context.pendingSteers.size - 1
+          ) {
+            return yield* protocolError(
+              "This steer carries notes a later steer relies on. Remove the later steer first.",
+            )(undefined);
+          }
           const settle = Effect.gen(function* () {
-            const cancelled = yield* steer.liveQuery.query
-              .cancelAsyncMessage(uuid)
-              .pipe(Effect.mapError(protocolError("Claude could not take back the steer.")));
+            const cancelled = yield* bounded(
+              steer.liveQuery.query.cancelAsyncMessage(uuid),
+              "Claude could not take back the steer.",
+            );
             if (!cancelled) {
               // Claude already dequeued it. Finalization left it to us if the turn ended meanwhile.
               if (context.steersClosed && context.pendingSteers.delete(uuid)) {
@@ -17020,8 +17052,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.controlledSteers.add(nowUuid);
             const sendNow = Effect.gen(function* () {
               // Interrupt before offering, so the interrupt cannot cut off Claude's answer to the steer.
-              yield* steer.liveQuery.query.interrupt.pipe(
-                Effect.mapError(protocolError("Claude could not interrupt for the steer.")),
+              yield* bounded(
+                steer.liveQuery.query.interrupt,
+                "Claude could not interrupt for the steer.",
               );
               if (
                 context.steersClosed ||
@@ -17031,9 +17064,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* releaseDroppedSteer(context, nowUuid);
                 return;
               }
-              yield* steer.liveQuery.query
-                .offer(userMessage)
-                .pipe(Effect.mapError(protocolError("Claude could not send the steer now.")));
+              yield* bounded(
+                steer.liveQuery.query.offer(userMessage),
+                "Claude could not send the steer now.",
+              );
             });
             yield* sendNow.pipe(
               Effect.tapError(() => releaseDroppedSteer(context, nowUuid)),

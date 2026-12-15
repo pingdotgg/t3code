@@ -10,6 +10,7 @@ import {
 } from "../layout/workspace/workspace-selection-store";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -154,6 +155,7 @@ import {
   setFreshSessionPending,
   insertComposerDraftText,
   mergeComposerDraftContent,
+  waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
@@ -1530,45 +1532,83 @@ function ThreadDetailBody(
     const scope = threadScope.current.signal;
     const threadKey = selectedThreadKey;
     const draftKey = props.composerDraftKey;
+    if (action === "edit") {
+      if (draftKey === null) return;
+      // Text merged into a draft that voice input is filling makes it discard the transcript.
+      if (
+        voiceInputSession.ownerKey === draftKey &&
+        voiceInputBlocksSubmission(voiceInputSession.controller.currentState)
+      ) {
+        Dialog.alert(gt`Stop voice input before editing this steer.`);
+        return;
+      }
+    }
     setUnreadSteerBusyMessageId(item.messageId);
-    const result = await controlUnreadSteer({
-      environmentId: props.environmentId,
-      input: {
-        threadId: projectedItem.sourceThreadId,
-        messageId: item.messageId,
-        action: action === "send_now" ? "send_now" : "withdraw",
-      },
-    });
-    setUnreadSteerBusyMessageId(null);
-    // A failure reports through the command; a steer read meanwhile simply stays in the turn.
-    if (result._tag === "Failure" || action !== "edit") return;
-    if (result.value.outcome !== "withdrawn" || draftKey === null) return;
-    // Appends to whatever is already in the composer rather than replacing it.
-    const { content, droppedAttachmentCount } = withdrawnSteerDraftContent(item);
-    // The composer already shows the text when saving it fails; only a restart would lose it.
-    const saved = await mergeComposerDraftContent(draftKey, content).then(
-      () => true,
-      () => false,
-    );
-    if (!saved) {
-      Dialog.alert(
-        gt`Steer taken back`,
-        gt`Drafts are kept in this session, but could not be saved on this device.`,
+    const settle = async () => {
+      // Saved drafts load before the steer is taken back, so its text has somewhere to go.
+      if (action === "edit") {
+        const loaded = await waitForComposerDraftsLoaded().then(
+          () => true,
+          () => false,
+        );
+        if (!loaded) {
+          Dialog.alert(gt`Saved drafts could not be loaded. Try again.`);
+          return;
+        }
+      }
+      const result = await controlUnreadSteer({
+        environmentId: props.environmentId,
+        input: {
+          threadId: projectedItem.sourceThreadId,
+          messageId: item.messageId,
+          action: action === "send_now" ? "send_now" : "withdraw",
+        },
+      });
+      // A lost reply may hide a withdrawal that happened, so Edit keeps the text either way.
+      const lost = isAtomCommandOutcomeUnknown(result);
+      if (result._tag === "Failure" && !lost) {
+        if (!isAtomCommandInterrupted(result)) Dialog.alert(gt`Could not change the steer`);
+        return;
+      }
+      if (result._tag === "Success" && result.value.outcome === "already_read") {
+        Dialog.alert(gt`The agent already read this steer.`);
+        return;
+      }
+      if (action !== "edit" || draftKey === null) return;
+      if (result._tag === "Success" && result.value.outcome !== "withdrawn") return;
+      // Appends to whatever is already in the composer rather than replacing it.
+      const { content, droppedAttachmentCount } = withdrawnSteerDraftContent(item);
+      // The composer already shows the text when saving it fails; only a restart would lose it.
+      const saved = await mergeComposerDraftContent(draftKey, content).then(
+        () => true,
+        () => false,
       );
-    }
-    if (!scope.aborted && selectedThreadKey === threadKey) composerEditorRef.current?.focus();
-    if (droppedAttachmentCount > 0) {
-      Dialog.alert(
-        gt`Steer taken back`,
-        gt`${plural(
-          { count: droppedAttachmentCount },
-          {
-            one: "Its attachment was not restored. Attach it again before you send.",
-            other: part`Its ${{ count: droppedAttachmentCount }} attachments were not restored. Attach them again before you send.`,
-          },
-        )}`,
-      );
-    }
+      if (!scope.aborted && selectedThreadKey === threadKey) composerEditorRef.current?.focus();
+      // One alert: on Android a second one replaces the first.
+      const notes = [
+        ...(lost
+          ? [
+              gt`The connection dropped while taking the steer back. It may still reach the agent. Check the thread before you send this draft.`,
+            ]
+          : []),
+        ...(saved
+          ? []
+          : [gt`Drafts are kept in this session, but could not be saved on this device.`]),
+        ...(droppedAttachmentCount > 0
+          ? [
+              gt`${plural(
+                { count: droppedAttachmentCount },
+                {
+                  one: "Its attachment was not restored. Attach it again before you send.",
+                  other: part`Its ${{ count: droppedAttachmentCount }} attachments were not restored. Attach them again before you send.`,
+                },
+              )}`,
+            ]
+          : []),
+      ];
+      if (notes.length > 0) Dialog.alert(gt`Steer taken back`, notes.join("\n\n"));
+    };
+    await settle().finally(() => setUnreadSteerBusyMessageId(null));
   };
 
   const collapseComposer = () => {

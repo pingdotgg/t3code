@@ -15424,5 +15424,9 @@
     ]
   ],
   "5205b2c14ff2aeec": "Opcje sterowania",
-  "397bdfe23e4050e6": "Zatrzymuje to, co robi agent"
+  "397bdfe23e4050e6": "Zatrzymuje to, co robi agent",
+  "1756db41a46dea28": "Zatrzymaj wprowadzanie głosowe przed edycją tej wskazówki.",
+  "e2f7089776d11fe7": "Nie udało się zmienić wskazówki",
+  "0b1f6cb133020874": "Agent już przeczytał tę wskazówkę.",
+  "4ce81b182a321e91": "Połączenie zostało przerwane podczas wycofywania wskazówki. Może nadal dotrzeć do agenta. Sprawdź wątek, zanim wyślesz ten szkic."
 }

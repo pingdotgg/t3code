@@ -2901,7 +2901,7 @@ function renderFeedEntry(
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   projectedItem={message.projectedItem}
-                  busy={props.unreadSteerBusyMessageId === message.id}
+                  busy={props.unreadSteerBusyMessageId != null}
                   onAction={props.onUnreadSteerAction}
                   tintColor={iconSubtleColor}
                 />

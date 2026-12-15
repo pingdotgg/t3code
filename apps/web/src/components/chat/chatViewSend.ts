@@ -53,6 +53,7 @@ import {
   asKnownContextRecord,
   fileContextReference,
   imageContextReference,
+  isResponseContextRecord,
   reviewCommentContextId,
   reviewCommentContextReference,
   reviewCommentFromRecord,
@@ -176,14 +177,15 @@ export async function startFanoutThread(input: {
 
 /**
  * Puts a sent message's text, mentions, context and attachments (as `files`, in attachment order)
- * into a composer draft after any text already there. Returns the draft's new prompt.
+ * into a composer draft after any text already there. A reply comes back as the draft's reply when
+ * it has none. Returns the draft's new prompt and the names of attachments the draft had no room for.
  */
 export function restoreMessageToDraft(input: {
   readonly message: ChatMessage;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly threadId: ThreadId;
   readonly files: ReadonlyArray<File>;
-}): string {
+}): { readonly prompt: string; readonly unrestoredNames: ReadonlyArray<string> } {
   const { message, draftTarget, threadId, files } = input;
   const store = useComposerDraftStore.getState();
   const images: ComposerImageAttachment[] = [];
@@ -290,9 +292,19 @@ export function restoreMessageToDraft(input: {
       store.addReviewComment(draftTarget, comment, { appendReference: false });
     }
   }
-  store.addImages(draftTarget, images, { allowDuplicates: true });
-  store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
-  return nextPrompt;
+  const reply = message.context?.records.find(isResponseContextRecord);
+  if (reply !== undefined && store.getComposerDraft(draftTarget)?.replyTo == null) {
+    store.setReplyTo(draftTarget, reply);
+  }
+  const addedImageIds = new Set(store.addImages(draftTarget, images, { allowDuplicates: true }));
+  const addedFileIds = new Set(
+    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true }).addedIds,
+  );
+  const unrestoredNames = [
+    ...images.filter((image) => !addedImageIds.has(image.id)),
+    ...restoredFiles.filter((file) => !addedFileIds.has(file.id)),
+  ].map((attachment) => attachment.name);
+  return { prompt: nextPrompt, unrestoredNames };
 }
 
 /**
@@ -388,7 +400,7 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const nextPrompt = restoreMessageToDraft({
+    const { prompt: nextPrompt } = restoreMessageToDraft({
       message,
       draftTarget,
       threadId: input.threadId,

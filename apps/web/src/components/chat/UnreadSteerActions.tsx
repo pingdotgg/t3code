@@ -4,6 +4,11 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 
@@ -16,6 +21,7 @@ import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import type { ChatMessage } from "../../types";
+import { isResponseContextRecord } from "../../lib/composerContextRecords";
 import { prepareRevertedMessageAttachments } from "../ChatView.logic";
 import { toastManager } from "../ui/toast";
 import { restoreMessageToDraft } from "./chatViewSend";
@@ -61,17 +67,46 @@ export function UnreadSteerActions({
   const threadId = threadRef.threadId;
   const messageId = item.messageId;
 
-  // A failure toasts through the command; a steer read meanwhile simply stays in the turn.
-  const run = async (action: "withdraw" | "send_now") => {
-    setBusy(true);
+  const showError = (title: string, description?: string) =>
+    toastManager.add({ type: "error", title, ...(description ? { description } : {}) });
+
+  // `lost` means the reply never came back, so the steer may or may not have been taken back.
+  const controlSteer = async (action: "withdraw" | "send_now") => {
     const result = await control({ environmentId, input: { threadId, messageId, action } });
-    setBusy(false);
-    return result._tag === "Success" ? result.value.outcome : null;
+    if (result._tag === "Success") {
+      if (result.value.outcome === "already_read") {
+        toastManager.add({ type: "info", title: gt`The agent already read this steer.` });
+      }
+      return result.value.outcome;
+    }
+    if (isAtomCommandOutcomeUnknown(result)) return "lost" as const;
+    if (!isAtomCommandInterrupted(result)) {
+      showError(
+        gt`Could not change the steer`,
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
+      );
+    }
+    return null;
   };
 
-  // Attachments are prepared and checked first: a failure leaves the steer where it was.
+  // One action at a time: the whole Edit, attachment download included, holds the row.
+  const exclusive = (task: () => Promise<unknown>) => async () => {
+    if (busy) return;
+    setBusy(true);
+    await task().finally(() => setBusy(false));
+  };
+
+  // Everything that can fail runs before the withdrawal, so a failure leaves the steer in place.
   const edit = async () => {
-    const showError = (title: string) => toastManager.add({ type: "error", title });
+    // A steer restored behind a queued message's edit draft could replace that edit later.
+    if (isEditingQueuedRun(threadRef)) {
+      return showError(gt`Finish editing the queued message first.`);
+    }
+    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const reply = message.context?.records.find(isResponseContextRecord);
+    if (reply && draft?.replyTo != null && draft.replyTo.contextId !== reply.contextId) {
+      return showError(gt`Remove the reply from the composer first.`);
+    }
     let files: File[] = [];
     if (message.attachments !== undefined && message.attachments.length > 0) {
       const connection = readPreparedConnection(environmentId);
@@ -87,9 +122,9 @@ export function UnreadSteerActions({
       } catch (error) {
         return showError(thrownErrorMessage(error, m) ?? String(error));
       }
-      const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+      const current = useComposerDraftStore.getState().getComposerDraft(threadRef);
       if (
-        (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+        (current?.images.length ?? 0) + (current?.files.length ?? 0) + files.length >
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS
       ) {
         return showError(
@@ -99,11 +134,29 @@ export function UnreadSteerActions({
         );
       }
     }
-    if ((await run("withdraw")) !== "withdrawn") return;
-    const prompt = restoreMessageToDraft({ message, draftTarget: threadRef, threadId, files });
-    // The thread's draft is behind a queued message's edit draft until that edit ends.
-    if (!isEditingQueuedRun(threadRef)) {
-      composerHandleRef?.current?.resetCursorState({ prompt, cursor: prompt.length });
+    const outcome = await controlSteer("withdraw");
+    if (outcome !== "withdrawn" && outcome !== "lost") return;
+    const { prompt, unrestoredNames } = restoreMessageToDraft({
+      message,
+      draftTarget: threadRef,
+      threadId,
+      files,
+    });
+    composerHandleRef?.current?.resetCursorState({ prompt, cursor: prompt.length });
+    if (outcome === "lost") {
+      toastManager.add({
+        type: "warning",
+        title: gt`The connection dropped while taking the steer back`,
+        description: gt`It may still reach the agent. Check the thread before you send this draft.`,
+      });
+    }
+    // Something added to the composer while the steer was taken back can fill the last slots.
+    if (unrestoredNames.length > 0) {
+      showError(
+        m(
+          msg`${{ names: unrestoredNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+        ),
+      );
     }
   };
 
@@ -113,21 +166,21 @@ export function UnreadSteerActions({
         label={gt`Stop what the agent is doing and have it read this now`}
         disabled={busy}
         data-unread-steer-action="send-now"
-        onClick={() => void run("send_now")}
+        onClick={() => void exclusive(() => controlSteer("send_now"))()}
       />
       <EditInComposerButton
         label={gt`Edit in the composer`}
         aria-label={gt`Edit steer`}
         disabled={busy}
         data-unread-steer-action="edit"
-        onClick={() => void edit()}
+        onClick={() => void exclusive(edit)()}
       />
       <RemoveButton
         label={gt`Remove before the agent reads it`}
         aria-label={gt`Remove steer`}
         disabled={busy}
         data-unread-steer-action="remove"
-        onClick={() => void run("withdraw")}
+        onClick={() => void exclusive(() => controlSteer("withdraw"))()}
       />
     </span>
   );
