@@ -10039,6 +10039,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("does not blame the push on a failed hook of a Git its own hook ran", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const repo = yield* repoToPush();
+        yield* git(repo.cwd, ["push", "origin", "topic"]);
+        yield* git(repo.cwd, ["commit", "--amend", "-m", "Diverged"]);
+        const nested = yield* makeTmpDir("git-nested-");
+        yield* initRepoWithCommit(nested);
+        NodeFS.writeFileSync(
+          NodePath.join(nested, ".git", "hooks", "pre-push"),
+          "#!/bin/sh\nexit 7\n",
+          {
+            mode: 0o755,
+          },
+        );
+        const remote = yield* git(repo.cwd, ["remote", "get-url", "origin"]);
+        NodeFS.writeFileSync(
+          NodePath.join(repo.cwd, ".git", "hooks", "pre-push"),
+          `#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ngit -C '${nested}' push --dry-run '${remote}' HEAD:refs/heads/check || true\nexit 0\n`,
+          { mode: 0o755 },
+        );
+
+        const error = yield* repo.driver
+          .execute({
+            operation: "GitVcsDriver.test.push",
+            cwd: repo.cwd,
+            args: ["push", "origin", "topic"],
+            pushes: true,
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(error, { reason: "push_rejected_non_fast_forward" });
+      }),
+    );
+
     it.effect("finds the hooks from a folder inside the checkout", () =>
       Effect.gen(function* () {
         const repo = yield* repoToPush();

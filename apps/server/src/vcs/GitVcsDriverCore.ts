@@ -705,7 +705,7 @@ function watchPrePushHook(progress: GitVcsDriver.ExecuteGitProgress | undefined)
     progress: {
       ...progress,
       onHookFinished: (hook) => {
-        if (hook.hookName === "pre-push" && hook.exitCode !== 0) {
+        if (hook.hookName === "pre-push" && !hook.nested && hook.exitCode !== 0) {
           const status = hook.exitCode === null ? "failed" : `exited with status ${hook.exitCode}`;
           failedDetail = `The pre-push hook ${status}. Push this branch from a terminal to see its output.`;
         }
@@ -934,7 +934,12 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     prefix: `t3code-git-trace2-${process.pid}-`,
     suffix: ".json",
   });
-  const hookStartByChildKey = new Map<string, { hookName: string; startedAtMs: number }>();
+  const hookStartByChildKey = new Map<
+    string,
+    { hookName: string; startedAtMs: number; nested: boolean }
+  >();
+  // The command's own session writes the first record; Git sessions its hooks start come later.
+  let commandSid: string | undefined;
   const traceTailState = yield* Ref.make<TraceTailState>({
     processedChars: 0,
     remainder: "",
@@ -956,6 +961,8 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     }
 
     const event = traceRecord.success.event;
+    const sid = traceRecord.success.sid;
+    commandSid ??= typeof sid === "string" ? sid : undefined;
     const childKey = trace2ChildKey(traceRecord.success);
     if (childKey === null) {
       return;
@@ -973,7 +980,11 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
         return;
       }
       const now = yield* DateTime.now;
-      hookStartByChildKey.set(childKey, { hookName, startedAtMs: DateTime.toEpochMillis(now) });
+      hookStartByChildKey.set(childKey, {
+        hookName,
+        startedAtMs: DateTime.toEpochMillis(now),
+        nested: sid !== commandSid,
+      });
       yield* addCurrentSpanEvent("git.hook.started", {
         hookName,
       });
@@ -999,6 +1010,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
           hookName: started.hookName,
           exitCode,
           durationMs,
+          nested: started.nested,
         });
       }
     }
