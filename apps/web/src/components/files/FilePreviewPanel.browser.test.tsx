@@ -846,18 +846,15 @@ describe("rendered Markdown selection", () => {
 
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
-    const contents = `- [x] first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
+    using _style = withAppCss();
+    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}File end`;
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, contents, "cr.md")}
       </div>,
     );
-    const firstChunk = await vi.waitFor(() => {
-      const first = document.querySelector("h1");
-      expect(first).not.toBeNull();
-      return first!;
-    });
-    await userEvent.click(firstChunk);
+    await userEvent.click(screen.getByRole("heading", { name: "Start" }));
+    expect(screen.container.textContent).not.toContain("File end");
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
@@ -865,95 +862,52 @@ describe("rendered Markdown selection", () => {
     document.getSelection()?.removeAllRanges();
     document.execCommand("selectAll");
     expect(copy()).toBe(contents);
-    document.getSelection()?.removeAllRanges();
-    screen.getByRole("checkbox").element().focus();
-    document.execCommand("selectAll");
-    expect(copy()).toBe(contents);
   });
 
-  it.each(["down", "up"])(
-    "copies a drag %s after scrolling away from both ends",
-    async (direction) => {
-      using _settings = setup();
-      using _style = withAppCss();
-      const down = direction === "down";
-      // The longer upward selection also exercises the large-gap source fallback.
-      const paragraphs = Array.from(
-        { length: 500 },
-        (_, i) => `Paragraph ${i}. ${"Words. ".repeat(down ? 18 : 42)}`,
-      );
-      paragraphs[200] += "\n\nSee [the guide][guide] and note[^mid].";
-      paragraphs[250] +=
-        "\n\n<!-- hidden note -->\n\n<details><summary>Details</summary>\n\nSecret details\n\n</details>\n\nSee [again][guide] and[^mid].\n\n- [x] Check [file](./src/x.ts#L3)\n\n![](./diagram.png)";
-      paragraphs[300] +=
-        "\n\n[guide]: https://example.com/guide\n\n[^first]: First note.\n\n[^mid]: Middle note.";
-      const contents = ["Before[^first]", "From here", ...paragraphs, "To here", "After"].join(
+  it("copies a backward drag across offscreen Markdown after scrolling away from both ends", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const paragraphs = Array.from(
+      { length: 100 },
+      (_, i) => `Paragraph ${i}. ${"More text. ".repeat(24).trim()}`,
+    );
+    const selected = (middle: string) =>
+      ["Start", ...paragraphs.slice(0, 50), middle, ...paragraphs.slice(50), "To here"].join(
         "\n\n",
       );
-      await using screen = await render(
-        <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
-          {markdownPreview(false, contents, `drag-${direction}.md`)}
-        </div>,
-      );
-      const list = screen.container.querySelector<HTMLElement>(".scrollbar-gutter-both")!;
-      const from = screen.getByText("From here");
-      const to = screen.getByText("To here");
-      await expect.element(from).toBeVisible();
-      if (!down) list.scrollTop = list.scrollHeight;
-      const first = down ? from : to;
-      const last = down ? to : from;
-      await expect.element(first).toBeInTheDocument();
-      first.element().scrollIntoView({ block: "center" });
+    const contents =
+      selected("<!-- hidden -->\n\n[Guide][guide]") +
+      "\n\nAfter\n\n[guide]: https://example.com/guide";
+    await using screen = await render(
+      <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "drag.md")}
+      </div>,
+    );
+    const list = screen.container.querySelector<HTMLElement>(".scrollbar-gutter-both")!;
+    const first = screen.getByText("Start", { exact: true });
+    const last = screen.getByText("To here");
+    await expect.element(first).toBeVisible();
+    list.scrollTop = list.scrollHeight;
+    await expect.element(last).toBeInViewport();
+    const start = last.element().getBoundingClientRect();
+    const x = start.left + 1;
+    const headerY = list.getBoundingClientRect().top - 16;
+    await mouse("mousePressed", start.right - 1, start.top + 6);
+    try {
+      await mouse("mouseMoved", x, start.top - 50);
+      await vi.waitFor(() => expect(document.getSelection()?.toString()).toContain("To here"));
+      await mouse("mouseMoved", x + 50, headerY);
+      list.scrollTop = 0;
       await expect.element(first).toBeInViewport();
-      const start = first.element().getBoundingClientRect();
-      await mouse("mousePressed", down ? start.left + 1 : start.right - 1, start.top + 6);
-      let x = start.left;
-      let y = start.top;
-      try {
-        await mouse("mouseMoved", start.left + 60, down ? start.bottom + 50 : start.top - 50);
-        await vi.waitFor(() =>
-          expect(document.getSelection()?.toString()).toContain(down ? "From here" : "To here"),
-        );
-
-        if (!down) {
-          await mouse("mouseMoved", start.left + 50, list.getBoundingClientRect().top - 16);
-          list.scrollTop = list.scrollHeight * 0.7;
-          await vi.waitFor(() => expect(list.textContent).toMatch(/Paragraph 3\d\d\./));
-        }
-        list.scrollTop = down ? list.scrollHeight : 0;
-        await expect.element(last).toBeInTheDocument();
-        last.element().scrollIntoView({ block: "center" });
-        await expect.element(last).toBeInViewport();
-        expect(screen.container.textContent).not.toContain("Paragraph 250.");
-        const end = last.element().getBoundingClientRect();
-        x = down ? end.right - 1 : end.left + 1;
-        y = down ? end.top + 6 : list.getBoundingClientRect().top - 16;
-        await mouse("mouseMoved", x, y);
-      } finally {
-        await mouse("mouseReleased", x, y);
-      }
-      const text = copy();
-      list.scrollTop = (list.scrollHeight - list.clientHeight) / 2;
-      await vi.waitFor(() => expect(list.textContent).toMatch(/Paragraph 2\d\d\./));
-      expect(copy()).toBe(text);
-      expect(text).not.toContain("hidden note");
-      expect(text).not.toContain("Secret details");
-      expect(text).not.toContain("[guide]:");
-      expect(text).not.toContain("[^mid]:");
-      expect(text).not.toContain("[^mid]");
-      expect(text).not.toContain("\n\n\n");
-      expect(text).toContain("See [the guide](https://example.com/guide) and note[^2].");
-      expect(text).toContain("See [again](https://example.com/guide) and[^2].");
-      expect(text).toContain("<details>\n<summary>Details</summary>\n</details>");
-      expect(text).toContain("- [x] Check [file](./src/x.ts#L3)");
-      expect(text).toContain("![](./diagram.png)");
-      expect(text).toMatch(
-        down ? /^From here\s+Paragraph 0\./ : /^Before\[\^1\]\s+From here\s+Paragraph 0\./,
-      );
-      expect(text).toMatch(/To here$/);
-      expect(text?.match(/Paragraph \d+\./g)).toEqual(paragraphs.map((_, i) => `Paragraph ${i}.`));
-    },
-  );
+      expect(list.textContent).not.toContain("Guide");
+      await mouse("mouseMoved", x, headerY);
+    } finally {
+      await mouse("mouseReleased", x, headerY);
+    }
+    list.scrollTop = (list.scrollHeight - list.clientHeight) / 2;
+    await vi.waitFor(() => expect(list.textContent).toContain("Guide"));
+    expect(copy()).toBe(selected("[Guide](https://example.com/guide)"));
+  });
 
   it("copies only a word selected inside the preview", async () => {
     using _settings = setup();

@@ -1,5 +1,9 @@
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { prepareMarkdownChunk, splitMarkdown } from "@t3tools/shared/markdownChunks";
+import {
+  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  prepareMarkdownChunk,
+  splitMarkdown,
+} from "@t3tools/shared/markdownChunks";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { expect, it } from "vite-plus/test";
 import { wordsHast } from "~/markdown/wordsHast";
@@ -197,22 +201,23 @@ it("uses the file preview lookup IDs for both directions of a footnote link", ()
   });
 });
 
-it("keeps code literal and preserves CRLF paragraph boundaries around rendered parts of a large copy", () => {
-  const code =
-    "```java\r\nList<String> names; // arr[i] { [key: string]: T } [^example]\r\n```\r\n";
-  const filler = code.repeat(100) + "\r";
-  const chunks = [
-    ...Array.from({ length: 30 }, () => ({ text: filler, lines: 301 })),
-    { text: "<!-- hidden -->\r\n\r\nVisible\r\n\r", lines: 4 },
-    { text: "Next\r\n\r", lines: 2 },
-  ];
+it("keeps document footnote numbers when copying source chunks in a large selection", () => {
+  const pad = "x".repeat(LARGE_MARKDOWN_CHUNK_MAX_CHARS / 2);
+  const source = [
+    "First[^a].",
+    pad,
+    "Visible<!-- hidden -->",
+    pad,
+    "Next[^b].",
+    "[^a]: First.",
+    "[^b]: Second.",
+  ].join("\r\n\r\n");
+  const file = splitMarkdown(source, 1);
   const text = copyMarkdownGap({
-    chunks,
-    start: 0,
-    end: chunks.length,
-    definitions: "[unused]: https://example.org",
-    render: (source) => renderedMarkdownText(source, false, { cwd: "/repo", dir: "/repo" }).trim(),
+    ...file,
+    start: 1,
+    end: file.chunks.length,
+    render: (chunk) => renderedMarkdownText(chunk, false, { cwd: "/repo", dir: "/repo" }).trim(),
   });
-  expect(text.startsWith(code)).toBe(true);
-  expect(text.endsWith("Visible\r\n\r\nNext")).toBe(true);
+  expect(text.split(pad)).toEqual(["", "\r\n\r\nVisible\r\n\r\n", "\r\n\r\nNext[^2]."]);
 });
