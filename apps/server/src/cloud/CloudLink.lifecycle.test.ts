@@ -672,6 +672,30 @@ describe("releaseManagedTunnelOnShutdown", () => {
     },
   );
 
+  // regression: a revoked link reads as off in Settings, so its connector must not start on launch
+  it.effect("does not start a connector for a revoked link", () => {
+    const configJson =
+      '{"providerKind":"cloudflare_tunnel","connectorToken":"existing-token","tunnelId":"existing-tunnel"}';
+    const { store } = makeMemorySecretStore([
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [CLOUD_LINK_REVOKED, "true"],
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, configJson],
+      [
+        CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+        `{"config":${configJson},"origin":{"localHttpHost":"127.0.0.1","localHttpPort":3773}}`,
+      ],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.linkState()).toMatchObject({ linkRevoked: true });
+      expect(yield* link.startManagedTunnelIfOriginConfirmed("http://127.0.0.1:3773")).toBe(false);
+      expect(applyConfigCalls).toEqual([]);
+    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
+  });
+
   it.effect.each([
     { name: "missing", marker: undefined, origin: "http://127.0.0.1:3773" },
     {
