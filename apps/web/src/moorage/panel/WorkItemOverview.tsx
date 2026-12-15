@@ -198,7 +198,8 @@ function FinishedWhen({ row }: { readonly row: WorkRowView }) {
   const lines = row.detail?.acceptance ?? [];
   if (lines.length === 0) return null;
   const { proved, of } = provedLines(row);
-  const started = !notStarted(row);
+  // A landing can come before anybody marked the item started.
+  const started = !notStarted(row) || proved > 0;
   return (
     <Section
       title={row.kind === "bug" ? "Fixed when" : "Finished when"}

@@ -12,7 +12,7 @@ import { PanelHeader } from "./PanelHeader";
 import { itemKey, itemName } from "./workItem";
 import { isBare, NothingWritten, WorkItemFolds, WorkItemMain } from "./WorkItemOverview";
 import { WorkItemStrip } from "./WorkItemStrip";
-import { DecideDialog, EditDialog, MilestoneDialog } from "./WorkDialogs";
+import { confirmDone, DecideDialog, EditDialog, MilestoneDialog } from "./WorkDialogs";
 import { useMayChangeWork, useWholeRow } from "./workActions";
 import { usePlaces, WorkItemWhere, type WhereActions } from "./WorkItemWhere";
 
@@ -44,6 +44,10 @@ function ItemMenu({
           Milestone…
         </MenuItem>
         {rejects ? <MenuItem onClick={() => onOpen("reject")}>Reject…</MenuItem> : null}
+        {/* Until releases are followed, a merged item would otherwise never reach Done. */}
+        {row.state === "landed" || row.state === "on_dev" ? (
+          <MenuItem onClick={() => void confirmDone(row)}>Mark done</MenuItem>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

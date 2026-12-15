@@ -50,6 +50,7 @@ export function progressUnder(rows: ReadonlyArray<WorkRowView>) {
 }
 
 export function timeAgo(hours: number): string {
+  if (hours < 1) return "just now";
   const [count, unit] = hours < 24 ? [hours, "hour"] : [Math.round(hours / 24), "day"];
   return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }

@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { MoorageWorkItem } from "@t3tools/contracts";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -37,11 +37,19 @@ import {
   type Kept,
 } from "./workActions";
 
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+/** A labelled field; a function child gets the id its input takes, so the label names it. */
+function Field({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode | ((id: string) => ReactNode);
+}) {
+  const id = useId();
   return (
     <div className="flex flex-col gap-1.5">
-      <Label>{label}</Label>
-      {children}
+      <Label htmlFor={typeof children === "function" ? id : undefined}>{label}</Label>
+      {typeof children === "function" ? children(id) : children}
     </div>
   );
 }
@@ -140,12 +148,15 @@ export function DecideDialog({
         </DialogHeader>
         <DialogPanel>
           <Field label={accept ? "In your words, why yes" : "Why not (optional)"}>
-            <Textarea
-              autoFocus
-              value={words}
-              onChange={(event) => setWords(event.target.value)}
-              placeholder={accept ? "Yes, build this first." : "Not needed any more."}
-            />
+            {(id) => (
+              <Textarea
+                id={id}
+                autoFocus
+                value={words}
+                onChange={(event) => setWords(event.target.value)}
+                placeholder={accept ? "Yes, build this first." : "Not needed any more."}
+              />
+            )}
           </Field>
           <Problem text={problem} />
         </DialogPanel>
@@ -284,7 +295,13 @@ export function EditDialog({
         <DialogPanel>
           <div className="flex flex-col gap-3">
             <Field label="Title">
-              <Input value={shown.title} onChange={(event) => set({ title: event.target.value })} />
+              {(id) => (
+                <Input
+                  id={id}
+                  value={shown.title}
+                  onChange={(event) => set({ title: event.target.value })}
+                />
+              )}
             </Field>
             <div className="grid grid-cols-3 gap-3">
               <Choice
@@ -307,38 +324,53 @@ export function EditDialog({
               />
             </div>
             <Field label={row.kind === "bug" ? "What happens" : "Why"}>
-              <Textarea
-                value={shown.statement}
-                onChange={(event) => set({ statement: event.target.value })}
-              />
+              {(id) => (
+                <Textarea
+                  id={id}
+                  value={shown.statement}
+                  onChange={(event) => set({ statement: event.target.value })}
+                />
+              )}
             </Field>
             <Field label={row.kind === "bug" ? "What should happen" : "What you get"}>
-              <Textarea
-                value={shown.outcome}
-                onChange={(event) => set({ outcome: event.target.value })}
-              />
+              {(id) => (
+                <Textarea
+                  id={id}
+                  value={shown.outcome}
+                  onChange={(event) => set({ outcome: event.target.value })}
+                />
+              )}
             </Field>
             <Field label="Requirements, one a line">
-              <Textarea
-                value={shown.requirements}
-                onChange={(event) => set({ requirements: event.target.value })}
-              />
+              {(id) => (
+                <Textarea
+                  id={id}
+                  value={shown.requirements}
+                  onChange={(event) => set({ requirements: event.target.value })}
+                />
+              )}
             </Field>
             {row.kind === "feature" ? null : (
               <Field
                 label={row.kind === "bug" ? "Fixed when, one a line" : "Finished when, one a line"}
               >
-                <Textarea
-                  value={shown.acceptance}
-                  onChange={(event) => set({ acceptance: event.target.value })}
-                />
+                {(id) => (
+                  <Textarea
+                    id={id}
+                    value={shown.acceptance}
+                    onChange={(event) => set({ acceptance: event.target.value })}
+                  />
+                )}
               </Field>
             )}
             <Field label={row.kind === "bug" ? "How it is fixed" : "How it is built"}>
-              <Textarea
-                value={shown.approach}
-                onChange={(event) => set({ approach: event.target.value })}
-              />
+              {(id) => (
+                <Textarea
+                  id={id}
+                  value={shown.approach}
+                  onChange={(event) => set({ approach: event.target.value })}
+                />
+              )}
             </Field>
             {kept?.stale ? (
               <div
@@ -468,12 +500,15 @@ export function NewItemDialog({
               )}
             </div>
             <Field label="Title">
-              <Input
-                autoFocus
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="What it does, in a sentence"
-              />
+              {(id) => (
+                <Input
+                  id={id}
+                  autoFocus
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="What it does, in a sentence"
+                />
+              )}
             </Field>
             {projects.length > 1 ? (
               <Choice label="Area" value={area} options={areaOptions(areas)} onChange={setArea} />
@@ -490,7 +525,13 @@ export function NewItemDialog({
               />
             ) : null}
             <Field label={kind === "bug" ? "What happens" : "Why"}>
-              <Textarea value={statement} onChange={(event) => setStatement(event.target.value)} />
+              {(id) => (
+                <Textarea
+                  id={id}
+                  value={statement}
+                  onChange={(event) => setStatement(event.target.value)}
+                />
+              )}
             </Field>
             <Problem text={problem} />
           </div>
@@ -570,7 +611,14 @@ export function MilestoneDialog({
             />
             {value === "new" ? (
               <Field label="Its title">
-                <Input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} />
+                {(id) => (
+                  <Input
+                    id={id}
+                    autoFocus
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                  />
+                )}
               </Field>
             ) : null}
             <Problem text={problem} />
