@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query, nlink, or fsync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -23,7 +23,6 @@ import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import { isProcessAlive } from "../serverRuntimeState.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
   "DatabaseMissingError",
@@ -260,70 +259,17 @@ export const sameDatabase = (a: FileSystem.File.Info, b: FileSystem.File.Info) =
 
 const OFFLINE_CACHE_MIN_KIB = 64 * 1024;
 const OFFLINE_CACHE_MAX_KIB = 512 * 1024;
-const OFFLINE_MMAP_BYTES = 2 * 1024 * 1024 * 1024;
 
-const offlineCacheKiB = () =>
-  Math.min(
+// Offline repair holds the only connection, so it can trade memory and per-commit syncs for speed.
+// temp_store stays on disk: VACUUM builds its whole temp copy there.
+const applyOfflinePragmas = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* sql`PRAGMA synchronous = NORMAL`;
+  const cacheKiB = Math.min(
     OFFLINE_CACHE_MAX_KIB,
     Math.max(OFFLINE_CACHE_MIN_KIB, Math.floor(NodeOS.totalmem() / 1024 / 8)),
   );
-
-const offlineThreads = () => Math.min(8, Math.max(1, NodeOS.availableParallelism()));
-
-const applyOfflinePragmas = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  options: {
-    readonly synchronous: "OFF" | "NORMAL";
-    readonly mmap: boolean;
-    readonly journalOff?: boolean;
-  },
-) {
-  if (options.journalOff) yield* sql`PRAGMA main.journal_mode = OFF`;
-  yield* sql.unsafe(`PRAGMA synchronous = ${options.synchronous}`);
-  yield* sql.unsafe(`PRAGMA cache_size = -${offlineCacheKiB()}`);
-  yield* sql.unsafe(`PRAGMA threads = ${offlineThreads()}`);
-  const arch = yield* HostProcess.Architecture;
-  if (options.mmap && arch !== "ia32" && arch !== "arm") {
-    yield* sql.unsafe(`PRAGMA mmap_size = ${OFFLINE_MMAP_BYTES}`);
-  }
-});
-
-const removeAbandonedCompactions = Effect.fn("DatabaseMaintenance.removeAbandonedCompactions")(
-  function* (directory: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const entries = yield* fs.readDirectory(directory).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed([]),
-      ),
-    );
-    for (const entry of entries) {
-      const match = /^\.v2-compact-(\d+)-[A-Za-z0-9]{6}$/.exec(entry);
-      if (match === null || isProcessAlive(Number(match[1]))) continue;
-      yield* fs.remove(path.join(directory, entry), { recursive: true, force: true });
-    }
-  },
-);
-
-const fsync = (filePath: string, databasePath: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      const handle = await NodeFSP.open(filePath, "r");
-      try {
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-    },
-    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause }),
-  });
-
-const readLinkInfo = Effect.fnUntraced(function* (resolvedPath: string, databasePath: string) {
-  return yield* Effect.tryPromise({
-    try: () => NodeFSP.lstat(resolvedPath),
-    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause }),
-  });
+  yield* sql.unsafe(`PRAGMA cache_size = -${cacheKiB}`);
+  yield* sql.unsafe(`PRAGMA threads = ${Math.min(8, Math.max(1, NodeOS.availableParallelism()))}`);
 });
 
 /**
@@ -416,24 +362,15 @@ const make = Effect.gen(function* () {
       if (!sameDatabase(target.file, file)) {
         return yield* new DatabaseRepairChangedError({ path: databasePath });
       }
-      const resolvedDirectory = path.dirname(resolved);
-      yield* removeAbandonedCompactions(resolvedDirectory).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        Effect.ignore({ log: true }),
-      );
       yield* checkBeforeMaintenance(resolved);
-      const linkInfo = yield* readLinkInfo(resolved, databasePath);
-      const platform = yield* HostProcess.Platform;
-      // Windows refuses to rename over an open handle, and renaming a hard-linked file breaks its other link.
-      const useStaged = platform !== "win32" && linkInfo.nlink <= 1;
       // Never create an empty database if the inspected file disappears before open.
       const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
-      const onExit = "requestedAt" in target;
-      const preflight = Effect.fnUntraced(function* () {
+      const result = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
         const storage = yield* readStorage;
         // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
+        const onExit = "requestedAt" in target;
         const expectedMode = onExit ? 0 : target.autoVacuum;
         if (storage.autoVacuum !== expectedMode) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
@@ -448,148 +385,36 @@ const make = Effect.gen(function* () {
             return yield* new DatabaseRepairExpiredError({ path: databasePath });
           }
         }
-        return storage;
-      });
-
-      const result = useStaged
-        ? yield* Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              let workDir: string | undefined;
-              return yield* Effect.gen(function* () {
-                const sql = yield* SqlClient.SqlClient;
-                const storage = yield* restore(preflight());
-                const runBuild = Effect.gen(function* () {
-                  workDir = yield* fs.makeTempDirectory({
-                    directory: resolvedDirectory,
-                    prefix: `.v2-compact-${process.pid}-`,
-                  });
-                  const stagedPath = path.join(workDir, "compact.sqlite");
-                  yield* onStep("vacuum");
-                  // Keep NORMAL durability on the source so an aborted compaction still checkpoints its WAL safely.
-                  yield* applyOfflinePragmas(sql, { synchronous: "NORMAL", mmap: true });
-                  if (storage.autoVacuum === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-                  yield* sql`VACUUM INTO ${stagedPath}`;
-
-                  const stagedSummary = yield* Effect.gen(function* () {
-                    const stagedSql = yield* SqlClient.SqlClient;
-                    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-                    yield* applyOfflinePragmas(stagedSql, {
-                      synchronous: "OFF",
-                      mmap: false,
-                      journalOff: true,
-                    });
-                    // Only here: in-place VACUUM would build its whole temp copy in memory.
-                    yield* stagedSql`PRAGMA temp_store = MEMORY`;
-                    if (storage.autoVacuum === 1) {
-                      yield* stagedSql`PRAGMA auto_vacuum = INCREMENTAL`;
-                    }
-                    yield* onStep("prune-events");
-                    const pruned = yield* maintenance.pruneEventStore(Effect.void, {
-                      offline: true,
-                    });
-                    yield* onStep("rebuild-search");
-                    yield* rebuildMessageSearch(stagedSql);
-                    // Reclaim pages freed by pruning and the FTS5 rebuild while journal_mode is OFF.
-                    // NodeSqliteClient only drains bounded PRAGMA incremental_vacuum(1..9999) batches.
-                    while ((yield* stagedSql`PRAGMA incremental_vacuum(4096)`).length > 0) {
-                      yield* Effect.yieldNow;
-                    }
-                    yield* onStep("checkpoint");
-                    yield* stagedSql`PRAGMA main.journal_mode = WAL`;
-                    yield* stagedSql`PRAGMA synchronous = FULL`;
-                    yield* stagedSql`PRAGMA checkpoint_fullfsync = ON`;
-                    yield* stagedSql`PRAGMA main.wal_checkpoint(TRUNCATE)`;
-                    return pruned;
-                  }).pipe(
-                    Effect.provide(
-                      Layer.fresh(ProjectionMaintenance.layer).pipe(
-                        Layer.provideMerge(NodeSqliteClient.layer({ filename: stagedPath })),
-                      ),
-                    ),
-                  );
-
-                  const stagedInfo = yield* readLinkInfo(stagedPath, databasePath);
-                  if (stagedInfo.uid !== linkInfo.uid || stagedInfo.gid !== linkInfo.gid) {
-                    yield* Effect.tryPromise({
-                      try: () => NodeFSP.chown(stagedPath, linkInfo.uid, linkInfo.gid),
-                      catch: (cause) => new DatabaseCompactError({ path: databasePath, cause }),
-                    });
-                  }
-                  yield* Effect.tryPromise({
-                    try: () => NodeFSP.chmod(stagedPath, linkInfo.mode & 0o777),
-                    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause }),
-                  });
-                  yield* fsync(stagedPath, databasePath);
-                  if (!sameDatabase(target.file, yield* fs.stat(resolved))) {
-                    return yield* new DatabaseRepairChangedError({ path: databasePath });
-                  }
-
-                  // Checkpoint and drop the source WAL under the EXCLUSIVE lock so the rename happens
-                  // without releasing exclusion and closing the unlinked source touches no sidecars.
-                  yield* sql`PRAGMA mmap_size = 0`;
-                  yield* sql`PRAGMA checkpoint_fullfsync = ON`;
-                  const [mode] = yield* sql<{
-                    readonly journal_mode: string;
-                  }>`PRAGMA main.journal_mode = DELETE`;
-                  if (mode?.journal_mode.toLowerCase() !== "delete") {
-                    return yield* new DatabaseCompactError({
-                      path: databasePath,
-                      cause: new Error(
-                        `Unexpected journal_mode before swap: ${mode?.journal_mode}`,
-                      ),
-                    });
-                  }
-                  yield* fs.rename(stagedPath, resolved);
-                  yield* fsync(resolvedDirectory, databasePath).pipe(Effect.ignore);
-                  return stagedSummary;
-                });
-                return yield* onExit ? runBuild : restore(runBuild);
-              }).pipe(
-                Effect.provide(NodeSqliteClient.layer({ filename })),
-                Effect.provideService(FileSystem.FileSystem, fs),
-                Effect.provideService(Path.Path, path),
-                Effect.ensuring(
-                  Effect.suspend(() =>
-                    workDir !== undefined
-                      ? fs.remove(workDir, { recursive: true, force: true }).pipe(Effect.ignore)
-                      : Effect.void,
-                  ),
-                ),
-              );
-            }),
-          )
-        : yield* Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* preflight();
-            const rewrite = Effect.gen(function* () {
-              const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-              yield* applyOfflinePragmas(sql, { synchronous: "NORMAL", mmap: false });
-              yield* onStep("prune-events");
-              const summary = yield* maintenance.pruneEventStore(Effect.void, { offline: true });
-              yield* onStep("vacuum");
-              // VACUUM is required to enable incremental auto_vacuum on existing databases.
-              yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-              yield* sql`VACUUM`;
-              yield* onStep("rebuild-search");
-              yield* rebuildMessageSearch(sql);
-              while ((yield* sql`PRAGMA incremental_vacuum(4096)`).length > 0) {
-                yield* Effect.yieldNow;
-              }
-              yield* onStep("checkpoint");
-              yield* sql`PRAGMA main.wal_checkpoint(TRUNCATE)`;
-              return summary;
-            });
-            // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
-            return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
-          }).pipe(
-            Effect.provide(
-              ProjectionMaintenance.layer.pipe(
-                Layer.provideMerge(NodeSqliteClient.layer({ filename })),
-              ),
-            ),
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.provideService(Path.Path, path),
-          );
+        const rewrite = Effect.gen(function* () {
+          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          yield* applyOfflinePragmas(sql);
+          yield* onStep("prune-events");
+          const summary = yield* maintenance.pruneEventStore(Effect.void, { offline: true });
+          yield* onStep("vacuum");
+          // VACUUM is required to enable incremental auto_vacuum on existing databases.
+          yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+          yield* sql`VACUUM`;
+          yield* onStep("rebuild-search");
+          yield* rebuildMessageSearch(sql);
+          // Reclaim pages freed by the FTS5 rebuild. NodeSqliteClient drains only bounded batches.
+          while ((yield* sql`PRAGMA incremental_vacuum(4096)`).length > 0) {
+            yield* Effect.yieldNow;
+          }
+          yield* onStep("checkpoint");
+          yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+          return summary;
+        });
+        // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
+        return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
+      }).pipe(
+        Effect.provide(
+          ProjectionMaintenance.layer.pipe(
+            Layer.provideMerge(NodeSqliteClient.layer({ filename })),
+          ),
+        ),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
       return {
         beforeBytes: Number(file.size),
@@ -601,9 +426,7 @@ const make = Effect.gen(function* () {
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          isDomainError(cause) ||
-          cause._tag === "MigrationError" ||
-          cause._tag === "DatabaseCompactError"
+          isDomainError(cause) || cause._tag === "MigrationError"
             ? cause
             : new DatabaseCompactError({ path: databasePath, cause }),
         ),
@@ -751,8 +574,8 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
 });
 
 /**
- * Staged VACUUM INTO writes one live copy beside the resolved file; hard-linked files fall back
- * to in-place VACUUM, which writes a temp copy plus a full WAL.
+ * VACUUM copies the live pages to a temporary file, then writes them again to the WAL.
+ * Check both volumes before stopping the server and again under the exclusive lock.
  */
 export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpace")(function* (
   databasePath: string,
@@ -765,24 +588,9 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
     .realPath(databasePath)
     .pipe(Effect.mapError((cause) => new DiskSpaceCheckError({ path: databasePath, cause })));
   const databaseDirectory = path.dirname(resolvedPath);
-  yield* removeAbandonedCompactions(databaseDirectory).pipe(Effect.ignore({ log: true }));
-  const linkInfo = yield* readLinkInfo(resolvedPath, databasePath).pipe(
-    Effect.mapError((error) => new DiskSpaceCheckError({ path: databasePath, cause: error.cause })),
-  );
+  const tempDirectory = yield* sqliteTempDirectory;
   const copyBytes = Math.ceil(liveBytes * 1.1);
   const database = yield* readVolume(databaseDirectory);
-  if ((yield* HostProcess.Platform) !== "win32" && linkInfo.nlink <= 1) {
-    if (database.freeBytes < copyBytes) {
-      return yield* new DatabaseInsufficientSpaceError({
-        path: databasePath,
-        directory: databaseDirectory,
-        neededBytes: copyBytes,
-        freeBytes: database.freeBytes,
-      });
-    }
-    return;
-  }
-  const tempDirectory = yield* sqliteTempDirectory;
   const temp = yield* readVolume(tempDirectory);
   const neededBytes = database.dev === temp.dev ? 2 * copyBytes : copyBytes;
   if (database.freeBytes < neededBytes) {

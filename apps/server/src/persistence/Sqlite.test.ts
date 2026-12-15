@@ -79,54 +79,6 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("reopens a database that compaction replaced while the open was waiting", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-moved-" });
-    const dbPath = path.join(tempDir, "statev2.sqlite");
-    const replacement = path.join(tempDir, "compact.sqlite");
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      yield* sql`VACUUM INTO ${replacement}`;
-      // Compaction leaves the file it replaces in rollback mode.
-      yield* sql`PRAGMA journal_mode = DELETE`;
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`CREATE TABLE compacted (value TEXT)`;
-      yield* sql`INSERT INTO compacted VALUES ('new file')`;
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: replacement })));
-
-    let opens = 0;
-    const swapAfterFirstOpen = Layer.succeed(SqlitePersistence.SqliteClientLayer, (config) => {
-      const swap = Layer.effectDiscard(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* sql`SELECT COUNT(*) FROM sqlite_schema`;
-          opens += 1;
-          if (opens === 1) yield* fs.rename(replacement, dbPath).pipe(Effect.orDie);
-        }),
-      );
-      return Layer.provideMerge(swap, NodeSqliteClient.layer(config));
-    });
-
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      assert.deepStrictEqual(yield* sql`SELECT value FROM compacted`, [{ value: "new file" }]);
-      yield* sql`INSERT INTO compacted VALUES ('written')`;
-    }).pipe(
-      Effect.provide(
-        SqlitePersistence.layerFromPath(dbPath).pipe(
-          Layer.provide(Layer.merge(NodeServices.layer, swapAfterFirstOpen)),
-        ),
-      ),
-    );
-    assert.equal(opens, 2);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
