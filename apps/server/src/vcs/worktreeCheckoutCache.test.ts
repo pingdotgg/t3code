@@ -253,6 +253,10 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       yield* fixture.build(yield* fixture.create("stock", "main", false));
       yield* fixture.create("next");
       assert.isTrue(fixture.checkedOutWithGit("next"));
+      // Warming from a nested subdirectory must still check root-level `.gitattributes` filters.
+      yield* fixture.build(NodePath.join(fixture.repo, "src"));
+      yield* fixture.create("nested");
+      assert.isTrue(fixture.checkedOutWithGit("nested"));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

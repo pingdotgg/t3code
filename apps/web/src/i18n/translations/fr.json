@@ -21311,7 +21311,7 @@
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
   "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",
-  "da14b148b53e577e": "bêta extraction rapide worktree cloner apfs btrfs xfs pool en attente copy-on-write cache macos linux windows vitesse",
+  "da14b148b53e577e": "bêta extraction rapide worktree clone cloner apfs btrfs xfs pool en attente copie sur écriture copy-on-write cache macos linux windows vitesse",
   "7980d0b2268783f3": "envoyer microphone audio dictée destination parole voix stt transcription environnement machine consentement confidentialité cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micro entrée audio appareil ordre priorité préféré",
   "a2fbf8687257120c": "parole voix clavier raccourci maintenir basculer auto",

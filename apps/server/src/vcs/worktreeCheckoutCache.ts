@@ -600,14 +600,20 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           // Checked again: a file added during the clone would otherwise come along unnoticed.
           if (!(yield* directoriesUnchanged(base))) return yield* reject(base);
         } else {
-          // Atomically claim the standby checkout so concurrent creates never share the same move.
+          // Atomically claim the standby checkout and record it before allowing interruption.
           const claimTarget = path.join(requested.bucket, `.claimed-${NodeCrypto.randomUUID()}`);
-          const claimed = yield* fileSystem.rename(base.directory, claimTarget).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
+          const claimed = yield* Effect.uninterruptible(
+            fileSystem.rename(base.directory, claimTarget).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  claimedDirectory = claimTarget;
+                  return true;
+                }),
+              ),
+              Effect.orElseSucceed(() => false),
+            ),
           );
           if (!claimed) return null;
-          claimedDirectory = claimTarget;
           sourceDir = claimTarget;
           const claimedEntry: CacheEntry = { ...base, directory: claimTarget };
           if (!(yield* directoriesUnchanged(claimedEntry))) return yield* reject(claimedEntry);
@@ -770,9 +776,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     generationAtStart: number,
   ) {
     if (!(yield* gitSupported)) return;
-    const target = yield* describe(worktreePath, "HEAD");
+    // Always run from the worktree root so `ls-files` and `check-attr` cover the entire tree.
+    const root = (yield* git("topLevel", worktreePath, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--show-toplevel",
+    ]))?.trim();
+    if (!root) return;
+    const target = yield* describe(root, "HEAD");
     if (target === null) return;
-    const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir);
+    const entryFingerprint = yield* fingerprint(root, target.commonDir);
     if (entryFingerprint === null) return;
     const entryName = `${target.tree}-${entryFingerprint}`;
     yield* fileSystem.makeDirectory(target.bucket, { recursive: true });
@@ -782,12 +795,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     // Skip when a cached checkout is close enough to move forward cheaply.
     let base: CacheEntry | undefined;
     for (const entry of compatible) {
-      const changes = yield* changedPaths(worktreePath, entry.tree, target.tree);
+      const changes = yield* changedPaths(root, entry.tree, target.tree);
       if (changes === null || changes.attributes) continue;
       if (changes.count < REBUILD_AFTER_CHANGED_FILES) return;
       base ??= entry;
     }
-    if (yield* usesFilter(worktreePath, target.bucket, target.tree)) return;
+    if (yield* usesFilter(root, target.bucket, target.tree)) return;
 
     for (const name of yield* fileSystem.readDirectory(target.bucket)) {
       if (!ENTRY_NAME.test(name)) {
@@ -803,7 +816,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const stagingIndex = path.join(staging, "index");
     yield* fileSystem.makeDirectory(staging);
     const withIndex = (args: ReadonlyArray<string>) =>
-      git("build", worktreePath, [...CACHE_INDEX_CONFIG, `--work-tree=${stagingFiles}`, ...args], {
+      git("build", root, [...CACHE_INDEX_CONFIG, `--work-tree=${stagingFiles}`, ...args], {
         GIT_INDEX_FILE: stagingIndex,
       });
 
