@@ -122,6 +122,11 @@ fork's file.
   Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
+- A thread's Work Items show in T3 Code's Linked items, drawn by
+  `apps/web/src/moorage/panel/ThreadWorkItems.tsx`. T3 Code's files hold a line or two each:
+  `ChatView.tsx` (Linked items is offered when the thread holds an item), `CommandPalette.tsx`
+  (Show linked items likewise) and `pullRequest/ThreadPullRequestsPanel.tsx` (the items under the
+  pull requests, and in its count) in `apps/web/src/components`.
 - Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) exist only
   on a dev version: `scripts/moorage-next/example-work.ts` puts them on its server through
   `moorage.work.put`. Every other server shows the empty states.

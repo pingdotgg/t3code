@@ -222,6 +222,24 @@ const productsStateAtom = Atom.make((get): ProductsState => {
 
 const productsAtom = Atom.make((get) => get(productsStateAtom).products);
 
+/** How many Work Items a thread holds, by `environmentId\nthreadId`: what reads it redraws only when that changes. */
+export const threadWorkCountAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => {
+    const [environmentId, threadId] = threadKey.split("\n");
+    let count = 0;
+    for (const product of get(productsAtom))
+      for (const project of product.projects)
+        for (const row of project.items)
+          if (
+            row.threads?.some(
+              (tie) => tie.environmentId === environmentId && tie.threadId === threadId,
+            )
+          )
+            count += 1;
+    return count;
+  }),
+);
+
 // Products are read on every page, so the list and its live updates stay open for the whole app.
 appAtomRegistry.mount(productsStateAtom);
 appAtomRegistry.subscribe(

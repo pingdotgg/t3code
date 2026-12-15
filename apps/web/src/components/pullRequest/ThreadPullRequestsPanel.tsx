@@ -1,3 +1,5 @@
+import { ThreadWorkItems } from "~/moorage/panel/ThreadWorkItems";
+import { useThreadWorkCount } from "~/moorage/panel/threadWorkCount";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import type {
@@ -482,6 +484,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const gt = useGT();
   const thread = useQuietThreadShell(threadRef);
   const issues = thread?.issues ?? [];
+  const workCount = useThreadWorkCount(threadRef);
   const projects = useProjects();
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const rawLinks = thread?.pullRequests ?? [];
@@ -594,7 +597,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     primaryEnvironmentId,
   };
 
-  if (linkCount === 0 && issues.length === 0) {
+  if (linkCount === 0 && issues.length === 0 && workCount === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
@@ -653,6 +656,9 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               </h2>
             ) : null
           }
+          ListFooterComponent={
+            <ThreadWorkItems threadRef={threadRef} below={linkCount + issues.length > 0} />
+          }
           renderItem={({ item: line }) => (
             <LinkRow
               line={line}
@@ -672,17 +678,19 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         />
         <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
           <span className="flex min-w-0 flex-wrap gap-x-2">
+            {linkCount + workCount > 0 ? (
+              <span>
+                {gt`${plural(
+                  { count: linkCount + workCount },
+                  {
+                    one: part`${{ count: linkCount + workCount }} linked`,
+                    other: part`${{ count: linkCount + workCount }} linked`,
+                  },
+                )}`}
+              </span>
+            ) : null}
             {linkCount > 0 ? (
               <>
-                <span>
-                  {gt`${plural(
-                    { count: linkCount },
-                    {
-                      one: part`${{ count: linkCount }} linked`,
-                      other: part`${{ count: linkCount }} linked`,
-                    },
-                  )}`}
-                </span>
                 <span>
                   {gt`${plural(
                     { count: openCount },
