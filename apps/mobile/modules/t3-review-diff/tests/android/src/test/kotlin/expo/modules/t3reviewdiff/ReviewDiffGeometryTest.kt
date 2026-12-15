@@ -40,9 +40,11 @@ class ReviewDiffGeometryTest {
       }
       call(canvas, "setRows", rows)
       val index = 130
+
       fun position(intra: Int) {
         call(canvas, "setVerticalOffset", (call(canvas, "rowTop", index) as Int) + intra)
       }
+
       fun assertPosition(intra: Int, reason: String) {
         val top = call(canvas, "verticalOffset") as Int
         assertEquals("$reason: visible row/file changed", index, call(canvas, "rowIndexAt", top))
@@ -147,6 +149,18 @@ class ReviewDiffGeometryTest {
     } finally {
       parent.cleanup()
     }
+  }
+
+  @Test
+  fun viewedCheckboxHitTargetSpansTheHeaderHeightAndTrailingEdge() {
+    val drawing = ReviewDiffCanvasDrawing(RuntimeEnvironment.getApplication())
+    val style = DiffStyle.defaults(1f)
+    val glyph = drawing.fileHeaderCheckboxRect(100, 144, 320, style)
+    val hit = drawing.fileHeaderCheckboxHitRect(100, 144, 320, style)
+    assertTrue(hit.contains(glyph))
+    assertTrue(hit.contains(glyph.left - 13f, 101f))
+    assertTrue(hit.contains(319f, 143f))
+    assertTrue(!hit.contains(glyph.left - 15f, 122f))
   }
 
   @Test
@@ -470,6 +484,7 @@ class ReviewDiffGeometryTest {
     var reads = 0
     var codeReads = 0
     override val size: Int get() = rows.size
+
     override fun get(index: Int): DiffRow {
       reads += 1
       if (rows[index].kind != "file") codeReads += 1

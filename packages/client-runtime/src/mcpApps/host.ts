@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - The bridge runs in the client, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The bridge runs in the client, outside an Effect runtime.
 import { MCP_APP_PROTOCOL_VERSION, type McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Base64 from "effect/encoding/Base64";
 import * as Predicate from "effect/Predicate";
@@ -490,6 +490,8 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       }),
     dispose: () => {
       disposed = true;
+      for (const finish of hostRequests.values()) finish();
+      hostRequests.clear();
     },
   };
   return hostHandle;

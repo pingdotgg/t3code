@@ -22,8 +22,10 @@ function editsText(event: KeyboardEvent) {
 
 function readTops(list: HTMLElement) {
   const tops = new Map<HTMLElement, number>();
+  // Include list.offsetTop so hiding the empty state above the list keeps bottom-aligned rows invariant.
+  const listTop = list.offsetTop;
   for (const child of list.children) {
-    if (child instanceof HTMLElement) tops.set(child, child.offsetTop);
+    if (child instanceof HTMLElement) tops.set(child, listTop + child.offsetTop);
   }
   return tops;
 }

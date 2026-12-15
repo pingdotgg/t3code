@@ -22,9 +22,14 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
-import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
+import {
+  environmentSession,
+  sessionHasScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "./session";
+import { mSource, msg } from "gt-react";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
 
@@ -142,7 +147,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
   if (Option.isNone(decoded)) {
     return Atom.make<TerminalSessionState>({
       ...EMPTY_TERMINAL_SESSION_STATE,
-      error: m(msg("Invalid terminal launch input")),
+      error: msg("Invalid terminal launch input"),
       status: "error",
     }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
   }
@@ -179,7 +184,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
         : AsyncResult.getOrElse(attach, () => EMPTY_TERMINAL_BUFFER_STATE);
     const state = combineTerminalSessionState(summary, buffer);
     return attach?._tag === "Failure"
-      ? { ...state, error: formatEnvironmentQueryError(attach.cause), status: "error" }
+      ? { ...state, error: formatEnvironmentQueryError(attach.cause, mSource), status: "error" }
       : state;
   }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
 });
@@ -267,10 +272,70 @@ export function useTerminalDrawerSessions(environmentId: EnvironmentId, threadId
   );
 }
 
+const EMPTY_RUNNING_TERMINAL_IDS: ReadonlyArray<string> = [];
+
 export function useThreadRunningTerminalIds(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
 }): ReadonlyArray<string> {
-  const sessions = useKnownTerminalSessions(input);
-  return selectRunningSubprocessTerminalIds(sessions ?? []);
+  const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
+  const encoded = useAtomValue(
+    input.environmentId === null || !canRead
+      ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
+      : knownTerminalSessionsAtom(input.environmentId, input.threadId),
+    (sessions) => {
+      const ids = selectRunningSubprocessTerminalIds(sessions ?? []);
+      return ids.length === 0 ? "" : JSON.stringify(ids);
+    },
+  );
+  return encoded === ""
+    ? EMPTY_RUNNING_TERMINAL_IDS
+    : (JSON.parse(encoded) as ReadonlyArray<string>);
+}
+
+// A string so status updates that keep every label notify no one.
+const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const metadata = get(terminalEnvironment.metadata({ environmentId, input: null }));
+    if (metadata._tag !== "Success") return "[]";
+    return JSON.stringify(
+      Array.from(terminalMetadataIndex(metadata.value).byThreadId, ([threadId, summaries]) => [
+        threadId,
+        summaries[0]!.label,
+      ]),
+    );
+  }).pipe(Atom.withLabel(`web-terminal-labels:${environmentId}`)),
+);
+const terminalLabelsListAtom = environmentAtomList("web-terminal-labels", terminalLabelsFamily);
+const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
+
+/** First terminal label of each thread that has one, keyed `${environmentId}:${threadId}`. */
+export function useTerminalLabelsByThreadKey(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  wantedThreadKeys?: ReadonlySet<string>,
+): ReadonlyMap<string, string> {
+  const readable = useEnvironmentsWithScope(
+    environmentIds.map((environmentId) => ({ environmentId })),
+    AuthTerminalReadScope,
+  );
+  const readableIds = environmentIds.filter((environmentId) => readable.has(environmentId));
+  const encoded = useAtomValue(
+    terminalLabelsListAtom(environmentIdsKey(readableIds)),
+    (results) => {
+      const entries: Array<[string, string]> = [];
+      results.forEach((raw, index) => {
+        const environmentId = readableIds[index];
+        for (const [threadId, label] of JSON.parse(raw) as Array<[string, string]>) {
+          const key = `${environmentId}:${threadId}`;
+          if (wantedThreadKeys === undefined || wantedThreadKeys.has(key)) {
+            entries.push([key, label]);
+          }
+        }
+      });
+      return entries.length === 0 ? "" : JSON.stringify(entries);
+    },
+  );
+  return encoded === ""
+    ? EMPTY_TERMINAL_LABELS
+    : new Map(JSON.parse(encoded) as Array<[string, string]>);
 }

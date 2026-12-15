@@ -7,6 +7,7 @@ import {
   pullRequestReactionName,
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
 import type {
   PullRequestComment,
@@ -45,19 +46,25 @@ export function ReactionPills(props: {
   const locale = useLocale();
   const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
   const signature = pullRequestReactionsSignature(props.reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(props.reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
     setPending({ signature, values: new Map([...values, [content, entry]]) });
-    if (!(await props.onReact(content, reacted))) {
-      setPending((current) => {
-        if (current.values.get(content) !== entry) return current;
-        const next = new Map(current.values);
-        next.delete(content);
-        return { signature: current.signature, values: next };
-      });
-      Dialog.alert(gt("Couldn't save the reaction"), gt("Try again in a moment."));
+    const saved = await props.onReact(content, reacted);
+    setPending((current) => {
+      if (current.values.get(content) !== entry) return current;
+      const next = new Map(current.values);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
+      return { signature: current.signature, values: next };
+    });
+    if (!saved) {
+      Dialog.alert(gt`Couldn't save the reaction`, gt`Try again in a moment.`);
       return;
     }
     props.onChanged?.();
@@ -85,7 +92,7 @@ export function ReactionPills(props: {
       ))}
       {props.canReact ? (
         <Menu
-          accessibilityLabel={gt("Add a reaction")}
+          accessibilityLabel={gt`Add a reaction`}
           actions={PULL_REQUEST_REACTION_ORDER.map((content) => ({
             id: content,
             title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, messages)}`,
@@ -152,6 +159,7 @@ export function PullRequestReactions(props: { readonly params: PullRequestParams
 }
 
 export function PullRequestCommentFooter(props: {
+  readonly collapsed?: boolean;
   readonly params: PullRequestParams;
   readonly comment: Pick<
     PullRequestComment,
@@ -172,19 +180,22 @@ export function PullRequestCommentFooter(props: {
   const canEdit = editableKind !== null && props.permissions.canEditComment(comment);
   const canReact = props.permissions.canReactComment(comment);
   const onReact = usePullRequestReact(props.params, comment.id);
-  if (reactions.length === 0 && !canReact && !canEdit) return null;
+  const showReactions = !props.collapsed && (reactions.length > 0 || canReact);
+  if (!showReactions && !canEdit) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-1.5">
-      <ReactionPills
-        reactions={reactions}
-        canReact={canReact}
-        onReact={onReact}
-        onChanged={props.onChanged}
-      />
+      {showReactions ? (
+        <ReactionPills
+          reactions={reactions}
+          canReact={canReact}
+          onReact={onReact}
+          onChanged={props.onChanged}
+        />
+      ) : null}
       {canEdit && editableKind !== null ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Edit comment")}
+          accessibilityLabel={gt`Edit comment`}
           onPress={() => {
             props.onEdit?.();
             navigation.navigate("PullRequestEdit", {
