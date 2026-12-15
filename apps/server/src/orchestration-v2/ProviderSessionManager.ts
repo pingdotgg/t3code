@@ -2652,11 +2652,9 @@ export const layerWithOptions = (
                   }
                   const idleThreadUnloads = new Map(latest.idleThreadUnloads);
                   idleThreadUnloads.delete(input.providerThreadId);
+                  const loadedKey = latest.loadedProviderThreadKeyByThread.get(input.threadId);
                   // A native thread a fresh session replaced is not what the app thread has loaded.
-                  const isCurrent = isLoadKeyFor(
-                    latest.loadedProviderThreadKeyByThread.get(input.threadId),
-                    pending.providerThread,
-                  );
+                  const isCurrent = isLoadKeyFor(loadedKey, pending.providerThread);
                   const loadedProviderThreadKeyByThread = new Map(
                     latest.loadedProviderThreadKeyByThread,
                   );
@@ -2667,7 +2665,7 @@ export const layerWithOptions = (
                     loadedProviderThreadKeyByThread,
                     idleThreadUnloads,
                   });
-                  return [isCurrent, updated];
+                  return [isCurrent || loadedKey === undefined, updated];
                 },
               );
               if (unloadsLoadedThread === null) return "skipped" as const;
@@ -2909,6 +2907,41 @@ export const layerWithOptions = (
               ),
             ),
           );
+        // Methods that may resume an unloaded thread (e.g. Codex `withLoadedThread` or rollback)
+        // must re-attach first so `prepareMcpSession` restores revoked gateway routes before Codex
+        // initializes MCP servers, and schedule idle unload again once the call settles.
+        const withAttachedThread = <A, E>(
+          providerThread: OrchestrationV2ProviderThread,
+          run: () => Effect.Effect<A, E>,
+        ): Effect.Effect<A, E> => {
+          const threadId = providerThread.appThreadId;
+          if (threadId === null) {
+            return observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(run()),
+            );
+          }
+          return observeActivity(
+            providerSessionId,
+            ensureThreadAttached({
+              providerSessionId,
+              threadId,
+              providerInstanceId: runtime.instanceId,
+            }),
+          ).pipe(
+            Effect.andThen(
+              holdThreadLoaded({
+                providerSessionId,
+                threadId,
+                providerThread,
+              }),
+            ),
+            Effect.andThen(
+              run().pipe(
+                Effect.ensuring(scheduleThreadUnload(providerSessionId, providerThread.id)),
+              ),
+            ),
+          );
+        };
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
@@ -3083,6 +3116,46 @@ export const layerWithOptions = (
                   .pipe(turnMetrics("runtime-request-response")),
               ),
             ),
+          rollbackThread: (input) =>
+            withAttachedThread(input.providerThread, () => runtime.rollbackThread(input)),
+          ...(runtime.mcpApps === undefined
+            ? {}
+            : {
+                mcpApps: {
+                  listTools: (input) =>
+                    withAttachedThread(input.providerThread, () =>
+                      runtime.mcpApps!.listTools(input),
+                    ),
+                  callTool: (input) =>
+                    withAttachedThread(input.providerThread, () =>
+                      runtime.mcpApps!.callTool(input),
+                    ),
+                  readResource: (input) =>
+                    withAttachedThread(input.providerThread, () =>
+                      runtime.mcpApps!.readResource(input),
+                    ),
+                },
+              }),
+          ...(runtime.mcpSignIn === undefined
+            ? {}
+            : {
+                mcpSignIn: {
+                  start: (input) =>
+                    withAttachedThread(input.providerThread, () => runtime.mcpSignIn!.start(input)),
+                  complete: (input) =>
+                    withAttachedThread(input.providerThread, () =>
+                      runtime.mcpSignIn!.complete(input),
+                    ),
+                  ...(runtime.mcpSignIn.reconnect === undefined
+                    ? {}
+                    : {
+                        reconnect: (input) =>
+                          withAttachedThread(input.providerThread, () =>
+                            runtime.mcpSignIn!.reconnect!(input),
+                          ),
+                      }),
+                },
+              }),
         };
       };
 
