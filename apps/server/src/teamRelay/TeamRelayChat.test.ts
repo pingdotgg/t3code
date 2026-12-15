@@ -49,6 +49,8 @@ import * as TeamRelayBots from "./TeamRelayBots.ts";
 import { verifyWakeProof, WAKE_MAX_AGE_SECONDS, WAKE_MAX_FUTURE_SECONDS } from "./wakeProof.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
+import * as TeamRelayThreadInvites from "./TeamRelayThreadInvites.ts";
+import { inviteMetaFor, parseInvite, redeemTags } from "./threadInvites.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
 const RELAY_URL = "wss://relay.example.test/";
@@ -64,6 +66,8 @@ const ALICE_LAPTOP_KEY = new Uint8Array(32).fill(3);
 const BOB_LAPTOP_KEY = new Uint8Array(32).fill(4);
 const ALICE_LAPTOP = publicKeyOf(ALICE_LAPTOP_KEY);
 const BOB_LAPTOP = publicKeyOf(BOB_LAPTOP_KEY);
+const CAROL_KEY = new Uint8Array(32).fill(6);
+const CAROL = publicKeyOf(CAROL_KEY);
 
 type Level = "view" | "comment" | "suggest" | "prompt" | "full";
 
@@ -113,6 +117,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly laptops?: boolean;
   readonly appData?: boolean;
   readonly unscopedSearch?: boolean;
+  /** A third person, Carol. */
+  readonly carol?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -124,6 +130,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
           [ALICE_LAPTOP, alice],
           [BOB_LAPTOP, bob],
         ] as const)
+      : []),
+    ...(options.carol
+      ? ([[CAROL, { id: "p-carol", name: "Carol", confidential: false }]] as const)
       : []),
   ]);
   const hosts = new Map<string, string>();
@@ -704,6 +713,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     addMember,
     approveBot,
     drop,
+    /** Open shares by thread, then person id. */
+    shares,
   };
 });
 
@@ -737,7 +748,11 @@ const makeLayer = (
     }),
   );
   return TeamRelayBots.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+    Layer.provideMerge(
+      TeamRelayThreadInvites.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+      ),
+    ),
     Layer.provide(fake.socket),
     Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)(orchestrator)),
     Layer.provideMerge(TeamRelay.layer),
@@ -1560,8 +1575,12 @@ describe("TeamRelayHost", () => {
               payload: { id: "m-1", role: "assistant", text: "Done.", streaming: false },
             },
           } as unknown as OrchestrationV2StoredEvent);
+          // Heartbeats share the kind; the mirrored message is the first other activity.
           const mirrored = yield* fake.next(
-            (e) => e.kind === KIND.threadActivity && e.pubkey === HOST,
+            (e) =>
+              e.kind === KIND.threadActivity &&
+              e.pubkey === HOST &&
+              !tagValues(e, "t").includes("t3-host"),
           );
           expect(JSON.parse(mirrored.content)).toMatchObject({
             _tag: "message",
@@ -2225,6 +2244,365 @@ describe("TeamRelayBots", () => {
         expect(fake.events.some((e) => e.pubkey === helper && e.content === "still here")).toBe(
           false,
         );
+      }),
+    ),
+  );
+});
+
+describe("Thread invites", () => {
+  const threadId = ThreadId.make("thread-1");
+  const withInvites = <A, E>(
+    body: (harness: {
+      readonly fake: FakeRelay;
+      /** Set false to delete the thread locally. */
+      readonly thread: { exists: boolean };
+    }) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof makeLayer>> | Scope.Scope>,
+  ) =>
+    Effect.gen(function* () {
+      const thread = { exists: true };
+      return yield* withRelay(
+        { checkLevels: true, carol: true },
+        (fake) => body({ fake, thread }),
+        {
+          dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+          getThreadShell: () =>
+            Effect.sync(() =>
+              thread.exists ? ({ title: "Fix the login bug", branch: "fix/login" } as never) : null,
+            ),
+          getThreadEventSequence: () => Effect.succeed(0),
+          streamStoredEventsFrom: () => Stream.never,
+        },
+      );
+    });
+
+  /** The newest invite message posted. */
+  const lastInvite = (fake: FakeRelay) =>
+    fake.events.findLast((e) => e.kind === KIND.chat && parseInvite(e) !== null)!;
+
+  /** Someone's own server asking to join, as `redeemThreadInvite` sends it. */
+  const asks = (fake: FakeRelay, key: Uint8Array, invite: NostrEvent, createdAt = NOW) =>
+    Effect.gen(function* () {
+      const connection = yield* bobConnection(fake, key);
+      const request = signEvent(key, {
+        kind: KIND.reaction,
+        created_at: createdAt,
+        tags: redeemTags(parseInvite(invite)!),
+        content: "+",
+      });
+      yield* connection.publish(request);
+      return request;
+    });
+
+  /** The owner's answer to a request, after its server catches up. */
+  const answerTo = (fake: FakeRelay, request: NostrEvent) =>
+    Effect.gen(function* () {
+      yield* (yield* TeamRelayThreadInvites.TeamRelayThreadInvites).catchUp;
+      const answer = fake.events.find(
+        (e) =>
+          e.kind === KIND.reaction && e.pubkey === ALICE && tagValues(e, "e").includes(request.id),
+      );
+      return answer?.tags.find((t) => t[0] === "t3_thread_invite_result")?.slice(2);
+    });
+
+  const channelWith = (members: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const chat = yield* TeamRelayChat.TeamRelayChat;
+      const { groupId } = yield* chat.act({ _tag: "createChannel", name: "Eng", private: true });
+      yield* chat.act({ _tag: "putUser", groupId: groupId!, people: [...members] });
+      return groupId!;
+    });
+
+  it.effect("grants nothing until an invitee asks, then their level, never lowering one", () =>
+    withInvites(({ fake }) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const host = yield* TeamRelayHost.TeamRelayHost;
+        const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: dm,
+          level: "comment",
+          project: "trusphere-api",
+          note: "Come watch",
+          expiresInSeconds: null,
+        });
+        const invite = lastInvite(fake);
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        expect(invite.content).toBe(
+          'Come watch\n\nInvited this conversation to the TruCode thread "Fix the login bug" (View & comment). Join from Messaging in TruCode.',
+        );
+        expect(fake.shares.get(groupId)?.size ?? 0).toBe(0);
+
+        const request = yield* asks(fake, BOB_KEY, invite);
+        expect(yield* answerTo(fake, request)).toEqual(["joined"]);
+        expect(fake.shares.get(groupId)?.get("p-bob")).toBe("comment");
+
+        const page = yield* chat.history({ conversation: { _tag: "group", groupId: dm } });
+        expect(page.messages.at(-1)?.threadInvite).toMatchObject({
+          groupId,
+          level: "comment",
+          scope: "conversation",
+          title: "Fix the login bug",
+          project: "trusphere-api · fix/login",
+          note: "Come watch",
+          state: "open",
+          expiresAt: null,
+          invitees: [BOB],
+          redemptions: [{ pubkey: BOB, outcome: "joined" }],
+        });
+        // The request and answer aren't shown as reactions.
+        expect(page.messages.at(-1)?.reactions).toBeUndefined();
+
+        // A direct share above the invite's level survives asking again.
+        yield* host.shareAction({
+          _tag: "share",
+          threadId,
+          subjectType: "person",
+          subjectId: "p-bob",
+          level: "prompt",
+        });
+        yield* TestClock.adjust("1 second");
+        const again = yield* asks(fake, BOB_KEY, invite, NOW + 1);
+        expect(yield* answerTo(fake, again)).toEqual(["joined"]);
+        expect(fake.shares.get(groupId)?.get("p-bob")).toBe("prompt");
+        expect((yield* invites.list(threadId))[0]).toMatchObject({
+          conversation: dm,
+          invitees: 1,
+          joined: 1,
+          state: "open",
+        });
+      }),
+    ),
+  );
+
+  it.effect("refuses a request after expiry, and any after the owner revokes the invite", () =>
+    withInvites(({ fake }) =>
+      Effect.gen(function* () {
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const channel = yield* channelWith([BOB, CAROL]);
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: channel,
+          level: "view",
+          expiresInSeconds: 3600,
+        });
+        const expiring = lastInvite(fake);
+        yield* TestClock.adjust("2 hours");
+        const late = yield* asks(fake, BOB_KEY, expiring, NOW + 7200);
+        expect(yield* answerTo(fake, late)).toEqual(["refused", "the invite expired"]);
+
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: channel,
+          level: "view",
+          expiresInSeconds: 3600,
+        });
+        const revoked = lastInvite(fake);
+        yield* invites.act({
+          _tag: "revokeInvite",
+          threadId,
+          inviteId: parseInvite(revoked)!.inviteId,
+        });
+        const after = yield* asks(fake, CAROL_KEY, revoked, NOW + 7200);
+        expect(yield* answerTo(fake, after)).toEqual(["refused", "the invite was revoked"]);
+        expect(fake.shares.get(groupId)?.size ?? 0).toBe(0);
+        expect((yield* invites.list(threadId)).map((i) => i.state)).toEqual(["revoked", "open"]);
+      }),
+    ),
+  );
+
+  it.effect("freezes a channel invite to its members when sent", () =>
+    withInvites(({ fake }) =>
+      Effect.gen(function* () {
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const channel = yield* channelWith([BOB]);
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: channel,
+          level: "view",
+          expiresInSeconds: 3600,
+        });
+        const invite = lastInvite(fake);
+        yield* fake.addMember(channel, "p-carol");
+        const carol = yield* asks(fake, CAROL_KEY, invite);
+        expect(yield* answerTo(fake, carol)).toEqual(["refused", "you weren't invited"]);
+        const bob = yield* asks(fake, BOB_KEY, invite);
+        expect(yield* answerTo(fake, bob)).toEqual(["joined"]);
+        expect([...(fake.shares.get(groupId)?.keys() ?? [])]).toEqual(["p-bob"]);
+      }),
+    ),
+  );
+
+  it.effect("shows a subset invite's title only to its invitees and the owner", () =>
+    withInvites(({ fake }) =>
+      Effect.gen(function* () {
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const channel = yield* channelWith([BOB, CAROL]);
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: channel,
+          people: [BOB],
+          level: "prompt",
+          expiresInSeconds: 3600,
+        });
+        const event = lastInvite(fake);
+        expect(event.content).toBe(
+          "Invited 1 person to a TruCode thread (Can message agent). Join from Messaging in TruCode.",
+        );
+        expect(JSON.stringify(event.tags)).not.toContain("login");
+        const invite = parseInvite(event)!;
+        expect(inviteMetaFor(invite, BOB_KEY, BOB)?.title).toBe("Fix the login bug");
+        expect(inviteMetaFor(invite, CAROL_KEY, CAROL)).toBeUndefined();
+        const page = yield* chat.history({ conversation: { _tag: "group", groupId: channel } });
+        expect(page.messages.at(-1)?.threadInvite).toMatchObject({
+          scope: "people",
+          title: "Fix the login bug",
+          invitees: [BOB],
+        });
+        const carol = yield* asks(fake, CAROL_KEY, event);
+        expect(yield* answerTo(fake, carol)).toEqual(["refused", "you weren't invited"]);
+        // Inviting someone outside the conversation is refused outright.
+        const refusal = yield* Effect.flip(
+          invites.act({
+            _tag: "invite",
+            threadId,
+            conversation: (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!,
+            people: [CAROL],
+            level: "view",
+            expiresInSeconds: 3600,
+          }),
+        );
+        expect(refusal.detail).toBe("Invite only people in this conversation.");
+      }),
+    ),
+  );
+
+  it.effect("keeps expiry rules: no-expiry only in a 1:1 DM, channel prompts within a day", () =>
+    withInvites(() =>
+      Effect.gen(function* () {
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const channel = yield* channelWith([BOB, CAROL]);
+        const forever = yield* Effect.flip(
+          invites.act({
+            _tag: "invite",
+            threadId,
+            conversation: channel,
+            level: "view",
+            expiresInSeconds: null,
+          }),
+        );
+        expect(forever.detail).toContain("one-to-one DM");
+        const prompt = yield* Effect.flip(
+          invites.act({
+            _tag: "invite",
+            threadId,
+            conversation: channel,
+            level: "prompt",
+            expiresInSeconds: 7 * 24 * 3600,
+          }),
+        );
+        expect(prompt.detail).toContain("24 hours");
+      }),
+    ),
+  );
+
+  it.effect("lets a member leave and rejoin; a removed member can't rejoin", () =>
+    withInvites(({ fake }) =>
+      Effect.gen(function* () {
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const channel = yield* channelWith([BOB, CAROL]);
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: channel,
+          level: "comment",
+          expiresInSeconds: 3600,
+        });
+        const invite = lastInvite(fake);
+        expect(yield* answerTo(fake, yield* asks(fake, BOB_KEY, invite))).toEqual(["joined"]);
+
+        // Leave is a view action the host carries out for the owner.
+        const bob = yield* bobConnection(fake);
+        const leave = signEvent(BOB_KEY, {
+          kind: KIND.threadAction,
+          created_at: NOW,
+          tags: [
+            ["h", groupId],
+            ["action", "view"],
+          ],
+          content: JSON.stringify({ leave: true }),
+        });
+        yield* bob.publish(leave);
+        const result = yield* fake.next(
+          (e) => e.kind === KIND.threadActivity && e.content.includes(leave.id),
+        );
+        expect(JSON.parse(result.content)).toMatchObject({ outcome: "done" });
+        expect(fake.shares.get(groupId)?.has("p-bob")).toBe(false);
+
+        yield* TestClock.adjust("1 second");
+        const back = yield* asks(fake, BOB_KEY, invite, NOW + 1);
+        expect(yield* answerTo(fake, back)).toEqual(["joined"]);
+
+        yield* invites.act({ _tag: "removePerson", threadId, personId: "p-bob" });
+        expect(fake.shares.get(groupId)?.has("p-bob")).toBe(false);
+        yield* TestClock.adjust("1 second");
+        const retry = yield* asks(fake, BOB_KEY, invite, NOW + 2);
+        expect(yield* answerTo(fake, retry)).toEqual(["refused", "the owner removed your access"]);
+
+        // Carol still can; stopping sharing ends her access and the invite.
+        expect(yield* answerTo(fake, yield* asks(fake, CAROL_KEY, invite, NOW + 2))).toEqual([
+          "joined",
+        ]);
+        yield* invites.act({ _tag: "stopSharing", threadId });
+        expect(fake.shares.get(groupId)?.size).toBe(0);
+        expect((yield* invites.list(threadId))[0]?.state).toBe("revoked");
+      }),
+    ),
+  );
+
+  it.effect("reports the host online, then the thread deleted, and closes its invites", () =>
+    withInvites(({ fake, thread }) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        yield* invites.act({
+          _tag: "invite",
+          threadId,
+          conversation: dm,
+          level: "view",
+          expiresInSeconds: 3600,
+        });
+        const shared = (yield* chat.overview).channels.find((c) => c.groupId === groupId);
+        expect(shared).toMatchObject({ kind: "t3_thread", hostOnline: true });
+        expect(shared?.threadDeleted).toBeUndefined();
+        // Heartbeats aren't activity: they don't move the thread or fill its history.
+        expect(
+          (yield* chat.history({ conversation: { _tag: "group", groupId } })).activity,
+        ).toEqual([]);
+
+        thread.exists = false;
+        yield* TestClock.adjust("5 minutes");
+        yield* fake.next(
+          (e) => e.kind === KIND.threadActivity && tagValues(e, "t").includes("t3-thread-deleted"),
+        );
+        expect((yield* chat.overview).channels.find((c) => c.groupId === groupId)).toMatchObject({
+          hostOnline: false,
+          threadDeleted: true,
+        });
+        yield* invites.catchUp;
+        expect((yield* invites.list(threadId))[0]?.state).toBe("deleted");
       }),
     ),
   );

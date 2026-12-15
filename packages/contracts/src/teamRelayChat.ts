@@ -82,6 +82,65 @@ export const TeamRelayChatSendState = Schema.Literals([
 ]);
 export type TeamRelayChatSendState = typeof TeamRelayChatSendState.Type;
 
+/**
+ * An invitation to join a shared T3 thread, posted as a chat message in a channel or DM. Nobody
+ * gets access until they ask to join; the owner's TruCode server then grants it. Every step is a
+ * relay event, so retention and holds cover it.
+ */
+export const TeamRelayThreadInviteId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/),
+);
+export type TeamRelayThreadInviteId = typeof TeamRelayThreadInviteId.Type;
+
+/** Levels an invite can offer. `suggest` has no host support; `full` waits on approval summaries. */
+export const TeamRelayThreadInviteLevel = Schema.Literals(["view", "comment", "prompt"]);
+export type TeamRelayThreadInviteLevel = typeof TeamRelayThreadInviteLevel.Type;
+export const TEAM_RELAY_THREAD_INVITE_LEVELS: ReadonlyArray<TeamRelayThreadInviteLevel> = [
+  "view",
+  "comment",
+  "prompt",
+];
+
+/** Everyone in the conversation when it was sent, or the people it names. */
+export const TeamRelayThreadInviteScope = Schema.Literals(["conversation", "people"]);
+export type TeamRelayThreadInviteScope = typeof TeamRelayThreadInviteScope.Type;
+
+/** Longest an invite lives: 7 days, or 24 hours for a channel-wide invite to message the agent. */
+export const TEAM_RELAY_THREAD_INVITE_MAX_SECONDS = 7 * 24 * 60 * 60;
+export const TEAM_RELAY_THREAD_INVITE_PROMPT_CHANNEL_MAX_SECONDS = 24 * 60 * 60;
+
+/** The owner's answer to one person's request to join. */
+export const TeamRelayThreadInviteOutcome = Schema.Literals(["joined", "refused", "removed"]);
+export type TeamRelayThreadInviteOutcome = typeof TeamRelayThreadInviteOutcome.Type;
+
+export const TeamRelayThreadInvite = Schema.Struct({
+  inviteId: TeamRelayThreadInviteId,
+  /** The shared thread's group. */
+  groupId: GroupId,
+  level: TeamRelayThreadShareLevel,
+  scope: TeamRelayThreadInviteScope,
+  /** Who may join, fixed when it was sent: every key of each person then. */
+  invitees: Schema.Array(Pubkey),
+  /** Seconds since the epoch; null never expires. */
+  expiresAt: Schema.NullOr(Schema.Number),
+  /** Only when this person may see it: everyone for a conversation invite, else invitees. */
+  title: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(Schema.String),
+  note: Schema.optionalKey(Schema.String),
+  /** `revoked` by the owner, or `deleted` with its thread. */
+  state: Schema.Literals(["open", "revoked", "deleted"]),
+  /** Requests to join and the owner's answers, one entry per key, newest answer wins. */
+  redemptions: Schema.Array(
+    Schema.Struct({
+      pubkey: Pubkey,
+      requestedAt: Schema.optionalKey(Schema.Number),
+      outcome: Schema.optionalKey(TeamRelayThreadInviteOutcome),
+      reason: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type TeamRelayThreadInvite = typeof TeamRelayThreadInvite.Type;
+
 export const TeamRelayChatMessage = Schema.Struct({
   id: Schema.String,
   author: Pubkey,
@@ -123,6 +182,8 @@ export const TeamRelayChatMessage = Schema.Struct({
   pinned: Schema.optionalKey(Schema.Boolean),
   /** The `op` tag of the event, so a client matches its own pending send. */
   clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  /** An invitation to a shared T3 thread; `content` holds a plain-text summary of it. */
+  threadInvite: Schema.optionalKey(TeamRelayThreadInvite),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 
@@ -139,6 +200,14 @@ export const TeamRelayThreadActivity = Schema.Union([
     requestId: Schema.String,
     kind: Schema.String,
     status: Schema.Literals(["pending", "resolved", "expired", "cancelled"]),
+  }),
+  /**
+   * The host's liveness: `online` until `until`, refreshed while it runs, or `deleted` when the
+   * owner deleted the thread. Readers that don't know it ignore it.
+   */
+  Schema.TaggedStruct("host", {
+    status: Schema.Literals(["online", "deleted"]),
+    until: Schema.optionalKey(Schema.Number),
   }),
   /** The host's answer to a collaborator's action, after its own level check. */
   Schema.TaggedStruct("actionResult", {
@@ -194,6 +263,9 @@ export const TeamRelayChatChannel = Schema.Struct({
   archived: Schema.optionalKey(Schema.Boolean),
   /** Pinned messages, newest pin first (kind 39010). */
   pins: Schema.optionalKey(Schema.Array(EventId)),
+  /** Shared threads only: whether the owner's TruCode is running, and if they deleted it. */
+  hostOnline: Schema.optionalKey(Schema.Boolean),
+  threadDeleted: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamRelayChatChannel = typeof TeamRelayChatChannel.Type;
 
@@ -449,6 +521,14 @@ export const TeamRelayChatAction = Schema.Union([
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   Schema.TaggedStruct("fetchAround", { around: TeamRelayChatFetchAroundInput }),
+  /** Asks the owner to let this person into the thread an invite message offers. */
+  Schema.TaggedStruct("redeemThreadInvite", {
+    groupId: GroupId,
+    eventId: EventId,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
+  /** Asks the owner's host to end this person's own share of a shared thread. */
+  Schema.TaggedStruct("leaveThread", { groupId: GroupId }),
 ]);
 export type TeamRelayChatAction = typeof TeamRelayChatAction.Type;
 
@@ -473,6 +553,22 @@ export type TeamRelayThreadShare = typeof TeamRelayThreadShare.Type;
 
 export const TeamRelayThreadShareInput = Schema.Struct({ threadId: ThreadId });
 
+/** An invite the owner sent for one of their threads, for managing access. */
+export const TeamRelayThreadInviteSummary = Schema.Struct({
+  inviteId: TeamRelayThreadInviteId,
+  /** The channel or DM it was posted in, and the message. */
+  conversation: GroupId,
+  eventId: EventId,
+  level: TeamRelayThreadShareLevel,
+  scope: TeamRelayThreadInviteScope,
+  invitees: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  joined: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  sentAt: Schema.Number,
+  expiresAt: Schema.NullOr(Schema.Number),
+  state: Schema.Literals(["open", "revoked", "deleted"]),
+});
+export type TeamRelayThreadInviteSummary = typeof TeamRelayThreadInviteSummary.Type;
+
 /** A local thread's sharing, as the relay reports it. `groupId` is null until first shared. */
 export const TeamRelayThreadSharing = Schema.Struct({
   groupId: Schema.NullOr(GroupId),
@@ -493,6 +589,8 @@ export const TeamRelayThreadSharing = Schema.Struct({
   }),
   /** The highest level a share can give each role; null when org settings aren't readable. */
   caps: Schema.NullOr(Schema.Record(TeamRelayOrgRole, TeamRelayThreadShareLevel)),
+  /** Invites posted in Messaging for this thread, newest first. Older servers leave it out. */
+  invites: Schema.optionalKey(Schema.Array(TeamRelayThreadInviteSummary)),
 });
 export type TeamRelayThreadSharing = typeof TeamRelayThreadSharing.Type;
 
@@ -508,6 +606,39 @@ export const TeamRelayThreadShareAction = Schema.Union([
     subjectType: TeamRelayShareSubjectType,
     subjectId: TrimmedNonEmptyString,
   }),
+  /**
+   * Posts an invite in a channel or DM (or a reply in one of its threads). `people` limits it to
+   * some of the conversation's people; without it, everyone in it now may join.
+   */
+  Schema.TaggedStruct("invite", {
+    threadId: ThreadId,
+    conversation: GroupId,
+    rootId: Schema.optionalKey(EventId),
+    alsoToChannel: Schema.optionalKey(Schema.Boolean),
+    people: Schema.optionalKey(Schema.Array(Pubkey).check(Schema.isMinLength(1))),
+    level: TeamRelayThreadInviteLevel,
+    /** The thread's project, as the inviting client names it; shown with the title. */
+    project: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
+    note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
+    /** Null never expires, which only a one-to-one DM may choose. */
+    expiresInSeconds: Schema.NullOr(
+      Schema.Int.check(
+        Schema.isBetween({ minimum: 60, maximum: TEAM_RELAY_THREAD_INVITE_MAX_SECONDS }),
+      ),
+    ),
+  }),
+  /** Stops new joins from an invite; people who joined keep their access. */
+  Schema.TaggedStruct("revokeInvite", {
+    threadId: ThreadId,
+    inviteId: TeamRelayThreadInviteId,
+  }),
+  /** Ends one person's direct share and keeps them from rejoining through an invite. */
+  Schema.TaggedStruct("removePerson", {
+    threadId: ThreadId,
+    personId: TrimmedNonEmptyString,
+  }),
+  /** Revokes every share and every open invite of the thread. */
+  Schema.TaggedStruct("stopSharing", { threadId: ThreadId }),
 ]);
 export type TeamRelayThreadShareAction = typeof TeamRelayThreadShareAction.Type;
 

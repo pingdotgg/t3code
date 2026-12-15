@@ -3,10 +3,19 @@ import {
   type TeamRelayAttachment,
   type TeamRelayChatMessage,
   type TeamRelayReaction,
+  type TeamRelayThreadInvite,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
 import type { RelayConnection } from "./relayConnection.ts";
+import {
+  inviteMetaFor,
+  parseInvite,
+  parseInviteReaction,
+  reactionTarget,
+  type InviteReaction,
+  type InviteRecord,
+} from "./threadInvites.ts";
 
 const WINDOW = 500;
 const HEX = /^[0-9a-f]{64}$/;
@@ -91,21 +100,97 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   };
 };
 
+interface InviteEvent {
+  readonly author: string;
+  readonly createdAt: number;
+  readonly reaction: InviteReaction;
+}
+
 interface Entry {
   readonly groupId: string;
   message: TeamRelayChatMessage;
   readonly reactions: Map<string, { emoji: string; author: string }>;
   readonly replies: Map<string, string>;
+  /** A thread invite, and the requests, answers and closings posted on it. */
+  readonly invite?: InviteRecord;
+  readonly inviteEvents: Map<string, InviteEvent>;
 }
 
-const entryOf = (event: NostrEvent): Entry => ({
-  groupId: tagValue(event, "h")!,
-  message: messageOf(event),
-  reactions: new Map(),
-  replies: new Map(),
-});
+const entryOf = (event: NostrEvent): Entry => {
+  const invite = event.kind === KIND.chat ? parseInvite(event) : null;
+  return {
+    groupId: tagValue(event, "h")!,
+    message: messageOf(event),
+    reactions: new Map(),
+    replies: new Map(),
+    ...(invite ? { invite } : {}),
+    inviteEvents: new Map(),
+  };
+};
 
-const render = (entry: Entry, me: string): TeamRelayChatMessage => {
+/**
+ * The invite as this key sees it. Only the invite's author can answer or close it; anyone may
+ * ask to join, and the author's server decides.
+ */
+const inviteView = (
+  invite: InviteRecord,
+  events: ReadonlyMap<string, InviteEvent>,
+  secretKey: Uint8Array,
+  me: string,
+): TeamRelayThreadInvite => {
+  let state: TeamRelayThreadInvite["state"] = "open";
+  const requested = new Map<string, number>();
+  const answers = new Map<
+    string,
+    { at: number; outcome: "joined" | "refused" | "removed"; reason?: string }
+  >();
+  for (const { author, createdAt, reaction } of events.values()) {
+    if (reaction.inviteId !== invite.inviteId) continue;
+    if (reaction._tag === "redeem") {
+      requested.set(author, Math.max(requested.get(author) ?? 0, createdAt));
+      continue;
+    }
+    if (author !== invite.author) continue;
+    if (reaction._tag === "state") {
+      if (state !== "deleted") state = reaction.state;
+      continue;
+    }
+    const previous = answers.get(reaction.person);
+    if (!previous || createdAt >= previous.at)
+      answers.set(reaction.person, {
+        at: createdAt,
+        outcome: reaction.outcome,
+        ...(reaction.reason ? { reason: reaction.reason } : {}),
+      });
+  }
+  const meta = inviteMetaFor(invite, secretKey, me);
+  return {
+    inviteId: invite.inviteId,
+    groupId: invite.groupId,
+    level: invite.level,
+    scope: invite.scope,
+    invitees: invite.invitees,
+    expiresAt: invite.expiresAt,
+    ...(meta ? { title: meta.title, ...(meta.project ? { project: meta.project } : {}) } : {}),
+    ...(invite.note === undefined ? {} : { note: invite.note }),
+    state,
+    redemptions: [...new Set([...requested.keys(), ...answers.keys()])].map((pubkey) => {
+      const requestedAt = requested.get(pubkey);
+      const answer = answers.get(pubkey);
+      // A request after the last answer is still waiting for the owner.
+      const answered = answer && (requestedAt === undefined || answer.at >= requestedAt);
+      return {
+        pubkey,
+        ...(requestedAt === undefined ? {} : { requestedAt }),
+        ...(answered
+          ? { outcome: answer.outcome, ...(answer.reason ? { reason: answer.reason } : {}) }
+          : {}),
+      };
+    }),
+  };
+};
+
+const render = (entry: Entry, me: string, secretKey: Uint8Array): TeamRelayChatMessage => {
   const reactions = new Map<string, TeamRelayReaction & { authors: string[] }>();
   for (const [id, { emoji, author }] of entry.reactions) {
     const previous = reactions.get(emoji);
@@ -123,10 +208,25 @@ const render = (entry: Entry, me: string): TeamRelayChatMessage => {
     ...entry.message,
     ...(entry.message.rootId ? {} : { replyCount: entry.replies.size }),
     ...(reactions.size ? { reactions: [...reactions.values()] } : {}),
+    ...(entry.invite
+      ? { threadInvite: inviteView(entry.invite, entry.inviteEvents, secretKey, me) }
+      : {}),
   };
 };
 
 const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
+  const invite = event.kind === KIND.reaction ? parseInviteReaction(event) : null;
+  if (invite) {
+    const entry = entries.get(reactionTarget(event) ?? "");
+    if (!entry?.invite || entry.groupId !== tagValue(event, "h")) return;
+    if (entry.inviteEvents.size >= WINDOW) return;
+    entry.inviteEvents.set(event.id, {
+      author: event.pubkey,
+      createdAt: event.created_at,
+      reaction: invite,
+    });
+    return entry;
+  }
   const target =
     event.kind === KIND.chat
       ? threadRefsOf(event).rootId
@@ -155,7 +255,7 @@ const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
 };
 
 /** Only recent messages can need live replacements. A new page always reads through the relay. */
-export const makeChatMessages = (connection: RelayConnection) => {
+export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Array) => {
   const recent = new Map<string, Entry>();
   const remember = (entry: Entry) => {
     recent.delete(entry.message.id);
@@ -173,13 +273,13 @@ export const makeChatMessages = (connection: RelayConnection) => {
     const groups = [...new Set([...entries.values()].map((e) => e.groupId))];
     const related = yield* connection.query([
       { kinds: [KIND.messageEdit], "#h": groups, "#d": ids, limit: ids.length },
-      { kinds: [KIND.reaction], "#h": groups, "#e": ids, limit: WINDOW },
+      { kinds: [KIND.reaction], "#h": groups, "#e": ids, limit: WINDOW * 2 },
       { kinds: [KIND.chat], "#h": groups, "#e": ids, limit: WINDOW },
     ]);
     for (const event of [...related].reverse()) applyRelated(entries, event);
     return [...entries.values()].map((entry) => {
       if (cache) remember(entry);
-      return render(entry, connection.pubkey);
+      return render(entry, connection.pubkey, secretKey);
     });
   });
 
@@ -213,7 +313,7 @@ export const makeChatMessages = (connection: RelayConnection) => {
       const target = applyRelated(recent, event);
       if (target) changed.add(target);
     }
-    return [...changed].map((entry) => render(entry, connection.pubkey));
+    return [...changed].map((entry) => render(entry, connection.pubkey, secretKey));
   };
 
   /**

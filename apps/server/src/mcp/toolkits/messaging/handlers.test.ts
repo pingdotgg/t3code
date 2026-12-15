@@ -132,6 +132,9 @@ const inMemoryChat = (
         return Effect.succeed({ messages: [], activity: [], hasMore: false });
       },
       subscribe: () => Stream.empty,
+      personSession: Effect.fail(
+        new TeamRelayError({ reason: "refused", detail: "Not in this test." }),
+      ),
       ...overrides,
     }),
   );

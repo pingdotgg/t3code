@@ -413,6 +413,8 @@ export const ThreadActionPayload = Schema.fromJsonString(
     text: Schema.optionalKey(Schema.String),
     requestId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["accept", "decline"])),
+    /** With action `view`: the sender ends their own share (Messaging's Leave). */
+    leave: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 

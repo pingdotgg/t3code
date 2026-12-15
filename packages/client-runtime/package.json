@@ -468,6 +468,10 @@
       "types": "./src/state/teamRelayMessaging.ts",
       "default": "./src/state/teamRelayMessaging.ts"
     },
+    "./state/team-relay-thread-invites": {
+      "types": "./src/state/teamRelayThreadInvites.ts",
+      "default": "./src/state/teamRelayThreadInvites.ts"
+    },
     "./state/source-control": {
       "types": "./src/state/sourceControl.ts",
       "default": "./src/state/sourceControl.ts"

@@ -174,6 +174,7 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
+import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
 import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
@@ -1682,6 +1683,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(TeamRelay.TeamRelay)({}),
   Layer.mock(TeamRelayChat.TeamRelayChat)({}),
   Layer.mock(TeamRelayHost.TeamRelayHost)({}),
+  Layer.mock(TeamRelayThreadInvites.TeamRelayThreadInvites)({}),
   Layer.mock(RoutineImportService.RoutineImportService)({}),
   Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
   Layer.mock(RelayClient.RelayClient)({}),

@@ -62,6 +62,7 @@ import {
   type Rumor,
 } from "./nostr.ts";
 import { openReadCursors } from "./readCursors.ts";
+import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
@@ -86,8 +87,19 @@ export class TeamRelayChat extends Context.Service<
     readonly postAsAgent: (
       post: AgentPost,
     ) => Effect.Effect<{ readonly eventId: string; readonly createdAt: number }, TeamRelayError>;
+    /**
+     * This person's relay session, for server-side work done as them (thread invites). Never
+     * hand it to a client: it signs as this person.
+     */
+    readonly personSession: Effect.Effect<PersonSession, TeamRelayError>;
   }
 >()("t3/teamRelay/TeamRelayChat") {}
+
+export interface PersonSession {
+  readonly me: string;
+  readonly secretKey: Uint8Array;
+  readonly connection: RelayConnection;
+}
 
 export interface AgentPost {
   readonly groupId: string;
@@ -99,6 +111,8 @@ const PAGE = 50;
 const RECENT_LIMIT = 300;
 const UNREAD_LIMIT = 500;
 const FILTERS_PER_REQUEST = 10;
+/** A host heartbeat older than this says nothing; hosts refresh well inside it. */
+const HOST_LOOKBACK_SECONDS = 15 * 60;
 /** NIP-59 backdates wraps up to two days, so a live wrap filter has to reach that far back. */
 const WRAP_LOOKBACK_SECONDS = 2 * 24 * 60 * 60 + 60;
 const CONFIDENTIAL_LOAD_LIMIT = 500;
@@ -152,7 +166,29 @@ const newestByD = (events: ReadonlyArray<NostrEvent>) => {
   return out;
 };
 
+/** A host's liveness heartbeat: not activity anyone should be told about. */
+const isHostBeat = (event: NostrEvent) =>
+  event.kind === KIND.threadActivity && tagValues(event, "t").includes(HOST_TOPIC);
+
 const randomId = (bytes: number) => bytesToHex(randomBytes(bytes));
+
+/**
+ * Which shared threads' hosts are running now, and which threads their owners deleted. Only a
+ * thread's host or owner may post its activity, so the relay vouches for who sent these.
+ */
+const hostStatus = (events: ReadonlyArray<NostrEvent>, now: number) => {
+  const online = new Set<string>();
+  const deleted = new Set<string>();
+  for (const event of events) {
+    const groupId = tagValue(event, "h");
+    const activity = decodeActivity(event.content);
+    if (!groupId || activity._tag !== "Some" || activity.value._tag !== "host") continue;
+    if (activity.value.status === "deleted") deleted.add(groupId);
+    else if ((activity.value.until ?? 0) > now) online.add(groupId);
+  }
+  for (const groupId of deleted) online.delete(groupId);
+  return { online, deleted };
+};
 
 const slug = (name: string) =>
   name
@@ -303,7 +339,7 @@ const make = Effect.gen(function* () {
       const opened = yield* Effect.gen(function* () {
         const wire = yield* sockets.open(credentials.url);
         const connection = yield* openRelayConnection(wire, credentials.url, credentials.secretKey);
-        const messages = makeChatMessages(connection);
+        const messages = makeChatMessages(connection, credentials.secretKey);
         const cursorChanges = yield* Queue.sliding<void>(1);
         yield* Stream.fromQueue(cursorChanges).pipe(
           Stream.debounce("500 millis"),
@@ -361,7 +397,8 @@ const make = Effect.gen(function* () {
             }
             const ping =
               groupId !== undefined &&
-              (event.kind === KIND.chat || event.kind === KIND.threadActivity) &&
+              (event.kind === KIND.chat ||
+                (event.kind === KIND.threadActivity && !isHostBeat(event))) &&
               event.created_at > (lastPing.get(groupId) ?? -1);
             if (ping) lastPing.set(groupId, event.created_at);
             return PubSub.publish(live, {
@@ -455,21 +492,36 @@ const make = Effect.gen(function* () {
   const overview = Effect.gen(function* () {
     const s = yield* session;
     const revision = s.revision;
-    const [metadata, members, grants, profiles, recent, permissions, directory] = yield* Effect.all(
-      [
-        s.connection.query([{ kinds: [KIND.groupMetadata] }]),
-        s.connection.query([{ kinds: [KIND.groupMembers] }]),
-        s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
-        s.connection.query([{ kinds: [KIND.profile] }]),
-        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
-        relay.myPermissions,
-        relay.bots.pipe(Effect.orElseSucceed(() => [])),
-        loadConfidential(s),
-      ],
-      { concurrency: "unbounded" },
-    );
+    const now = yield* nowSeconds;
+    const [metadata, members, grants, profiles, recent, permissions, directory, hostBeats] =
+      yield* Effect.all(
+        [
+          s.connection.query([{ kinds: [KIND.groupMetadata] }]),
+          s.connection.query([{ kinds: [KIND.groupMembers] }]),
+          s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
+          s.connection.query([{ kinds: [KIND.profile] }]),
+          s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
+          relay.myPermissions,
+          relay.bots.pipe(Effect.orElseSucceed(() => [])),
+          // Shared threads' host liveness and deletion (kind 4011 `host` activity).
+          s.connection
+            .query([
+              {
+                kinds: [KIND.threadActivity],
+                "#t": [HOST_TOPIC],
+                since: now - HOST_LOOKBACK_SECONDS,
+              },
+              { kinds: [KIND.threadActivity], "#t": [DELETED_TOPIC] },
+            ])
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
+          loadConfidential(s),
+        ],
+        { concurrency: "unbounded" },
+      );
+    const hosts = hostStatus(hostBeats, now);
     const lastActivity = new Map<string, number>();
     for (const event of recent) {
+      if (isHostBeat(event)) continue;
       const h = tagValue(event, "h");
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
@@ -517,6 +569,12 @@ const make = Effect.gen(function* () {
         member: memberKeys.includes(s.me),
         members: [...new Set(memberKeys.map((key) => sameAs.get(key) ?? key))],
         ...(level ? { level, owner: grant!.tags.some((t) => t[0] === "owner") } : {}),
+        ...(kind === "t3_thread"
+          ? {
+              hostOnline: hosts.online.has(groupId),
+              ...(hosts.deleted.has(groupId) ? { threadDeleted: true } : {}),
+            }
+          : {}),
         lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
       });
     }
@@ -593,8 +651,9 @@ const make = Effect.gen(function* () {
     const [chat, activity] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.chat], "#h": [groupId], limit: PAGE, ...until }]),
+        // Heartbeats share the kind; over-fetch so a quiet thread's page still has activity.
         s.connection.query([
-          { kinds: [KIND.threadActivity], "#h": [groupId], limit: PAGE, ...until },
+          { kinds: [KIND.threadActivity], "#h": [groupId], limit: PAGE * 3, ...until },
         ]),
       ],
       { concurrency: "unbounded" },
@@ -603,12 +662,14 @@ const make = Effect.gen(function* () {
       [...chat].sort((a, b) => a.created_at - b.created_at),
       true,
     );
+    const shown = [...activity]
+      .filter((event) => !isHostBeat(event))
+      .sort((a, b) => a.created_at - b.created_at)
+      .slice(-PAGE);
     return {
       messages,
-      activity: [...activity]
-        .sort((a, b) => a.created_at - b.created_at)
-        .flatMap((event) => activityOf(event) ?? []),
-      hasMore: chat.length >= PAGE || activity.length >= PAGE,
+      activity: shown.flatMap((event) => activityOf(event) ?? []),
+      hasMore: chat.length >= PAGE || activity.length >= PAGE * 3 || shown.length >= PAGE,
     } satisfies TeamRelayChatHistory;
   });
 
@@ -945,6 +1006,34 @@ const make = Effect.gen(function* () {
           })),
         };
       }
+      case "redeemThreadInvite": {
+        const [found] = yield* s.connection.query([{ ids: [action.eventId], limit: 1 }]);
+        const invite = found && found.kind === KIND.chat ? parseInvite(found) : null;
+        if (!invite || invite.conversation !== action.groupId)
+          return yield* refused("That invite isn't here anymore.");
+        if (invite.author === s.me) return yield* refused("This is your own thread.");
+        const event = yield* publishAs(s, {
+          kind: KIND.reaction,
+          tags: [
+            ...redeemTags(invite),
+            ...(action.clientOperationId ? [["op", action.clientOperationId]] : []),
+          ],
+          content: "+",
+        });
+        return { eventId: event.id, groupId: invite.groupId };
+      }
+      case "leaveThread": {
+        // The host ends the share: only the owner may change shares, and it acts for them.
+        const event = yield* publishAs(s, {
+          kind: KIND.threadAction,
+          tags: [
+            ["h", action.groupId],
+            ["action", "view"],
+          ],
+          content: encodePayload({ leave: true }),
+        });
+        return { eventId: event.id, groupId: action.groupId };
+      }
       case "archiveChannel":
       case "restoreChannel":
       case "pin":
@@ -964,7 +1053,15 @@ const make = Effect.gen(function* () {
     return { eventId: event.id, createdAt: event.created_at };
   });
 
-  return TeamRelayChat.of({ overview, history, subscribe, act, postAsAgent });
+  const personSession = session.pipe(
+    Effect.map((s): PersonSession => ({
+      me: s.me,
+      secretKey: s.secretKey,
+      connection: s.connection,
+    })),
+  );
+
+  return TeamRelayChat.of({ overview, history, subscribe, act, postAsAgent, personSession });
 });
 
 export const layer = Layer.effect(TeamRelayChat, make);

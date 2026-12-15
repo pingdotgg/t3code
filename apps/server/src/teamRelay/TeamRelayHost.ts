@@ -46,13 +46,14 @@ import {
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
+import { DELETED_TOPIC, HOST_TOPIC } from "./threadInvites.ts";
 
 export class TeamRelayHost extends Context.Service<
   TeamRelayHost,
   {
     readonly sharing: (threadId: ThreadId) => Effect.Effect<TeamRelayThreadSharing, TeamRelayError>;
     readonly shareAction: (
-      action: TeamRelayThreadShareAction,
+      action: Extract<TeamRelayThreadShareAction, { readonly _tag: "share" | "unshare" }>,
     ) => Effect.Effect<void, TeamRelayError>;
     /** Connects the host when this server has shared threads, and keeps it connected. */
     readonly start: Effect.Effect<void>;
@@ -72,6 +73,12 @@ export class TeamRelayHost extends Context.Service<
     ) => Effect.Effect<unknown, TeamRelayError>;
     /** Who answers approvals in bot threads; Team Relay bots set it when they start. */
     readonly setBotThreads: (handler: BotThreadHandler) => Effect.Effect<void>;
+    /** The thread's channel, created and mirrored on first use. */
+    readonly ensureThread: (threadId: ThreadId) => Effect.Effect<string, TeamRelayError>;
+    /** The thread's channel id, whether or not it exists yet. */
+    readonly groupIdOf: (threadId: ThreadId) => Effect.Effect<string, TeamRelayError>;
+    /** The local thread a channel of this host mirrors, if it is one. */
+    readonly threadOf: (groupId: string) => Effect.Effect<ThreadId | undefined, TeamRelayError>;
   }
 >()("t3/teamRelay/TeamRelayHost") {}
 
@@ -99,6 +106,12 @@ const PENDING_LIMIT = 256;
 const REPLAY_SKEW_SECONDS = 60;
 /** An action this old is refused even if the relay delivers it: its sender has moved on. */
 const ACTION_MAX_AGE_SECONDS = 5 * 60;
+/**
+ * Liveness: each shared thread gets a heartbeat this often, saying the host is up for a while
+ * longer. They're stored like all activity until the relay reports hosts itself.
+ */
+const HEARTBEAT_INTERVAL = "5 minutes";
+const HEARTBEAT_VALID_SECONDS = 12 * 60;
 
 const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 const decodeHosts = Schema.decodeUnknownEffect(
@@ -132,6 +145,7 @@ const decodeShareTargets = Schema.decodeUnknownEffect(
   }),
 );
 const decodePayload = Schema.decodeOption(ThreadActionPayload);
+const decodeResolved = Schema.decodeUnknownEffect(Schema.Struct({ personId: Schema.String }));
 const encodeActivity = Schema.encodeSync(Schema.fromJsonString(TeamRelayThreadActivity));
 
 const isTeamRelayError = Schema.is(TeamRelayError);
@@ -152,6 +166,8 @@ interface HostSession {
   /** Actions that came before any grant for their sender, by event id. */
   readonly pending: Map<string, NostrEvent>;
   readonly mirrored: Set<string>;
+  /** Threads whose deletion this session already announced. */
+  readonly deleted: Set<string>;
 }
 
 const make = Effect.gen(function* () {
@@ -196,13 +212,18 @@ const make = Effect.gen(function* () {
   });
 
   const report = Effect.fn("TeamRelayHost.report")(
-    function* (session: HostSession, groupId: string, activity: TeamRelayThreadActivity) {
+    function* (
+      session: HostSession,
+      groupId: string,
+      activity: TeamRelayThreadActivity,
+      topic?: string,
+    ) {
       const key = yield* hostKey;
       yield* session.connection.publish(
         signEvent(key, {
           kind: KIND.threadActivity,
           created_at: yield* nowSeconds,
-          tags: [["h", groupId]],
+          tags: [["h", groupId], ...(topic === undefined ? [] : [["t", topic]])],
           content: encodeActivity(activity),
         }),
       );
@@ -225,6 +246,8 @@ const make = Effect.gen(function* () {
     );
     switch (action) {
       case "view":
+        if (payload.leave === true) return yield* leave(event);
+        return { outcome: "done" as const };
       case "view_diffs":
       case "comment":
         return { outcome: "done" as const };
@@ -281,6 +304,19 @@ const make = Effect.gen(function* () {
       case "manage_sharing":
         return { outcome: "unsupported" as const };
     }
+  });
+
+  /**
+   * A collaborator leaving: ends their own person share. Shares through a group or channel they
+   * are in stay, as they reach them through that membership.
+   */
+  const leave = Effect.fn("TeamRelayHost.leave")(function* (event: NostrEvent) {
+    const groupId = tagValue(event, "h")!;
+    const person = yield* relay
+      .call("teamrelay.resolvekey", [event.pubkey], yield* hostKey)
+      .pipe(Effect.flatMap(decodeResolved));
+    yield* relay.call("teamrelay.unsharethread", [groupId, "person", person.personId]);
+    return { outcome: "done" as const };
   });
 
   const markHandled = (id: string) => {
@@ -450,6 +486,32 @@ const make = Effect.gen(function* () {
   const mirror = (session: HostSession, groupId: string, threadId: ThreadId) =>
     mirrorThread(session, groupId, threadId).pipe(Effect.forkIn(session.scope), Effect.asVoid);
 
+  /**
+   * Tells collaborators this host is up, per shared thread; a deleted thread gets one `deleted`
+   * instead, and nothing after.
+   */
+  const heartbeat = Effect.fn("TeamRelayHost.heartbeat")(function* (session: HostSession) {
+    const now = yield* nowSeconds;
+    for (const [groupId, threadId] of session.threads) {
+      if (session.deleted.has(groupId)) continue;
+      const shell = yield* orchestrator
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (shell === undefined) continue;
+      if (shell === null) {
+        session.deleted.add(groupId);
+        yield* report(session, groupId, { _tag: "host", status: "deleted" }, DELETED_TOPIC);
+        continue;
+      }
+      yield* report(
+        session,
+        groupId,
+        { _tag: "host", status: "online", until: now + HEARTBEAT_VALID_SECONDS },
+        HOST_TOPIC,
+      );
+    }
+  });
+
   const asRelayError = (what: string) => (error: unknown) =>
     isTeamRelayError(error)
       ? error
@@ -480,6 +542,7 @@ const make = Effect.gen(function* () {
           grants: new Map(),
           pending: new Map(),
           mirrored: new Set(),
+          deleted: new Set(),
         };
         yield* connection.closed.pipe(
           Effect.andThen(Effect.sync(() => (created.open = false))),
@@ -496,6 +559,10 @@ const make = Effect.gen(function* () {
         yield* resubscribe(created);
         for (const [groupId, threadId] of created.threads)
           yield* mirror(created, groupId, threadId);
+        yield* heartbeat(created).pipe(
+          Effect.repeat(Schedule.spaced(HEARTBEAT_INTERVAL)),
+          Effect.forkScoped,
+        );
         return created;
       }).pipe(
         Scope.provide(scope),
@@ -538,6 +605,12 @@ const make = Effect.gen(function* () {
     s.threads.set(groupId, threadId);
     yield* resubscribe(s);
     yield* mirror(s, groupId, threadId);
+    yield* report(
+      s,
+      groupId,
+      { _tag: "host", status: "online", until: (yield* nowSeconds) + HEARTBEAT_VALID_SECONDS },
+      HOST_TOPIC,
+    );
     return groupId;
   });
 
@@ -580,7 +653,7 @@ const make = Effect.gen(function* () {
   });
 
   const shareAction = Effect.fn("TeamRelayHost.shareAction")(function* (
-    action: TeamRelayThreadShareAction,
+    action: Extract<TeamRelayThreadShareAction, { readonly _tag: "share" | "unshare" }>,
   ) {
     if (action._tag === "share") {
       const groupId = yield* ensureThread(action.threadId);
@@ -641,6 +714,16 @@ const make = Effect.gen(function* () {
         botThreads = handler;
       }),
     ),
+    ensureThread: Effect.fn("TeamRelayHost.ensureThreadPublic")(function* (threadId) {
+      return yield* ensureThread(threadId);
+    }),
+    groupIdOf: Effect.fn("TeamRelayHost.groupIdOf")(function* (threadId) {
+      return threadGroupId(publicKeyOf(yield* hostKey), threadId);
+    }),
+    threadOf: Effect.fn("TeamRelayHost.threadOf")(function* (groupId) {
+      yield* ensureRegistered();
+      return (yield* session).threads.get(groupId);
+    }),
   });
 });
 
