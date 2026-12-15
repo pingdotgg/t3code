@@ -4,7 +4,7 @@ import {
   type RelayEnvironmentStatusResponse,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
@@ -137,7 +137,7 @@ export function relayRequestFailureDetail(
     readonly relayError?: RelayProtectedError | undefined;
     readonly status?: number | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const text = relayRequestFailureText(error);
   return text === null ? null : resolveMarkedText(text, resolve);
@@ -145,7 +145,7 @@ export function relayRequestFailureDetail(
 
 export function relayOfflineReasonMessage(
   status: Pick<RelayEnvironmentStatusResponse, "offlineReason">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status.offlineReason) {
     case "tunnel_released":

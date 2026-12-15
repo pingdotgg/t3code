@@ -59,15 +59,14 @@ function normalizeRelativePath(value: string): string | null {
   return segments.length > 0 ? segments.join("/") : null;
 }
 
-/** `home` is the environment's home folder, which `~/` names. */
 export function resolveFileLinkPath(
   workspaceRoot: string | null | undefined,
   targetPath: string,
-  home?: string,
+  homeDirectory?: string,
 ): string | null {
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
     if (!workspaceRoot) return null;
-    const expanded = resolvePathLinkTarget(targetPath, workspaceRoot, home);
+    const expanded = resolvePathLinkTarget(targetPath, workspaceRoot, homeDirectory);
     return isAbsolutePath(expanded) ? expanded : null;
   }
   return isAbsolutePath(targetPath) ? targetPath : normalizeRelativePath(targetPath);
@@ -77,10 +76,10 @@ export function resolveMarkdownFileLinkPath(
   workspaceRoot: string,
   markdownDirectory: string,
   targetPath: string,
-  home?: string,
+  homeDirectory?: string,
 ): string | null {
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
-    return resolveFileLinkPath(workspaceRoot, targetPath, home);
+    return resolveFileLinkPath(workspaceRoot, targetPath, homeDirectory);
   }
   return resolveMarkdownLinkPath(targetPath, markdownDirectory);
 }

@@ -122,22 +122,30 @@ function inferHomeFromCwd(cwd: string): string | undefined {
 }
 
 /**
- * `~/rest` under `home`, the environment's own home folder. Older servers do not send it; then the
- * home is guessed from `cwd`, which cuts a nested home such as `/home/acme/alice` to `/home/acme`.
+ * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
+ * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.
  */
-export function expandHomePath(path: string, cwd: string, home?: string): string | undefined {
-  home ||= inferHomeFromCwd(cwd);
+export function expandHomePath(
+  path: string,
+  cwd: string,
+  homeDirectory?: string,
+): string | undefined {
+  const home = homeDirectory || inferHomeFromCwd(cwd);
   if (!home) return undefined;
   return joinPath(home, path.slice(2), isWindowsAbsolutePath(home) ? "\\" : "/");
 }
 
-export function resolvePathLinkTarget(rawPath: string, cwd: string, home?: string): string {
+export function resolvePathLinkTarget(
+  rawPath: string,
+  cwd: string,
+  homeDirectory?: string,
+): string {
   const position = splitFilePathPosition(rawPath);
   const { path } = position;
 
   let resolvedPath = path;
   if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
-    resolvedPath = expandHomePath(path, cwd, home) ?? path;
+    resolvedPath = expandHomePath(path, cwd, homeDirectory) ?? path;
   } else if (!isAbsolutePath(path)) {
     const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
     resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);

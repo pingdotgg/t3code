@@ -34,7 +34,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
-import { readEnvironmentHomeDirectory } from "../../state/server";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   SelectableMarkdownText,
@@ -47,6 +46,8 @@ import {
   resolveWorkspaceFilePath,
 } from "./filePath";
 import { SourceFileSurface } from "./SourceFileSurface";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 
 interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
@@ -217,7 +218,7 @@ export function FileMarkdownPreview(props: {
         props.cwd,
         markdownDirectory,
         fileLink.path,
-        readEnvironmentHomeDirectory(props.environmentId),
+        appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory,
       );
       if (target === null) return false;
       const params = {

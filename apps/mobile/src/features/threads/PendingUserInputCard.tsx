@@ -34,8 +34,9 @@ import {
   resolveFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
-import { readEnvironmentHomeDirectory } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
@@ -102,7 +103,7 @@ function QuestionText(props: {
     const path = resolveFileLinkPath(
       props.workspaceRoot,
       link.path,
-      readEnvironmentHomeDirectory(props.environmentId),
+      appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory,
     );
     if (path === null) return;
     navigation.navigate("ThreadFile", {
