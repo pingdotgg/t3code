@@ -998,3 +998,20 @@ it("detects visual start and end edges for prompt history in a thread pop-out", 
     expect(editorRef.current!.isCaretOnVisualEdge("end")).toBe(true);
   });
 });
+
+describe("Backspace at the start of a nested item", () => {
+  it.each([
+    ["9. a\n   - y\n   - z", "9. a\n10. y\n    - z"],
+    ["9. a\n   - x\n   - y\n   - z\n     - deep", "9. a\n   - x\n10. y\n    - z\n      - deep"],
+  ])("keeps the items after it nested when it becomes item 10 in %j", async (value, expected) => {
+    await using screen = await mountEditor(value);
+    const { editor } = screen;
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (caret < 0 && node.isText && node.text === "y") caret = pos;
+    });
+    await focusAt(editor, caret);
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
+  });
+});

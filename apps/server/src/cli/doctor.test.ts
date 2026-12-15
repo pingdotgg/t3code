@@ -22,6 +22,22 @@ import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
 
+const makeBootServiceLayer = (calls: Array<string>) =>
+  Layer.succeed(
+    BootService.BootService,
+    BootService.BootService.of({
+      status: Effect.die("unexpected boot service status"),
+      withStopped: (operation) =>
+        Effect.sync(() => calls.push("pause")).pipe(
+          Effect.andThen(operation),
+          Effect.ensuring(Effect.sync(() => calls.push("resume"))),
+        ),
+      restart: Effect.die("unexpected boot service restart"),
+      install: () => Effect.die("unexpected boot service install"),
+      uninstall: Effect.die("unexpected boot service uninstall"),
+    }),
+  );
+
 // An empty home, so no boot service unit installed on this machine is read.
 const layerHost = Layer.mergeAll(
   ProcessRunner.layer,
@@ -150,13 +166,7 @@ it.effect(
         ).pipe(
           Effect.provide(
             Layer.mergeAll(
-              Layer.mock(BootService.BootService)({
-                withStopped: (operation) =>
-                  Effect.sync(() => calls.push("pause")).pipe(
-                    Effect.andThen(operation),
-                    Effect.ensuring(Effect.sync(() => calls.push("resume"))),
-                  ),
-              }),
+              makeBootServiceLayer(calls),
               Layer.succeed(DatabaseMaintenance, {
                 inspect: () =>
                   Effect.succeed({
@@ -236,13 +246,7 @@ it.effect(
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.mock(BootService.BootService)({
-              withStopped: (operation) =>
-                Effect.sync(() => calls.push("pause")).pipe(
-                  Effect.andThen(operation),
-                  Effect.ensuring(Effect.sync(() => calls.push("resume"))),
-                ),
-            }),
+            makeBootServiceLayer(calls),
             Layer.succeed(DatabaseMaintenance, {
               inspect: () =>
                 Effect.succeed({

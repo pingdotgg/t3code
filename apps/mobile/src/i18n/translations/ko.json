@@ -13373,5 +13373,37 @@
   "280f5129804c69ed": [["label"], " (선택 사항)"],
   "025dcc42eb22e58a": "마지막 메시지에서 스레드 열기",
   "3b2d9ef9d4799c03": "스레드 열기",
-  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다."
+  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다.",
+  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
+  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3 피드백 작성 완료",
+        "declined": "T3 피드백 작성 거부됨",
+        "failed": "T3 피드백 작성 실패",
+        "inProgress": "T3 피드백 작성 중",
+        "other": "T3 피드백 작성 중",
+        "stopped": "T3 피드백 작성 중지됨"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
+  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3 도구 검색 완료",
+        "declined": "T3 도구 검색 거부됨",
+        "failed": "T3 도구 검색 실패",
+        "inProgress": "T3 도구 검색 중",
+        "other": "T3 도구 검색 중",
+        "stopped": "T3 도구 검색 중지됨"
+      }
+    ]
+  ]
 }

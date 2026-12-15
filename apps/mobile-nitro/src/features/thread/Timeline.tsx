@@ -837,7 +837,12 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          text={text}
+          streaming={message.streaming}
+          mediaSizes={message.mediaSizes}
+        />
       ) : null}
       {attachments.map((attachment) =>
         isImageAttachment(attachment) ? (

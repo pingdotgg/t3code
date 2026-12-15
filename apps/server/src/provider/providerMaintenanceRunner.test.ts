@@ -734,6 +734,7 @@ describe("providerMaintenanceRunner", () => {
 
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
+    const localAccount = ProviderInstanceId.make("codex_local_account");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -741,6 +742,7 @@ describe("providerMaintenanceRunner", () => {
         [
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
+          { ...baseProvider, instanceId: localAccount },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
@@ -748,6 +750,12 @@ describe("providerMaintenanceRunner", () => {
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
       const updater = yield* makeTestRunner({
         ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
+          Effect.succeed({
+            ...lifecycleFor(provider),
+            ...(instanceId === localAccount ? { update: null } : {}),
+            ...(instanceId === CODEX_WORK_INSTANCE_ID ? {} : { installPath: "/bin/codex" }),
+          }),
         prepareUpdate: (instanceIds) =>
           Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
       });
@@ -773,7 +781,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
-        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",

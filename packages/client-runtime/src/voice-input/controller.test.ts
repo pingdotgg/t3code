@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
+  resolveVoiceInputState,
   VoiceInputController,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
 } from "./controller.ts";
+import { msg, mSource } from "gt-i18n";
+import { translatableMessage } from "../errors/translatable.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
 
 function deferred<T>() {
@@ -224,6 +227,7 @@ describe("resolveTranscriptCommit", () => {
     ["Hello", "world", "Hello world"],
     ["আগে", "কোড দেখো", "আগে কোড দেখো"],
     ["पहले", "कोड देखो", "पहले कोड देखो"],
+    ["मैं ठीक हूँ।", "आप कैसे हैं", "मैं ठीक हूँ। आप कैसे हैं"],
     ["你好", "世界", "你好世界"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
@@ -241,6 +245,7 @@ describe("resolveTranscriptCommit", () => {
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
     ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
     ["Hindi after the caret", "कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"],
+    ["Hindi after a double danda", "श्लोक॥", 6, "अगला", "hi-IN", "श्लोक॥ अगला"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
@@ -284,7 +289,7 @@ describe("VoiceInputController", () => {
 
     const reason = new VoiceTranscriptionError({
       code: "unavailable",
-      message: "This device requires iOS 26 or later.",
+      ...translatableMessage(msg`This device requires ${{ platform: "iOS 26" }} or later.`),
     });
     const configureRecording = vi.fn(async () => undefined);
     const unavailable = createHarness({
@@ -297,6 +302,10 @@ describe("VoiceInputController", () => {
     });
     await unavailable.controller.start();
     expect(unavailable.controller.currentState.error).toBe(reason.message);
+    const presented = resolveVoiceInputState(unavailable.controller.currentState, (message) =>
+      mSource(message, { platform: "iOS 27" }),
+    );
+    expect(presented.error).toBe("This device requires iOS 27 or later.");
     // Environment and web transcribers gate capture on consent checked during preparation.
     expect(configureRecording).not.toHaveBeenCalled();
     expect(unavailable.recorder.record).not.toHaveBeenCalled();

@@ -3,11 +3,11 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
 
 import {
   Select,
@@ -121,6 +121,7 @@ export default function BinaryViewer(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const resolve = useStableCallback(messages);
   const locale = useFormattingLocale();
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [archive, setArchive] = useState<Archive | null>(null);
@@ -147,7 +148,7 @@ export default function BinaryViewer(props: {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       activeEntryIdRef.current = null;
-      setError(m(msg("This file took too long to preview. Close it and try again.")));
+      setError(resolve(msg("This file took too long to preview. Close it and try again.")));
       setBusy(false);
       workerRef.current?.terminate();
       workerRef.current = null;
@@ -173,13 +174,13 @@ export default function BinaryViewer(props: {
     };
     const startTimeout = () =>
       setTimeout(
-        () => fail(m(msg("This file took too long to preview. Close it and try again."))),
+        () => fail(resolve(msg("This file took too long to preview. Close it and try again."))),
         30_000,
       );
     const diskImage = props.kind === "archive" && /\.dmg$/i.test(props.name);
     if (!props.allowLargeFile || diskImage) timerRef.current = startTimeout();
     worker.addEventListener("error", () =>
-      fail(m(msg("Could not load the file viewer. Close it and try again."))),
+      fail(resolve(msg("Could not load the file viewer. Close it and try again."))),
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
@@ -193,7 +194,7 @@ export default function BinaryViewer(props: {
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") {
         setDownloadTooLarge(result.code === "document-too-large" ? result : null);
-        setError(previewFailureText(result));
+        setError(previewFailureText(result, resolve));
       } else if (result.type === "archive") {
         setArchive(result);
         if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);
@@ -234,7 +235,7 @@ export default function BinaryViewer(props: {
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
           setDownloadTooLarge(previewDownloadFailure(cause));
-          fail(previewErrorText(cause, m(msg("Could not read this file."))));
+          fail(previewErrorText(cause, resolve(msg("Could not read this file.")), resolve));
         });
     return () => {
       controller.abort();

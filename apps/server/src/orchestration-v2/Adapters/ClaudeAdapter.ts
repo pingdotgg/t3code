@@ -5251,7 +5251,7 @@ function toolNameFromClaudeToolResult(toolResult: ClaudeToolResultContentBlock):
     case "tool_result":
       return "tool";
     case "tool_search_tool_result":
-      return "tool_search";
+      return "claude_tool_search";
     case "web_fetch_tool_result":
       return "web_fetch";
     case "web_search_tool_result":
