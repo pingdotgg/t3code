@@ -1129,6 +1129,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 Effect.ensuring(Effect.sync(() => log.push("exit"))),
               ),
             update: () => Effect.die("unused"),
+            setInstallationResolver: () => Effect.void,
           }),
           query: {
             onOpen: (input) =>
@@ -3135,9 +3136,17 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             ),
           ),
         );
+        yield* fileSystem.writeFileString(
+          NodePath.join(configDir, "settings.json"),
+          '{"precomputeCompactionEnabled":false}',
+        );
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
           backgroundCompaction: true,
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs: `--settings '{"precomputeCompactionEnabled":true}'`,
+          },
           query: {
             sessionId: sourceSessionId,
             onForkSession: realRunner.forkSession,
@@ -3266,6 +3275,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         const [mainQuery, compactionQuery] = h.claude.openedInputs();
         assert.equal(compactionQuery?.options.resume, prepared.nativeThreadId);
         assert.equal(compactionQuery?.options.model, mainQuery?.options.model);
+        assert.deepInclude(compactionQuery?.options.settings, {
+          precomputeCompactionEnabled: false,
+        });
         assert.isTrue(compactionQuery?.untracked);
         assert.isFunction(mainQuery?.options.onUserDialog);
         for (const key of [
@@ -3492,6 +3504,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         backgroundCompaction: true,
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "120000" },
+        runtimePolicy: { cwd: configDir },
         query: {
           sessionId: sourceSessionId,
           onForkSession: realRunner.forkSession,
@@ -3530,10 +3544,26 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       yield* h.awaitTerminal(1);
       yield* fileSystem.writeFileString(sourcePath, `${transcript.join("\n")}\n`);
 
-      const prepared = yield* h.runtime.prepareCompaction!({
+      const prepare = h.runtime.prepareCompaction!({
         providerThread: h.providerThread,
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       });
+      const projectSettings = NodePath.join(configDir, ".claude");
+      yield* fileSystem.makeDirectory(projectSettings);
+      const userSettings = NodePath.join(configDir, "settings.json");
+      const settings = NodePath.join(projectSettings, "settings.json");
+      const localSettings = NodePath.join(projectSettings, "settings.local.json");
+      yield* fileSystem.writeFileString(userSettings, '{"precomputeCompactionEnabled":false}');
+      assert.isNull(yield* prepare);
+      yield* fileSystem.writeFileString(userSettings, '{"precomputeCompactionEnabled":true}');
+      yield* fileSystem.writeFileString(settings, '{"precomputeCompactionEnabled":false}');
+      assert.isNull(yield* prepare);
+      yield* fileSystem.writeFileString(settings, '{"precomputeCompactionEnabled":true}');
+      yield* fileSystem.writeFileString(localSettings, '{"precomputeCompactionEnabled":false}');
+      assert.isNull(yield* prepare);
+      assert.lengthOf(h.claude.openedInputs(), 1);
+      yield* fileSystem.writeFileString(localSettings, "{}");
+      const prepared = yield* prepare;
       assert.isNotNull(prepared);
       assert.equal(prepared.afterTokenCount, 8_000);
       assert.equal(prepared.tokensAtCut, 50_000);
@@ -4533,6 +4563,22 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 ["logs", true],
                 ["other", false],
               ],
+            );
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
+        // A server left out after a stalled registration is reported by name
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const h = yield* makeClaudeHarness({
+              query: { mcp: { unavailableMcpServers: ["offline"] } },
+            });
+            yield* h.startTurn("Plan the sprint");
+            yield* h.finishTurn("Planned");
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, canDisable }) => [name, canDisable]),
+              [["offline", true]],
             );
           }),
         ).pipe(Effect.provide(layerAdapterTest));
