@@ -285,9 +285,21 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     ) {
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }
-    if (!run || run({ event, terminalFocusOwner: null }) === false) return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (run && run({ event, terminalFocusOwner: null }) !== false) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (
+      isElementOfAnyWindow(event.target) &&
+      event.target.closest("[data-type-to-composer]") !== null &&
+      composerElement?.contains(event.target) &&
+      shouldTypeToFocusComposer(event) &&
+      input.composerRef.current?.insertTextAtEnd(event.key) === true
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window capture shortcut/popup-owner listeners and pane/window bubble find-dismissal listeners
   useEffect(() => {
