@@ -90,8 +90,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -1780,7 +1779,8 @@ function FilePreviewPanelContent({
     breadcrumbPath === ""
       ? cwd
       : relativePath && attachment === undefined
-        ? resolvePathLinkTarget(relativePath, cwd)
+        ? // A tree path is literal: a name may end in `:0`, which a link would read as a line.
+          resolveWorkspaceFilePath(relativePath, cwd)
         : null;
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
