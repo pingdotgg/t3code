@@ -2749,7 +2749,8 @@ function verifyPersistedAttachments(
 ): void {
   let saved: ReadonlyArray<PersistedComposerImageAttachment>;
   try {
-    composerDebouncedStorage.flush();
+    // Storage still holds the previous write, so it can't confirm these attachments yet.
+    if (!composerDebouncedStorage.flush()) return;
     saved = readPersistedAttachmentsFromStorage(threadKey);
   } catch {
     saved = [];

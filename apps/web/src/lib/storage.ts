@@ -10,7 +10,8 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  flush: () => void;
+  /** Returns false when `serialize` deferred the pending write. */
+  flush: () => boolean;
 }
 
 export function createMemoryStorage(): StateStorage {
@@ -85,11 +86,12 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   let pending: { name: string; value: TValue } | undefined;
   const writePending = () => {
-    if (!pending) return;
+    if (!pending) return true;
     const text = serialize(pending.value);
-    if (text === null) return;
+    if (text === null) return false;
     resolvedStorage.setItem(pending.name, text);
     pending = undefined;
+    return true;
   };
   const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
@@ -106,7 +108,7 @@ export function createDeferredStorage<TValue>(
     },
     flush: () => {
       debouncedSetItem.cancel();
-      writePending();
+      return writePending();
     },
   };
 }
