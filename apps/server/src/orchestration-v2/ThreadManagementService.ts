@@ -1025,11 +1025,12 @@ const make = Effect.gen(function* () {
     }
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
-    // A live steer, a receipt replay without a target turn and a compaction need no workspace.
+    // A live steer and a receipt replay without a target turn need no workspace. A compaction
+    // must not recreate a removed branch; turn start reports a missing worktree instead.
     if (
       !missingSteeringTarget &&
       dispatchMode.type !== "steer_active" &&
-      !isCompactionCommandMessage({ role: "user", ...input })
+      !(target.thread.branch !== null && isCompactionCommandMessage({ role: "user", ...input }))
     ) {
       yield* worktreeRestore
         .restore(target.thread)

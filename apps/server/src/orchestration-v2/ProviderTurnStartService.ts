@@ -1308,13 +1308,39 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      // Compaction only rewrites the conversation; it must not bring back a worktree removed
-      // after its work landed. Without the folder, it gets the missing-workspace recovery.
-      const recreateResult = yield* Effect.result(
-        isCompactionCommandMessage(providerMessage)
-          ? Effect.undefined
-          : restoreMissingWorktree(projection.thread),
-      );
+      // Compaction must not bring back a branch and worktree removed after the work landed. Its
+      // error avoids the missing-workspace code, which blocks the send that would restore them.
+      if (
+        isCompactionCommandMessage(providerMessage) &&
+        projection.thread.branch !== null &&
+        projection.thread.worktreePath !== null &&
+        !(yield* fileSystem
+          .exists(projection.thread.worktreePath)
+          .pipe(Effect.orElseSucceed(() => true)))
+      ) {
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "compaction-workspace-missing",
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title: "Cannot compact without the thread's worktree",
+            failure: makeProviderFailure({
+              class: "validation_error",
+              message:
+                "This thread's worktree was removed. Send a message to restore it, or start a new thread.",
+            }),
+          },
+        });
+        return;
+      }
+      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
