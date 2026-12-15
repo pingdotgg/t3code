@@ -296,9 +296,10 @@ describe("Antigravity usage limits", () => {
     it.effect("fails with Google's reason when the account is not eligible", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const error = yield* probeWith({
+        const usage = yield* probeWith({
           script: `printf 'Error: Eligibility check failed: You must be 18 or older.\\r\\n' >&2; exit 1`,
-        }).pipe(Effect.flip);
+        });
+        const error = yield* usage.probe.pipe(Effect.flip);
         expect(error).toMatchObject({
           _tag: "AntigravityAccountIneligible",
           detail: "You must be 18 or older.",
