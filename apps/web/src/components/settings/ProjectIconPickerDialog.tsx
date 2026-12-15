@@ -94,6 +94,10 @@ function ProjectIconPickerBody({
     current?.kind === "monogram" ? current.text : automatic.monogram,
   );
   const [emoji, setEmoji] = useState(current?.kind === "emoji" ? current.emoji : "💻");
+  // Emptying the custom emoji box falls back to the last grid pick.
+  const [pickedEmoji, setPickedEmoji] = useState(() =>
+    PROJECT_EMOJIS.some((option) => option.emoji === emoji) ? emoji : "",
+  );
   const [query, setQuery] = useState("");
   const [customEmoji, setCustomEmoji] = useState(
     current?.kind === "emoji" && !PROJECT_EMOJIS.some((option) => option.emoji === current.emoji)
@@ -278,6 +282,7 @@ function ProjectIconPickerBody({
                       emoji === option.emoji && "border-border bg-accent",
                     )}
                     onClick={() => {
+                      setPickedEmoji(option.emoji);
                       setEmoji(option.emoji);
                       setCustomEmoji("");
                     }}
@@ -299,8 +304,12 @@ function ProjectIconPickerBody({
                 onChange={(event) => {
                   const value = event.currentTarget.value;
                   setCustomEmoji(value);
-                  const nextEmoji = firstEmoji(value);
-                  if (nextEmoji) setEmoji(nextEmoji);
+                  if (value.trim()) {
+                    const nextEmoji = firstEmoji(value);
+                    if (nextEmoji) setEmoji(nextEmoji);
+                  } else {
+                    setEmoji(pickedEmoji);
+                  }
                 }}
               />
             </div>
