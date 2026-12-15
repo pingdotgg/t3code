@@ -147,15 +147,13 @@ export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) 
 // PeerLinks rejects plain HTTP outside Tailscale, even on a LAN the client itself can use.
 export const hasPeerLinkAddress = (urls: ReadonlyArray<string>) =>
   urls.some((url) => {
-    try {
-      const { protocol, hostname } = new URL(url);
-      return (
-        !isLocalLoopbackHost(hostname) &&
-        (protocol === "https:" || (protocol === "http:" && isTailnetHost(hostname)))
-      );
-    } catch {
-      return false;
-    }
+    const parsed = URL.parse(url);
+    return (
+      parsed !== null &&
+      !isLocalLoopbackHost(parsed.hostname) &&
+      (parsed.protocol === "https:" ||
+        (parsed.protocol === "http:" && isTailnetHost(parsed.hostname)))
+    );
   });
 
 const NOT_OFFERED: LinkBackOffer = { kind: "hidden" };
