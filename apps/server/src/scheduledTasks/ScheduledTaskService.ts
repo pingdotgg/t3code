@@ -71,12 +71,8 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import {
-  currentFixedTimeSlot,
-  isMissedFixedTimeRun,
-  isSameSchedule,
-  nextScheduledRunAt,
-} from "./Schedule.ts";
+import { isSameSchedule } from "./Schedule.ts";
+import * as TaskClock from "./TaskClock.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -363,51 +359,6 @@ const UNSUCCESSFUL_RUN_ERRORS = {
 } as const;
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
-function nextRunAt(
-  task: Pick<ScheduledTask, "enabled" | "schedule">,
-  from: DateTime.DateTime,
-): string | null {
-  if (!task.enabled) return null;
-  // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
-  try {
-    const next = nextScheduledRunAt(task.schedule, from);
-    return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Next run after a run that started at `lastRunAt`. A one-time task counts from that
- * start, so a manual run that began before its time does not use it up. The others
- * never count from before it: a wall clock that steps back mid-run (WSL2 does) would
- * otherwise hand out the slot that just fired again.
- */
-function nextRunAfterRun(
-  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
-  now: DateTime.Zoned,
-): string | null {
-  const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-  if (Option.isNone(startedAt)) return nextRunAt(task, now);
-  return nextRunAt(
-    task,
-    task.schedule.type === "once"
-      ? startedAt.value
-      : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
-  );
-}
-
-/** An enabled one-time task with a past time would never run, so saving it is an error. */
-function requireFutureOnce(
-  task: Pick<ScheduledTask, "enabled" | "schedule">,
-  now: DateTime.DateTime,
-  taskId: ScheduledTaskId,
-) {
-  return task.enabled && task.schedule.type === "once" && nextRunAt(task, now) === null
-    ? taskError("The run time has passed. Pick a time in the future.", { taskId })
-    : Effect.void;
-}
-
 function errorMessage(error: unknown): string {
   const failure = Cause.isCause(error) ? Cause.squash(error) : error;
   return failure instanceof Error ? failure.message : String(failure);
@@ -532,6 +483,8 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
+export const layerLocalClock = TaskClock.layerLocal(listDueTasks);
+
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
@@ -596,10 +549,10 @@ export const layer = Layer.effect(
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
-    const dueTasks = DueHint.make();
+    const taskClock = yield* TaskClock.TaskClock;
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
-    const notifyChanged = dueTasks.invalidate.pipe(
+    const notifyChanged = taskClock.invalidate.pipe(
       Effect.andThen(PubSub.publish(changesPubSub, undefined)),
       Effect.asVoid,
     );
@@ -958,7 +911,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now)},
+              next_run_at = ${taskClock.nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now)},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
                 SELECT 1 FROM scheduled_task_webhook_pending
@@ -1623,7 +1576,10 @@ export const layer = Layer.effect(
             lastRunAt: startedAtIso,
             nextRunAt: movedOff
               ? null
-              : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+              : taskClock.nextRunAfterRun(
+                  { ...scheduleSource, lastRunAt: startedAtIso },
+                  completedAt,
+                ),
             lastRunStatus,
             lastRunError,
             lastRunQueued,
@@ -1717,7 +1673,7 @@ export const layer = Layer.effect(
       reason = "missed",
       runError?: string,
     ) {
-      const next = nextRunAt(task, now);
+      const next = taskClock.nextRunAt(task, now);
       yield* Effect.logInfo("Skipping schedule task run", {
         taskId: task.id,
         reason,
@@ -1752,66 +1708,6 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
-    const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
-      function* () {
-        const nowMs = yield* Clock.currentTimeMillis;
-        if (yield* dueTasks.isIdle(nowMs)) return;
-        const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
-        const readVersion = yield* dueTasks.version;
-        const [next] = yield* sql<{ next_run_at: string | null }>`
-        SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
-        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
-      `.pipe(
-          NodeSqliteClient.readOnly,
-          Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
-        );
-        // Compare as text like listDueTasks: expanded years (`+011533-…`) sort first but parse far ahead.
-        const nextRunAt = next?.next_run_at ?? null;
-        if (nextRunAt === null || nextRunAt > iso(now)) {
-          const nextDueAt =
-            nextRunAt === null
-              ? Option.some(Infinity)
-              : DateTime.make(nextRunAt).pipe(Option.map(DateTime.toEpochMillis));
-          if (Option.isSome(nextDueAt) && nextDueAt.value > nowMs) {
-            yield* dueTasks.record(readVersion, nextDueAt.value, nowMs);
-          }
-          return;
-        }
-        const tasks = yield* listDueTasks(now).pipe(
-          Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
-        );
-        const due = tasks.flatMap((task) =>
-          task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
-        );
-        yield* Effect.forEach(
-          due,
-          ({ task, dueAt }) =>
-            Effect.suspend(() => {
-              // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
-              return slot === null
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled", undefined, slot);
-            }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
-              ),
-              // Not awaited: a dispatch that never returns would hold the scheduler's
-              // permit and stop every other task. activeRuns keeps a task to one run.
-              Effect.forkIn(serviceScope, { startImmediately: true }),
-            ),
-          { discard: true },
-        );
-      },
-    );
-
     // Recover crash-left running rows that the due-task filter would otherwise skip forever.
     yield* Effect.gen(function* () {
       const rows = yield* selectAllRows();
@@ -1825,52 +1721,7 @@ export const layer = Layer.effect(
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
               const task = decoded.success;
-              const startedAt =
-                task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-              // A clock step back across the interrupted slot must not hide it from the receipt check.
-              const recoveryTime = Option.isSome(startedAt)
-                ? DateTime.max(DateTime.setZone(startedAt.value, now.zone), now)
-                : now;
-              const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
-              const scheduledNext =
-                task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
-              // A slot still on time that came after the interrupted run started was never sent,
-              // unless an edit or re-enable during the run already saved a later occurrence. A
-              // stored time between the two (another host zone's today) still means today's slot.
-              const laterOccurrence =
-                slot === null ? null : nextScheduledRunAt(task.schedule, slot);
-              const next =
-                slot !== null &&
-                Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
-                !(
-                  laterOccurrence !== null &&
-                  Option.isSome(scheduledNext) &&
-                  DateTime.toEpochMillis(scheduledNext.value) >=
-                    DateTime.toEpochMillis(laterOccurrence)
-                )
-                  ? iso(slot)
-                  : nextRunAfterRun(task, now);
-              // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
-              // run that was due when it started (not a Run now ahead of it) commits its dispatch
-              // with an accepted receipt; without one, run it again.
-              const retryAt =
-                next === null && task.enabled && task.schedule.type === "once"
-                  ? DateTime.make(task.schedule.runAt)
-                  : slot !== null &&
-                      Option.isSome(startedAt) &&
-                      DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
-                      Option.isSome(scheduledNext) &&
-                      DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
-                    ? Option.some(slot)
-                    : task.enabled &&
-                        task.schedule.type === "interval" &&
-                        Option.isSome(startedAt) &&
-                        Option.isSome(scheduledNext) &&
-                        DateTime.toEpochMillis(scheduledNext.value) <=
-                          DateTime.toEpochMillis(startedAt.value)
-                      ? scheduledNext
-                      : Option.none();
+              const { startedAt, next, retryAt } = taskClock.interruptedRunTiming(task, now);
               const retry =
                 Option.isSome(retryAt) &&
                 Option.isSome(startedAt) &&
@@ -1957,7 +1808,16 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
+    yield* taskClock.register((occurrence) =>
+      occurrence._tag === "Missed"
+        ? rescheduleMissedRun(
+            occurrence.task,
+            occurrence.now,
+            "missed",
+            "Missed a scheduled run because the server was not running at that time.",
+          )
+        : runTask(occurrence.task, "scheduled", undefined, occurrence.slot).pipe(Effect.asVoid),
+    );
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -2003,6 +1863,18 @@ export const layer = Layer.effect(
         }
       },
     );
+
+    const nextRunForSave = Effect.fn("ScheduledTaskService.nextRunForSave")(function* (
+      task: Pick<ScheduledTask, "enabled" | "schedule">,
+      now: DateTime.DateTime,
+      taskId: ScheduledTaskId,
+    ) {
+      const next = taskClock.nextRunAt(task, now);
+      if (task.enabled && task.schedule.type === "once" && next === null) {
+        return yield* taskError("The run time has passed. Pick a time in the future.", { taskId });
+      }
+      return next;
+    });
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
@@ -2131,8 +2003,9 @@ export const layer = Layer.effect(
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
         isSameSchedule(existingTask.schedule, schedule);
-      if (!scheduleUnchanged)
-        yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+      const next = scheduleUnchanged
+        ? existingTask.nextRunAt
+        : yield* nextRunForSave({ enabled: input.enabled, schedule }, now, id);
       const gateScript =
         input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
       const task: ScheduledTask = {
@@ -2154,9 +2027,7 @@ export const layer = Layer.effect(
         creationSource: input.creationSource ?? "web",
         createdAt: existingTask?.createdAt ?? iso(now),
         updatedAt: iso(now),
-        nextRunAt: scheduleUnchanged
-          ? existingTask.nextRunAt
-          : nextRunAt({ enabled: input.enabled, schedule }, now),
+        nextRunAt: next,
         lastRunAt: existingTask?.lastRunAt ?? null,
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
@@ -2196,12 +2067,11 @@ export const layer = Layer.effect(
         return yield* taskError(modeDenial, { taskId: input.id });
       }
       const now = yield* localNow;
-      yield* requireFutureOnce(
+      const next = yield* nextRunForSave(
         { enabled: input.enabled, schedule: existing.schedule },
         now,
         input.id,
       );
-      const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
       // RETURNING so a task deleted between the load and this UPDATE is a
       // visible not-found error, not a false success.
       const updated = yield* sql<{ task_id: string }>`

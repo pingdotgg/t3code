@@ -1,4 +1,8 @@
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import {
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  type ScheduledTask,
+  type ScheduledTaskSchedule,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -104,4 +108,85 @@ export function currentFixedTimeSlot(
     DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS + 1 }),
   );
   return slot !== null && DateTime.toEpochMillis(slot) <= DateTime.toEpochMillis(now) ? slot : null;
+}
+
+export function nextRunAt(
+  task: Pick<ScheduledTask, "enabled" | "schedule">,
+  from: DateTime.DateTime,
+): string | null {
+  if (!task.enabled) return null;
+  // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
+  try {
+    const next = nextScheduledRunAt(task.schedule, from);
+    return next !== null && Number.isFinite(DateTime.toEpochMillis(next))
+      ? DateTime.formatIso(next)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Next run after a run that started at `lastRunAt`. A one-time task counts from that
+ * start, so a manual run that began before its time does not use it up. The others
+ * never count from before it: a wall clock that steps back mid-run (WSL2 does) would
+ * otherwise hand out the slot that just fired again.
+ */
+export function nextRunAfterRun(
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
+  now: DateTime.Zoned,
+): string | null {
+  const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+  if (Option.isNone(startedAt)) return nextRunAt(task, now);
+  return nextRunAt(
+    task,
+    task.schedule.type === "once"
+      ? startedAt.value
+      : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
+  );
+}
+
+export function interruptedRunTiming(task: ScheduledTask, now: DateTime.Zoned) {
+  const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+  // A clock step back across the interrupted slot must not hide it from the receipt check.
+  const recoveryTime = Option.isSome(startedAt)
+    ? DateTime.max(DateTime.setZone(startedAt.value, now.zone), now)
+    : now;
+  const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
+  const scheduledNext = task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+  // A slot still on time that came after the interrupted run started was never sent,
+  // unless an edit or re-enable during the run already saved a later occurrence. A
+  // stored time between the two (another host zone's today) still means today's slot.
+  const laterOccurrence = slot === null ? null : nextScheduledRunAt(task.schedule, slot);
+  const next =
+    slot !== null &&
+    Option.isSome(startedAt) &&
+    DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
+    !(
+      laterOccurrence !== null &&
+      Option.isSome(scheduledNext) &&
+      DateTime.toEpochMillis(scheduledNext.value) >= DateTime.toEpochMillis(laterOccurrence)
+    )
+      ? DateTime.formatIso(slot)
+      : nextRunAfterRun(task, now);
+  // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+  // run that was due when it started (not a Run now ahead of it) commits its dispatch
+  // with an accepted receipt; without one, run it again.
+  const retryAt =
+    next === null && task.enabled && task.schedule.type === "once"
+      ? DateTime.make(task.schedule.runAt)
+      : slot !== null &&
+          Option.isSome(startedAt) &&
+          DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
+          Option.isSome(scheduledNext) &&
+          DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
+        ? Option.some(slot)
+        : task.enabled &&
+            task.schedule.type === "interval" &&
+            Option.isSome(startedAt) &&
+            Option.isSome(scheduledNext) &&
+            DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(startedAt.value)
+          ? scheduledNext
+          : Option.none();
+  return { startedAt, next, retryAt };
 }

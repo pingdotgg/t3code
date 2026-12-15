@@ -164,6 +164,7 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
  * Tests that customize a service can provide their override before providing this layer.
  */
 export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
+  Layer.provide(ScheduledTaskService.layerLocalClock),
   Layer.provideMerge(layerLaunch),
 );
 

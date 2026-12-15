@@ -1,0 +1,109 @@
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { routineSpan } from "@t3tools/shared/observability";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+
+import * as DueHint from "../scheduling/DueHint.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Schedule from "./Schedule.ts";
+
+type Occurrence =
+  | { readonly _tag: "Due"; readonly task: ScheduledTask; readonly slot: DateTime.DateTime }
+  | { readonly _tag: "Missed"; readonly task: ScheduledTask; readonly now: DateTime.Zoned };
+
+type OnOccurrence<E, R> = (occurrence: Occurrence) => Effect.Effect<void, E, R>;
+
+export class TaskClock extends Context.Service<
+  TaskClock,
+  {
+    // The service persists these decisions alongside its guarded task and outcome writes.
+    readonly nextRunAt: typeof Schedule.nextRunAt;
+    readonly nextRunAfterRun: typeof Schedule.nextRunAfterRun;
+    readonly interruptedRunTiming: typeof Schedule.interruptedRunTiming;
+    readonly invalidate: Effect.Effect<void>;
+    readonly register: <E, R>(
+      onOccurrence: OnOccurrence<E, R>,
+    ) => Effect.Effect<void, never, Scope.Scope | R>;
+  }
+>()("t3/scheduledTasks/TaskClock") {}
+
+type ListDueTasks = (
+  now: DateTime.DateTime,
+) => Effect.Effect<ReadonlyArray<ScheduledTask>, SqlError.SqlError, SqlClient.SqlClient>;
+
+const makeLocal = Effect.fn("TaskClock.makeLocal")(function* (listDueTasks: ListDueTasks) {
+  const scheduler = yield* Scheduler.Scheduler;
+  const sql = yield* SqlClient.SqlClient;
+  const hint = DueHint.make();
+
+  const runDueTasks = Effect.fn("TaskClock.runDueTasks", { attributes: routineSpan })(
+    function* <E, R>(scope: Scope.Scope, onOccurrence: OnOccurrence<E, R>) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (yield* hint.isIdle(nowMs)) return;
+      const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
+      const readVersion = yield* hint.version;
+      const [next] = yield* sql<{ next_run_at: string | null }>`
+        SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
+        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+      `.pipe(NodeSqliteClient.readOnly);
+      // Compare as text like listDueTasks: expanded years sort first but parse far ahead.
+      const nextRunAt = next?.next_run_at ?? null;
+      if (nextRunAt === null || nextRunAt > DateTime.formatIso(now)) {
+        const nextDueAt =
+          nextRunAt === null
+            ? Option.some(Infinity)
+            : DateTime.make(nextRunAt).pipe(Option.map(DateTime.toEpochMillis));
+        if (Option.isSome(nextDueAt) && nextDueAt.value > nowMs) {
+          yield* hint.record(readVersion, nextDueAt.value, nowMs);
+        }
+        return;
+      }
+
+      const tasks = yield* listDueTasks(now).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      for (const task of tasks) {
+        if (task.nextRunAt === null) continue;
+        const dueAt = DateTime.makeUnsafe(task.nextRunAt);
+        yield* Effect.suspend(() => {
+          // A missed slot does not skip a later one the server is back in time for.
+          const slot = Schedule.isMissedFixedTimeRun(task.schedule, dueAt, now)
+            ? Schedule.currentFixedTimeSlot(task.schedule, now)
+            : dueAt;
+          return onOccurrence(
+            slot === null ? { _tag: "Missed", task, now } : { _tag: "Due", task, slot },
+          );
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+          ),
+          // A hung dispatch must not hold the scheduler permit. The service serializes each task.
+          Effect.forkIn(scope, { startImmediately: true }),
+        );
+      }
+    },
+    Effect.mapError(
+      (cause) => new ScheduledTaskError({ message: "Could not list schedule tasks.", cause }),
+    ),
+  );
+
+  return TaskClock.of({
+    nextRunAt: Schedule.nextRunAt,
+    nextRunAfterRun: Schedule.nextRunAfterRun,
+    interruptedRunTiming: Schedule.interruptedRunTiming,
+    invalidate: hint.invalidate,
+    register: Effect.fn("TaskClock.register")(function* <E, R>(onOccurrence: OnOccurrence<E, R>) {
+      const scope = yield* Effect.scope;
+      yield* scheduler.register("scheduled-tasks", runDueTasks(scope, onOccurrence));
+    }),
+  });
+});
+
+export const layerLocal = (listDueTasks: ListDueTasks) =>
+  Layer.effect(TaskClock, makeLocal(listDueTasks));
