@@ -23,7 +23,7 @@ export function StatusBadge({ row }: { readonly row: WorkRowView }) {
 
 /** A column shows only once the titles keep enough room beside it. */
 const COLUMN = {
-  number: "w-9 shrink-0",
+  number: "w-12 shrink-0",
   state: "w-26 shrink-0",
   project: "hidden w-28 shrink-0 truncate @4xl/row:block",
   area: "hidden w-22 shrink-0 truncate @5xl/row:block",
