@@ -216,6 +216,59 @@ it.effect.each([
   }),
 );
 
+it.effect(
+  "sync reads of unchanged pull requests do not reread diffstat, conflicts or permission",
+  () =>
+    Effect.gen(function* () {
+      const pullRequestOf = (id: number) =>
+        Result.getOrThrow(
+          decodePullRequestJson(`{
+        "id": ${id}, "title": "Change ${id}", "state": "OPEN",
+        "source": { "branch": { "name": "feature-${id}" }, "commit": { "hash": "aaaa${id}" } },
+        "destination": { "branch": { "name": "main" }, "commit": { "hash": "bbbb" } },
+        "created_on": "2026-09-16T00:00:00Z", "updated_on": "2026-09-16T00:00:00Z",
+        "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/${id}" } }
+      }`),
+        );
+      const calls = { diffStat: 0, mergeability: 0, permission: 0 };
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+            getPullRequest: ({ number }) => Effect.succeed(pullRequestOf(number)),
+            getDiffStat: () =>
+              Effect.sync(() => {
+                calls.diffStat++;
+                return { additions: 1, deletions: 1, changedFiles: 1 };
+              }),
+            getMergeability: () =>
+              Effect.sync(() => {
+                calls.mergeability++;
+                return "mergeable" as const;
+              }),
+            listChecks: () => Effect.succeed([]),
+            getRepositoryPermission: () =>
+              Effect.sync(() => {
+                calls.permission++;
+                return true;
+              }),
+          }),
+        ),
+      );
+      // The sync sweep's read: PullRequestService.summary prefers a summary read when there is one.
+      const syncRead = provider.getChangeRequestSummary ?? provider.getChangeRequest;
+      for (let sweep = 0; sweep < 3; sweep++) {
+        for (const number of [1, 2]) {
+          yield* syncRead({ cwd: "/repo", repository: "acme/web", host: "bitbucket.org", number });
+        }
+      }
+
+      // Two pull requests in one repository, three sweeps, no commit moved.
+      expect(calls.diffStat).toBeLessThanOrEqual(2);
+      expect(calls.mergeability).toBeLessThanOrEqual(2);
+      expect(calls.permission).toBeLessThanOrEqual(1);
+    }),
+);
+
 it.effect("serves only Bitbucket Cloud hosts unless an API base url is configured", () =>
   Effect.gen(function* () {
     const servedHosts = (env: Record<string, string>) =>
