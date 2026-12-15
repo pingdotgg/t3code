@@ -202,9 +202,26 @@ it.effect("keybindings record a shortcut, build a when clause, and reset to defa
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "Labs asks first-time visitors to accept that its features are unstable, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+      yield* play
+        .expect(HtmlLocator.role("dialog", { name: "Labs features are not stable" }))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
+      yield* play
+        .expect(HtmlLocator.role("dialog", { name: "Labs features are not stable" }))
+        .toBeAbsent();
+      yield* play.expect(HtmlLocator.label("Workflows")).toExist();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("labs writes server settings; the rail and search follow server capabilities", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("beta"));
+    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
 
     const skippedRuns = HtmlLocator.label("Skipped runs kept");
     yield* play.expect(skippedRuns).toBeAbsent();
@@ -224,6 +241,7 @@ it.effect("labs writes server settings; the rail and search follow server capabi
 it.effect("labs' skipped-runs field saves the count once the edit is committed", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("beta"));
+    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     yield* play.click(HtmlLocator.label("Workflows"));
     const kept = HtmlLocator.label("Skipped runs kept");
     yield* play.type(kept, "7");
@@ -240,6 +258,7 @@ it.effect("labs' skipped-runs field saves the count once the edit is committed",
 it.effect("labs' MCP gateway switch saves the server setting and is searchable", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     const saved = () =>
       Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
         Stream.runHead(api.serverState),
@@ -256,6 +275,7 @@ it.effect("labs' MCP gateway switch saves the server setting and is searchable",
 it.effect("labs' background compaction switch saves the server setting, as apps/web (#52992)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     const saved = () =>
       Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
         Stream.runHead(api.serverState),
@@ -269,6 +289,7 @@ it.effect("labs' background compaction switch saves the server setting, as apps/
 it.effect("Tools shows in the rail and search once the MCP gateway is on", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     const tools = HtmlLocator.role("button", { name: "Tools" });
     yield* play.expect(tools).toBeAbsent();
     yield* play.click(HtmlLocator.label("MCP gateway"));
@@ -768,6 +789,7 @@ it.effect("a server setting saves on the machine the scope picker chose", () => 
         primary,
       })),
     });
+    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     yield* play.click(HtmlLocator.label("Workflows"));
 
     const services = yield* EnvironmentServices.EnvironmentServices;

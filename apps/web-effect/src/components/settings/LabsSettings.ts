@@ -22,7 +22,8 @@ import { SettingsSelect } from "./DataSelect.ts";
 import { AGENT_FEEDBACK_MODE_LABELS, InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { Button, Input, Settings, Switch } from "../../ui/index.ts";
+import { Button, Input, LucideIcon, Settings, Switch } from "../../ui/index.ts";
+import { FlaskConical } from "lucide";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
 
@@ -69,7 +70,73 @@ function ServerSwitch(
   });
 }
 
-function LabsSettingsView(
+/** apps/web's LabsWarning: shown once per device, over the settings, before any can be changed. */
+function LabsWarning(h: CoreFormH, m: CoreFormContext["m"]) {
+  return h.div
+    .class(
+      "absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10",
+    )
+    .children(
+      h.section
+        .attr("role", "dialog")
+        .attr("aria-labelledby", "labs-warning-title")
+        .attr("aria-describedby", "labs-warning-description")
+        .class("dialog-glass w-full max-w-md rounded-2xl border p-6")
+        .children(
+          LucideIcon(h, FlaskConical, { size: 24 }).attr("class", "text-muted-foreground"),
+          h.h2
+            .attr("id", "labs-warning-title")
+            .class("mt-4 text-lg leading-tight font-semibold")
+            .children(m(msg("Labs features are not stable"))),
+          h.div
+            .attr("id", "labs-warning-description")
+            .class("mt-2 space-y-2 text-sm text-muted-foreground")
+            .children(
+              h.p.children(
+                m(
+                  msg(
+                    "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
+                  ),
+                ),
+              ),
+              h.p.children(
+                m(
+                  msg(
+                    "Turn on only what you want to try. You can turn any of them off here later.",
+                  ),
+                ),
+              ),
+            ),
+          h.div.class("mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end").children(
+            Button(h, {
+              variant: "outline",
+              onPress: CoreFormMessage.PressedOpenSection({ section: "general" }),
+            }).children(m(msg("Go back"))),
+            Button(h, { onPress: setClient({ labsWarningAccepted: true }) })
+              .attr("autofocus", "")
+              .children(m(msg("I understand"))),
+          ),
+        ),
+    );
+}
+
+function LabsSettingsView(h: CoreFormH, context: CoreFormContext) {
+  if (context.client.labsWarningAccepted) return LabsSettingsContent(h, context);
+  return [
+    h.div
+      .class("relative flex min-h-0 flex-1 flex-col")
+      .children(
+        h.div
+          .attr("inert", "")
+          .attr("aria-hidden", "true")
+          .class("flex min-h-0 flex-1 flex-col opacity-40 blur-xs")
+          .children(LabsSettingsContent(h, context)),
+        LabsWarning(h, context.m),
+      ),
+  ];
+}
+
+function LabsSettingsContent(
   h: CoreFormH,
   { m, client, server, model, props, cloudAuthStatus }: CoreFormContext,
 ) {
