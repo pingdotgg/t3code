@@ -1001,8 +1001,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
-  // A MACROBUTTON field's text follows this header; (?! ) keeps a failed match linear.
-  const macroButtonHeader = /^ *MACROBUTTON +[^\s\\{}]+ +(?! )(?=(?:[^\\{}]|\\[^])*\}\})/;
+  // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
+  const macroButtonHeader =
+    /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
