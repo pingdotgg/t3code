@@ -32,12 +32,20 @@ import type {
   SupervisorConnectionState,
 } from "../../src/connection/model.ts";
 import * as ConnectionOnboarding from "../../src/connection/onboarding.ts";
+import { PullRequestRoutingPermissions } from "../../src/connection/pullRequestRoutingPermissions.ts";
 import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as ConnectionResolver from "../../src/connection/resolver.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
+import * as ConnectionWakeups from "../../src/connection/wakeups.ts";
+import * as Persistence from "../../src/platform/persistence.ts";
 import * as RelayEnvironmentDiscovery from "../../src/relay/discovery.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import * as RpcHttp from "../../src/rpc/http.ts";
+import * as BoundedThreadSnapshotHttp from "../../src/state/boundedThreadSnapshotHttp.ts";
+import { EnvironmentQueryStore } from "../../src/state/queryPersistence.ts";
+import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
+import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
+import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
 import { makeFakeHost, type FakeHost, type FakeHostOptions } from "../FakeHost.ts";
 import {
   layerDeterministicRandom,
@@ -70,9 +78,28 @@ export interface ClientStoryOptions {
   readonly hosts?: ReadonlyArray<HostRef>;
   /** Seed persisted storage before the client boots (e.g. saved targets, credentials, caches). */
   readonly seedStorage?: (storage: InMemoryStorage) => void;
+  /** Optional custom AtomRegistry options (e.g. `{ defaultIdleTTL: 60_000 }` for warm remounts). */
+  readonly atomRegistryOptions?: Parameters<typeof AtomRegistry.make>[0];
   /** Optional custom Effect layer merged into the client runtime (e.g. Tracer, Logger). */
   readonly extraLayer?: Layer.Layer<never>;
 }
+
+export type StoryRuntimeServices =
+  | EnvironmentRegistry.EnvironmentRegistry
+  | ConnectionOnboarding.ConnectionOnboarding
+  | RelayEnvironmentDiscovery.RelayEnvironmentDiscovery
+  | RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization
+  | ConnectionResolver.ConnectionResolver
+  | ManagedRelay.ManagedRelayClient
+  | ManagedRelay.ManagedRelayDpopSigner
+  | HttpClient.HttpClient
+  | Persistence.EnvironmentCacheStore
+  | EnvironmentQueryStore
+  | ConnectionWakeups.ConnectionWakeups
+  | ShellSnapshotLoader.ShellSnapshotLoader
+  | ThreadSnapshotLoader.ThreadSnapshotLoader
+  | ThreadHistoryController.ThreadHistoryController
+  | PullRequestRoutingPermissions;
 
 export interface ClientStoryState {
   readonly hosts: Map<EnvironmentId, FakeHost>;
@@ -91,16 +118,9 @@ export interface ClientStoryState {
   readonly auth: () => RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"];
   readonly resolver: () => ConnectionResolver.ConnectionResolver["Service"];
   readonly managedRelay: () => ManagedRelay.ManagedRelayClient["Service"];
-  readonly runtimeContext: () => Context.Context<
-    | EnvironmentRegistry.EnvironmentRegistry
-    | ConnectionOnboarding.ConnectionOnboarding
-    | RelayEnvironmentDiscovery.RelayEnvironmentDiscovery
-    | RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization
-    | ConnectionResolver.ConnectionResolver
-    | ManagedRelay.ManagedRelayClient
-    | ManagedRelay.ManagedRelayDpopSigner
-    | HttpClient.HttpClient
-  >;
+  readonly runtimeContext: () => Context.Context<StoryRuntimeServices>;
+  /** Build an Effect Layer providing the currently booted real runtime services (for `Atom.runtime`). */
+  readonly runtimeLayer: () => Layer.Layer<StoryRuntimeServices>;
   /** Restart the client runtime cleanly against the exact same persisted `storage`. */
   readonly restart: (
     overrideConnection?: ConnectionLayer.ConnectionLayerOptions,
@@ -255,21 +275,11 @@ const runStory = Effect.fn("ClientStory.run")(function* (
     return host.openSocket(url, headers) as unknown as globalThis.WebSocket;
   };
 
-  const atomRegistry = AtomRegistry.make();
+  const atomRegistry = AtomRegistry.make(options.atomRegistryOptions);
   yield* Effect.addFinalizer(() => Effect.sync(() => atomRegistry.dispose()));
 
-  type BuiltServices =
-    | EnvironmentRegistry.EnvironmentRegistry
-    | ConnectionOnboarding.ConnectionOnboarding
-    | RelayEnvironmentDiscovery.RelayEnvironmentDiscovery
-    | RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization
-    | ConnectionResolver.ConnectionResolver
-    | ManagedRelay.ManagedRelayClient
-    | ManagedRelay.ManagedRelayDpopSigner
-    | HttpClient.HttpClient;
-
   let runtimeScope: Scope.Closeable | undefined;
-  let builtContext: Context.Context<BuiltServices> | undefined;
+  let builtContext: Context.Context<StoryRuntimeServices> | undefined;
 
   const bootRuntime = Effect.fn("ClientStory.bootRuntime")(function* (
     connectionOptions: ConnectionLayer.ConnectionLayerOptions = options.connection ?? {},
@@ -297,8 +307,14 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       layerDeterministicRandom,
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
-    const fullLayer = ConnectionLayer.layerWithOptions(connectionOptions).pipe(
-      Layer.provideMerge(baseDeps),
+    const fullLayer = Layer.mergeAll(
+      ShellSnapshotLoader.layer,
+      BoundedThreadSnapshotHttp.layer,
+      ThreadHistoryController.layer,
+    ).pipe(
+      Layer.provideMerge(
+        ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),
+      ),
     );
     const ctx = yield* Layer.buildWithScope(fullLayer, nextScope).pipe(
       Effect.mapError(
@@ -310,7 +326,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       ),
     );
     runtimeScope = nextScope;
-    builtContext = ctx as unknown as Context.Context<BuiltServices>;
+    builtContext = ctx as unknown as Context.Context<StoryRuntimeServices>;
     // Yield so forked startup fibers (registry.start, platformSource, discovery) register cleanly.
     yield* Effect.yieldNow;
     yield* Effect.yieldNow;
@@ -325,7 +341,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
 
   yield* bootRuntime();
 
-  const requireContext = (): Context.Context<BuiltServices> => {
+  const requireContext = (): Context.Context<StoryRuntimeServices> => {
     if (builtContext === undefined) {
       throw new Error("ClientStory runtime is not booted");
     }
@@ -441,6 +457,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
     resolver: () => Context.get(requireContext(), ConnectionResolver.ConnectionResolver),
     managedRelay: () => Context.get(requireContext(), ManagedRelay.ManagedRelayClient),
     runtimeContext: requireContext,
+    runtimeLayer: () => Layer.succeedContext(requireContext()),
     restart: bootRuntime,
     awaitState,
     currentState,

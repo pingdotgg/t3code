@@ -8,38 +8,37 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  IssueSummariesInput,
+  IssueSummary,
   IssueTrackerKind,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2Command,
+  OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
-  ServerConfig,
+  PullRequestRef,
+  PullRequestRefreshSignal,
+  PullRequestSubscribeRefreshesInput,
+  PullRequestSummary,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+  ServerLifecycleStreamEvent,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
   WS_METHODS,
   type IssueRef,
-  type IssueSummariesInput,
-  type IssueSummary,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
-  type OrchestrationV2Command,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type PullRequestRef,
-  type PullRequestRefreshSignal,
-  type PullRequestSubscribeRefreshesInput,
-  type PullRequestSummary,
-  type ReviewDiffPreviewInput,
   type ServerConfig as ServerConfigType,
-  type ServerLifecycleStreamEvent,
 } from "@t3tools/contracts";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -47,37 +46,26 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as Socket from "effect/socket/Socket";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
+import type { FakeWebSocket } from "../../testkit/FakeHost.ts";
+import * as Story from "../../testkit/story/Story.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   revertThreadCheckpoint,
   stopThreadSession,
   type VisitThreadInput,
 } from "../operations/commands.ts";
-import * as Persistence from "../platform/persistence.ts";
-import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createIssueEnvironmentAtoms } from "./issues.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
-import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
+import { environmentSessionGenerationAtom } from "./runtime.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 import { createThreadVisitTracker } from "./threadVisits.ts";
 
@@ -110,93 +98,47 @@ const CLIENT_WIRE_RESULT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH";
 
 const ENV_ID = EnvironmentId.make("environment-wire-efficiency");
 const PROJECT_ID = ProjectId.make("project-wire-efficiency");
-const TARGET = new PrimaryConnectionTarget({
-  environmentId: ENV_ID,
-  label: "Wire efficiency environment",
-  httpBaseUrl: "https://environment.example.test",
-  wsBaseUrl: "wss://environment.example.test",
+
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const RpcAckSchema = Schema.TaggedStruct("Ack", {
+  requestId: Schema.Union([Schema.String, Schema.Number]),
 });
-const PREPARED: PreparedConnection = {
-  environmentId: TARGET.environmentId,
-  label: TARGET.label,
-  httpBaseUrl: TARGET.httpBaseUrl,
-  socketUrl: "wss://environment.example.test/ws?wsTicket=wire-efficiency",
-  httpAuthorization: null,
-  target: TARGET,
-};
+const isRpcAck = Schema.is(RpcAckSchema);
 
-const CONNECTED_STATE: SupervisorConnectionState = {
-  ...AVAILABLE_CONNECTION_STATE,
-  desired: true,
-  network: "online",
-  phase: "connected",
-  attempt: 1,
-  generation: 1,
-};
+const encodeServerLifecycleEvent = Schema.encodeSync(ServerLifecycleStreamEvent);
+const decodeReviewDiffPreviewInput = Schema.decodeUnknownSync(ReviewDiffPreviewInput);
+const encodeReviewDiffPreviewResult = Schema.encodeSync(ReviewDiffPreviewResult);
+const encodeThreadProjection = Schema.encodeSync(OrchestrationV2ThreadProjection);
+const decodeOrchestrationV2Command = Schema.decodeUnknownSync(OrchestrationV2Command);
+const decodePullRequestRef = Schema.decodeUnknownSync(PullRequestRef);
+const encodePullRequestSummary = Schema.encodeSync(PullRequestSummary);
+const decodePullRequestSubscribeRefreshesInput = Schema.decodeUnknownSync(
+  PullRequestSubscribeRefreshesInput,
+);
+const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshSignal);
+const decodeIssueSummariesInput = Schema.decodeUnknownSync(IssueSummariesInput);
+const encodeIssueSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
 
-const BASE_SERVER_CONFIG: ServerConfigType = {
-  environment: {
-    environmentId: ENV_ID,
-    label: TARGET.label,
-    platform: { os: "darwin", arch: "arm64" },
-    serverVersion: "0.0.0-test",
+const makeWireHost = (
+  capabilities: {
+    readonly issues?: boolean;
+    readonly gitLabIssueSummaries?: boolean;
+  } = {},
+) =>
+  Story.Host.define(ENV_ID, {
+    label: "Wire efficiency environment",
+    httpBaseUrl: "https://environment.example.test",
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+      ...capabilities,
     },
-  },
-  auth: {
-    policy: "loopback-browser",
-    bootstrapMethods: ["one-time-token"],
-    sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-    sessionCookieName: "t3_session",
-  },
-  cwd: "/workspace/wire-efficiency",
-  keybindingsConfigPath: "/workspace/wire-efficiency/keybindings.json",
-  keybindings: [],
-  issues: [],
-  providers: [],
-  availableEditors: [],
-  observability: {
-    logsDirectoryPath: "/workspace/logs",
-    localTracingEnabled: false,
-    otlpTracesEnabled: false,
-    otlpMetricsEnabled: false,
-    otlpLogsEnabled: false,
-  },
-  settings: DEFAULT_SERVER_SETTINGS,
-};
-
-const ENCODED_SERVER_CONFIG = Schema.encodeSync(ServerConfig)(BASE_SERVER_CONFIG);
-const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const RpcRequestSchema = Schema.TaggedStruct("Request", {
-  id: Schema.Union([Schema.String, Schema.Number]),
-  payload: Schema.Unknown,
-  tag: Schema.String,
-});
-const isRpcRequest = Schema.is(RpcRequestSchema);
-
-const layerTestRandom = Layer.succeed(
-  SecureRandom.SecureRandom,
-  SecureRandom.make((size) => new Uint8Array(size)),
-);
-
-const NOOP_CACHE_STORE = Persistence.EnvironmentCacheStore.of({
-  loadShell: () => Effect.succeedNone,
-  saveShell: () => Effect.void,
-  loadThread: () => Effect.succeedNone,
-  saveThread: () => Effect.void,
-  removeThread: () => Effect.void,
-  loadServerConfig: () => Effect.succeedNone,
-  saveServerConfig: () => Effect.void,
-  loadVcsRefs: () => Effect.succeedNone,
-  saveVcsRefs: () => Effect.void,
-  removeVcsRefs: () => Effect.void,
-  clearVcsRefs: () => Effect.void,
-  clear: () => Effect.void,
-});
+    serverConfig: {
+      cwd: "/workspace/wire-efficiency",
+      keybindingsConfigPath: "/workspace/wire-efficiency/keybindings.json",
+    },
+  });
 
 function utf8Bytes(value: string): number {
   return Buffer.byteLength(value, "utf8");
@@ -243,63 +185,6 @@ function emitClientWireReport(result: ClientWireEfficiencyResult): void {
   }
 }
 
-const makeRpcRuntime = Effect.fn("WireEfficiency.makeRpcRuntime")(function* (
-  client: WsRpcProtocolClient,
-) {
-  const rpcSession: RpcSession.RpcSession = {
-    client,
-    initialConfig: Effect.succeed(BASE_SERVER_CONFIG),
-    subscribeServerConfig: (input = {}) => client[WS_METHODS.subscribeServerConfig](input),
-    ready: Effect.void,
-    probe: Effect.void,
-    inboundFrames: Effect.succeed(0),
-    awaitingReply: Effect.succeed(false),
-    closed: Effect.never,
-  };
-  const supervisorState = yield* SubscriptionRef.make(CONNECTED_STATE);
-  const supervisorSession = yield* SubscriptionRef.make(Option.some(rpcSession));
-  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-    target: TARGET,
-    state: supervisorState,
-    session: supervisorSession,
-    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
-    connect: Effect.void,
-    disconnect: Effect.void,
-    retryNow: Effect.void,
-  } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-  const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-    new Map([[ENV_ID, { target: TARGET, profile: Option.none(), enabled: true }]]),
-  );
-  const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
-    Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-  const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
-    _environmentId,
-    stream,
-  ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-  const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
-    _environmentId,
-    stream,
-  ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-  const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-    entries,
-    run,
-    runStream,
-    followStream,
-    stateChanges: () => SubscriptionRef.changes(supervisorState),
-  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-  const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-      Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
-      Layer.succeed(EnvironmentQueryStore, null),
-    ),
-  );
-  const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>
-    Effect.sync(() => reg.dispose()),
-  );
-  return { runtime, registry, supervisor };
-});
-
 const readAtomValue = <A, E>(
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
@@ -313,82 +198,111 @@ const readStreamAtomValue = <A, E>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
 ) => AtomRegistry.getResult(registry, atom).pipe(Effect.tap(() => Effect.yieldNow));
 
+const awaitSocketRequest = Effect.fn("WireEfficiency.awaitSocketRequest")(function* (
+  socket: FakeWebSocket,
+  tag: string,
+) {
+  for (;;) {
+    const request = socket.sentRequests(tag).at(-1);
+    if (request !== undefined) return request;
+    yield* Queue.take(socket.sentChanges);
+  }
+});
+
 // 1. Duplicate subscribeServerLifecycle streams opened on connect.
 const measureLifecycleSubscriptionsOnConnect = Effect.fn(
   "WireEfficiency.measureLifecycleSubscriptionsOnConnect",
 )(function* () {
+  const host = makeWireHost();
   let lifecycleSubscriptions = 0;
-  const events: ReadonlyArray<ServerLifecycleStreamEvent> = [
-    {
-      version: 1,
-      sequence: 1,
-      type: "welcome",
-      payload: {
-        environment: BASE_SERVER_CONFIG.environment,
-        cwd: "/workspace/wire-efficiency",
-        projectName: "wire-efficiency",
-      },
-    },
-    {
-      version: 1,
-      sequence: 2,
-      type: "ready",
-      payload: {
-        at: "2026-06-20T00:00:00.000Z",
-        environment: BASE_SERVER_CONFIG.environment,
-        updateOutcome: {
-          id: "update-1",
-          fromVersion: "0.0.1",
-          targetVersion: "0.0.2",
-          status: "committed",
+
+  yield* Story.make({ name: "wire-lifecycle-subscriptions", hosts: [host] })(
+    Story.Host.configure(host, "serve server lifecycle events", (h) => {
+      const events: ReadonlyArray<ServerLifecycleStreamEvent> = [
+        {
+          version: 1,
+          sequence: 1,
+          type: "welcome",
+          payload: {
+            environment: h.descriptor,
+            cwd: "/workspace/wire-efficiency",
+            projectName: "wire-efficiency",
+          },
         },
-      },
-    },
-    {
-      version: 1,
-      sequence: 3,
-      type: "legacyThreadMigration",
-      payload: {
-        status: "complete",
-        totalThreadCount: 0,
-      },
-    },
-  ];
-  const client = {
-    [WS_METHODS.subscribeServerLifecycle]: () =>
-      Stream.unwrap(
+        {
+          version: 1,
+          sequence: 2,
+          type: "ready",
+          payload: {
+            at: "2026-06-20T00:00:00.000Z",
+            environment: h.descriptor,
+            updateOutcome: {
+              id: "update-1",
+              fromVersion: "0.0.1",
+              targetVersion: "0.0.2",
+              status: "committed",
+            },
+          },
+        },
+        {
+          version: 1,
+          sequence: 3,
+          type: "legacyThreadMigration",
+          payload: {
+            status: "complete",
+            totalThreadCount: 0,
+          },
+        },
+      ];
+      const encodedEvents = events.map((event) => encodeServerLifecycleEvent(event));
+      h.setRpcHandler(WS_METHODS.subscribeServerLifecycle, ({ socket, request }) =>
         Effect.sync(() => {
           lifecycleSubscriptions += 1;
-          return Stream.concat(Stream.fromIterable(events), Stream.never);
+          socket.sendChunk(request.id, encodedEvents);
+        }),
+      );
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("mount welcome, updateOutcome, and legacyThreadMigration atoms", (state) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = Atom.runtime(state.runtimeLayer());
+          const initialConfigAtom = Atom.make<ServerConfigType | null>(
+            state.host(host).serverConfig,
+          );
+          const serverAtoms = createServerEnvironmentAtoms(runtime, {
+            initialConfigValueAtom: () => initialConfigAtom,
+          });
+
+          const welcomeAtom = serverAtoms.welcome({ environmentId: ENV_ID, input: {} });
+          const updateOutcomeAtom = serverAtoms.updateOutcome({ environmentId: ENV_ID, input: {} });
+          const migrationAtom = serverAtoms.legacyThreadMigration({
+            environmentId: ENV_ID,
+            input: {},
+          });
+
+          const unmounts = [
+            state.atomRegistry.mount(welcomeAtom),
+            state.atomRegistry.mount(updateOutcomeAtom),
+            state.atomRegistry.mount(migrationAtom),
+          ];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => unmounts.forEach((unmount) => unmount())),
+          );
+
+          const [welcome, outcome, migration] = yield* Effect.all([
+            readStreamAtomValue(state.atomRegistry, welcomeAtom),
+            readStreamAtomValue(state.atomRegistry, updateOutcomeAtom),
+            readStreamAtomValue(state.atomRegistry, migrationAtom),
+          ]);
+          expect(welcome?.projectName).toBe("wire-efficiency");
+          expect(outcome.id).toBe("update-1");
+          expect(migration.status).toBe("complete");
         }),
       ),
-  } as unknown as WsRpcProtocolClient;
-
-  const { runtime, registry } = yield* makeRpcRuntime(client);
-  const initialConfigAtom = Atom.make<ServerConfigType | null>(BASE_SERVER_CONFIG);
-  const serverAtoms = createServerEnvironmentAtoms(runtime, {
-    initialConfigValueAtom: () => initialConfigAtom,
-  });
-
-  const welcomeAtom = serverAtoms.welcome({ environmentId: ENV_ID, input: {} });
-  const updateOutcomeAtom = serverAtoms.updateOutcome({ environmentId: ENV_ID, input: {} });
-  const migrationAtom = serverAtoms.legacyThreadMigration({ environmentId: ENV_ID, input: {} });
-
-  const unmounts = [
-    registry.mount(welcomeAtom),
-    registry.mount(updateOutcomeAtom),
-    registry.mount(migrationAtom),
-  ];
-  yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
-
-  const [welcome, outcome, migration] = yield* Effect.all([
-    readStreamAtomValue(registry, welcomeAtom),
-    readStreamAtomValue(registry, updateOutcomeAtom),
-    readStreamAtomValue(registry, migrationAtom),
-  ]);
-  expect(welcome?.projectName).toBe("wire-efficiency");
-  expect(outcome.id).toBe("update-1");
-  expect(migration.status).toBe("complete");
+    ),
+  );
 
   return lifecycleSubscriptions;
 });
@@ -397,91 +311,110 @@ const measureLifecycleSubscriptionsOnConnect = Effect.fn(
 const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
   "WireEfficiency.measureDiffPatchRefetchesOnUnchangedPreview",
 )(function* () {
-  let now = 0;
-  using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const host = makeWireHost();
   const filePaths = Array.from({ length: 5 }, (_, index) => `src/module-${index}.ts`);
   let previewReads = 0;
   let patchReads = 0;
+  let observed = 0;
 
-  const client = {
-    [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
-      Effect.sync(() => {
-        if (input.file) {
-          patchReads += 1;
-        } else {
-          previewReads += 1;
-        }
-        return {
-          cwd: input.cwd,
-          generatedAt: DateTime.makeUnsafe(previewReads),
-          sources: [
-            {
-              id: "working-tree",
-              kind: "working-tree" as const,
-              title: "Uncommitted",
-              baseRef: "HEAD",
-              headRef: null,
-              diff: input.file ? `--- a/${input.file.path}\n+++ b/${input.file.path}\n+ok\n` : "",
-              diffHash: "unchanged-working-tree-hash",
-              truncated: false,
-              patchesDeferred: input.file === undefined,
-              files: filePaths.map((path) => ({
-                path,
-                previousPath: null,
-                additions: 1,
-                deletions: 0,
-              })),
-            },
-          ],
-        };
-      }),
-  } as unknown as WsRpcProtocolClient;
-
-  const { runtime, registry } = yield* makeRpcRuntime(client);
-  const review = createReviewEnvironmentAtoms(runtime);
-  const previewInput = {
-    cwd: "/workspace/wire-efficiency",
-    sourceKind: "working-tree",
-    metadataOnly: true,
-  } as const;
-  const previewAtom = review.diffPreview({ environmentId: ENV_ID, input: previewInput });
-  const patchAtoms = filePaths.map((path) =>
-    review.diffFilePatch({
-      environmentId: ENV_ID,
-      input: {
-        request: {
-          cwd: "/workspace/wire-efficiency",
-          sourceKind: "working-tree",
-          file: { sourceKind: "working-tree", path, previousPath: null },
-        },
-        cacheKey: path,
-        preview: previewInput,
-      },
+  yield* Story.make({ name: "wire-diff-patch-refetches", hosts: [host] })(
+    Story.Host.configure(host, "serve diff previews and patches", (h) => {
+      h.setRpcHandler(WS_METHODS.reviewGetDiffPreview, ({ socket, request }) =>
+        Effect.sync(() => {
+          const input = decodeReviewDiffPreviewInput(request.payload);
+          if (input.file) {
+            patchReads += 1;
+          } else {
+            previewReads += 1;
+          }
+          socket.sendExitSuccess(
+            request.id,
+            encodeReviewDiffPreviewResult({
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(previewReads),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree",
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: input.file
+                    ? `--- a/${input.file.path}\n+++ b/${input.file.path}\n+ok\n`
+                    : "",
+                  diffHash: "unchanged-working-tree-hash",
+                  truncated: false,
+                  patchesDeferred: input.file === undefined,
+                  files: filePaths.map((path) => ({
+                    path,
+                    previousPath: null,
+                    additions: 1,
+                    deletions: 0,
+                  })),
+                },
+              ],
+            }),
+          );
+        }),
+      );
     }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("refresh preview with unchanged diffHash and count patch refetches", (state) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = Atom.runtime(state.runtimeLayer());
+          const review = createReviewEnvironmentAtoms(runtime);
+          const previewInput = {
+            cwd: "/workspace/wire-efficiency",
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          } as const;
+          const previewAtom = review.diffPreview({ environmentId: ENV_ID, input: previewInput });
+          const patchAtoms = filePaths.map((path) =>
+            review.diffFilePatch({
+              environmentId: ENV_ID,
+              input: {
+                request: {
+                  cwd: "/workspace/wire-efficiency",
+                  sourceKind: "working-tree",
+                  file: { sourceKind: "working-tree", path, previousPath: null },
+                },
+                cacheKey: path,
+                preview: previewInput,
+              },
+            }),
+          );
+
+          const unmounts = [state.atomRegistry.mount(previewAtom)];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => unmounts.forEach((unmount) => unmount())),
+          );
+
+          // Clients list patches from the loaded preview, so they mount once it settles.
+          const initialPreview = yield* readAtomValue(state.atomRegistry, previewAtom);
+          unmounts.push(...patchAtoms.map((atom) => state.atomRegistry.mount(atom)));
+          yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(state.atomRegistry, atom));
+          expect(patchReads).toBe(filePaths.length);
+
+          // Revalidate preview later: diffHash and files are unchanged, only generatedAt advances.
+          const patchReadsBeforeRefresh = patchReads;
+          state.atomRegistry.refresh(previewAtom);
+          const refreshedPreview = yield* readAtomValue(state.atomRegistry, previewAtom);
+          expect(refreshedPreview.generatedAt).not.toEqual(initialPreview.generatedAt);
+          expect(refreshedPreview.sources[0]?.diffHash).toBe(initialPreview.sources[0]?.diffHash);
+          yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(state.atomRegistry, atom));
+
+          observed = patchReads - patchReadsBeforeRefresh;
+        }),
+      ),
+    ),
   );
 
-  const unmounts = [registry.mount(previewAtom)];
-  yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
-
-  // Clients list patches from the loaded preview, so they mount once it settles.
-  const initialPreview = yield* readAtomValue(registry, previewAtom);
-  unmounts.push(...patchAtoms.map((atom) => registry.mount(atom)));
-  yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
-  expect(patchReads).toBe(filePaths.length);
-
-  // Revalidate preview later: diffHash and files are unchanged, only generatedAt advances.
-  now = 1_000;
-  const patchReadsBeforeRefresh = patchReads;
-  registry.refresh(previewAtom);
-  const refreshedPreview = yield* readAtomValue(registry, previewAtom);
-  expect(refreshedPreview.generatedAt).not.toEqual(initialPreview.generatedAt);
-  expect(refreshedPreview.sources[0]?.diffHash).toBe(initialPreview.sources[0]?.diffHash);
-  yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
-
-  return patchReads - patchReadsBeforeRefresh;
+  return observed;
 });
 
-// 3 & 4. Full-projection prefetches issued by stopThreadSession and revertThreadCheckpoint.
+// 3. Full-projection prefetches issued by stopThreadSession and revertThreadCheckpoint.
 function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
   const scopeId = CheckpointScopeId.make("scope-root");
   const checkpointId = CheckpointId.make("cp-1");
@@ -672,210 +605,122 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
 const measureCommandProjectionPrefetches = Effect.fn(
   "WireEfficiency.measureCommandProjectionPrefetches",
 )(function* () {
-  const fullProjection = makeRichCommandProjection();
+  const host = makeWireHost();
+  const encodedProjection = encodeThreadProjection(makeRichCommandProjection());
   let projectionPrefetches = 0;
   const dispatched: OrchestrationV2Command[] = [];
 
-  const client = {
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: () =>
-      Effect.sync(() => {
-        projectionPrefetches += 1;
-        return fullProjection;
-      }),
-    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
-      Effect.sync(() => {
-        dispatched.push(command);
-        return { sequence: dispatched.length };
-      }),
-  } as unknown as WsRpcProtocolClient;
+  yield* Story.make({ name: "wire-command-projection-prefetches", hosts: [host] })(
+    Story.Host.configure(host, "serve thread projection and dispatchCommand", (h) => {
+      h.setRpcHandler(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, ({ socket, request }) =>
+        Effect.sync(() => {
+          projectionPrefetches += 1;
+          socket.sendExitSuccess(request.id, encodedProjection);
+        }),
+      );
+      h.setRpcHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ({ socket, request }) =>
+        Effect.sync(() => {
+          dispatched.push(decodeOrchestrationV2Command(request.payload));
+          socket.sendExitSuccess(request.id, { sequence: dispatched.length });
+        }),
+      );
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("execute stopThreadSession and revertThreadCheckpoint", (state) =>
+      Effect.gen(function* () {
+        yield* state
+          .registry()
+          .run(
+            host.environmentId,
+            stopThreadSession({
+              commandId: CommandId.make("cmd-stop-session"),
+              threadId: v2ThreadId,
+            }),
+          )
+          .pipe(Effect.provide(SecureRandom.layerWebCrypto));
+        yield* state
+          .registry()
+          .run(
+            host.environmentId,
+            revertThreadCheckpoint({
+              commandId: CommandId.make("cmd-revert-checkpoint"),
+              threadId: v2ThreadId,
+              turnCount: 1,
+            }),
+          )
+          .pipe(Effect.provide(SecureRandom.layerWebCrypto));
 
-  const { supervisor } = yield* makeRpcRuntime(client);
-  yield* stopThreadSession({
-    commandId: CommandId.make("cmd-stop-session"),
-    threadId: v2ThreadId,
-  }).pipe(
-    Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-    Effect.provide(layerTestRandom),
-  );
-  yield* revertThreadCheckpoint({
-    commandId: CommandId.make("cmd-revert-checkpoint"),
-    threadId: v2ThreadId,
-    turnCount: 1,
-  }).pipe(
-    Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-    Effect.provide(layerTestRandom),
+        expect(dispatched.map((cmd) => cmd.type)).toEqual([
+          "provider-session.detach",
+          "checkpoint.rollback",
+        ]);
+      }),
+    ),
   );
 
-  expect(dispatched.map((cmd) => cmd.type)).toEqual([
-    "provider-session.detach",
-    "checkpoint.rollback",
-  ]);
   return projectionPrefetches;
 });
 
-// 5 & 6. Client WebSocket Ack frames and TX bytes per 50 inbound stream chunks.
-type SocketEventType = "open" | "message" | "close" | "error";
-type SocketEvent = {
-  readonly code?: number;
-  readonly data?: unknown;
-  readonly reason?: string;
-  readonly type: SocketEventType;
-};
-type SocketListener = (event: SocketEvent) => void;
-
-interface RecordedSocketFrame {
-  readonly raw: string | Uint8Array;
-  readonly byteLength: number;
-}
-
-class MeasuringTestWebSocket {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-
-  readyState = MeasuringTestWebSocket.CONNECTING;
-  readonly sent: RecordedSocketFrame[] = [];
-  readonly url: string;
-  readonly sentChanges: Queue.Queue<void>;
-  private readonly listeners = new Map<SocketEventType, Set<SocketListener>>();
-
-  constructor(url: string, sentChanges: Queue.Queue<void>) {
-    this.url = url;
-    this.sentChanges = sentChanges;
-  }
-
-  addEventListener(type: SocketEventType, listener: SocketListener) {
-    const listeners = this.listeners.get(type) ?? new Set<SocketListener>();
-    listeners.add(listener);
-    this.listeners.set(type, listeners);
-  }
-
-  removeEventListener(type: SocketEventType, listener: SocketListener) {
-    this.listeners.get(type)?.delete(listener);
-  }
-
-  send(data: string | Uint8Array | ArrayBuffer) {
-    if (typeof data === "string") {
-      this.sent.push({ raw: data, byteLength: utf8Bytes(data) });
-    } else if (data instanceof Uint8Array) {
-      this.sent.push({ raw: data, byteLength: data.byteLength });
-    } else {
-      const bytes = new Uint8Array(data);
-      this.sent.push({ raw: bytes, byteLength: bytes.byteLength });
-    }
-    Queue.offerUnsafe(this.sentChanges, undefined);
-  }
-
-  close(code = 1000, reason = "") {
-    if (this.readyState === MeasuringTestWebSocket.CLOSED) return;
-    this.readyState = MeasuringTestWebSocket.CLOSED;
-    this.emit("close", { code, reason, type: "close" });
-  }
-
-  open() {
-    this.readyState = MeasuringTestWebSocket.OPEN;
-    this.emit("open", { type: "open" });
-  }
-
-  serverMessage(data: string) {
-    this.emit("message", { data, type: "message" });
-  }
-
-  private emit(type: SocketEventType, event: SocketEvent) {
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener(event);
-    }
-  }
-}
-
-const awaitSocketRequest = Effect.fn("WireEfficiency.awaitSocketRequest")(function* (
-  socket: MeasuringTestWebSocket,
-  tag: string,
-) {
-  for (;;) {
-    for (const frame of socket.sent) {
-      if (typeof frame.raw !== "string") continue;
-      const decoded = decodeJson(frame.raw);
-      if (isRpcRequest(decoded) && decoded.tag === tag) {
-        return decoded;
-      }
-    }
-    yield* Queue.take(socket.sentChanges);
-  }
-});
-
+// 4 & 5. Client WebSocket Ack frames and TX bytes per 50 inbound stream chunks.
 const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAcks")(function* () {
-  const sentChanges = yield* Queue.unbounded<void>();
-  const socketsQueue = yield* Queue.unbounded<MeasuringTestWebSocket>();
-  const layerConstructor = Layer.succeed(Socket.WebSocketConstructor, (url) => {
-    const socket = new MeasuringTestWebSocket(url, sentChanges);
-    Queue.offerUnsafe(socketsQueue, socket);
-    return socket as unknown as globalThis.WebSocket;
-  });
-  const factory = yield* RpcSession.RpcSessionFactory.pipe(
-    Effect.provide(RpcSession.layer({}).pipe(Layer.provide(layerConstructor))),
-  );
-  const session = yield* factory.connect(PREPARED);
-  const readyFiber = yield* Effect.forkChild(session.ready);
-  const socket = yield* Queue.take(socketsQueue);
-  socket.open();
-
-  const configRequest = yield* awaitSocketRequest(socket, WS_METHODS.subscribeServerConfig);
-  socket.serverMessage(
-    encodeJson({
-      _tag: "Chunk",
-      requestId: configRequest.id,
-      values: [{ version: 1, type: "snapshot", config: ENCODED_SERVER_CONFIG }],
-    }),
-  );
-  yield* Fiber.join(readyFiber);
-
-  const received = yield* Queue.unbounded<number>();
-  const streamFiber = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes]({}).pipe(
-    Stream.runForEach((value) => Queue.offer(received, value as number)),
-    Effect.forkChild,
-  );
-  const streamRequest = yield* awaitSocketRequest(
-    socket,
-    WS_METHODS.pullRequestsSubscribeRefreshes,
-  );
-  const sentIndexBeforeChunks = socket.sent.length;
-
-  for (let index = 1; index <= 50; index += 1) {
-    socket.serverMessage(
-      encodeJson({
-        _tag: "Chunk",
-        requestId: streamRequest.id,
-        values: [index],
-      }),
-    );
-    const value = yield* Queue.take(received);
-    expect(value).toBe(index);
-  }
-  // End the stream from the server so RpcClient's sequential inbound loop flushes the final Ack before Exit ends the queue.
-  socket.serverMessage(
-    encodeJson({
-      _tag: "Exit",
-      requestId: streamRequest.id,
-      exit: { _tag: "Success", value: null },
-    }),
-  );
-  yield* Fiber.join(streamFiber);
-
+  const host = makeWireHost();
   let ackFrames = 0;
   let ackPayloadBytes = 0;
-  for (const frame of socket.sent.slice(sentIndexBeforeChunks)) {
-    if (typeof frame.raw !== "string") continue;
-    const parsed = decodeJson(frame.raw) as {
-      readonly _tag?: string;
-      readonly requestId?: unknown;
-    };
-    if (parsed._tag === "Ack" && parsed.requestId === streamRequest.id) {
-      ackFrames += 1;
-      ackPayloadBytes += frame.byteLength;
-    }
-  }
+
+  yield* Story.make({ name: "wire-client-stream-acks", hosts: [host] })(
+    Story.Host.configure(host, "accept pullRequestsSubscribeRefreshes stream", (h) => {
+      h.setRpcHandler(WS_METHODS.pullRequestsSubscribeRefreshes, () => Effect.void);
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("stream 50 inbound chunks and measure real client Ack frames and bytes", (state) =>
+      Effect.gen(function* () {
+        const socket = state.host(host).sockets[0]!;
+        const session = yield* state.registry().run(
+          host.environmentId,
+          Effect.gen(function* () {
+            const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            return Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+          }),
+        );
+
+        const received = yield* Queue.unbounded<PullRequestRefreshSignal>();
+        const streamFiber = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes](
+          {},
+        ).pipe(
+          Stream.runForEach((value) => Queue.offer(received, value)),
+          Effect.forkChild,
+        );
+        const streamRequest = yield* awaitSocketRequest(
+          socket,
+          WS_METHODS.pullRequestsSubscribeRefreshes,
+        );
+        const sentIndexBeforeChunks = socket.sent.length;
+
+        for (let index = 1; index <= 50; index += 1) {
+          socket.sendChunk(streamRequest.id, [index]);
+          const value = yield* Queue.take(received);
+          expect(value).toBe(index);
+        }
+        // End the stream from the server so RpcClient's sequential inbound loop flushes the final Ack before Exit ends the queue.
+        socket.sendExitSuccess(streamRequest.id, null);
+        yield* Fiber.join(streamFiber);
+
+        ackFrames = socket.sentAcks(streamRequest.id).length;
+        let countedAcks = 0;
+        for (const raw of socket.sent.slice(sentIndexBeforeChunks)) {
+          const parsed = decodeJson(raw);
+          if (isRpcAck(parsed) && String(parsed.requestId) === String(streamRequest.id)) {
+            countedAcks += 1;
+            ackPayloadBytes += utf8Bytes(raw);
+          }
+        }
+        expect(countedAcks).toBe(ackFrames);
+      }),
+    ),
+  );
+
   return { ackFrames, ackPayloadBytes };
 });
 
@@ -883,74 +728,85 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
 const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   "WireEfficiency.measureThreadVisitDispatchesPer60sStream",
 )(function* () {
-  vi.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
-  const threadId = ThreadId.make("thread-wire-efficiency-visits");
-  const ref = { environmentId: ENV_ID, threadId };
-  const atSeconds = (seconds: number) =>
-    seconds < 60
-      ? `2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`
-      : `2026-06-20T00:01:${String(seconds - 60).padStart(2, "0")}.000Z`;
-  const shellAtom = Atom.make<{
-    readonly environmentId: EnvironmentId;
-    readonly id: ThreadId;
-    readonly updatedAt: string;
-    readonly lastVisitedAt: string | null;
-    readonly latestRun: { readonly completedAt: string | null } | null;
-  } | null>({
-    environmentId: ENV_ID,
-    id: threadId,
-    updatedAt: atSeconds(0),
-    lastVisitedAt: null,
-    latestRun: { completedAt: null },
-  });
-  const sessionGenerationAtom = Atom.make(1);
-  const dispatches: Array<VisitThreadInput> = [];
-  const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
-  const tracker = createThreadVisitTracker({
-    threadShellAtom: () => shellAtom,
-    sessionGenerationAtom: () => sessionGenerationAtom,
-    visit: {
-      label: "wire-efficiency-visit",
-      run: (_registry, value) =>
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
         Effect.sync(() => {
-          dispatches.push(value.input);
-        }).pipe(Effect.andThen(Queue.offer(visitQueue, value.input))),
-    },
-  });
-  const registry = AtomRegistry.make();
-  const unmount = registry.mount(tracker(ref));
-  return yield* Effect.gen(function* () {
-    // Wait for the initial open-visit milestone and drain runAtomCommand's .then(accept) settlement.
-    const initialVisit = yield* Queue.take(visitQueue);
-    expect(initialVisit.opened).toBe(true);
-    expect(initialVisit.visitedAt).toBe(atSeconds(0));
-    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
-
-    for (let seconds = 5; seconds <= 60; seconds += 5) {
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-      const latestRecorded = dispatches.at(-1)?.visitedAt ?? null;
-      expect(latestRecorded).not.toBeNull();
-      registry.set(shellAtom, {
+          vi.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
+        }),
+        () =>
+          Effect.sync(() => {
+            vi.useRealTimers();
+          }),
+      );
+      const threadId = ThreadId.make("thread-wire-efficiency-visits");
+      const ref = { environmentId: ENV_ID, threadId };
+      const atSeconds = (seconds: number) =>
+        seconds < 60
+          ? `2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`
+          : `2026-06-20T00:01:${String(seconds - 60).padStart(2, "0")}.000Z`;
+      const shellAtom = Atom.make<{
+        readonly environmentId: EnvironmentId;
+        readonly id: ThreadId;
+        readonly updatedAt: string;
+        readonly lastVisitedAt: string | null;
+        readonly latestRun: { readonly completedAt: string | null } | null;
+      } | null>({
         environmentId: ENV_ID,
         id: threadId,
-        updatedAt: atSeconds(seconds),
-        lastVisitedAt: latestRecorded,
+        updatedAt: atSeconds(0),
+        lastVisitedAt: null,
         latestRun: { completedAt: null },
       });
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
-    }
+      const sessionGenerationAtom = Atom.make(1);
+      const dispatches: Array<VisitThreadInput> = [];
+      const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
+      const tracker = createThreadVisitTracker({
+        threadShellAtom: () => shellAtom,
+        sessionGenerationAtom: () => sessionGenerationAtom,
+        visit: {
+          label: "wire-efficiency-visit",
+          run: (_registry, value) =>
+            Effect.sync(() => {
+              dispatches.push(value.input);
+            }).pipe(Effect.andThen(Queue.offer(visitQueue, value.input))),
+        },
+      });
+      const registry = AtomRegistry.make();
+      const unmount = registry.mount(tracker(ref));
+      return yield* Effect.gen(function* () {
+        // Wait for the initial open-visit milestone and drain runAtomCommand's .then(accept) settlement.
+        const initialVisit = yield* Queue.take(visitQueue);
+        expect(initialVisit.opened).toBe(true);
+        expect(initialVisit.visitedAt).toBe(atSeconds(0));
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
 
-    const remainingVisits = yield* Queue.takeAll(visitQueue);
-    expect(dispatches.length).toBe(1 + remainingVisits.length);
-    return dispatches.length;
-  }).pipe(
-    Effect.ensuring(
-      Effect.sync(() => {
-        unmount();
-        registry.dispose();
-        vi.useRealTimers();
-      }),
-    ),
+        for (let seconds = 5; seconds <= 60; seconds += 5) {
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
+          const latestRecorded = dispatches.at(-1)?.visitedAt ?? null;
+          expect(latestRecorded).not.toBeNull();
+          registry.set(shellAtom, {
+            environmentId: ENV_ID,
+            id: threadId,
+            updatedAt: atSeconds(seconds),
+            lastVisitedAt: latestRecorded,
+            latestRun: { completedAt: null },
+          });
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+        }
+
+        const remainingVisits = yield* Queue.takeAll(visitQueue);
+        expect(dispatches.length).toBe(1 + remainingVisits.length);
+        return dispatches.length;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            unmount();
+            registry.dispose();
+          }),
+        ),
+      );
+    }),
   );
 });
 
@@ -958,9 +814,11 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
 const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   "WireEfficiency.measurePullRequestUnrelatedRefreshRefetches",
 )(function* () {
+  const host = makeWireHost();
   const prNumbers = [101, 102, 103, 104] as const;
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
+  const refreshSubscribed = yield* Deferred.make<void>();
   const refreshQueue = yield* Queue.unbounded<PullRequestRefreshSignal>();
   let subscribedWithScoped = false;
 
@@ -978,59 +836,80 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
     observedAt: 1_000,
   });
 
-  const client = {
-    [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
-      Effect.gen(function* () {
-        const nextCount = (readsByNumber.get(input.number) ?? 0) + 1;
-        readsByNumber.set(input.number, nextCount);
-        if (input.number === 101 && nextCount >= 2) {
-          yield* Deferred.succeed(pr101Refreshed, undefined);
-        }
-        return makeSummary(input.number);
-      }),
-    [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: PullRequestSubscribeRefreshesInput) => {
-      subscribedWithScoped = input.scoped === true;
-      return Stream.fromQueue(refreshQueue);
-    },
-  } as unknown as WsRpcProtocolClient;
-
-  const { runtime, registry } = yield* makeRpcRuntime(client);
-  const linkedSummaries = createLinkedPullRequestSummaryAtomFamily(runtime);
-  const refs = prNumbers.map((number): PullRequestRef => ({
-    projectId: PROJECT_ID,
-    repository: "t3tools/t3code",
-    number,
-  }));
-  const atoms = refs.map((input) => linkedSummaries({ environmentId: ENV_ID, input }));
-  const unmounts = atoms.map((atom) => registry.mount(atom));
-  yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
-
-  yield* Effect.forEach(atoms, (atom) => readAtomValue(registry, atom));
-  for (const number of prNumbers) {
-    expect(readsByNumber.get(number)).toBe(1);
-  }
-
-  // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
-  yield* Queue.offer(
-    refreshQueue,
-    subscribedWithScoped
-      ? {
-          revision: 1,
-          streamId: "wire-efficiency-stream",
-          scope: {
+  yield* Story.make({ name: "wire-pr-unrelated-refresh-refetches", hosts: [host] })(
+    Story.Host.configure(host, "serve PR summaries and refresh stream", (h) => {
+      h.setRpcHandler(WS_METHODS.pullRequestsSummary, ({ socket, request }) =>
+        Effect.gen(function* () {
+          const input = decodePullRequestRef(request.payload);
+          const nextCount = (readsByNumber.get(input.number) ?? 0) + 1;
+          readsByNumber.set(input.number, nextCount);
+          if (input.number === 101 && nextCount >= 2) {
+            yield* Deferred.succeed(pr101Refreshed, undefined);
+          }
+          socket.sendExitSuccess(request.id, encodePullRequestSummary(makeSummary(input.number)));
+        }),
+      );
+      h.setRpcHandler(WS_METHODS.pullRequestsSubscribeRefreshes, ({ socket, request }) =>
+        Effect.gen(function* () {
+          const input = decodePullRequestSubscribeRefreshesInput(request.payload);
+          subscribedWithScoped = input.scoped === true;
+          yield* Deferred.succeed(refreshSubscribed, undefined);
+          for (;;) {
+            const signal = yield* Queue.take(refreshQueue);
+            socket.sendChunk(request.id, [encodePullRequestRefreshSignal(signal)]);
+          }
+        }),
+      );
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("mount 4 linked PR summaries and emit one single-PR refresh", (state) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = Atom.runtime(state.runtimeLayer());
+          const linkedSummaries = createLinkedPullRequestSummaryAtomFamily(runtime);
+          const refs = prNumbers.map((number): PullRequestRef => ({
             projectId: PROJECT_ID,
-            projectIds: [PROJECT_ID],
-            repositories: [{ host: "github.com", repository: "t3tools/t3code" }],
-            reference: refs[0],
-          },
-          reason: "mutation",
-        }
-      : 1,
-  );
+            repository: "t3tools/t3code",
+            number,
+          }));
+          const atoms = refs.map((input) => linkedSummaries({ environmentId: ENV_ID, input }));
+          const unmounts = atoms.map((atom) => state.atomRegistry.mount(atom));
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => unmounts.forEach((unmount) => unmount())),
+          );
 
-  yield* Deferred.await(pr101Refreshed);
-  yield* Effect.yieldNow;
-  yield* Effect.forEach(atoms, (atom) => readAtomValue(registry, atom));
+          yield* Effect.forEach(atoms, (atom) => readAtomValue(state.atomRegistry, atom));
+          for (const number of prNumbers) {
+            expect(readsByNumber.get(number)).toBe(1);
+          }
+
+          yield* Deferred.await(refreshSubscribed);
+          // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
+          yield* Queue.offer(
+            refreshQueue,
+            subscribedWithScoped
+              ? {
+                  revision: 1,
+                  streamId: "wire-efficiency-stream",
+                  scope: {
+                    projectId: PROJECT_ID,
+                    projectIds: [PROJECT_ID],
+                    repositories: [{ host: "github.com", repository: "t3tools/t3code" }],
+                    reference: refs[0],
+                  },
+                  reason: "mutation",
+                }
+              : 1,
+          );
+
+          yield* Deferred.await(pr101Refreshed);
+          yield* Effect.yieldNow;
+          yield* Effect.forEach(atoms, (atom) => readAtomValue(state.atomRegistry, atom));
+        }),
+      ),
+    ),
+  );
 
   return (
     readsByNumber.get(102)! - 1 + (readsByNumber.get(103)! - 1) + (readsByNumber.get(104)! - 1)
@@ -1042,84 +921,134 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
   function* () {
     const GITLAB = IssueTrackerKind.make("gitlab");
     const otherProject = ProjectId.make("project-wire-efficiency-other");
+    const host = makeWireHost({ issues: true, gitLabIssueSummaries: true });
     const reads: IssueSummariesInput[] = [];
     let detailReads = 0;
-    const client = {
-      [WS_METHODS.issuesSummaries]: (input: IssueSummariesInput) =>
-        Effect.sync(() => {
-          reads.push(input);
-          // A second binding may see fewer issues even when both point at the same repository.
-          const keys = input.keys
-            .toReversed()
-            .filter((key) => input.projectId !== otherProject || key !== "2");
-          return keys.map((key): IssueSummary => ({
+
+    let firstAtom:
+      | ReturnType<ReturnType<typeof createIssueEnvironmentAtoms<never, never>>["summary"]>
+      | undefined;
+    let reconnectedAtom: Deferred.Deferred<void> | undefined;
+
+    yield* Story.make({ name: "wire-gitlab-linked-issue-reads", hosts: [host] })(
+      Story.Host.configure(host, "serve batched GitLab issue summaries", (h) => {
+        h.setRpcHandler(WS_METHODS.issuesSummaries, ({ socket, request }) =>
+          Effect.sync(() => {
+            const input = decodeIssueSummariesInput(request.payload);
+            reads.push(input);
+            // A second binding may see fewer issues even when both point at the same repository.
+            const keys = input.keys
+              .toReversed()
+              .filter((key) => input.projectId !== otherProject || key !== "2");
+            const summaries: ReadonlyArray<IssueSummary> = keys.map((key) => ({
+              tracker: GITLAB,
+              host: "gitlab.com",
+              scope: input.scope,
+              key,
+              displayKey: `#${key}`,
+              title: `Issue ${key}`,
+              url: `https://gitlab.com/${input.scope}/-/issues/${key}`,
+              author: null,
+              state: { category: "open", name: "opened" },
+              createdAt: "2026-10-01T00:00:00.000Z",
+              updatedAt: "2026-10-01T00:00:00.000Z",
+              closedAt: null,
+              assignees: [],
+              labels: [],
+              commentCount: 0,
+            }));
+            socket.sendExitSuccess(request.id, encodeIssueSummaries(summaries));
+          }),
+        );
+        h.setRpcHandler(WS_METHODS.issuesDetail, () =>
+          Effect.sync(() => {
+            detailReads += 1;
+          }).pipe(Effect.andThen(Effect.never)),
+        );
+      }),
+      Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("mount 6 GitLab summary atoms and verify batched reads", (state) =>
+        Effect.gen(function* () {
+          const runtime = Atom.runtime(state.runtimeLayer());
+          const issues = createIssueEnvironmentAtoms(runtime);
+          const refs = [
+            ...["1", "2", "3", "4"].map((key) => [PROJECT_ID, key] as const),
+            ...["1", "2"].map((key) => [otherProject, key] as const),
+          ].map(([projectId, key]): IssueRef => ({
+            projectId,
             tracker: GITLAB,
             host: "gitlab.com",
-            scope: input.scope,
+            scope: "acme/app",
             key,
-            displayKey: `#${key}`,
-            title: `Issue ${key}`,
-            url: `https://gitlab.com/${input.scope}/-/issues/${key}`,
-            author: null,
-            state: { category: "open", name: "opened" },
-            createdAt: "2026-10-01T00:00:00.000Z",
-            updatedAt: "2026-10-01T00:00:00.000Z",
-            closedAt: null,
-            assignees: [],
-            labels: [],
-            commentCount: 0,
           }));
+          const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
+          firstAtom = atoms[0];
+          const generationAtom = environmentSessionGenerationAtom(runtime, ENV_ID);
+          const unmounts = [
+            state.atomRegistry.mount(generationAtom),
+            ...atoms.map((atom) => state.atomRegistry.mount(atom)),
+          ];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => unmounts.forEach((unmount) => unmount())),
+          );
+
+          const answers = yield* Effect.forEach(atoms, (atom) =>
+            readAtomValue(state.atomRegistry, atom),
+          );
+          expect(answers.map((issue) => issue?.key ?? null)).toEqual([
+            "1",
+            "2",
+            "3",
+            "4",
+            "1",
+            null,
+          ]);
+          expect(reads.map((read) => [read.projectId, read.keys])).toEqual(
+            expect.arrayContaining([
+              [PROJECT_ID, ["1", "2", "3", "4"]],
+              [otherProject, ["1", "2"]],
+            ]),
+          );
+
+          const ready = yield* Deferred.make<void>();
+          reconnectedAtom = ready;
+          const unsubscribeGen = state.atomRegistry.subscribe(
+            generationAtom,
+            (generation) => {
+              if (generation >= 2) {
+                Deferred.doneUnsafe(ready, Effect.void);
+              }
+            },
+            { immediate: true },
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(unsubscribeGen));
         }),
-      [WS_METHODS.issuesDetail]: () => {
-        detailReads += 1;
-        return Effect.never;
-      },
-    } as unknown as WsRpcProtocolClient;
-
-    const { runtime, registry, supervisor } = yield* makeRpcRuntime(client);
-    const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-    const connect = (summaries: boolean) => {
-      const { environment } = BASE_SERVER_CONFIG;
-      const capabilities = {
-        ...environment.capabilities,
-        issues: true,
-        ...(summaries ? { gitLabIssueSummaries: true } : {}),
-      };
-      const config = { ...BASE_SERVER_CONFIG, environment: { ...environment, capabilities } };
-      return SubscriptionRef.set(
-        supervisor.session,
-        Option.some({ ...session, initialConfig: Effect.succeed(config) }),
-      );
-    };
-    yield* connect(true);
-    const issues = createIssueEnvironmentAtoms(runtime);
-    const refs = [
-      ...["1", "2", "3", "4"].map((key) => [PROJECT_ID, key] as const),
-      ...["1", "2"].map((key) => [otherProject, key] as const),
-    ].map(([projectId, key]): IssueRef => ({
-      projectId,
-      tracker: GITLAB,
-      host: "gitlab.com",
-      scope: "acme/app",
-      key,
-    }));
-    const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
-    const unmounts = atoms.map((atom) => registry.mount(atom));
-    yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
-
-    const answers = yield* Effect.forEach(atoms, (atom) => readAtomValue(registry, atom));
-    expect(answers.map((issue) => issue?.key ?? null)).toEqual(["1", "2", "3", "4", "1", null]);
-    expect(reads.map((read) => [read.projectId, read.keys])).toEqual(
-      expect.arrayContaining([
-        [PROJECT_ID, ["1", "2", "3", "4"]],
-        [otherProject, ["1", "2"]],
-      ]),
+      ),
+      // The sidebar can still be mounted when a reconnect brings back an older server.
+      Story.Host.configure(
+        host,
+        "downgrade server capabilities without gitLabIssueSummaries",
+        (h) => {
+          const { gitLabIssueSummaries: _removed, ...olderCapabilities } =
+            h.descriptor.capabilities;
+          h.descriptor = { ...h.descriptor, capabilities: olderCapabilities };
+        },
+      ),
+      Story.Host.dropSockets(host, { code: 1012 }),
+      Story.Client.awaitPhase(host, "backoff"),
+      Story.Client.retryNow(host),
+      Story.Client.awaitConnected(host, { minGeneration: 2 }),
+      Story.do("refresh first badge after reconnecting to older server", (state) =>
+        Effect.gen(function* () {
+          yield* Deferred.await(reconnectedAtom!);
+          const first = firstAtom!;
+          state.atomRegistry.refresh(first);
+          expect(yield* readAtomValue(state.atomRegistry, first)).toBeNull();
+        }),
+      ),
     );
-    // The sidebar can still be mounted when a reconnect brings back an older server.
-    yield* connect(false);
-    const first = atoms[0]!;
-    registry.refresh(first);
-    expect(yield* readAtomValue(registry, first)).toBeNull();
+
     return reads.length + detailReads;
   },
 );
@@ -1127,19 +1056,13 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
 describe("client wire efficiency benchmark", () => {
   it.effect("measures client wire efficiency metrics and enforces regression ceilings", () =>
     Effect.gen(function* () {
-      const lifecycleSubscriptions = yield* measureLifecycleSubscriptionsOnConnect().pipe(
-        Effect.scoped,
-      );
-      const diffPatchRefetches = yield* measureDiffPatchRefetchesOnUnchangedPreview().pipe(
-        Effect.scoped,
-      );
-      const unboundedPrefetches = yield* measureCommandProjectionPrefetches().pipe(Effect.scoped);
-      const { ackFrames, ackPayloadBytes } = yield* measureClientStreamAcks().pipe(Effect.scoped);
+      const { ackFrames, ackPayloadBytes } = yield* measureClientStreamAcks();
+      const lifecycleSubscriptions = yield* measureLifecycleSubscriptionsOnConnect();
+      const diffPatchRefetches = yield* measureDiffPatchRefetchesOnUnchangedPreview();
+      const unboundedPrefetches = yield* measureCommandProjectionPrefetches();
       const visitDispatches = yield* measureThreadVisitDispatchesPer60sStream();
-      const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches().pipe(
-        Effect.scoped,
-      );
-      const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads().pipe(Effect.scoped);
+      const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches();
+      const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads();
 
       const metrics: ReadonlyArray<ClientWireEfficiencyMetric> = [
         {

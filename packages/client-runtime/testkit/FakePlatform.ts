@@ -1,6 +1,7 @@
 import {
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
+  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
   type ServerConfig,
   type ThreadId,
@@ -66,7 +67,24 @@ export interface InMemoryStorage {
   readonly vcsRefsCache: Map<string, VcsListRefsResult>;
   readonly queryCache: Map<string, string>;
   readonly ownedDataCleared: Array<EnvironmentId>;
+  readonly counters: {
+    shellSaves: number;
+    serverConfigSaves: number;
+    threadLoads: number;
+    threadSaves: number;
+    threadRemoves: number;
+  };
   prRoutingPermissions: ReadonlyArray<StoredPullRequestRoutingPermission>;
+  beforeLoadThread?:
+    | ((environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>)
+    | undefined;
+  beforeSaveShell?:
+    | ((
+        environmentId: EnvironmentId,
+        snapshot: OrchestrationV2ShellSnapshot,
+        origin?: Persistence.CachedShellSnapshot["origin"],
+      ) => Effect.Effect<void>)
+    | undefined;
   /** Fault injection hooks (one-shot when cleared by caller or self-clearing). */
   beforeRegister?:
     | ((
@@ -119,6 +137,13 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const vcsRefsCache = new Map<string, VcsListRefsResult>();
   const queryCache = new Map<string, string>();
   const ownedDataCleared: Array<EnvironmentId> = [];
+  const counters = {
+    shellSaves: 0,
+    serverConfigSaves: 0,
+    threadLoads: 0,
+    threadSaves: 0,
+    threadRemoves: 0,
+  };
 
   const storage: InMemoryStorage = {
     targetsByEnv,
@@ -134,6 +159,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     vcsRefsCache,
     queryCache,
     ownedDataCleared,
+    counters,
     prRoutingPermissions: [],
     makeLayer: () => {
       const targetStore = Layer.succeed(
@@ -309,29 +335,42 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
         Persistence.EnvironmentCacheStore.of({
           loadShell: (environmentId) =>
             Effect.sync(() => Option.fromNullishOr(shellCache.get(environmentId))),
-          saveShell: (environmentId, snapshot, origin) =>
-            Effect.sync(() => {
+          saveShell: Effect.fn("InMemoryCacheStore.saveShell")(
+            function* (environmentId, snapshot, origin) {
+              if (storage.beforeSaveShell !== undefined) {
+                yield* storage.beforeSaveShell(environmentId, snapshot, origin);
+              }
+              counters.shellSaves += 1;
               shellCache.set(environmentId, {
                 ...snapshot,
                 ...(origin === undefined ? {} : { origin }),
               });
-            }),
-          loadThread: (environmentId, threadId) =>
-            Effect.sync(() =>
-              Option.fromNullishOr(threadCache.get(threadKey(environmentId, threadId))),
-            ),
+            },
+          ),
+          loadThread: Effect.fn("InMemoryCacheStore.loadThread")(
+            function* (environmentId, threadId) {
+              if (storage.beforeLoadThread !== undefined) {
+                yield* storage.beforeLoadThread(environmentId, threadId);
+              }
+              counters.threadLoads += 1;
+              return Option.fromNullishOr(threadCache.get(threadKey(environmentId, threadId)));
+            },
+          ),
           saveThread: (environmentId, snapshot) =>
             Effect.sync(() => {
+              counters.threadSaves += 1;
               threadCache.set(threadKey(environmentId, snapshot.projection.thread.id), snapshot);
             }),
           removeThread: (environmentId, threadId) =>
             Effect.sync(() => {
+              counters.threadRemoves += 1;
               threadCache.delete(threadKey(environmentId, threadId));
             }),
           loadServerConfig: (environmentId) =>
             Effect.sync(() => Option.fromNullishOr(serverConfigCache.get(environmentId))),
           saveServerConfig: (environmentId, config) =>
             Effect.sync(() => {
+              counters.serverConfigSaves += 1;
               serverConfigCache.set(environmentId, config);
             }),
           loadVcsRefs: (environmentId, cwd) =>

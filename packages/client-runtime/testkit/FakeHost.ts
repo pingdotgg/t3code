@@ -66,6 +66,7 @@ const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 const encodeServerConfigStreamEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const encodeDefect = Schema.encodeSync(Schema.Defect());
 const decodeActivityReport = Schema.decodeUnknownSync(
   Schema.toCodecJson(ClientActivityReportInput),
 );
@@ -168,6 +169,18 @@ export class FakeWebSocket {
     this.sendJson({ _tag: "Exit", requestId, exit: { _tag: "Failure", cause } });
   }
 
+  sendExitFail(requestId: string | number, error: unknown) {
+    this.sendExitFailure(requestId, [{ _tag: "Fail", error }]);
+  }
+
+  sendExitDie(requestId: string | number, defect: unknown) {
+    this.sendExitFailure(requestId, [{ _tag: "Die", defect: encodeDefect(defect) }]);
+  }
+
+  sendExitInterrupt(requestId: string | number) {
+    this.sendExitFailure(requestId, [{ _tag: "Interrupt", fiberId: 1 }]);
+  }
+
   sendPong() {
     this.sendJson({ _tag: "Pong" });
   }
@@ -226,6 +239,8 @@ export type HostHttpHandler = (request: {
 export type HostRpcHandler = (ctx: {
   readonly socket: FakeWebSocket;
   readonly request: FakeRpcRequestFrame;
+  /** Completes when the client sends an `Interrupt` frame for this request or closes the socket. */
+  readonly interrupted: Deferred.Deferred<void>;
 }) => Effect.Effect<void>;
 
 export interface HostEndpointBehavior {
@@ -300,6 +315,14 @@ export interface FakeHost {
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
   /** Override an HTTP pathname (or return undefined to fall through to default behavior). */
   setHttpHandler: (pathname: string, handler: HostHttpHandler | undefined) => void;
+  /** Override HTTP pathnames matching a predicate (checked after exact pathname handlers). */
+  setHttpPatternHandler: (
+    name: string,
+    match: (pathname: string) => boolean,
+    handler: HostHttpHandler | undefined,
+  ) => void;
+  /** Hold the initial `subscribeServerConfig` snapshot until `gate` resolves (pass null to clear). */
+  setDeferInitialConfig: (gate: Deferred.Deferred<void> | null) => void;
   /** Override a WS RPC method handler (unary or stream). */
   setRpcHandler: (tag: string, handler: HostRpcHandler | undefined) => void;
   /** Configure `server.probe` latency/silence/failure. */
@@ -512,8 +535,23 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const activityReports: Array<ClientActivityReportInput> = [];
   const revokedPairingLinks: Array<string> = [];
   const customHttpHandlers = new Map<string, HostHttpHandler>();
+  const customHttpPatternHandlers = new Map<
+    string,
+    { readonly match: (pathname: string) => boolean; readonly handler: HostHttpHandler }
+  >();
   const customRpcHandlers = new Map<string, HostRpcHandler>();
   const activeConfigStreams = new Map<FakeWebSocket, Set<string | number>>();
+  const activeRpcRequests = new Map<
+    FakeWebSocket,
+    Map<
+      string,
+      {
+        readonly interrupted: Deferred.Deferred<void>;
+        readonly interruptFiber: () => void;
+      }
+    >
+  >();
+  let deferInitialConfigGate: Deferred.Deferred<void> | null = null;
 
   let acceptedBearerTokens: Set<string> | null =
     options.acceptedBearerTokens === undefined ? null : new Set(options.acceptedBearerTokens);
@@ -581,6 +619,11 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       const custom = customHttpHandlers.get(url.pathname);
       if (custom !== undefined) {
         return yield* custom({ url, method, headers, body, signal: undefined });
+      }
+      for (const entry of customHttpPatternHandlers.values()) {
+        if (entry.match(url.pathname)) {
+          return yield* entry.handler({ url, method, headers, body, signal: undefined });
+        }
       }
 
       if (url.pathname === "/.well-known/t3/environment") {
@@ -765,6 +808,13 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
     if (isRpcInterrupt(frame)) {
       activeConfigStreams.get(socket)?.delete(frame.requestId);
+      const reqKey = String(frame.requestId);
+      const active = activeRpcRequests.get(socket)?.get(reqKey);
+      if (active !== undefined) {
+        activeRpcRequests.get(socket)?.delete(reqKey);
+        Effect.runForkWith(services)(Deferred.succeed(active.interrupted, undefined));
+        active.interruptFiber();
+      }
       return;
     }
 
@@ -772,7 +822,45 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
     const custom = customRpcHandlers.get(frame.tag);
     if (custom !== undefined) {
-      Effect.runForkWith(services)(custom({ socket, request: frame }).pipe(Effect.forkIn(scope)));
+      const interrupted = Deferred.makeUnsafe<void>();
+      const reqKey = String(frame.id);
+      let socketMap = activeRpcRequests.get(socket);
+      if (socketMap === undefined) {
+        socketMap = new Map();
+        activeRpcRequests.set(socket, socketMap);
+      }
+      let innerFiber: Fiber.Fiber<void, never> | undefined;
+      let interruptedEarly = false;
+      const entry = {
+        interrupted,
+        interruptFiber: () => {
+          interruptedEarly = true;
+          if (innerFiber !== undefined) {
+            Effect.runForkWith(services)(Fiber.interrupt(innerFiber));
+          }
+        },
+      };
+      socketMap.set(reqKey, entry);
+      const outer = Effect.runForkWith(services)(
+        custom({ socket, request: frame, interrupted }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (activeRpcRequests.get(socket)?.get(reqKey) === entry) {
+                activeRpcRequests.get(socket)?.delete(reqKey);
+              }
+            }),
+          ),
+          Effect.forkIn(scope),
+        ),
+      );
+      outer.addObserver((exit) => {
+        if (exit._tag === "Success") {
+          innerFiber = exit.value;
+          if (interruptedEarly) {
+            Effect.runForkWith(services)(Fiber.interrupt(innerFiber));
+          }
+        }
+      });
       return;
     }
 
@@ -783,6 +871,31 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         activeConfigStreams.set(socket, streams);
       }
       streams.add(frame.id);
+      const gate = deferInitialConfigGate;
+      if (gate !== null) {
+        Effect.runForkWith(services)(
+          Deferred.await(gate).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                if (
+                  socket.readyState === FakeWebSocket.OPEN &&
+                  activeConfigStreams.get(socket)?.has(frame.id) === true
+                ) {
+                  socket.sendChunk(frame.id, [
+                    {
+                      version: 1,
+                      type: "snapshot",
+                      config: encodeServerConfig(serverConfig),
+                    },
+                  ]);
+                }
+              }),
+            ),
+            Effect.forkIn(scope),
+          ),
+        );
+        return;
+      }
       socket.sendChunk(frame.id, [
         {
           version: 1,
@@ -803,10 +916,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
           }
           if (behavior.socketSilent || socket.readyState !== FakeWebSocket.OPEN) return;
           if (currentProbe.mode === "fail") {
-            socket.sendExitFailure(frame.id, {
-              _tag: "Die",
-              defect: currentProbe.message ?? "probe failed",
-            });
+            socket.sendExitDie(frame.id, currentProbe.message ?? "probe failed");
             return;
           }
           socket.sendExitSuccess(frame.id, { ok: true });
@@ -837,6 +947,14 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       onClientSend: handleRpcFrame,
       onClientClose: (closed) => {
         activeConfigStreams.delete(closed);
+        const pending = activeRpcRequests.get(closed);
+        if (pending !== undefined) {
+          activeRpcRequests.delete(closed);
+          for (const active of pending.values()) {
+            Effect.runForkWith(services)(Deferred.succeed(active.interrupted, undefined));
+            active.interruptFiber();
+          }
+        }
       },
     });
     sockets.push(socket);
@@ -892,6 +1010,13 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       if (handler === undefined) customHttpHandlers.delete(pathname);
       else customHttpHandlers.set(pathname, handler);
     },
+    setHttpPatternHandler: (name, match, handler) => {
+      if (handler === undefined) customHttpPatternHandlers.delete(name);
+      else customHttpPatternHandlers.set(name, { match, handler });
+    },
+    setDeferInitialConfig: (gate) => {
+      deferInitialConfigGate = gate;
+    },
     setRpcHandler: (tag, handler) => {
       if (handler === undefined) customRpcHandlers.delete(tag);
       else customRpcHandlers.set(tag, handler);
@@ -927,6 +1052,14 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         if (socket.readyState === FakeWebSocket.CLOSED) continue;
         if (targetOrigin !== undefined && normalizeOrigin(socket.origin) !== targetOrigin) continue;
         activeConfigStreams.delete(socket);
+        const pending = activeRpcRequests.get(socket);
+        if (pending !== undefined) {
+          activeRpcRequests.delete(socket);
+          for (const active of pending.values()) {
+            Effect.runForkWith(services)(Deferred.succeed(active.interrupted, undefined));
+            active.interruptFiber();
+          }
+        }
         socket.serverClose(dropOptions?.code ?? 1012, dropOptions?.reason ?? "");
       }
     },
