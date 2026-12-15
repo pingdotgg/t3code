@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
@@ -19,9 +18,9 @@ import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
 const threadExistsAtomFamily = Atom.family((key: string) => {
-  const ref = parseScopedThreadKey(key);
+  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
   return Atom.make(
-    (get) => ref !== null && get(environmentThreadShells.threadWorkspaceAtom(ref)) !== null,
+    (get) => get(environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId })) !== null,
   ).pipe(Atom.setIdleTTL(5 * 60_000));
 });
 
@@ -68,7 +67,9 @@ export default function WorkflowThreadPane({
 function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
-  const hasThread = useAtomValue(threadExistsAtomFamily(scopedThreadKey(threadRef)));
+  const hasThread = useAtomValue(
+    threadExistsAtomFamily(JSON.stringify([threadRef.environmentId, threadRef.threadId])),
+  );
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
