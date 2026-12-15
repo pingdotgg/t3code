@@ -261,6 +261,16 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
       usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
     });
+    // Tabs that are already open wait on our pending images; release that wait if we close first.
+    window.addEventListener("pagehide", () => {
+      const entries = latestEntries(usePromptStashStore.getState().entries);
+      if (!entries.some((entry) => locallyEncodingEntries.has(entry))) return;
+      persistEntries(
+        entries.map((entry) =>
+          locallyEncodingEntries.has(entry) ? clearOrphanedPendingImages(entry) : entry,
+        ),
+      );
+    });
   }
 }
 

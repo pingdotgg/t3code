@@ -204,6 +204,34 @@ describe("promptStashStore", () => {
     }
   });
 
+  it("lets open tabs restore the text when the encoding tab closes mid-save", async () => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const encodingTab = await import("./promptStashStore");
+      vi.resetModules();
+      const { usePromptStashStore: liveTab } = await import("./promptStashStore");
+      encodingTab.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({ id: "abandoned" }),
+        pendingImageCount: 1,
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      liveTab.getState().stashEntry(makeEntry({ id: "live-tab-new" }));
+
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+
+      expect(liveTab.getState().entries.find((entry) => entry.id === "abandoned")).toMatchObject({
+        prompt: "prompt abandoned",
+        pendingImageCount: 0,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("drops entries another tab cleared from storage but keeps them when storage cannot be read", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
