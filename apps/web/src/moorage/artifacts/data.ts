@@ -219,6 +219,12 @@ const readThreadKey = (key: string) => {
   return { environmentId, filter: { threadId } };
 };
 
+/** A thread's block shows an artifact made again once; what one reply made is listed whole. */
+const newestOfThread = (key: string) => {
+  const { environmentId, filter } = readThreadKey(key);
+  return { environmentId, filter: { ...filter, newest: true } };
+};
+
 export interface ThreadSummary {
   readonly total: number;
   readonly rows: ReadonlyArray<Artifact>;
@@ -234,7 +240,7 @@ const PICTURES = 8;
  */
 const newestAtom = Atom.family((key: string) => {
   const [threadOf, pictures] = JSON.parse(key) as [string, boolean];
-  const { environmentId, filter } = readThreadKey(threadOf);
+  const { environmentId, filter } = newestOfThread(threadOf);
   const want = pictures ? PICTURES : ROWS;
   return Atom.make((get) => {
     const first = readPages(get, environmentId, filter, () => true);
@@ -256,7 +262,7 @@ const newestAtom = Atom.family((key: string) => {
 
 const threadSummaryAtom = Atom.family((key: string) =>
   Atom.make((get): ThreadSummary => {
-    const { environmentId, filter } = readThreadKey(key);
+    const { environmentId, filter } = newestOfThread(key);
     if (get(keepsArtifactsAtom(environmentId)) !== true) return EMPTY_THREAD;
     const { counts } = readPages(get, environmentId, filter, () => true);
     if (counts === null || counts.length === 0) return EMPTY_THREAD;

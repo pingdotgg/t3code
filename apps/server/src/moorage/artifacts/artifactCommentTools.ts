@@ -75,7 +75,7 @@ const ArtifactCommentTool = Tool.make("artifact_comment", {
   success: MoorageArtifactComment,
 })
   .annotate(Tool.Title, "Comment on an artifact")
-  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)

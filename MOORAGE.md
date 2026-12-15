@@ -86,6 +86,9 @@ fork's file.
     `packages/contracts/src`.
   - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
   - `SECURITY.md` names the share link among the principals.
+  - Tests and budgets: `auth/RpcAuthorization.test.ts` (the scopes of the new calls) and
+    `provider/agentContextBudget.json`, which counts the comment tools. A merge that brings other
+    tools changes that number; measure it again then.
 - Versions, comments and share links of artifacts. An agent's file made again under the same name in
   its thread is the next version; each version keeps its own number, its own comments and its own
   share link, and lists show only the newest (`newest`). A person's files never become versions,

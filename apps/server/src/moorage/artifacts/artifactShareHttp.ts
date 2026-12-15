@@ -51,6 +51,10 @@ const serve = Effect.fn("ArtifactShareHttp.serve")(
  */
 export const layer = Layer.unwrap(
   Effect.map(Effect.serviceOption(ArtifactShares.ArtifactShares), (shares) =>
-    HttpRouter.add("GET", `${MOORAGE_ARTIFACT_SHARE_ROUTE}/*`, serve(shares)),
+    // The link is a bearer token in the path: spans and request logs record it as REDACTED,
+    // as they do for T3 Code's signed addresses.
+    HttpRouter.add("GET", `${MOORAGE_ARTIFACT_SHARE_ROUTE}/*`, serve(shares), {
+      redactedParams: ["*"],
+    }),
   ),
 );
