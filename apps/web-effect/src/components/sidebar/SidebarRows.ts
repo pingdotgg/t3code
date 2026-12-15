@@ -1989,6 +1989,11 @@ export function FolderHeader(
             .class("min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90")
             .attr("dir", textDirection(project.title))
             .children(project.title),
+          project.pinned === true &&
+            LucideIcon(h, Pin, { size: 12 })
+              .attr("aria-label", m(msg("Pinned")))
+              .attr("role", "img")
+              .attr("class", "size-3 shrink-0 text-sidebar-muted-foreground"),
           dot !== null &&
             h.span
               .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
