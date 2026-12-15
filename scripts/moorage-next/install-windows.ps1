@@ -58,7 +58,10 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64" -and $env:PROCESSOR_ARCHITEW6432 -ne
 
 Write-Host "Looking for the newest release..."
 $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases?per_page=100" -Headers @{ "User-Agent" = "moorage-next-install" }
-$tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$' } | Select-Object -First 1).tag_name
+# GitHub does not list releases in version order (.9 above .24), so compare the numbers.
+$tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v(\d+\.\d+\.\d+)-nightly\.(\d{8})\.(\d+)$' } |
+  Sort-Object -Descending { [version]($_.tag_name -replace '^v([\d.]+)-.*$', '$1') }, { [int]($_.tag_name -replace '^.*\.(\d{8})\.\d+$', '$1') }, { [int]($_.tag_name -replace '^.*\.(\d+)$', '$1') } |
+  Select-Object -First 1).tag_name
 if (-not $tag) { Fail "found no release of $repository." }
 $version = $tag.Substring(1)
 

@@ -142,7 +142,8 @@ export function cliReleaseIndexPageUrl(page: number, pageSize = 100): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`;
 }
 
-/** Draft assets are not publicly downloadable; include them only when authenticated. */
+/** Draft assets are not publicly downloadable; include them only when authenticated.
+ * The highest version wins: GitHub does not list releases in version order (`.9` above `.24`). */
 export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
@@ -151,13 +152,15 @@ export function newestCliReleaseVersion(
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
 ): string | undefined {
+  let newest: string | undefined;
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
-    if (cliReleaseChannelOf(version) === channel) return version;
+    if (cliReleaseChannelOf(version) !== channel) continue;
+    if (newest === undefined || compareSemverVersions(version, newest) > 0) newest = version;
   }
-  return undefined;
+  return newest;
 }
 
 const NpmReleaseMigrationManifest = Schema.Struct({

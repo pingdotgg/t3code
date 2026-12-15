@@ -28,11 +28,14 @@ answers() {
 
 version="$(curl -fsSL --retry 3 "https://api.github.com/repos/$repository/releases?per_page=100" | python3 -c '
 import json, re, sys
+# GitHub does not list releases in version order (.9 above .24), so compare the numbers.
+versions = []
 for release in json.load(sys.stdin):
-    match = re.fullmatch(r"v(\d+\.\d+\.\d+-nightly\.\d{8}\.\d+)", release["tag_name"])
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)", release["tag_name"])
     if match and not release["draft"]:
-        print(match.group(1))
-        break
+        versions.append((tuple(map(int, match.groups())), release["tag_name"][1:]))
+if versions:
+    print(max(versions)[1])
 ')"
 [[ -n "$version" ]] || fail "found no release of $repository."
 

@@ -115,7 +115,7 @@ it.effect("authenticates each release page until the requested channel is found"
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
+    assert.deepStrictEqual(pages, ["1/100", "2/100"]);
   }),
 );
 
