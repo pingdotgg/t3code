@@ -287,6 +287,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
   [WS_METHODS.projectContextGet]: "project-context",
+  [WS_METHODS.projectContextSubscribeChanges]: "project-context",
   [WS_METHODS.projectContextSetInstructions]: "project-context",
   [WS_METHODS.projectContextUpsertMemory]: "project-context",
   [WS_METHODS.projectContextSetMemoryStatus]: "project-context",

@@ -26,7 +26,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
@@ -156,6 +158,7 @@ export class ProjectContextService extends Context.Service<
     readonly get: (
       projectId: ProjectId,
     ) => Effect.Effect<ProjectContextSnapshot, ProjectContextStorageError>;
+    readonly subscribeChanges: (projectId: ProjectId) => Stream.Stream<number>;
     readonly setInstructions: (input: {
       readonly projectId: ProjectId;
       readonly instructions: string;
@@ -225,6 +228,43 @@ export class ProjectContextService extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
+  const changeStreams = new Map<
+    ProjectId,
+    { readonly pubsub: PubSub.PubSub<number>; subscribers: number }
+  >();
+  let changeRevision = 0;
+
+  const notifyChanged = (projectId: ProjectId) =>
+    Effect.suspend(() => {
+      changeRevision += 1;
+      const entry = changeStreams.get(projectId);
+      return entry === undefined
+        ? Effect.void
+        : PubSub.publish(entry.pubsub, changeRevision).pipe(Effect.asVoid);
+    });
+
+  const subscribeChanges: ProjectContextService["Service"]["subscribeChanges"] = (projectId) =>
+    Stream.unwrap(
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const existing = changeStreams.get(projectId);
+          const entry = existing ?? { pubsub: yield* PubSub.sliding<number>(1), subscribers: 0 };
+          const subscription = yield* PubSub.subscribe(entry.pubsub);
+          if (existing === undefined) {
+            changeStreams.set(projectId, entry);
+          }
+          entry.subscribers += 1;
+          return { entry, subscription };
+        }),
+        ({ entry }) =>
+          Effect.sync(() => {
+            entry.subscribers -= 1;
+            if (entry.subscribers === 0 && changeStreams.get(projectId) === entry) {
+              changeStreams.delete(projectId);
+            }
+          }),
+      ).pipe(Effect.map(({ subscription }) => Stream.fromSubscription(subscription))),
+    );
 
   const findInstructionsRow = SqlSchema.findOneOption({
     Request: ProjectId,
@@ -422,6 +462,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      yield* notifyChanged(input.projectId);
       return {
         projectId: input.projectId,
         instructions: "",
@@ -444,6 +485,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(input.projectId);
     return {
       projectId: input.projectId,
       instructions: normalized,
@@ -512,6 +554,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      yield* notifyChanged(input.projectId);
       return {
         id,
         projectId: input.projectId,
@@ -568,6 +611,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(input.projectId);
     return {
       ...toEntry(existing.value),
       category: input.category,
@@ -632,6 +676,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(input.projectId);
     return {
       ...toEntry(existing.value),
       status: input.status,
@@ -694,6 +739,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(input.projectId);
     return {
       id,
       projectId: input.projectId,
@@ -749,6 +795,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      yield* notifyChanged(input.projectId);
       return {
         ...toLibraryItem(existing.value),
         archivedAt,
@@ -786,6 +833,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(input.projectId);
     return true;
   });
 
@@ -926,6 +974,7 @@ const make = Effect.gen(function* () {
 
   return ProjectContextService.of({
     get,
+    subscribeChanges,
     setInstructions,
     listMemories,
     upsertMemory,

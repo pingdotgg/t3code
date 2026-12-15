@@ -3,6 +3,10 @@ import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ProjectLibraryItemId,
+  type ProjectContextSnapshot,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -21,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -40,6 +45,7 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import { createProjectContextAtoms } from "./projectContext.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
@@ -2489,6 +2495,149 @@ describe("persisted environment queries", () => {
         yield* Effect.yieldNow;
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("updated");
         expect(yield* Queue.take(saves)).toBe("updated");
+      }),
+  );
+});
+
+describe("project context external invalidation", () => {
+  const makeSnapshot = (
+    projectId: ProjectId,
+    titles: ReadonlyArray<string>,
+  ): ProjectContextSnapshot => ({
+    projectId,
+    instructions: "",
+    instructionsUpdatedAt: null,
+    memories: [],
+    libraryItems: titles.map((title, index) => ({
+      id: ProjectLibraryItemId.make(`plib_${index + 1}`),
+      projectId,
+      kind: "report",
+      origin: "agent_registered",
+      title,
+      summary: null,
+      filePath: `reports/${index + 1}.md`,
+      url: null,
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      threadId: null,
+      archivedAt: null,
+      createdAt: IsoDateTime.make("2026-12-16T00:00:00.000Z"),
+      updatedAt: IsoDateTime.make("2026-12-16T00:00:00.000Z"),
+    })),
+  });
+
+  it.effect(
+    "refreshes mounted project context on external change events, closes on unmount, and survives reconnect revision resets",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("project-context-live");
+        const changePubSub = yield* PubSub.unbounded<number>();
+        let currentTitles: ReadonlyArray<string> = [];
+        let getCalls = 0;
+        let activeSubscriptions = 0;
+        let onNextGet: Deferred.Deferred<void> | null = null;
+        let onSubscriptionClosed: Deferred.Deferred<void> | null = null;
+
+        const makeSession = () =>
+          ({
+            client: {
+              [WS_METHODS.projectContextGet]: (input: { readonly projectId: ProjectId }) =>
+                Effect.sync(() => {
+                  getCalls += 1;
+                  if (onNextGet !== null) {
+                    const pending = onNextGet;
+                    onNextGet = null;
+                    Deferred.doneUnsafe(pending, Exit.void);
+                  }
+                  return makeSnapshot(input.projectId, currentTitles);
+                }),
+              [WS_METHODS.projectContextSubscribeChanges]: () =>
+                Stream.unwrap(
+                  Effect.acquireRelease(
+                    Effect.gen(function* () {
+                      activeSubscriptions += 1;
+                      return yield* PubSub.subscribe(changePubSub);
+                    }),
+                    () =>
+                      Effect.sync(() => {
+                        activeSubscriptions -= 1;
+                        if (activeSubscriptions === 0 && onSubscriptionClosed !== null) {
+                          const pending = onSubscriptionClosed;
+                          onSubscriptionClosed = null;
+                          Deferred.doneUnsafe(pending, Exit.void);
+                        }
+                      }),
+                  ).pipe(Effect.map(Stream.fromSubscription)),
+                ),
+            },
+          }) as unknown as RpcSession.RpcSession;
+
+        const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: makeSession(),
+        });
+        const projectContext = createProjectContextAtoms(harness.runtime);
+        const queryAtom = projectContext.get({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: { projectId },
+        });
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const read = readEnvironmentQuery(registry, queryAtom);
+
+        // Initial mount fetches once and attaches the live invalidation stream.
+        const unmount = registry.mount(queryAtom);
+        expect((yield* read).libraryItems).toEqual([]);
+        expect(getCalls).toBe(1);
+        expect(activeSubscriptions).toBe(1);
+
+        // External MCP or cross-device mutation emits a change revision and refreshes while mounted.
+        currentTitles = ["Worker audit report"];
+        yield* PubSub.publish(changePubSub, 1);
+        yield* Effect.yieldNow;
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+        ]);
+        expect(getCalls).toBe(2);
+
+        // Reconnect with a fresh session whose revision counter restarts at 1 still refreshes.
+        yield* SubscriptionRef.set(harness.supervisorSession, Option.some(makeSession()));
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 2 }),
+        );
+        yield* Effect.yieldNow;
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+        ]);
+        const callsAfterReconnect = getCalls;
+
+        currentTitles = ["Worker audit report", "Follow-up plan"];
+        yield* PubSub.publish(changePubSub, 1);
+        yield* Effect.yieldNow;
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+          "Follow-up plan",
+        ]);
+        expect(getCalls).toBe(callsAfterReconnect + 1);
+
+        // Unmounting tears down the server subscription immediately while keeping the warm cache.
+        const subscriptionClosed = yield* Deferred.make<void>();
+        onSubscriptionClosed = subscriptionClosed;
+        unmount();
+        yield* Deferred.await(subscriptionClosed);
+        expect(activeSubscriptions).toBe(0);
+
+        // Remounting revalidates immediately even within a few milliseconds to catch missed edits.
+        currentTitles = ["Worker audit report", "Follow-up plan", "Offline edit"];
+        const remountRefetch = yield* Deferred.make<void>();
+        onNextGet = remountRefetch;
+        const remount = registry.mount(queryAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(remount));
+        yield* Deferred.await(remountRefetch);
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+          "Follow-up plan",
+          "Offline edit",
+        ]);
       }),
   );
 });

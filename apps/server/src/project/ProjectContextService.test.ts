@@ -11,7 +11,10 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ProjectContextService from "./ProjectContextService.ts";
@@ -354,4 +357,98 @@ it.effect(
       expect(restored.text).toContain("New rule v2.");
       expect(restored.text).toContain("Use Effect RPC over WebSocket.");
     }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("emits per-project change revisions on mutations and ignores other projects", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectContextService.ProjectContextService;
+    const projectA = ProjectId.make("project-stream-a");
+    const projectB = ProjectId.make("project-stream-b");
+    const revisions = yield* Queue.unbounded<number>();
+    const streamFiber = yield* service.subscribeChanges(projectA).pipe(
+      Stream.runForEach((revision) => Queue.offer(revisions, revision)),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.addFinalizer(() => Fiber.interrupt(streamFiber));
+
+    const takeNextRevision = () => Queue.take(revisions);
+
+    // Unrelated project mutations must not notify projectA subscribers.
+    yield* service.setInstructions({ projectId: projectB, instructions: "Other project rule" });
+    yield* service.addLibraryItem({
+      projectId: projectB,
+      kind: "report",
+      origin: "agent_registered",
+      title: "Other deliverable",
+      filePath: "docs/other.md",
+    });
+
+    // Instructions set + clear.
+    yield* service.setInstructions({ projectId: projectA, instructions: "Project A rule" });
+    const rev1 = yield* takeNextRevision();
+    expect(rev1).toBeGreaterThan(0);
+
+    yield* service.setInstructions({ projectId: projectA, instructions: "   " });
+    const rev2 = yield* takeNextRevision();
+    expect(rev2).toBeGreaterThan(rev1);
+
+    // Memory create, update, and status change.
+    const memory = yield* service.upsertMemory({
+      projectId: projectA,
+      category: "decision",
+      title: "Live invalidation",
+      content: "Broadcast project context changes over WS.",
+      actor: { kind: "mcp" },
+    });
+    const rev3 = yield* takeNextRevision();
+    expect(rev3).toBeGreaterThan(rev2);
+
+    yield* service.upsertMemory({
+      projectId: projectA,
+      memoryId: memory.id,
+      category: "decision",
+      title: "Live invalidation",
+      content: "Broadcast per-project revisions over WS.",
+      actor: { kind: "mcp" },
+    });
+    const rev4 = yield* takeNextRevision();
+    expect(rev4).toBeGreaterThan(rev3);
+
+    yield* service.setMemoryStatus({
+      projectId: projectA,
+      memoryId: memory.id,
+      status: "archived",
+      actor: { kind: "user" },
+    });
+    const rev5 = yield* takeNextRevision();
+    expect(rev5).toBeGreaterThan(rev4);
+
+    // Library add, archive, remove, and no-op remove.
+    const item = yield* service.addLibraryItem({
+      projectId: projectA,
+      kind: "report",
+      origin: "agent_registered",
+      title: "Worker report",
+      filePath: "reports/audit.md",
+    });
+    const rev6 = yield* takeNextRevision();
+    expect(rev6).toBeGreaterThan(rev5);
+
+    yield* service.setLibraryItemArchived({
+      projectId: projectA,
+      itemId: item.id,
+      archived: true,
+    });
+    const rev7 = yield* takeNextRevision();
+    expect(rev7).toBeGreaterThan(rev6);
+
+    expect(yield* service.removeLibraryItem({ projectId: projectA, itemId: item.id })).toBe(true);
+    const rev8 = yield* takeNextRevision();
+    expect(rev8).toBeGreaterThan(rev7);
+
+    // Removing a missing item returns false and does not emit a spurious revision.
+    expect(yield* service.removeLibraryItem({ projectId: projectA, itemId: item.id })).toBe(false);
+    yield* Effect.yieldNow;
+    expect(yield* Queue.clear(revisions)).toEqual([]);
+  }).pipe(Effect.provide(makeTestLayer())),
 );

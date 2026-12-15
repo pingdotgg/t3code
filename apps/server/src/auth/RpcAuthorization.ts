@@ -201,6 +201,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsEnsureScratch]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectContextSubscribeChanges]: AuthOrchestrationReadScope,
   [WS_METHODS.projectContextSetInstructions]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextUpsertMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextSetMemoryStatus]: AuthOrchestrationOperateScope,

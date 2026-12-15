@@ -550,6 +550,7 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   projectContextGet: "projectContext.get",
+  projectContextSubscribeChanges: "projectContext.subscribeChanges",
   projectContextSetInstructions: "projectContext.setInstructions",
   projectContextUpsertMemory: "projectContext.upsertMemory",
   projectContextSetMemoryStatus: "projectContext.setMemoryStatus",
@@ -1860,6 +1861,13 @@ const WsProjectContextGetRpc = Rpc.make(WS_METHODS.projectContextGet, {
   error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectContextSubscribeChangesRpc = Rpc.make(WS_METHODS.projectContextSubscribeChanges, {
+  payload: ProjectContextGetInput,
+  success: NonNegativeInt,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsProjectContextSetInstructionsRpc = Rpc.make(WS_METHODS.projectContextSetInstructions, {
   payload: ProjectContextSetInstructionsInput,
   success: ProjectContextInstructions,
@@ -2952,6 +2960,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectContextGetRpc,
+  WsProjectContextSubscribeChangesRpc,
   WsProjectContextSetInstructionsRpc,
   WsProjectContextUpsertMemoryRpc,
   WsProjectContextSetMemoryStatusRpc,
