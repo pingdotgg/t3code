@@ -29,14 +29,11 @@ function isVerdict(reviewState: string | null) {
   return state === "APPROVED" || state === "CHANGES_REQUESTED";
 }
 
-function eventCount(activity: PullRequestActivity) {
-  const threads = pullRequestConversationThreads(activity);
-  const discussionIds = new Set(
-    threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
-  );
+function eventCount(activity: PullRequestActivity, standaloneComments: number) {
   return (
-    activity.comments.filter((comment) => !discussionIds.has(comment.id)).length +
-    threads.length +
+    standaloneComments +
+    activity.reviewThreads.length +
+    (activity.overviewThreads?.length ?? 0) +
     activity.commits.length
   );
 }
@@ -74,5 +71,11 @@ export function filterPullRequestActivity(activity: PullRequestActivity, filter:
     commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
     reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
   };
-  return { activity: filtered, hiddenCount: eventCount(activity) - eventCount(filtered) };
+  const standaloneCount = activity.comments.filter(
+    (comment) => !allDiscussionIds.has(comment.id),
+  ).length;
+  return {
+    activity: filtered,
+    hiddenCount: eventCount(activity, standaloneCount) - eventCount(filtered, comments.length),
+  };
 }
