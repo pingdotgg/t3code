@@ -363,7 +363,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   Effect.gen(function* () {
     const stopped = peer({
       t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [run("interrupted")],
+      t3_thread_read: [run("interrupted"), run("interrupted")],
       t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(

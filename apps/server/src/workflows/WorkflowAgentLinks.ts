@@ -322,7 +322,20 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        return { ending: status === "failed" ? "failed" : "stopped", detail: status, reply: "" };
+        const activity = yield* call(
+          environment,
+          "t3_thread_read",
+          OrchestratorMcpThreadReadResult,
+          { threadId: turn.threadId, view: "activity", limit: 50, runLimit: 1 },
+        ).pipe(Effect.option);
+        const error = Option.getOrUndefined(activity)?.items.findLast(
+          (item) => item.type === "error" && item.runId === turnId,
+        )?.text;
+        return {
+          ending: status === "failed" ? "failed" : "stopped",
+          detail: error ? `${status}: ${error}` : status,
+          reply: "",
+        };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.
       yield* Effect.sleep("5 seconds");
