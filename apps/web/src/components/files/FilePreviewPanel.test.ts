@@ -175,12 +175,16 @@ describe("document preview contents", () => {
     );
   });
 
-  it("keeps private-use characters outside RTF list markers", () => {
+  it("keeps private-use characters outside Symbol and Wingdings list markers", () => {
     const result = openRtf(
-      bytes(String.raw`{\rtf1\ansi{\fonttbl{\f0 FontAwesome;}}\f0 Down: \u-3929?\par}`),
+      bytes(
+        String.raw`{\rtf1\ansi{\fonttbl{\f10 Symbol;}{\f12{\*\panose 00000000000000000000}FontAwesome;}}{\listtext\pard\plain \f10 \u-3913\'3f\tab}One\par{\listtext\pard\plain \f12 \u-3929\'3f\tab}Three\par\f12 Down: \u-3929?\par}`,
+      ),
     );
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toContain("Down: \uf0a7");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>\u2022\tOne<br>\uf0a7\tThree<br>Down: \uf0a7<br></p>",
+    );
   });
 
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {

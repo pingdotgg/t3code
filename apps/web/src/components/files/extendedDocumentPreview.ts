@@ -813,8 +813,8 @@ const RTF_CHARACTERS = new Map([
 
 // LibreOffice writes Word's Symbol and Wingdings list bullets as private-use characters, which no system font draws.
 const RTF_SYMBOL_BULLETS = new Map([
-  ["\uf0b7", "\u2022"],
-  ["\uf0a7", "\u25aa"],
+  ["symbol", new Map([["\uf0b7", "\u2022"]])],
+  ["wingdings", new Map([["\uf0a7", "\u25aa"]])],
 ]);
 
 const RTF_UNDERLINE_WORD =
@@ -884,6 +884,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \fontfile encodes the font's file name instead.
   const fontCharsets = new Map<number, TextDecoder>();
   const fontCodePages = new Map<number, TextDecoder>();
+  // A font's name is the text of its own entry, outside nested groups such as \panose.
+  const fontNames = new Map<number, string>();
+  let fontNameDepth = -1;
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -1069,6 +1072,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "f") {
         state.font = arg;
         if (state.fontTable) {
+          fontNames.set(arg, "");
+          fontNameDepth = stack.length;
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
         }
@@ -1182,7 +1187,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         // Chromium does not break lines at Unicode line and paragraph separators.
         const char = String.fromCharCode(arg < 0 ? arg + 65536 : arg);
         if (char !== "\u2028" && char !== "\u2029")
-          emit((state.listText && RTF_SYMBOL_BULLETS.get(char)) || char);
+          emit(
+            (state.listText &&
+              RTF_SYMBOL_BULLETS.get(fontNames.get(state.font)?.trim().toLowerCase() ?? "")?.get(
+                char,
+              )) ||
+              char,
+          );
         else if (!hidden()) {
           flush();
           startParagraph();
@@ -1229,6 +1240,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const character = RTF_CHARACTERS.get(word!);
         if (character) emit(character);
       }
+    } else if (char && state.fontTable && stack.length === fontNameDepth) {
+      if (char === ";") fontNameDepth = -1;
+      else fontNames.set(state.font, (fontNames.get(state.font) ?? "") + char);
     } else if (char !== "\r" && char !== "\n" && char) emitByte(char.charCodeAt(0));
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
