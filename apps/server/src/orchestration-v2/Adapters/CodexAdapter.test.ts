@@ -2892,6 +2892,50 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("archives a thread once until it is unarchived, even across a restart", () =>
+    Effect.gen(function* () {
+      const archived = new Set<string>(["fake-codex-thread-1"]);
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-once",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const threadId = (params as { readonly threadId: string }).threadId;
+            if (method === "thread/archive") {
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            if (method === "thread/unarchive") archived.delete(threadId);
+            if (method === "thread/resume" && archived.has(threadId)) {
+              return Effect.fail(codexRpcError(method, -32600, `session ${threadId} is archived`));
+            }
+            return fallback();
+          },
+        },
+      });
+      const archive = () =>
+        harness.session.unloadThread!({
+          providerThread: thread.currentProviderThread(),
+          archive: true,
+        });
+      const archiveRequests = () =>
+        controller.requests().filter((request) => request.method === "thread/archive").length;
+      // Archived before this server started: Codex's "no rollout found" counts as archived.
+      yield* archive();
+      yield* archive();
+      assert.equal(archiveRequests(), 1);
+      // Any resume that has to unarchive (a turn, an MCP app request) makes it archivable again.
+      yield* thread.resume();
+      yield* archive();
+      yield* archive();
+      assert.equal(archiveRequests(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports a thread another Codex client is writing to as in use", () =>
     Effect.gen(function* () {
       const { thread, nativeThreadId } = yield* openCodexHarness({

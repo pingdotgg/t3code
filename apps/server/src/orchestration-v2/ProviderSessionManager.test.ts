@@ -3,9 +3,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CodexSettings,
   EnvironmentId,
   EventId,
   type ModelSelection,
+  NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
@@ -22,6 +24,7 @@ import {
   type ServerSettings as ServerSettingsType,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,11 +35,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
+import { ServerConfig } from "../config.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import * as CodexSampleUsage from "../usage/CodexSampleUsage.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -49,10 +55,18 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  CODEX_DEFAULT_INSTANCE_ID,
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
+  makeCodexAdapter,
   normalizeCodexThreadLoadModelSelection,
 } from "./Adapters/CodexAdapter.ts";
+import {
+  codexRpcError,
+  makeFakeCodexClient,
+  type FakeCodexClientOptions,
+} from "./Adapters/CodexFakeClient.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -266,6 +280,7 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
     }),
   ).pipe(Layer.provide(layerTestStores));
 
+const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
@@ -333,6 +348,7 @@ function makeThreadCreatedEvent(input: {
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
+  readonly forkedFromNodeId?: NodeId;
   readonly toolOverrides?: ThreadToolOverrides;
 }) {
   return Effect.gen(function* () {
@@ -366,7 +382,10 @@ function makeThreadCreatedEvent(input: {
               relationshipToParent: "subagent",
               rootThreadId: input.delegatedBy,
             },
-      forkedFrom: null,
+      forkedFrom:
+        input.forkedFromNodeId !== undefined
+          ? { type: "node", nodeId: input.forkedFromNodeId }
+          : null,
       createdAt: input.now,
       updatedAt: input.now,
       archivedAt: null,
@@ -682,6 +701,11 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly adapterLayer?: Layer.Layer<
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+    never,
+    McpProviderSessions.McpProviderSessions
+  >;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -700,60 +724,62 @@ function layerTest(input: {
               : input.pauseReleaseStatusWrite !== undefined
                 ? layerPausingReleaseStatusEventSink(input.pauseReleaseStatusWrite)
                 : layerTestEventSink;
-  const layerRegistry = Layer.unwrap(
-    makeProviderAdapter(input.state, {
-      failEventStream: input.failEventStream ?? false,
-      ...(input.normalizeThreadLoadModelSelection === undefined
-        ? {}
-        : { normalizeThreadLoadModelSelection: input.normalizeThreadLoadModelSelection }),
-      ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
-      ...(input.extensionStatuses === undefined
-        ? {}
-        : { extensionStatuses: input.extensionStatuses }),
-      ...(input.startupPhase === undefined ? {} : { startupPhase: input.startupPhase }),
-      ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
-      ...(input.beforeOpen === undefined ? {} : { beforeOpen: input.beforeOpen }),
-      ...(input.hasPendingBackgroundWork === undefined
-        ? {}
-        : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
-      ...(input.hasPendingBackgroundWorkForThread === undefined
-        ? {}
-        : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
-      ...(input.backgroundTasksEndWithProcess === undefined
-        ? {}
-        : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
-      ...(input.canResumeAfterRestart === undefined
-        ? {}
-        : { canResumeAfterRestart: input.canResumeAfterRestart }),
-      ...(input.runtimeIdleTimeoutMs === undefined
-        ? {}
-        : { runtimeIdleTimeoutMs: input.runtimeIdleTimeoutMs }),
-      ...(input.hangSessionScopeClose === undefined
-        ? {}
-        : { hangSessionScopeClose: input.hangSessionScopeClose }),
-      ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
-      ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
-      ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
-      ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
-      ...(input.archive === undefined ? {} : { archive: input.archive }),
-      ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),
-      ...(input.scopeCloseReached === undefined
-        ? {}
-        : { scopeCloseReached: input.scopeCloseReached }),
-      ...(input.scopeCloseGate === undefined ? {} : { scopeCloseGate: input.scopeCloseGate }),
-      ...(input.eventStreamsEnded === undefined
-        ? {}
-        : { eventStreamsEnded: input.eventStreamsEnded }),
-    }).pipe(
-      Effect.map((adapter) =>
-        ProviderAdapterRegistry.layerSingle(
-          input.retired === undefined
-            ? adapter
-            : { ...adapter, retired: Deferred.await(input.retired) },
+  const layerRegistry =
+    input.adapterLayer ??
+    Layer.unwrap(
+      makeProviderAdapter(input.state, {
+        failEventStream: input.failEventStream ?? false,
+        ...(input.normalizeThreadLoadModelSelection === undefined
+          ? {}
+          : { normalizeThreadLoadModelSelection: input.normalizeThreadLoadModelSelection }),
+        ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
+        ...(input.extensionStatuses === undefined
+          ? {}
+          : { extensionStatuses: input.extensionStatuses }),
+        ...(input.startupPhase === undefined ? {} : { startupPhase: input.startupPhase }),
+        ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
+        ...(input.beforeOpen === undefined ? {} : { beforeOpen: input.beforeOpen }),
+        ...(input.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+        ...(input.hasPendingBackgroundWorkForThread === undefined
+          ? {}
+          : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
+        ...(input.backgroundTasksEndWithProcess === undefined
+          ? {}
+          : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
+        ...(input.canResumeAfterRestart === undefined
+          ? {}
+          : { canResumeAfterRestart: input.canResumeAfterRestart }),
+        ...(input.runtimeIdleTimeoutMs === undefined
+          ? {}
+          : { runtimeIdleTimeoutMs: input.runtimeIdleTimeoutMs }),
+        ...(input.hangSessionScopeClose === undefined
+          ? {}
+          : { hangSessionScopeClose: input.hangSessionScopeClose }),
+        ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
+        ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
+        ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
+        ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
+        ...(input.archive === undefined ? {} : { archive: input.archive }),
+        ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),
+        ...(input.scopeCloseReached === undefined
+          ? {}
+          : { scopeCloseReached: input.scopeCloseReached }),
+        ...(input.scopeCloseGate === undefined ? {} : { scopeCloseGate: input.scopeCloseGate }),
+        ...(input.eventStreamsEnded === undefined
+          ? {}
+          : { eventStreamsEnded: input.eventStreamsEnded }),
+      }).pipe(
+        Effect.map((adapter) =>
+          ProviderAdapterRegistry.layerSingle(
+            input.retired === undefined
+              ? adapter
+              : { ...adapter, retired: Deferred.await(input.retired) },
+          ),
         ),
       ),
-    ),
-  );
+    );
   const layerConfiguredMcpRegistry =
     input.pauseResolve === undefined
       ? layerTestMcpRegistry
@@ -2660,4 +2686,563 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
       Effect.scoped,
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 archives a delivered Codex child once until resumed, preserves attached or busy children, and retries real archive failures",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const archivedNativeThreads = new Set<string>();
+      let failNextArchiveFor: string | null = null;
+      let noRolloutErrors = 0;
+      const recordedRequests: Array<{
+        readonly method: string;
+        readonly threadId: string | undefined;
+      }> = [];
+
+      const makeFakeCodexAdapterLayer = (clientOptions: FakeCodexClientOptions) =>
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const fake = yield* makeFakeCodexClient(clientOptions);
+            const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+              "codex-child-archive",
+            ).pipe(Effect.orDie);
+            const adapter = yield* makeCodexAdapter({
+              instanceId: CODEX_DEFAULT_INSTANCE_ID,
+              settings: DEFAULT_CODEX_SETTINGS,
+              environment: {},
+              clientFactory: { open: () => Effect.succeed(fake.client) },
+              digest: yield* Digest.Digest,
+              fileSystem: yield* FileSystem.FileSystem,
+              idAllocator: yield* IdAllocator.IdAllocatorV2,
+              serverConfig,
+              sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
+                Effect.provide(CodexSampleUsage.layer),
+                Effect.provideService(ServerConfig, serverConfig),
+              ),
+              continuationRequests: { offer: () => Effect.void },
+              watchCommandStops: () => Effect.void,
+            });
+            return ProviderAdapterRegistry.layerSingle(adapter);
+          }),
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(IdAllocator.layer, NodeServices.layer).pipe(
+              Layer.provideMerge(NodeCrypto.layer),
+            ),
+          ),
+        );
+
+      const codexAdapterLayer = makeFakeCodexAdapterLayer({
+        onRequest: (method, params, _controller, fallback) => {
+          const threadId =
+            typeof params === "object" &&
+            params !== null &&
+            "threadId" in params &&
+            typeof params.threadId === "string"
+              ? params.threadId
+              : undefined;
+          recordedRequests.push({ method, threadId });
+          if (method === "thread/archive" && threadId !== undefined) {
+            if (failNextArchiveFor === threadId) {
+              failNextArchiveFor = null;
+              return Effect.fail(codexRpcError(method, -32603, "temporary archive failure"));
+            }
+            if (archivedNativeThreads.has(threadId)) {
+              noRolloutErrors += 1;
+              return Effect.fail(
+                codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+              );
+            }
+            archivedNativeThreads.add(threadId);
+            return Effect.succeed({});
+          }
+          if (method === "thread/resume" && threadId !== undefined) {
+            if (archivedNativeThreads.has(threadId)) {
+              return Effect.fail(
+                codexRpcError(
+                  method,
+                  -32600,
+                  `session ${threadId} is archived. Run \`codex unarchive ${threadId}\` to unarchive it first.`,
+                ),
+              );
+            }
+            return fallback();
+          }
+          if (method === "thread/unarchive" && threadId !== undefined) {
+            archivedNativeThreads.delete(threadId);
+            return fallback();
+          }
+          return fallback();
+        },
+      });
+
+      const requestsFor = (threadId: string, methods: ReadonlyArray<string>) =>
+        recordedRequests
+          .filter((entry) => entry.threadId === threadId && methods.includes(entry.method))
+          .map((entry) => entry.method);
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-codex-child-archive",
+        });
+        const parentThreadId = ThreadId.make("thread-codex-archive-parent");
+        const childDeliveredId = ThreadId.make("thread-codex-archive-child-delivered");
+        const childAttachedId = ThreadId.make("thread-codex-archive-child-attached");
+        const childBusyId = ThreadId.make("thread-codex-archive-child-busy");
+        const childRetryId = ThreadId.make("thread-codex-archive-child-retry");
+        const bystanderThreadId = ThreadId.make("thread-codex-archive-bystander");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+
+        const parentProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: parentThreadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-parent",
+        });
+        const childDeliveredProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: childDeliveredId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-child-delivered",
+        });
+        const childAttachedProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: childAttachedId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-child-attached",
+        });
+        const childBusyProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: childBusyId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-child-busy",
+        });
+        const childRetryProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: childRetryId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-child-retry",
+        });
+        const bystanderProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: bystanderThreadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-bystander",
+        });
+
+        const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
+        const parentRootNodeId = idAllocator.derive.rootNode({ runId: parentRunId });
+        const deliveredTaskId = NodeId.make("node-codex-archive-delivered");
+        const attachedTaskId = NodeId.make("node-codex-archive-attached");
+        const busyTaskId = NodeId.make("node-codex-archive-busy");
+        const retryTaskId = NodeId.make("node-codex-archive-retry");
+
+        const makeDeliveredSubagentEvent = (input: {
+          readonly taskId: NodeId;
+          readonly childThreadId: ThreadId;
+          readonly childProviderThread: OrchestrationV2ProviderThread;
+        }) =>
+          Effect.gen(function* () {
+            return {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "subagent.updated" as const,
+              threadId: parentThreadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: input.taskId,
+                threadId: parentThreadId,
+                runId: parentRunId,
+                parentNodeId: parentRootNodeId,
+                origin: "app_owned" as const,
+                createdBy: "agent" as const,
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: input.childProviderThread.id,
+                childThreadId: input.childThreadId,
+                nativeTaskRef: null,
+                prompt: "Synthetic child task",
+                title: null,
+                model: null,
+                status: "completed" as const,
+                completionDelivery: {
+                  state: "delivered" as const,
+                  observedByRunId: parentRunId,
+                },
+                result: "ok",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            };
+          });
+
+        const makeProviderThreadEvent = (providerThread: OrchestrationV2ProviderThread) =>
+          Effect.gen(function* () {
+            return {
+              id: yield* idAllocator.allocate.event({ threadId: providerThread.appThreadId! }),
+              type: "provider-thread.updated" as const,
+              threadId: providerThread.appThreadId!,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: providerThread,
+            };
+          });
+
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: parentThreadId,
+              now,
+              projectId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: childDeliveredId,
+              now,
+              projectId,
+              delegatedBy: parentThreadId,
+              forkedFromNodeId: deliveredTaskId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: childAttachedId,
+              now,
+              projectId,
+              delegatedBy: parentThreadId,
+              forkedFromNodeId: attachedTaskId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: childBusyId,
+              now,
+              projectId,
+              delegatedBy: parentThreadId,
+              forkedFromNodeId: busyTaskId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: childRetryId,
+              now,
+              projectId,
+              delegatedBy: parentThreadId,
+              forkedFromNodeId: retryTaskId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: bystanderThreadId,
+              now,
+              projectId,
+            }),
+            yield* makeProviderThreadEvent(parentProviderThread),
+            yield* makeProviderThreadEvent(childDeliveredProviderThread),
+            yield* makeProviderThreadEvent(childAttachedProviderThread),
+            yield* makeProviderThreadEvent(childBusyProviderThread),
+            yield* makeProviderThreadEvent(childRetryProviderThread),
+            yield* makeProviderThreadEvent(bystanderProviderThread),
+            yield* makeDeliveredSubagentEvent({
+              taskId: deliveredTaskId,
+              childThreadId: childDeliveredId,
+              childProviderThread: childDeliveredProviderThread,
+            }),
+            yield* makeDeliveredSubagentEvent({
+              taskId: attachedTaskId,
+              childThreadId: childAttachedId,
+              childProviderThread: childAttachedProviderThread,
+            }),
+            yield* makeDeliveredSubagentEvent({
+              taskId: busyTaskId,
+              childThreadId: childBusyId,
+              childProviderThread: childBusyProviderThread,
+            }),
+            yield* makeDeliveredSubagentEvent({
+              taskId: retryTaskId,
+              childThreadId: childRetryId,
+              childProviderThread: childRetryProviderThread,
+            }),
+          ],
+        });
+
+        const runtime = yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.open({
+          threadId: bystanderThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.open({
+          threadId: childAttachedId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const releaseHolds = yield* Deferred.make<void>();
+        const bystanderHoldReady = yield* Deferred.make<void>();
+        const busyChildHoldReady = yield* Deferred.make<void>();
+        const bystanderHold = yield* manager
+          .holdForTurnStart(
+            { providerSessionId, providerThreadId: bystanderProviderThread.id, runOrdinal: 1 },
+            Deferred.succeed(bystanderHoldReady, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseHolds)),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        const busyChildHold = yield* manager
+          .holdForTurnStart(
+            { providerSessionId, providerThreadId: childBusyProviderThread.id, runOrdinal: 1 },
+            Deferred.succeed(busyChildHoldReady, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseHolds)),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(bystanderHoldReady);
+        yield* Deferred.await(busyChildHoldReady);
+
+        const runParentTurnAndIdle = (ordinal: number) =>
+          Effect.gen(function* () {
+            const subscription = yield* runtime.subscribeEvents!();
+            const runId = idAllocator.derive.run({ threadId: parentThreadId, ordinal });
+            yield* runtime.resumeThread({
+              providerThread: parentProviderThread,
+              threadId: parentThreadId,
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* runtime.startTurn({
+              appThread: (yield* projectionStore.getThreadProjection(parentThreadId)).thread,
+              threadId: parentThreadId,
+              runId,
+              runOrdinal: ordinal,
+              providerTurnOrdinal: ordinal,
+              attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+              rootNodeId: idAllocator.derive.rootNode({ runId }),
+              providerThread: parentProviderThread,
+              message: {
+                createdBy: "user",
+                creationSource: "server",
+                messageId: yield* idAllocator.allocate.message({
+                  threadId: parentThreadId,
+                  ordinal,
+                }),
+                text: `Parent turn ${ordinal}`,
+                attachments: [],
+              },
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* subscription.events.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "turn.terminal" &&
+                  event.providerThreadId === parentProviderThread.id,
+              ),
+              Stream.runHead,
+            );
+            yield* TestClock.adjust("2 seconds");
+          });
+
+        failNextArchiveFor = "native-child-retry";
+
+        // Pass 1: archives childDeliveredId, fails+unsubscribes childRetryId, preserves attached & busy children.
+        yield* runParentTurnAndIdle(1);
+        assert.deepEqual(
+          requestsFor("native-child-delivered", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive"],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-attached", ["thread/archive", "thread/unsubscribe"]),
+          [],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-busy", ["thread/archive", "thread/unsubscribe"]),
+          [],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-retry", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/unsubscribe"],
+        );
+
+        // Pass 2: skips already-archived childDeliveredId, retries childRetryId and confirms it.
+        yield* runParentTurnAndIdle(2);
+        assert.deepEqual(
+          requestsFor("native-child-delivered", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive"],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-attached", ["thread/archive", "thread/unsubscribe"]),
+          [],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-busy", ["thread/archive", "thread/unsubscribe"]),
+          [],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-retry", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/unsubscribe", "thread/archive"],
+        );
+
+        // Pass 3: both confirmed children stay quiet.
+        yield* runParentTurnAndIdle(3);
+        assert.deepEqual(
+          requestsFor("native-child-delivered", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive"],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-retry", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/unsubscribe", "thread/archive"],
+        );
+
+        // Resuming childDeliveredId unarchives it and allows a fresh archive once idle again.
+        const childSubscription = yield* runtime.subscribeEvents!();
+        const childRunId = idAllocator.derive.run({ threadId: childDeliveredId, ordinal: 1 });
+        yield* runtime.resumeThread({
+          providerThread: childDeliveredProviderThread,
+          threadId: childDeliveredId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(requestsFor("native-child-delivered", ["thread/unarchive"]), [
+          "thread/unarchive",
+        ]);
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(childDeliveredId)).thread,
+          threadId: childDeliveredId,
+          runId: childRunId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId: childRunId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId: childRunId }),
+          providerThread: childDeliveredProviderThread,
+          message: {
+            createdBy: "user",
+            creationSource: "server",
+            messageId: yield* idAllocator.allocate.message({
+              threadId: childDeliveredId,
+              ordinal: 1,
+            }),
+            text: "Child follow-up",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* childSubscription.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn.terminal" &&
+              event.providerThreadId === childDeliveredProviderThread.id,
+          ),
+          Stream.runHead,
+        );
+        // Child's own idle unload confirms the second archive and detaches the child.
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(
+          requestsFor("native-child-delivered", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/archive"],
+        );
+
+        // Later parent idle pass after the child's own idle archive does not repeat it either.
+        yield* runParentTurnAndIdle(4);
+        assert.deepEqual(
+          requestsFor("native-child-delivered", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/archive"],
+        );
+
+        // Releasing holds lets the shared session close; reopening still skips confirmed archives.
+        yield* Deferred.succeed(releaseHolds, undefined);
+        yield* Fiber.join(bystanderHold);
+        yield* Fiber.join(busyChildHold);
+        yield* manager.detach({ providerSessionId, threadId: childAttachedId });
+        yield* manager.detach({ providerSessionId, threadId: bystanderThreadId });
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+
+        const reopenedRuntime = yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const reopenedSubscription = yield* reopenedRuntime.subscribeEvents!();
+        const reopenedRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 5 });
+        yield* reopenedRuntime.resumeThread({
+          providerThread: parentProviderThread,
+          threadId: parentThreadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* reopenedRuntime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(parentThreadId)).thread,
+          threadId: parentThreadId,
+          runId: reopenedRunId,
+          runOrdinal: 5,
+          providerTurnOrdinal: 5,
+          attemptId: idAllocator.derive.runAttempt({ runId: reopenedRunId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId: reopenedRunId }),
+          providerThread: parentProviderThread,
+          message: {
+            createdBy: "user",
+            creationSource: "server",
+            messageId: yield* idAllocator.allocate.message({
+              threadId: parentThreadId,
+              ordinal: 5,
+            }),
+            text: "Parent turn after reopen",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* reopenedSubscription.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn.terminal" && event.providerThreadId === parentProviderThread.id,
+          ),
+          Stream.runHead,
+        );
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(
+          requestsFor("native-child-delivered", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/archive"],
+        );
+        assert.deepEqual(
+          requestsFor("native-child-retry", ["thread/archive", "thread/unsubscribe"]),
+          ["thread/archive", "thread/unsubscribe", "thread/archive"],
+        );
+        assert.equal(noRolloutErrors, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            adapterLayer: codexAdapterLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
 );

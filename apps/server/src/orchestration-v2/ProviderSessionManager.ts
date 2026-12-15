@@ -2549,7 +2549,13 @@ export const layerWithOptions = (
             }),
             Effect.gen(function* () {
               const entry = (yield* Ref.get(sessions)).get(key);
-              if (entry?.runtime !== input.runtime || entry.attachedThreadIds.has(ownerThreadId)) {
+              if (
+                entry?.runtime !== input.runtime ||
+                entry.attachedThreadIds.has(ownerThreadId) ||
+                ((ownerThreadId !== input.threadId ||
+                  (input.keepWithPendingWork && providerThread.ownerNodeId !== null)) &&
+                  hasBusyTurn(entry, providerThread.id))
+              ) {
                 return;
               }
               if (
