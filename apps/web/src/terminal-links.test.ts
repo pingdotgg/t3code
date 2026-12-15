@@ -169,6 +169,25 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['│   on main.tf line 5, in resource "null_resource" "x":', "main.tf", "main.tf:5"],
+    ['  on broken.tf line 1, in resource "null_resource" "y":', "broken.tf", "broken.tf:1"],
+    ["  on vars.tf line 12:", "vars.tf", "vars.tf:12"],
+  ])("opens the root module file of the Terraform error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    "│   on my main.tf line 5, in resource",
+    "  on main.tf for details",
+    "  depends on main.tf line 5, in resource",
+  ])("leaves the bare name in %j unlinked", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
+
+  it.each([
     ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
     ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
   ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
