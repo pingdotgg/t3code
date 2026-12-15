@@ -15,7 +15,7 @@ import {
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
-import { CompactVoiceWaveform } from "../voice-input/ComposerDictationControl";
+import { CompactVoiceWaveform } from "../voice-input/VoiceWaveform";
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
