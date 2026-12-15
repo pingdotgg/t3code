@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
@@ -1110,4 +1114,43 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
+});
+
+// regression: #57058 clicking the open thread's sidebar row again left focus on the row
+it("clicking the open thread's sidebar row again keeps the composer ready to type", async () => {
+  await page.viewport(1400, 900);
+  const alpha = threadWithHistory("refocus-alpha", 1);
+  const beta = threadWithHistory("refocus-beta", 1);
+  using _environment = installFakeEnvironment([alpha, beta]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${alpha.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
+  const betaRow = page.elementLocator(
+    await vi.waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${betaKey}"]`,
+      );
+      expect(row).not.toBeNull();
+      return row!;
+    }),
+  );
+  await expect.element(betaRow).toBeVisible();
+
+  await userEvent.click(betaRow);
+  await vi.waitFor(() => expect(router.state.location.pathname).toContain(beta.id));
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.click(betaRow);
+  await expect.element(editor).toHaveFocus();
 });
