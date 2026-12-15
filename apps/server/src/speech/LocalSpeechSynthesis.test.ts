@@ -1,9 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime } from "@t3tools/audio-cpp";
 import { WORD_TIMING_MODEL_ID } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -43,14 +43,21 @@ const withService = <A, E>(
     Effect.provide(
       LocalSpeechSynthesis.layer.pipe(
         Layer.provide(
-          Layer.mock(SpeechModelStore.SpeechModelStore)({
-            isReady: () => Effect.succeed(false),
-            linkedFrom: () => Effect.undefined,
-            ...store,
-          }),
+          Layer.succeed(
+            SpeechModelStore.SpeechModelStore,
+            SpeechModelStore.SpeechModelStore.of({
+              isReady: () => Effect.succeed(false),
+              installedPath: () => Effect.undefined,
+              download: () => Effect.succeed("/unused"),
+              link: () => Effect.succeed([]),
+              linkedFrom: () => Effect.undefined,
+              remove: () => Effect.void,
+              ...store,
+            }),
+          ),
         ),
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-local-speech-" })),
-        Layer.provide(SecureRandom.layerWebCrypto),
+        Layer.provide(NodeCrypto.layerSecureRandom),
         Layer.provideMerge(NodeServices.layer),
       ),
     ),

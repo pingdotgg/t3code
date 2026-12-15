@@ -1,6 +1,6 @@
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration uses temporary Node paths.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration uses temporary Node paths.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -48,7 +48,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
 
@@ -287,6 +292,40 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("tells the user to pass --force when a live server refuses a nonempty project", () =>
+  Effect.gen(function* () {
+    const { baseDir, project } = yield* makeProjectLookupFixture();
+    const snapshot = yield* readProjects(baseDir);
+    yield* persistServerRuntimeState({
+      path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const fetch: typeof globalThis.fetch = async (_input, init) =>
+      init?.method === "POST"
+        ? Response.json(
+            {
+              _tag: "EnvironmentRequestInvalidError",
+              code: "invalid_request",
+              reason: "project_not_empty",
+              traceId: "trace-project-not-empty",
+            },
+            { status: 400 },
+          )
+        : Response.json(snapshot);
+
+    const error = yield* runCli(["project", "remove", project.id, "--base-dir", baseDir]).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+      Effect.flip,
+    );
+
+    assert.include(error.message, "not empty");
+    assert.include(error.message, "--force");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-lookup-" });
@@ -434,6 +473,27 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "project deletion with native V2 threads",
   (it) => {
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "does not remove a project from a sibling whose name ends in a space",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+          const sibling = `${workspaceRoot} `;
+          yield* fs.makeDirectory(sibling);
+          const threadId = ThreadId.make("sibling-thread");
+          yield* seedNativeThreads(baseDir, [
+            { id: threadId, projectId: project.id, archived: false },
+          ]);
+
+          const result = yield* Effect.result(
+            runCli(["project", "remove", sibling, "--force", "--base-dir", baseDir]),
+          );
+          assert.isNull((yield* readNativeThreadState(baseDir, threadId)).thread.deletedAt);
+          assert.equal(result._tag, "Failure");
+        }),
+    );
+
     it.effect.each([
       { label: "an active thread", archived: false, missing: false },
       {
@@ -464,6 +524,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         );
 
         assert.include(error.message, "not empty");
+        assert.include(error.message, "--force");
         assert.deepEqual(
           (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
           [project.id],

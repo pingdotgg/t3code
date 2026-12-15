@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -18,7 +18,6 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -426,16 +425,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     const info = yield* fs.stat(directory).pipe(Effect.option);
     if (Option.isNone(info) || info.value.type !== "Directory") return;
     yield* fs.chmod(directory, 0o700).pipe(Effect.ignore);
-    const entries = yield* fs
-      .readDirectory(directory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    for (const entry of entries) {
-      const entryPath = path.join(directory, entry);
-      if (yield* isSymlink(entryPath)) continue;
-      const entryInfo = yield* fs.stat(entryPath).pipe(Effect.option);
-      if (Option.isSome(entryInfo) && entryInfo.value.type === "Directory") {
-        yield* unlockDirectoryTree(entryPath);
-      }
+    const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []));
+    for (const { name, type } of entries) {
+      if (type === "Directory" || type === "Unknown")
+        yield* unlockDirectoryTree(path.join(directory, name));
     }
   });
 
@@ -1639,39 +1632,35 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.mapError(
             wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
           ),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? SubscriptionRef.updateEffect(state, (value) =>
-                  Effect.gen(function* () {
-                    if (value.operationId !== operationId || value.phase === "succeeded")
-                      return value;
-                    const error = Cause.findErrorOption(exit.cause);
-                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                    // A release withdrawn mid-install cannot be retried; offer what is still eligible.
-                    const offerWithdrawn =
-                      value.version !== null && (yield* isWithdrawn(value.version));
-                    const keepInstalled =
-                      value.installedVersion !== null &&
-                      !(yield* isWithdrawn(value.installedVersion));
-                    return {
-                      ...value,
-                      ...(offerWithdrawn
-                        ? {
-                            version:
-                              (yield* currentEligibleReleaseVersion) ??
-                              (keepInstalled ? value.installedVersion : null),
-                          }
-                        : {}),
-                      phase: cancelled ? "cancelled" : "failed",
-                      message: cancelled
-                        ? "Installation cancelled. The previous runtime is unchanged."
-                        : Option.isSome(error)
-                          ? error.value.detail
-                          : "Could not finish the Antigravity installation. Check disk space and directory access.",
-                    } satisfies ProviderInstallState;
-                  }),
-                )
-              : Effect.void,
+          Effect.onError((cause) =>
+            SubscriptionRef.updateEffect(state, (value) =>
+              Effect.gen(function* () {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                // A release withdrawn mid-install cannot be retried; offer what is still eligible.
+                const offerWithdrawn =
+                  value.version !== null && (yield* isWithdrawn(value.version));
+                const keepInstalled =
+                  value.installedVersion !== null && !(yield* isWithdrawn(value.installedVersion));
+                return {
+                  ...value,
+                  ...(offerWithdrawn
+                    ? {
+                        version:
+                          (yield* currentEligibleReleaseVersion) ??
+                          (keepInstalled ? value.installedVersion : null),
+                      }
+                    : {}),
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Antigravity installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
           ),
           Effect.ignoreCause,
           Effect.ensuring(
