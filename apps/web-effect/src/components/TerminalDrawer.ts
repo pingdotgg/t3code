@@ -58,7 +58,11 @@ import {
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "./panel/chrome.ts";
 import { ResizeHandle } from "./panel/resize.ts";
-import { resolveHandledCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import {
+  currentPlatform,
+  resolveHandledCommand,
+  shortcutLabelForCommand,
+} from "../lib/keybindings.ts";
 import { readStoredText, storedJson } from "../lib/storage.ts";
 import { appsWebPersistedState } from "./panel/appsWebPanels.ts";
 import { APPS_WEB_TERMINAL_KEY, terminalFromAppsWeb } from "./terminal/appsWebTerminal.ts";
@@ -73,6 +77,7 @@ import { clampFindIndex } from "./thread/threadFind.ts";
 import { GetTerminalAccess, type TerminalAccess } from "./terminal/GetTerminalAccess.ts";
 import { LiveTerminalSessions, type TerminalSessions } from "./terminal/LiveTerminalSessions.ts";
 import { terminalContextRecord } from "./terminal/terminalContext.ts";
+import { isTerminalFindShortcut } from "./terminal/terminalKeys.ts";
 import { workspacePathFor } from "./terminal/workspacePath.ts";
 import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 
@@ -219,6 +224,8 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   PickedMenuItem: { value: Schema.String },
   DismissedMenu: {},
   ChangedFindQuery: { value: Schema.String },
+  /** The find shortcut pressed inside the find bar, which takes the query again. */
+  PressedFindShortcut: { terminalId: Schema.String },
   PressedFindStep: { forward: Schema.Boolean },
   ClosedFind: {},
   /** The parent named a terminal to show, such as the worktree setup script's. */
@@ -709,6 +716,12 @@ export const TerminalDrawer = Html.component({
         });
       },
       DismissedMenu: ($) => $.evolve({ menu: null }),
+      PressedFindShortcut: ($, { terminalId }) => {
+        const open = $.model.find;
+        return open?.terminalId === terminalId
+          ? $.evolve({ find: { ...open, request: open.request + 1 } })
+          : $;
+      },
       ChangedFindQuery: ($, { value }) => {
         const find = $.model.find;
         if (find === null) return $;
@@ -1200,6 +1213,20 @@ export const TerminalDrawer = Html.component({
               h.div
                 .key(`surface:${terminalId}`)
                 .class("relative min-h-0 min-w-0 flex-1 overflow-hidden bg-(--terminal-background)")
+                // apps/web: the find shortcut inside the find bar takes its query again; the
+                // terminal answers it itself.
+                .on(
+                  "keydown",
+                  ({ key, meta, ctrl, shift, alt, composing }) =>
+                    !composing &&
+                    isTerminalFindShortcut(
+                      { key, metaKey: meta, ctrlKey: ctrl, shiftKey: shift, altKey: alt },
+                      currentPlatform(),
+                    )
+                      ? TerminalDrawerMessage.PressedFindShortcut({ terminalId })
+                      : undefined,
+                  { preventDefault: true },
+                )
                 .onMount(
                   MountGhosttyTerminal({
                     threadId: props.threadId,

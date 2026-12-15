@@ -295,3 +295,19 @@ it.effect(
       assert.deepStrictEqual(sentAction(), TerminalFindAction.Close());
     }),
 );
+
+it.effect("the find shortcut inside the find bar takes the query again, as apps/web (#56055)", () =>
+  Effect.gen(function* () {
+    const s = (yield* opened).keepPending("access");
+    s.send(TerminalDrawerMessage.PressedFindShortcut({ terminalId: DEFAULT_TERMINAL_ID }));
+    assert.strictEqual(s.model.find, null);
+    s.send(
+      TerminalDrawerMessage.ReportedTerminal({
+        terminalId: DEFAULT_TERMINAL_ID,
+        event: GhosttyTerminalEvent.RequestedFind(),
+      }),
+    ).send(TerminalDrawerMessage.ChangedFindQuery({ value: "needle" }));
+    s.send(TerminalDrawerMessage.PressedFindShortcut({ terminalId: DEFAULT_TERMINAL_ID }));
+    assert.include(s.model.find, { query: "needle", request: 2 });
+  }),
+);
