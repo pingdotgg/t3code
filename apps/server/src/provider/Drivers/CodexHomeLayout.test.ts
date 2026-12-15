@@ -341,6 +341,39 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "reports a failed ownership write and leaves no untracked links behind",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-persist-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-persist-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), "x\n");
+          // A directory in the temp file's place makes the manifest write fail.
+          yield* fileSystem.makeDirectory(path.join(shadowHome, ".t3-owned-links.json.tmp"), {
+            recursive: true,
+          });
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          expect((yield* materializeCodexShadowHome(layout).pipe(Effect.result))._tag).toBe(
+            "Failure",
+          );
+          expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
+
+          yield* fileSystem.remove(path.join(shadowHome, ".t3-owned-links.json.tmp"));
+          yield* materializeCodexShadowHome(layout);
+          expect(
+            JSON.parse(
+              yield* fileSystem.readFileString(path.join(shadowHome, ".t3-owned-links.json")),
+            ),
+          ).toMatchObject({ "config.toml": path.join(sharedHome, "config.toml") });
+        }),
+    );
+
     it.effect("managed homes share the inherited CODEX_HOME instead of ~/.codex", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

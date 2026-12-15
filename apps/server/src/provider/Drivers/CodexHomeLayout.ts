@@ -1,5 +1,6 @@
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -584,6 +585,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     effectiveHomePath,
   });
   const nextOwned: Record<string, string> = { ...previousOwned };
+  const createdNow: string[] = [];
   for (const [entryName, ownedTarget] of Object.entries(previousOwned)) {
     if (entries.has(entryName) || isPrivateEntryName(entryName)) {
       continue;
@@ -601,7 +603,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   // Links created before a later step fails stay on disk, so their ownership is persisted
   // whether or not the rest of materialization succeeds.
-  yield* Effect.gen(function* () {
+  const materializeLinks = Effect.gen(function* () {
     yield* Effect.forEach(
       entries,
       (entryName) => {
@@ -617,6 +619,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
           Effect.map((created) => {
             if (created) {
               nextOwned[entryName] = path.join(layout.sharedHomePath, entryName);
+              createdNow.push(entryName);
             }
           }),
         );
@@ -629,17 +632,29 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       sharedHomePath: layout.sharedHomePath,
       effectiveHomePath,
     });
-  }).pipe(
-    Effect.ensuring(
-      writeOwnedLinks({
-        fileSystem,
-        sharedHomePath: layout.sharedHomePath,
-        effectiveHomePath,
-        previous: previousOwned,
-        next: nextOwned,
-      }).pipe(Effect.ignore),
-    ),
+  });
+  const outcome = yield* Effect.exit(materializeLinks);
+  const persisted = yield* Effect.exit(
+    writeOwnedLinks({
+      fileSystem,
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+      previous: previousOwned,
+      next: nextOwned,
+    }),
   );
+  if (Exit.isFailure(persisted)) {
+    // Links created by this call that cannot be recorded would stay untracked for good, so
+    // remove them; the next setup recreates and records them.
+    yield* Effect.forEach(
+      createdNow,
+      (entryName) => fileSystem.remove(path.join(effectiveHomePath, entryName)).pipe(Effect.ignore),
+      { discard: true },
+    );
+  }
+  // The setup's own failure wins; a persistence failure is otherwise reported, not swallowed.
+  yield* outcome;
+  yield* persisted;
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
