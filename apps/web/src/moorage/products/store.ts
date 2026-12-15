@@ -43,7 +43,7 @@ import { repositoryKey, repositoryLabel } from "./repository";
  * reads them from there and sends changes there; nothing is kept in the browser but the last
  * answer, for while that server is away.
  */
-export const productsEnvironment = createMoorageProductsEnvironmentAtoms(connectionAtomRuntime);
+const productsEnvironment = createMoorageProductsEnvironmentAtoms(connectionAtomRuntime);
 
 const HOME_KEY = "moorage:products:home";
 const LAST_PROJECT = "moorage:last-project";
@@ -174,7 +174,7 @@ appAtomRegistry.subscribe(
   { immediate: true },
 );
 
-export const readProductsState = () => appAtomRegistry.get(productsStateAtom);
+const readProductsState = () => appAtomRegistry.get(productsStateAtom);
 const readProducts = () => readProductsState().products;
 
 export const useProductsState = () => useAtomValue(productsStateAtom);
@@ -198,11 +198,6 @@ export function findScope(slug: string): WorkScope | undefined {
 export function useScope(slug: string): WorkScope | undefined {
   return findWorkScope(useProducts(), slug);
 }
-
-export const useMayChangeProducts = () => {
-  const { server } = useProductsState().home;
-  return useAtomValue(productsEnvironment.changeProject.permissionAtom(server?.id ?? null));
-};
 
 /** Null when it was kept; otherwise what to tell the person. */
 type Problem = string | null;

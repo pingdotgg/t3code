@@ -14,7 +14,7 @@ import Migration0001 from "./migrations/001_Products.ts";
 const MIGRATIONS = { "1_Products": Migration0001 };
 const LATEST_MIGRATION = Object.keys(MIGRATIONS).length;
 const MIGRATIONS_TABLE = "moorage_products_migrations";
-export const PRODUCTS_DATABASE_FILE = "moorage-products.sqlite";
+const PRODUCTS_DATABASE_FILE = "moorage-products.sqlite";
 
 /** An older release is running on storage a newer one changed. It must not write to it. */
 export class ProductsDatabaseNewerError extends Schema.TaggedError<ProductsDatabaseNewerError>()(
