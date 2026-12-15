@@ -849,11 +849,9 @@ describe("rendered Markdown selection", () => {
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}| Item |\r| --- |\r| **File end** |`;
+    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}## Start\r\r| Item |\r| --- |\r| **File end** |`;
     await using screen = await render(
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "cr.md")}
-      </div>,
+      <div className="flex h-[600px] flex-col">{markdownPreview(false, contents, "cr.md")}</div>,
     );
     await userEvent.click(screen.getByRole("heading", { name: "Start" }));
     expect(screen.container.textContent).not.toContain("File end");
@@ -867,6 +865,7 @@ describe("rendered Markdown selection", () => {
     expect(text).toBe(contents);
     const pasted = document.createElement("template");
     pasted.innerHTML = html;
+    expect(pasted.content.querySelector("h2")?.id).toBe("user-content-start-1");
     expect(
       pasted.content.querySelector("table[data-paste-markdown-skip] td strong")?.textContent,
     ).toBe("File end");
@@ -887,9 +886,7 @@ describe("rendered Markdown selection", () => {
       selected("<!-- hidden -->\n\n[Guide][guide]") +
       "\n\nAfter\n\n[guide]: https://example.com/guide";
     await using screen = await render(
-      <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "drag.md")}
-      </div>,
+      <div className="flex h-[500px] flex-col">{markdownPreview(false, contents, "drag.md")}</div>,
     );
     const list = screen.container.querySelector<HTMLElement>(".scrollbar-gutter-both")!;
     const first = screen.getByText("Start", { exact: true });

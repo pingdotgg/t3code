@@ -92,16 +92,15 @@ export function githubHeadingSlug(text: string): string {
  * Like the sanitizer's ids, they carry the `user-content-` prefix so they cannot clobber app
  * element ids; fragment lookup accounts for it.
  */
-export function rehypeHeadingIds() {
+export function createHeadingIdAssigner(taken = new Set<string>()) {
+  const nextSuffix = new Map<string, number>();
   return (tree: HeadingHastNode) => {
-    const taken = new Set<string>();
     const collect = (node: HeadingHastNode) => {
       const id = node.properties?.id;
       if (typeof id === "string") taken.add(id);
       node.children?.forEach(collect);
     };
     collect(tree);
-    const nextSuffix = new Map<string, number>();
     const visit = (node: HeadingHastNode) => {
       if (node.type === "element" && node.tagName && /^h[1-6]$/.test(node.tagName)) {
         const slug = githubHeadingSlug(hastPlainTextDeep(node));

@@ -9,22 +9,40 @@ function selectionRow(container: HTMLElement, node: Node) {
   return element?.closest<HTMLElement>("[data-markdown-find-row]") ?? null;
 }
 
+function caretAtPoint(doc: Document, x: number, y: number) {
+  const position = doc.caretPositionFromPoint?.(x, y);
+  if (position) return position;
+  const range = doc.caretRangeFromPoint?.(x, y);
+  return range && { offsetNode: range.startContainer, offset: range.startOffset };
+}
+
 function edgeCaret(container: HTMLElement, event: MouseEvent) {
   const rect = container.getBoundingClientRect();
   const x = Math.min(rect.right - 1, Math.max(rect.left + 1, event.clientX));
   const y = Math.min(rect.bottom - 1, Math.max(rect.top + 1, event.clientY));
-  const caret = container.ownerDocument.caretPositionFromPoint?.(x, y);
+  const doc = container.ownerDocument;
+  const caret = caretAtPoint(doc, x, y);
   if (caret && selectionRow(container, caret.offsetNode)) return caret;
 
   // Gutter and padding hits can miss the text. Pinned rows may be far outside the viewport.
   const rows = Array.from(container.querySelectorAll("[data-markdown-find-row]"));
   const visible = (row: Element) => {
     const box = row.getBoundingClientRect();
-    return box.bottom > rect.top && box.top < rect.bottom;
+    return box.bottom > rect.top + 1 && box.top < rect.bottom - 1;
   };
   const above = y < rect.top + rect.height / 2;
   const row = above ? rows.find(visible) : rows.findLast(visible);
-  return row && { offsetNode: row, offset: above ? 0 : row.childNodes.length };
+  if (!row) return null;
+  const box = row.getBoundingClientRect();
+  if (above ? box.top >= rect.top : box.bottom <= rect.bottom) {
+    return { offsetNode: row, offset: above ? 0 : row.childNodes.length };
+  }
+  // A clipped row can span many screens. Retry inside its visible area, away from the gutter.
+  const column = row.firstElementChild?.getBoundingClientRect() ?? box;
+  const insetX = Math.min(column.right - 1, Math.max(column.left + 1, x));
+  const insetY = Math.min(box.bottom - 1, Math.max(box.top + 1, y));
+  const position = caretAtPoint(doc, insetX, insetY);
+  return position && row.contains(position.offsetNode) ? position : null;
 }
 
 // A backward word or paragraph drag starts at the far end of the initial selection.

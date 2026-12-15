@@ -23,7 +23,7 @@ import {
 } from "@t3tools/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
-import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+import { createHeadingIdAssigner } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
@@ -63,6 +63,8 @@ export interface MarkdownExtensions {
 }
 
 export interface WordsHastOptions {
+  /** Leave bare paths as text and let the clipboard assign heading IDs across pieces. */
+  readonly forClipboard?: boolean;
   /** `$…$`, `$$…$$` and `math` code blocks render as SVG. */
   readonly math: boolean;
   /** Soft line breaks render as `<br>`, as remark-breaks does. */
@@ -891,7 +893,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
         child.value = expandGithubEmojiAliases(child.value);
       }
-      if (inLink) continue;
+      if (inLink || walk.options.forClipboard) continue;
       const parts = linkText(child.value, walk);
       if (!parts) continue;
       children.splice(index, 1, ...parts);
@@ -1229,7 +1231,6 @@ function restoreMath(node: Root | Element, math: Map<string, Element>) {
   }
 }
 
-const addHeadingIds = rehypeHeadingIds();
 const addTextDirection = rehypeTextDirection();
 const preserveImageSourceMeta = rehypePreserveImageSourceMeta();
 const normalizeLocalFileLinks = rehypeNormalizeLocalFileLinks();
@@ -1608,7 +1609,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
-  addHeadingIds(hast);
+  if (!options.forClipboard) createHeadingIdAssigner()(hast);
   addTextDirection(hast as never);
   groupChipPunctuation(hast as never);
   return hast;

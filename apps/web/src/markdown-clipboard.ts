@@ -3,7 +3,11 @@ import { parseUrl } from "@t3tools/shared/url";
 import type { Nodes, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 
-import { SANITIZED_FRAGMENT_PREFIX } from "./components/chat/markdownFragments";
+import {
+  createHeadingIdAssigner,
+  decodeMarkdownFragmentId,
+  SANITIZED_FRAGMENT_PREFIX,
+} from "./components/chat/markdownFragments";
 import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE"]);
@@ -462,7 +466,7 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const fragment = href.startsWith("#");
   if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) {
     return parseMarkdownFileLink(href)
-      ? markdownAnchor(content || href, href, inTableCell)
+      ? markdownAnchor(content, href.replaceAll(" ", "%20"), inTableCell)
       : content;
   }
   const label = content.trim();
@@ -594,9 +598,9 @@ function serializeNode(node: Node, inTableCell = false): string {
 
   switch (element.tagName) {
     case "SUMMARY":
-      return element.parentElement?.tagName === "DETAILS"
+      return element.matches("details > summary:first-of-type")
         ? ""
-        : serializeChildren(element, inTableCell);
+        : serializeChildren(element, inTableCell) + "\n\n";
     case "BR":
       return "\n";
     case "HR":
@@ -733,17 +737,35 @@ export function serializeMarkdownChunk(content: DocumentFragment | HTMLElement):
   for (const alert of content.querySelectorAll("blockquote[data-alert]")) {
     alert.setAttribute(ALERT_ATTRIBUTE, alert.getAttribute("data-alert")!);
   }
+  // A Markdown hard break at the end of a block would paste as a literal backslash.
+  // Work backwards so consecutive breaks can share the next inline content.
+  for (const br of Array.from(content.querySelectorAll("br")).reverse()) {
+    if (isSkippedElement(br) || br.closest("pre, table, h1, h2, h3, h4, h5, h6")) continue;
+    let next = br.nextSibling;
+    while (
+      (next?.nodeType === Node.TEXT_NODE && !next.textContent?.trim()) ||
+      (next?.nodeType === Node.ELEMENT_NODE &&
+        (isSkippedElement(next as Element) ||
+          (next as Element).matches("a:empty:not([href]), span:empty, a[data-footnote-backref]")))
+    ) {
+      next = next.nextSibling;
+    }
+    if (!next || startsLine(next) || next.nodeName === "DETAILS") continue;
+    if (next.nodeName === "BR" && !(next as Element).hasAttribute("data-markdown-copy")) continue;
+    br.setAttribute("data-markdown-copy", "\\\n");
+  }
   // Gap copies are plain Markdown. Without the rich HTML payload, the fences
   // keep lines like "# comment" from turning into headings on paste.
-  for (const code of content.querySelectorAll("pre > code")) {
-    const pre = code.parentElement!;
+  for (const pre of content.querySelectorAll("pre")) {
+    if (isSkippedElement(pre) || pre.hasAttribute("data-markdown-source")) continue;
+    const code = pre.querySelector(":scope > code");
     const language =
       pre.closest("[data-language]")?.getAttribute("data-language") ??
-      /(?:^|\s)language-(\S+)/.exec(code.className)?.[1] ??
+      /(?:^|\s)language-(\S+)/.exec(code?.className ?? "")?.[1] ??
       null;
     pre.setAttribute(
       "data-markdown-copy",
-      serializeCodeBlockToMarkdown(code.textContent ?? "", language),
+      serializeCodeBlockToMarkdown(pre.textContent ?? "", language),
     );
   }
   return serializeRenderedMarkdownFragment(content);
@@ -939,12 +961,22 @@ const HTML_CELL_STYLE = "border:1px solid #d0d7de;padding:6px 12px;vertical-alig
 const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;color:#1f2328;font-weight:600`;
 
 /** Prepare fresh, sanitized preview trees for editors without the app's CSS or controls. */
-export function markdownHtmlSerializer(alertLabel: (kind: string) => string | undefined) {
+export function markdownHtmlSerializer(
+  theme: "dark" | "light",
+  alertLabel: (kind: string) => string | undefined,
+) {
+  const targets = new Set<string>();
+  const addHeadingIds = createHeadingIdAssigner(targets);
+  const prefixed: Array<() => void> = [];
   const references = new Map<number, number>();
   const visit = (node: Nodes, numbers: readonly number[], rtl = false): void => {
     if (node.type !== "element") return;
     const props = node.properties;
     const rightToLeft = props.dir === "rtl" || (props.dir !== "ltr" && rtl);
+    if (node.tagName === "img") {
+      const themed = theme === "dark" ? props.dataDarkSrc : props.dataLightSrc;
+      if (typeof themed === "string" && themed) props.src = themed;
+    }
     if (node.tagName === "table") {
       props.style = HTML_TABLE_STYLE;
       // GitHub's paste helper would otherwise treat the entire document as a single spreadsheet.
@@ -971,15 +1003,7 @@ export function markdownHtmlSerializer(alertLabel: (kind: string) => string | un
     }
     const label =
       node.tagName === "a" && node.children[0]?.type === "text" ? node.children[0] : null;
-    // The preview auto-links bare file paths. Authored Markdown links have source positions.
-    const barePath =
-      !node.position &&
-      (props.dataBareDrivePath !== undefined ||
-        (label?.value.startsWith("/") && label.value === props.href));
-    if (
-      barePath ||
-      (props.dataFootnoteRef !== undefined && !/^[1-9]\d*$/.test(label?.value ?? ""))
-    ) {
+    if (props.dataFootnoteRef !== undefined && !/^[1-9]\d*$/.test(label?.value ?? "")) {
       node.tagName = "span";
       node.properties = {};
     } else if (props.dataFootnoteRef !== undefined && label) {
@@ -998,7 +1022,19 @@ export function markdownHtmlSerializer(alertLabel: (kind: string) => string | un
       props.href.startsWith("#") &&
       props.href.length > 1
     ) {
-      props.href = `#${SANITIZED_FRAGMENT_PREFIX}${props.href.slice(1)}`;
+      const href = props.href;
+      props.href = `#${SANITIZED_FRAGMENT_PREFIX}${href.slice(1)}`;
+      // A legacy link may already contain the prefix. Prefer an authored slug with that spelling.
+      if (
+        href.startsWith(`#${SANITIZED_FRAGMENT_PREFIX}`) &&
+        props.dataFootnoteRef === undefined &&
+        props.dataFootnoteBackref === undefined
+      ) {
+        prefixed.push(() => {
+          const id = decodeMarkdownFragmentId(href);
+          if (targets.has(id) && !targets.has(SANITIZED_FRAGMENT_PREFIX + id)) props.href = href;
+        });
+      }
     }
     if (node.tagName === "input" && props.type === "checkbox") {
       node.tagName = "span";
@@ -1013,8 +1049,18 @@ export function markdownHtmlSerializer(alertLabel: (kind: string) => string | un
     }
   };
   return (tree: Root, numbers: readonly number[] = []) => {
+    addHeadingIds(tree);
     for (const child of tree.children) visit(child, numbers);
-    return toHtml(tree);
+    const html = toHtml(tree);
+    if (!prefixed.length) return html;
+    const links = prefixed.splice(0);
+    return {
+      length: html.length,
+      render: () => {
+        for (const resolve of links) resolve();
+        return toHtml(tree);
+      },
+    };
   };
 }
 

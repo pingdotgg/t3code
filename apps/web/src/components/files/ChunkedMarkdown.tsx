@@ -427,8 +427,10 @@ function copyEnclosedMarkdown(
 function chunkHast(
   { text, footnotesMode }: { text: string; footnotesMode?: MarkdownExtensions["footnotes"] },
   math: boolean,
+  forClipboard = false,
 ) {
   return wordsHast(maskMarkdownFrontmatter(text), {
+    forClipboard,
     math,
     breaks: false,
     escapeHtml: false,
@@ -485,15 +487,21 @@ function usesDefinitionLabel(text: string, labels: ReadonlySet<string>): boolean
   return false;
 }
 
-interface MarkdownCopy {
+interface MarkdownCopy<Output = string> {
   readonly chunks: readonly MarkdownChunk[];
   readonly end: number;
   readonly definitions: string;
   readonly footnotes?: MarkdownFootnotes | undefined;
-  readonly render: (text: string, footnoteNumbers: readonly number[]) => string;
+  readonly render: (text: string, footnoteNumbers: readonly number[]) => Output;
 }
 
-function markdownCopyRenderer({ chunks, end, definitions, footnotes, render }: MarkdownCopy) {
+function markdownCopyRenderer<Output>({
+  chunks,
+  end,
+  definitions,
+  footnotes,
+  render,
+}: MarkdownCopy<Output>) {
   const numbers = new Map<string, number>();
   // The preview seeds each row with all earlier citations. Doing that for every
   // copied row costs quadratic time. Number them once, in order of first use.
@@ -625,13 +633,14 @@ export function ChunkedMarkdown(props: {
   const chunkTree = (prepared: Pick<PreparedMarkdownChunk, "text" | "footnotesMode">) =>
     chunkHast(prepared, math);
   const copyTree = (text: string) =>
-    chunkTree({ text, footnotesMode: props.footnotes ? "omit" : undefined });
+    chunkHast({ text, footnotesMode: props.footnotes ? "omit" : undefined }, math, true);
   const messages = useMessages();
+  const theme = useRenderedAppearance();
   const copyAll = (clipboard: DataTransfer) => {
     const text = joinMarkdownChunks(chunks);
     clipboard.setData("text/plain", text);
     if (text.length > MAX_RICH_COPY_CHARS) return;
-    const serializeMarkdownHtml = markdownHtmlSerializer((kind) => {
+    const serializeMarkdownHtml = markdownHtmlSerializer(theme, (kind) => {
       const label = GITHUB_ALERT_PRESENTATIONS[kind]?.label;
       return label && messages(label);
     });
@@ -644,22 +653,30 @@ export function ChunkedMarkdown(props: {
     });
     // Serialize one preview piece at a time without mounting offscreen rows.
     const meta = '<meta charset="utf-8">';
-    let html = meta;
+    const pieces: ReturnType<typeof serializeMarkdownHtml>[] = [];
+    let length = meta.length;
     for (const item of items) {
+      let piece;
       if (item.kind === "footnotes") {
-        html += serializeMarkdownHtml(
-          chunkHast({ text: item.section.text, footnotesMode: "only" }, math),
+        piece = serializeMarkdownHtml(
+          chunkHast({ text: item.section.text, footnotesMode: "only" }, math, true),
         );
       } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-        html += `<pre>${toHtml({ type: "text", value: item.chunk.text })}</pre>`;
+        piece = `<pre>${toHtml({ type: "text", value: item.chunk.text })}</pre>`;
       } else {
-        html += renderRange(item.index, item.index + 1);
+        piece = renderRange(item.index, item.index + 1);
       }
-      if (html.length > MAX_RICH_COPY_CHARS) return;
+      length += piece.length;
+      if (length > MAX_RICH_COPY_CHARS) return;
+      pieces.push(piece);
     }
-    if (html !== meta) clipboard.setData("text/html", html);
+    if (length > meta.length) {
+      clipboard.setData(
+        "text/html",
+        meta + pieces.map((piece) => (typeof piece === "string" ? piece : piece.render())).join(""),
+      );
+    }
   };
-  const theme = useRenderedAppearance();
   const copyGap = (start: number, end: number) =>
     copyMarkdownGap({
       chunks,
@@ -907,7 +924,10 @@ export function ChunkedMarkdown(props: {
             return (
               <div className="pb-5" data-markdown-find-row={item.index}>
                 {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
-                <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
+                <pre
+                  data-markdown-source=""
+                  className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre"
+                >
                   {item.chunk.text}
                 </pre>
               </div>
