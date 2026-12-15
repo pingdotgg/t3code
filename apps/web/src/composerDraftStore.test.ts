@@ -240,12 +240,12 @@ describe("composerDraftStore addImages", () => {
     expect(revokeSpy).toHaveBeenCalledWith("blob:b");
   });
 
-  it("replaces an edited image's bytes in place and drops its stale persisted copy", () => {
+  it("replaces an edited image in place and keeps its last save on disk when moved", () => {
     const store = useComposerDraftStore.getState();
     const first = makeImage({ id: "first", previewUrl: "blob:first" });
     const second = makeImage({ id: "second", previewUrl: "blob:second", sizeBytes: 6 });
-    store.addImages(threadRef, [first, second]);
-    const threadKey = threadKeyFor(threadId, TEST_ENVIRONMENT_ID);
+    const threadKey = queuedRunEditDraftId(threadRef, "run:edit");
+    store.addImages(threadKey, [first, second]);
     useComposerDraftStore.setState((state) => ({
       draftsByThreadKey: {
         ...state.draftsByThreadKey,
@@ -263,13 +263,20 @@ describe("composerDraftStore addImages", () => {
     }));
     const edited = new File([new Uint8Array(12).fill(3)], "second.png", { type: "image/png" });
 
-    expect(store.replaceImageFile(threadRef, "second", edited)).toBe(true);
+    const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(store.replaceImageFile(threadKey, "second", edited)).toBe(true);
+    store.moveComposerContent(threadKey, threadRef);
 
     const draft = store.getComposerDraft(threadRef);
     expect(draft?.images.map((image) => image.id)).toEqual(["first", "second"]);
     expect(draft?.images[1]).toMatchObject({ file: edited, sizeBytes: 12 });
     expect(draft?.images[1]?.previewUrl).not.toBe("blob:second");
     expect(draft?.persistedAttachments.map((attachment) => attachment.id)).toEqual(["first"]);
+    const moved = partializeComposerDraftStoreState(useComposerDraftStore.getState(), saved);
+    expect(moved.draftsByThreadKey[threadKey]).toBeUndefined();
+    expect(moved.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual(
+      saved.draftsByThreadKey[threadKey]?.attachments,
+    );
     expect(revokeSpy).toHaveBeenCalledWith("blob:second");
     expect(store.replaceImageFile(threadRef, "missing", edited)).toBe(false);
   });
@@ -585,12 +592,61 @@ describe("composerDraftStore context persistence", () => {
       window.dispatchEvent(
         Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
       );
+      const before = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
       thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
+      vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
       await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(before);
 
+      window.dispatchEvent(new Event("beforeunload"));
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("keeps a new image saved when its verification flush cannot read storage", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const tab = await import("./composerDraftStore");
+      const store = tab.useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "with image");
+      await vi.advanceTimersByTimeAsync(300);
+
+      const image = makeImage({ id: "img-retry", previewUrl: "blob:img-retry" });
+      store.addImage(threadRef, image);
+      const attachment = {
+        id: image.id,
+        name: image.name,
+        mimeType: image.mimeType,
+        sizeBytes: image.sizeBytes,
+        dataUrl: "data:image/png;base64,AA==",
+      };
+      vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
+      expect(await store.syncPersistedAttachments(threadRef, [attachment])).toBe(false);
+
+      const draft = () =>
+        tab.useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(threadRef)];
+      expect(draft()?.persistedAttachments).toEqual([attachment]);
+      expect(draft()?.nonPersistedImageIds).toEqual([image.id]);
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(draft()?.nonPersistedImageIds).toEqual([]);
+      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
+        attachment,
+      ]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

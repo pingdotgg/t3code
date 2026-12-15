@@ -37,6 +37,19 @@ describe("recallableComposerPrompt", () => {
     expect(recallableComposerPrompt(`Ultrathink:\n${code}`)).toBe(code);
     expect(recallableComposerPrompt(`![image](t3-context://v1/image/img-1)\n${code}`)).toBe(code);
   });
+
+  it("strips only real trailing review comments", () => {
+    const review = (note: string) =>
+      `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">${note}</review_comment>`;
+    const prose = "Handle <review_comment> tags:";
+    expect(recallableComposerPrompt(`${prose}\n\n${review("note")}`)).toBe(prose);
+    const fenced = review("\n```diff\n+</review_comment>\n```\n");
+    expect(recallableComposerPrompt(`Fix\n${review("a")}\n${fenced}`)).toBe("Fix");
+    const bigDiff = review(`\n\`\`\`diff\n${"x".repeat(32_001)}\n\`\`\`\n`);
+    expect(recallableComposerPrompt(`Fix\n${bigDiff}`)).toBe("Fix");
+    const example = "Use <review_comment>example</review_comment>";
+    expect(recallableComposerPrompt(example)).toBe(example);
+  });
 });
 
 describe("buildComposerPromptHistoryEntries", () => {

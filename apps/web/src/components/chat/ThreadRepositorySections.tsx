@@ -8,7 +8,7 @@ import {
   type ThreadRepositorySection,
   type ThreadRepositorySections as RepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -28,10 +28,9 @@ import {
   PinOffIcon,
   PlusIcon,
 } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { useMessages, msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { textDirection } from "~/textDirection";
 import { cn } from "~/lib/utils";
 import { useQuietThreadProjection } from "~/state/entities";
@@ -98,6 +97,7 @@ const RepositorySection = memo(function RepositorySection(props: {
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
+  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
 
   return (
     <div
@@ -244,6 +244,7 @@ function OtherRepositoryItems(props: {
  * the worktrees in its task folder. Folded sections are not rendered, so they hold no subscription.
  */
 export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
+  const m = useMessages();
   const threadRef: ScopedThreadRef = {
     environmentId: props.environmentId,
     threadId: props.threadId,
