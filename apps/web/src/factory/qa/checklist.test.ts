@@ -208,6 +208,32 @@ describe("J. Spec chat", () => {
 describe("K. Projects", () => {
   it.todo("35. Project health");
   it.todo("36. Project links");
+
+  it("checklist 35: project health shows merge, open PRs, running jobs and findings", () => {
+    const panel = NodeFS.readFileSync(
+      NodePath.join(factoryRoot, "panels/ProjectsPanel.tsx"),
+      "utf8",
+    );
+    expect(panel).toContain("Last merge");
+    expect(panel).toContain("Open PRs");
+    expect(panel).toContain("Jobs running");
+    expect(panel).toContain("Known findings");
+  });
+
+  it("checklist 36: project files use fixed names and stay plain without app routes", () => {
+    const panel = NodeFS.readFileSync(
+      NodePath.join(factoryRoot, "panels/ProjectsPanel.tsx"),
+      "utf8",
+    );
+    const workflow = NodeFS.readFileSync(
+      NodePath.join(repositoryRoot, "factory/workflows/lib/project-health.ts"),
+      "utf8",
+    );
+    expect(panel).not.toContain("CLAUDE.md</");
+    expect(workflow).toContain('name: "CLAUDE.md"');
+    expect(workflow).toContain('name: "BOARD.md"');
+    expect(workflow).toContain('name: "SPEC.md"');
+  });
 });
 
 describe("L. Three Macs", () => {

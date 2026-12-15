@@ -294,6 +294,20 @@
         { "day": "2025-12-15", "count": 0 }
       ],
       "knownFindings": 2,
+      "files": {
+        "guide": {
+          "name": "CLAUDE.md",
+          "exists": true
+        },
+        "board": {
+          "name": "BOARD.md",
+          "exists": true
+        },
+        "spec": {
+          "name": "SPEC.md",
+          "exists": true
+        }
+      },
       "links": {
         "guide": "https://example.org/guide",
         "board": "https://example.org/board",

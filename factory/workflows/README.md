@@ -11,11 +11,14 @@ Mac whose factory it describes.
    ```json
    {
      "mac": "A name for this Mac",
-     "projects": [{ "key": "almanac", "name": "Almanac", "repo": "example-org/almanac" }]
+     "projects": [
+       { "key": "almanac", "name": "Almanac", "repo": "example-org/almanac", "root": "almanac" }
+     ]
    }
    ```
 
-   `key` uses letters, digits and `-`. `repo` is `owner/name` on GitHub. One bad entry refuses the
+   `key` uses letters, digits and `-`. `repo` is `owner/name` on GitHub. `root` is an optional
+   folder name under `~/Code`; without it, the repository name is used. One bad entry refuses the
    whole file, and the Factory page says so.
 
 2. Copy the workflow and its helper folder into the Infinite Arch Factory desktop app's own workflow

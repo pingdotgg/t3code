@@ -149,6 +149,13 @@ const Project = Schema.Struct({
   mergesByDay: Schema.Array(Schema.Struct({ day: Text, count: Count })),
   knownFindings: optionalKey(Count),
   links: optionalKey(Schema.Struct({ guide: Link, board: Link, spec: Link })),
+  files: optionalKey(
+    Schema.Struct({
+      guide: Schema.Struct({ name: Literals(["CLAUDE.md"]), exists: Schema.Boolean }),
+      board: Schema.Struct({ name: Literals(["BOARD.md"]), exists: Schema.Boolean }),
+      spec: Schema.Struct({ name: Literals(["SPEC.md"]), exists: Schema.Boolean }),
+    }),
+  ),
 });
 
 const Foreman = Schema.Struct({ project: Text, agentKey: NullOr(RowKey) });

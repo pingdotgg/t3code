@@ -22785,7 +22785,6 @@
   "4638fb40f5d37c1b": "Job status table",
   "2803195059fa2d83": "Job",
   "0d21598ffa2f8223": "Worker",
-  "d3e8bb7d23e4f51a": "State",
   "ddbdb2449ffc1097": "GitHub tools are not installed on this Mac",
   "801963dbd535d291": "No other Macs are listed on this Mac",
   "ec70fccecf352685": "GitHub settings have a mistake",
@@ -22976,7 +22975,40 @@
     " more were left out: not on this Mac's list, or too large for the page."
   ],
   "1b7c524fccf06537": "Needs you",
+  "0b1508e9449f6b11": [
+    "Failed: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "28a1c98b8c20670f": [
+    "Stale reading from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "0b931543718c4d6e": "Health",
+  "d055407ddd033a92": "Read succeeded",
+  "4ffd45fda18ac073": "Read failed",
+  "b49d0828e6fa386c": [
+    "Read ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fee8045c8143f81": "Present",
+  "4f93492f6c0f255f": "Not present",
   "3a16e63273d7d383": "Projects",
+  "f4bfe94b24b98fe3": "Last merge",
+  "6167ee3bd0116d2b": "Open PRs",
+  "de2c05c3ea979e59": "Some pull request rows are omitted, so this count may be partial.",
+  "f8ac119b133ad684": "Jobs running",
+  "08a360910560c576": "Building, in review and needs you",
+  "cef6574e170cf8c5": "Some job rows are omitted, so this count may be partial.",
+  "a0bed9ce24b10f3c": "Known findings",
   "6fa5532fe70c8d54": "PRs and merges",
   "6af67a8df6c5e3e2": "Routing",
   "2668505bcbcdacf3": "Why each job went to its crew, and the fix or rescue rounds that followed.",

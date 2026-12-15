@@ -155,6 +155,30 @@ export const sanitizeSnapshot = (input: unknown) => {
       key: text(project.key),
       name: text(project.name),
       source: health(project.source),
+      ...(typeof project.knownFindings === "number"
+        ? { knownFindings: count(project.knownFindings) }
+        : {}),
+      ...(isRow(project.files) &&
+      isRow(project.files.guide) &&
+      isRow(project.files.board) &&
+      isRow(project.files.spec)
+        ? {
+            files: {
+              guide: {
+                name: "CLAUDE.md",
+                exists: project.files.guide.exists === true,
+              },
+              board: {
+                name: "BOARD.md",
+                exists: project.files.board.exists === true,
+              },
+              spec: {
+                name: "SPEC.md",
+                exists: project.files.spec.exists === true,
+              },
+            },
+          }
+        : {}),
       pullRequests: list(project.pullRequests, MAX_PULL_REQUESTS).map((pull) => ({
         number: count(pull.number),
         state: only(["open", "merged"], pull.state),

@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { ciFromStatusCheckRollup, deriveMergeQueue, parseLatestGateComment } from "./pr-gates.ts";
 import { collectOtherMacs } from "./macs-wire.ts";
 import { deriveSeats } from "./seats.ts";
+import { readProjectHealth, type ProjectHealth } from "./project-health.ts";
 import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
 import { deriveJobCrew, deriveJobProject, deriveJobRunKey, deriveJobSeat } from "./job-facts.ts";
 import { collectParity, readInstall, type InstallReader, type ParitySnapshot } from "./parity.ts";
@@ -115,6 +116,7 @@ export type FactoryProject = {
   readonly key: string;
   readonly name: string;
   readonly repo: string;
+  readonly root?: string;
 };
 
 const PROJECT_KEY = /^[a-z0-9][a-z0-9-]{0,39}$/i;
@@ -139,14 +141,25 @@ export const parseFactoryConfig = (text: string): Reading<FactoryConfig> => {
   }
   const projects: Array<FactoryProject> = [];
   for (const entry of config.projects as ReadonlyArray<Row | null>) {
-    const { key, name, repo } = entry ?? {};
+    const { key, name, repo, root } = entry ?? {};
     if (typeof key !== "string" || typeof repo !== "string") return failed("bad-config");
     // `$` also matches before a final line break.
     if (!PROJECT_KEY.test(key) || !REPO.test(repo) || /\s/.test(key + repo)) {
       return failed("bad-config");
     }
     if (projects.some((project) => project.key === key)) return failed("bad-config");
-    projects.push({ key, name: scrub(name, 60) || key, repo });
+    if (
+      root !== undefined &&
+      (typeof root !== "string" || !PROJECT_KEY.test(root) || /\s/.test(root))
+    ) {
+      return failed("bad-config");
+    }
+    projects.push({
+      key,
+      name: scrub(name, 60) || key,
+      repo,
+      ...(root === undefined ? {} : { root }),
+    });
   }
   return { ok: true, value: { mac: scrub(config.mac, 40) || "This Mac", projects } };
 };
@@ -414,6 +427,7 @@ const localDay = (at: number) => {
 const projectRow = (
   project: FactoryProject,
   reading: Reading<ReadonlyArray<RawPullRequest>>,
+  healthByProject: ReadonlyMap<string, ProjectHealth> | undefined,
   now: number,
 ) => {
   const owner = project.repo.split("/")[0]!.toLowerCase();
@@ -466,11 +480,18 @@ const projectRow = (
     const key = localDay(day.getTime());
     return { day: key, count: counts.get(key) ?? 0 };
   });
+  const projectHealth = healthByProject?.get(project.key);
   return {
-    ...project,
+    key: project.key,
+    name: project.name,
+    repo: project.repo,
     source: health(reading, now),
     pullRequests,
     mergesByDay: days,
+    ...(projectHealth?.knownFindings !== undefined
+      ? { knownFindings: projectHealth.knownFindings }
+      : {}),
+    ...(projectHealth ? { files: projectHealth.files } : {}),
   };
 };
 
@@ -494,6 +515,7 @@ export interface StatusInput {
   readonly crews: Crews;
   readonly pullRequests: ReadonlyMap<string, Reading<ReadonlyArray<RawPullRequest>>>;
   readonly macs?: ReadonlyArray<ParitySnapshot>;
+  readonly projectHealth?: ReadonlyMap<string, ProjectHealth>;
 }
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -507,7 +529,12 @@ const assemble = (input: StatusInput) => {
   const known = rowsOf(input.projects);
   const worktrees = new Map(rowsOf(input.worktrees).map((row) => [row.id, row]));
   const projects = known.map((project) =>
-    projectRow(project, input.pullRequests.get(project.key) ?? failed("failed"), now),
+    projectRow(
+      project,
+      input.pullRequests.get(project.key) ?? failed("failed"),
+      input.projectHealth,
+      now,
+    ),
   );
   // The most useful rows lead each list, because `fit` cuts from the end.
   const agents = rowsOf(input.agents)
@@ -849,6 +876,9 @@ export const collectStatus = async (options: {
       rows: crews.rows,
     },
   });
+  const projectHealthEntries = await Promise.all(
+    projects.map(async (project) => [project.key, await readProjectHealth(home, project)] as const),
+  );
   const base = buildStatus({
     now,
     mac,
@@ -862,6 +892,7 @@ export const collectStatus = async (options: {
     crews,
     pullRequests,
     macs: [parity],
+    projectHealth: new Map(projectHealthEntries),
   });
   // Last, and counted against the same limit, so the Macs can never push the document past it.
   const otherMacs = await collectOtherMacs({
