@@ -87,6 +87,7 @@ import { CodeTop, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
 import { AddToChatButton, ThreadCard } from "./PullRequestConversation.ts";
 import { visibleBody } from "./pullRequestRemark.ts";
 import { revealedDiffPath } from "./pullRequestReveal.ts";
+import { ReviewThreadId } from "./pullRequestWrites.ts";
 import {
   findReviewPosition,
   hideWhitespaceChanges,
@@ -1606,19 +1607,48 @@ export const PullRequestCodeTab = Html.component({
           const side = thread.side === "left" ? ("deletions" as const) : ("additions" as const);
           const lineNumber = thread.line ?? 0;
           const slot = `${side}:${lineNumber}`;
+          // apps/web: the card adds each page Load more comments read, and counts every comment.
+          const page = h.props.conversation?.replies[thread.id];
+          const shown = new Set(thread.comments.map((comment) => comment.id));
+          const comments = [
+            ...thread.comments,
+            ...(page?.comments ?? []).filter((comment) => !shown.has(comment.id)),
+          ];
+          const commentCount = thread.commentCount ?? comments.length;
+          const cursor = page === undefined ? (thread.nextCommentsCursor ?? null) : page.nextCursor;
           const card = {
             id: thread.id,
             resolved: thread.isResolved,
             states: [
-              thread.isResolved
-                ? m(msg({ context: "review thread state" })`Resolved`)
-                : m(msg({ context: "review thread state" })`Open`),
+              `${
+                thread.isResolved
+                  ? m(msg({ context: "review thread state" })`Resolved`)
+                  : m(msg({ context: "review thread state" })`Open`)
+              } · ${m(
+                msg`${plural(
+                  { count: commentCount },
+                  {
+                    one: gtPart`${{ count: commentCount }} comment`,
+                    other: gtPart`${{ count: commentCount }} comments`,
+                  },
+                )}`,
+              )}`,
               ...(thread.isOutdated ? [m(msg({ context: "review thread state" })`Outdated`)] : []),
             ],
-            comments: thread.comments.map((comment) => ({
+            comments: comments.map((comment) => ({
               author: comment.author?.login ?? "ghost",
               body: comment.body,
             })),
+            ...(cursor === null
+              ? {}
+              : {
+                  more: {
+                    cursor,
+                    loading: page?.loading === true,
+                    label:
+                      page?.loading === true ? m(msg("Loading...")) : m(msg("Load more comments")),
+                  },
+                }),
             actions: [
               ...(thread.isResolved
                 ? []
@@ -2041,29 +2071,36 @@ export const PullRequestCodeTab = Html.component({
                             annotations: annotationsOf(file.path),
                           }).pipe(
                             Mount.map((event: ReviewDiffEvent) =>
-                              event._tag !== "ThreadAction"
-                                ? PullRequestCodeTabMessage.PressedGutter({
-                                    path: file.path,
-                                    side: event.range.side === "deletions" ? "left" : "right",
-                                    start: event.range.start,
-                                    end: event.range.end,
-                                    selected: event._tag === "Selected",
+                              event._tag === "LoadMoreComments"
+                                ? PullRequestCodeTabMessage.ForwardedToPanel({
+                                    message: PullRequestDetailPanelMessage.PressedLoadMoreReplies({
+                                      threadId: ReviewThreadId.make(event.threadId),
+                                      cursor: event.cursor,
+                                    }),
                                   })
-                                : event.action === "fix"
-                                  ? PullRequestCodeTabMessage.PressedFixThread({
-                                      threadId: event.threadId,
+                                : event._tag !== "ThreadAction"
+                                  ? PullRequestCodeTabMessage.PressedGutter({
+                                      path: file.path,
+                                      side: event.range.side === "deletions" ? "left" : "right",
+                                      start: event.range.start,
+                                      end: event.range.end,
+                                      selected: event._tag === "Selected",
                                     })
-                                  : event.action === "chat"
-                                    ? PullRequestCodeTabMessage.ForwardedToPanel({
-                                        message: PullRequestDetailPanelMessage.PressedAddToChat({
-                                          kind: "thread",
-                                          id: event.threadId,
-                                        }),
-                                      })
-                                    : PullRequestCodeTabMessage.PressedResolveThread({
+                                  : event.action === "fix"
+                                    ? PullRequestCodeTabMessage.PressedFixThread({
                                         threadId: event.threadId,
-                                        resolved: event.action === "resolve",
-                                      }),
+                                      })
+                                    : event.action === "chat"
+                                      ? PullRequestCodeTabMessage.ForwardedToPanel({
+                                          message: PullRequestDetailPanelMessage.PressedAddToChat({
+                                            kind: "thread",
+                                            id: event.threadId,
+                                          }),
+                                        })
+                                      : PullRequestCodeTabMessage.PressedResolveThread({
+                                          threadId: event.threadId,
+                                          resolved: event.action === "resolve",
+                                        }),
                             ),
                           ),
                         )

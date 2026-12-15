@@ -300,6 +300,10 @@ export const DiffThreadAnnotation = Schema.Struct({
       /** "Resolved" or "Open", and "Outdated" when it is. */
       states: Schema.Array(Schema.String),
       comments: Schema.Array(Schema.Struct({ author: Schema.String, body: Schema.String })),
+      /** apps/web's Load more comments: the next page's cursor, while the host has more. */
+      more: Schema.optional(
+        Schema.Struct({ cursor: Schema.String, label: Schema.String, loading: Schema.Boolean }),
+      ),
       actions: Schema.Array(
         Schema.Struct({
           action: Schema.Literals(["resolve", "unresolve", "fix", "chat"]),
@@ -318,6 +322,7 @@ export type DiffThreadAnnotation = typeof DiffThreadAnnotation.Type;
 export type ReviewDiffEvent =
   | { readonly _tag: "Gutter"; readonly range: PierreLineRange }
   | { readonly _tag: "Selected"; readonly range: PierreLineRange }
+  | { readonly _tag: "LoadMoreComments"; readonly threadId: string; readonly cursor: string }
   | {
       readonly _tag: "ThreadAction";
       readonly threadId: string;
@@ -372,6 +377,19 @@ function annotationElement(
         body.textContent = comment.body;
         row.append(author, body);
         card.appendChild(row);
+      }
+      const more = thread.more;
+      if (more !== undefined) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.disabled = more.loading;
+        button.className =
+          "mt-2 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
+        button.textContent = more.label;
+        button.addEventListener("click", () =>
+          emit({ _tag: "LoadMoreComments", threadId: thread.id, cursor: more.cursor }),
+        );
+        card.appendChild(button);
       }
     }
     root.appendChild(card);
@@ -821,7 +839,7 @@ export interface ReviewLineEvent {
 }
 
 const lineEvent = (event: ReviewDiffEvent) =>
-  event._tag === "ThreadAction"
+  event._tag === "ThreadAction" || event._tag === "LoadMoreComments"
     ? Result.failVoid
     : Result.succeed<ReviewLineEvent>({ range: event.range, selected: event._tag === "Selected" });
 

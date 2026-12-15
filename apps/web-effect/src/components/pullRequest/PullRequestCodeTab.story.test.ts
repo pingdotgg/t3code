@@ -541,3 +541,96 @@ it.effect(
       assert.strictEqual(s.model.files.find((file) => file.path === "src/big.json")?.patch, "");
     }),
 );
+
+it.effect("an inline review card counts its comments and loads more a page at a time", () =>
+  Effect.gen(function* () {
+    const reference = {
+      environmentId: EnvironmentId.make("memory"),
+      projectId: ProjectId.make("proj-1"),
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 142,
+    };
+    const thread = {
+      id: "thread-1",
+      path: "src/a.ts",
+      line: 2,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "c1",
+          author: { login: "r", name: null, avatarUrl: null },
+          body: "Hi",
+          createdAt: "2026-09-01T00:00:00Z",
+          url: null,
+        },
+      ],
+      commentCount: 2,
+      nextCommentsCursor: "page-2",
+    };
+    const s = yield* HtmlScene.make(PullRequestCodeTab, {
+      reference,
+      theme: "dark",
+      headSha: null,
+      commits: [],
+      reviewThreads: [thread],
+      pendingComments: [],
+      canInlineComment: false,
+      canRangeComment: false,
+      canMarkViewed: false,
+    });
+    s.resolve(
+      LoadPullRequestDiff,
+      PullRequestCodeTabMessage.SucceededLoadDiff({
+        commit: null,
+        patch: PATCH,
+        truncated: false,
+        nextCursor: null,
+        append: false,
+      }),
+    );
+    const card = {
+      id: "thread-1",
+      resolved: false,
+      states: ["Open · 2 comments"],
+      comments: [{ author: "r", body: "Hi" }],
+      more: { cursor: "page-2", loading: false, label: "Load more comments" },
+      actions: [{ action: "fix" as const, label: "Fix in a thread" }],
+    };
+    s.expectMount(TrackCodeTop({ restore: null }))
+      .click(
+        Locator.inside(
+          HtmlLocator.role("region", { name: "src/a.ts" }),
+          HtmlLocator.role("button", { name: "Expand diff" }),
+        ),
+      )
+      .resolve(RememberCodePlace, Component.noop)
+      .expectMount(
+        RenderAnnotatedReviewDiff({
+          fileName: "src/a.ts",
+          diffStr: PATCH,
+          theme: "dark",
+          diffStyle: "unified",
+          wrap: true,
+          commentable: true,
+          contents: { ...reference, commit: null, previousPath: null },
+          annotations: [{ side: "additions", lineNumber: 2, threads: [card] }],
+        }),
+      )
+      .mounted(RenderAnnotatedReviewDiff, {
+        _tag: "LoadMoreComments",
+        threadId: "thread-1",
+        cursor: "page-2",
+      })
+      .emitted(
+        PullRequestCodeTabEvents.ForwardedToPanel({
+          message: PullRequestDetailPanelMessage.PressedLoadMoreReplies({
+            threadId: ReviewThreadId.make("thread-1"),
+            cursor: "page-2",
+          }),
+        }),
+      );
+  }),
+);
