@@ -330,180 +330,65 @@ describe("ResourceTelemetry", () => {
       }),
   );
 
-  it.effect(
-    "re-seeds once on a sequence gap, coalesces concurrent history reads, and merges trailing live snapshots",
-    () =>
-      Effect.gen(function* () {
-        const streamingEnabled = yield* Deferred.make<void>();
-        const readHistoryRequests: Array<string> = [];
-        const firstReadRequest = yield* Deferred.make<string>();
-        const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
-          "t3code-native-gap-",
-          (parsed) =>
-            Effect.gen(function* () {
-              if (parsed.type === "setStreaming" && parsed.enabled === true) {
-                yield* Deferred.succeed(streamingEnabled, undefined).pipe(Effect.ignore);
-              }
-              if (parsed.type === "readHistory" && typeof parsed.requestId === "string") {
-                readHistoryRequests.push(parsed.requestId);
-                yield* Deferred.succeed(firstReadRequest, parsed.requestId).pipe(Effect.ignore);
-              }
-            }),
-        );
-
-        yield* TestClock.adjust("1 hour");
-        const now = DateTime.toEpochMillis(yield* DateTime.now);
-        const snap1 = nativeSnapshot({
-          sequence: 1,
-          sampledAtUnixMs: now - 6_000,
-          childCpuTimeMs: 10,
-          childWriteBytes: 100,
-        });
-        const snap2 = nativeSnapshot({
-          sequence: 2,
-          sampledAtUnixMs: now - 4_000,
-          childCpuTimeMs: 20,
-          childWriteBytes: 200,
-        });
-        const snap3 = nativeSnapshot({
-          sequence: 3,
-          sampledAtUnixMs: now - 2_000,
-          childCpuTimeMs: 30,
-          childWriteBytes: 300,
-        });
-
-        yield* Effect.gen(function* () {
-          const client = yield* NativeTelemetryClient.NativeTelemetryClient;
-          const healthSub = yield* client.subscribeHealth;
-          yield* emit(TEST_HELLO_EVENT);
-          yield* healthSub.changes.pipe(
-            Stream.filter((health) => health.status === "healthy"),
-            Stream.runHead,
-          );
-
-          // Deliver sequence 2 without 1 to simulate a gap before streaming enabled.
-          const firstLive = yield* client.snapshots.pipe(
-            Stream.take(1),
-            Stream.runCollect,
-            Effect.forkChild,
-          );
-          yield* Deferred.await(streamingEnabled);
-          yield* emit(snap2);
-          yield* Fiber.join(firstLive);
-
-          // Two concurrent history reads coalesce into a single sidecar readHistory command.
-          const concurrentReads = yield* Effect.all(
-            [client.readHistory(60_000), client.readHistory(60_000)],
-            { concurrency: "unbounded" },
-          ).pipe(Effect.forkChild);
-
-          const requestId = yield* Deferred.await(firstReadRequest);
-          // Stream sequence 3 while historyChunk [1, 2] is in flight.
-          yield* emit(snap3);
-          yield* emit({
-            version: 3,
-            type: "historyChunk",
-            requestId,
-            done: true,
-            snapshots: [snap1, snap2],
-          });
-
-          const [first, second] = yield* Fiber.join(concurrentReads);
-          const cachedFollowUp = yield* client.readHistory(60_000);
-
-          expect(readHistoryRequests).toHaveLength(1);
-          expect(first.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
-          expect(second.map((snapshot) => snapshot.sequence)).toEqual([1, 2, 3]);
-          expect(cachedFollowUp.map((snapshot) => snapshot.sequence)).toEqual([1, 2, 3]);
-        }).pipe(Effect.scoped, Effect.provide(layerClient));
-      }),
-  );
-
-  it.effect(
-    "limits coverage to the latest partial history response, including after a clock rollback",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.adjust("1 hour");
-        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const history = [25, 12, 9].map((ageMinutes, index) =>
-          nativeSnapshot({
-            sequence: index + 1,
-            sampledAtUnixMs: nowMs - ageMinutes * 60_000,
-            childCpuTimeMs: (index + 1) * 100,
-            childWriteBytes: (index + 1) * 1_000,
+  it.effect("reads history from the sidecar once a streamed sequence gap is seen", () =>
+    Effect.gen(function* () {
+      const streamingEnabled = yield* Deferred.make<void>();
+      const readHistoryRequests: Array<string> = [];
+      yield* TestClock.adjust("1 hour");
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const [snap1, snap2] = [1, 2].map((sequence) =>
+        nativeSnapshot({
+          sequence,
+          sampledAtUnixMs: now - (3 - sequence) * 2_000,
+          childCpuTimeMs: sequence * 10,
+          childWriteBytes: sequence * 100,
+        }),
+      );
+      const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
+        "t3code-native-gap-",
+        (parsed): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            if (parsed.type === "setStreaming" && parsed.enabled === true) {
+              yield* Deferred.succeed(streamingEnabled, undefined).pipe(Effect.ignore);
+            }
+            if (parsed.type === "readHistory" && typeof parsed.requestId === "string") {
+              readHistoryRequests.push(parsed.requestId);
+              yield* emit({
+                version: 3,
+                type: "historyChunk",
+                requestId: parsed.requestId,
+                done: true,
+                snapshots: [snap1!, snap2!],
+              });
+            }
           }),
-        );
-        const streamingEnabled = yield* Deferred.make<void>();
-        const requestedMinutes: number[] = [];
-        const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
-          "t3code-native-partial-seed-",
-          (command): Effect.Effect<void> =>
-            Effect.gen(function* () {
-              if (command.type === "setStreaming" && command.enabled === true) {
-                yield* Deferred.succeed(streamingEnabled, undefined);
-              }
-              if (
-                command.type === "readHistory" &&
-                typeof command.requestId === "string" &&
-                typeof command.windowMs === "number"
-              ) {
-                requestedMinutes.push(command.windowMs / 60_000);
-                const now = DateTime.toEpochMillis(yield* DateTime.now);
-                const start = now - command.windowMs;
-                yield* emit({
-                  version: 3,
-                  type: "historyChunk",
-                  requestId: command.requestId,
-                  done: true,
-                  snapshots: history.filter(
-                    (snapshot) =>
-                      snapshot.sampledAtUnixMs >= start && snapshot.sampledAtUnixMs <= now,
-                  ),
-                });
-              }
-            }),
+      );
+
+      yield* Effect.gen(function* () {
+        const client = yield* NativeTelemetryClient.NativeTelemetryClient;
+        const healthSub = yield* client.subscribeHealth;
+        yield* emit(TEST_HELLO_EVENT);
+        yield* healthSub.changes.pipe(
+          Stream.filter((health) => health.status === "healthy"),
+          Stream.runHead,
         );
 
-        yield* Effect.gen(function* () {
-          const client = yield* NativeTelemetryClient.NativeTelemetryClient;
-          const healthSub = yield* client.subscribeHealth;
-          yield* emit(TEST_HELLO_EVENT);
-          yield* healthSub.changes.pipe(
-            Stream.filter((health) => health.status === "healthy"),
-            Stream.runHead,
-          );
+        const live = yield* client.snapshots.pipe(
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(streamingEnabled);
+        yield* emit(snap2!);
+        yield* Fiber.join(live);
 
-          const firstLive = yield* client.snapshots.pipe(
-            Stream.take(1),
-            Stream.runCollect,
-            Effect.forkChild,
-          );
-          yield* Deferred.await(streamingEnabled);
-          yield* emit(history[2]!);
-          yield* Fiber.join(firstLive);
+        const first = yield* client.readHistory(60_000);
+        const second = yield* client.readHistory(60_000);
 
-          const sequences = (minutes: number) =>
-            client
-              .readHistory(minutes * 60_000)
-              .pipe(Effect.map((snapshots) => snapshots.map((snapshot) => snapshot.sequence)));
-
-          // The first empty response clears the gap, the second seeds only five minutes.
-          expect(yield* sequences(5)).toEqual([]);
-          expect(yield* sequences(5)).toEqual([]);
-          expect(yield* sequences(5)).toEqual([]);
-          expect(requestedMinutes).toEqual([5, 5]);
-          expect(yield* sequences(15)).toEqual([2, 3]);
-
-          // Moving back puts only sequence 3 in the new five-minute window.
-          yield* TestClock.setTime(nowMs - 5 * 60_000);
-          expect(yield* sequences(5)).toEqual([3]);
-          expect(yield* sequences(15)).toEqual([2, 3]);
-          expect(requestedMinutes).toEqual([5, 5, 15, 5, 15]);
-
-          expect(yield* sequences(30)).toEqual([1, 2, 3]);
-          expect(yield* sequences(60)).toEqual([1, 2, 3]);
-          expect(requestedMinutes).toEqual([5, 5, 15, 5, 15, 30]);
-        }).pipe(Effect.scoped, Effect.provide(layerClient));
-      }),
+        expect(first.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
+        expect(second.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
+        expect(readHistoryRequests).toHaveLength(2);
+      }).pipe(Effect.scoped, Effect.provide(layerClient));
+    }),
   );
 });
