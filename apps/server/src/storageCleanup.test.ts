@@ -412,6 +412,8 @@ const cleanupFixture = (
     let remoteListCalls = 0;
     let primaryRemoteCalls = 0;
     let integratedBranchChecks = 0;
+    let branchChangedChecks = 0;
+    let localChangesChecks = 0;
     const worktreeListCalls: Array<string> = [];
     let snapshotReads = 0;
     let onSnapshotRead: Effect.Effect<void> = Effect.void;
@@ -518,6 +520,9 @@ const cleanupFixture = (
             gitInspections++;
             if (input.operation === "StorageCleanup.listRemotes") remoteListCalls++;
             if (input.operation === "StorageCleanup.integratedBranch") integratedBranchChecks++;
+            if (input.operation === "StorageCleanup.branchChanged" && input.args[0] === "rev-parse")
+              branchChangedChecks++;
+            if (input.operation === "StorageCleanup.localChanges") localChangesChecks++;
             if (input.args[0] === "status") statusCommands++;
             // Inject the edit after cleanup's inspections, just before removal checks status.
             if (editBeforeRemoval && input.args.includes("--porcelain"))
@@ -897,6 +902,8 @@ const cleanupFixture = (
       remoteListCalls: () => remoteListCalls,
       primaryRemoteCalls: () => primaryRemoteCalls,
       integratedBranchChecks: () => integratedBranchChecks,
+      branchChangedChecks: () => branchChangedChecks,
+      localChangesChecks: () => localChangesChecks,
       worktreeListCalls: () => [...worktreeListCalls],
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
@@ -8417,6 +8424,113 @@ it.effect(
           outcome: "removed",
           reason: "No commits beyond the default branch",
         });
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+const detachedSharedWorkspaceFixture = () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW_MS);
+    const fixture = yield* cleanupFixture({
+      ...disabledCleanup,
+      worktreeUnchanged: true,
+      worktreeSettledAfterDays: 7,
+    });
+    yield* fixture.command(fixture.worktree, ["checkout", "--detach", "main"]);
+    const realWorktree = yield* fixture.fs.realPath(fixture.worktree);
+    const base = workspaceFixture();
+    const sharedWorkspace = {
+      ...base,
+      projectId: ProjectId.make("project-1"),
+      resources: [{ ...base.resources[0]!, checkoutRoot: realWorktree }],
+      bindings: [
+        {
+          ...base.bindings[0]!,
+          sourcePathAtBind: fixture.repo,
+          executionPath: realWorktree,
+          launchBranch: null,
+        },
+      ],
+    };
+    return { fixture, realWorktree, sharedWorkspace };
+  });
+
+it.effect(
+  "deduplicates Git checks across multiple idle threads sharing a detached-HEAD workspace group",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { fixture, realWorktree, sharedWorkspace } = yield* detachedSharedWorkspaceFixture();
+        const settledAt = at(-2 * 60 * 60 * 1_000);
+        fixture.setThreads(
+          [1, 2, 3, 4].map((index) =>
+            shell({
+              id: ThreadId.make(`shared-detached-${index}`),
+              branch: null,
+              worktreePath: realWorktree,
+              workspace: sharedWorkspace,
+              status: "completed",
+              settledAt,
+              updatedAt: settledAt,
+            }),
+          ),
+        );
+
+        const report = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(1);
+        expect(report.entries.some((entry) => entry.outcome === "removed")).toBe(true);
+        // One cached inspection across all four members plus one pre-removal check for detached HEAD.
+        expect(fixture.branchChangedChecks()).toBe(2);
+        expect(fixture.localChangesChecks()).toBe(1);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "skips Git checks for a detached-HEAD workspace group when any member thread is running",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { fixture, realWorktree, sharedWorkspace } = yield* detachedSharedWorkspaceFixture();
+        const settledAt = at(-2 * 60 * 60 * 1_000);
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("shared-detached-idle-1"),
+            branch: null,
+            worktreePath: realWorktree,
+            workspace: sharedWorkspace,
+            status: "completed",
+            settledAt,
+            updatedAt: settledAt,
+          }),
+          shell({
+            id: ThreadId.make("shared-detached-idle-2"),
+            branch: null,
+            worktreePath: realWorktree,
+            workspace: sharedWorkspace,
+            status: "completed",
+            settledAt,
+            updatedAt: settledAt,
+          }),
+          shell({
+            id: ThreadId.make("shared-detached-running"),
+            branch: null,
+            worktreePath: realWorktree,
+            status: "running",
+          }),
+        ]);
+
+        const report = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(0);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "worktree",
+            outcome: "kept",
+            reason: "Thread is running or has pending work",
+          }),
+        );
+        expect(fixture.branchChangedChecks()).toBe(0);
+        expect(fixture.localChangesChecks()).toBe(0);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
 );
