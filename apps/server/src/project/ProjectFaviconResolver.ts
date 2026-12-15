@@ -68,6 +68,11 @@ const FAVICON_CANDIDATES = [
   ".idea/icon.svg",
   "Resources/AppIcon.icns",
   "AppIcon.icns",
+  // SvelteKit serves `static/`; its template keeps the icon in `src/lib/assets/`.
+  "static/favicon.svg",
+  "static/favicon.ico",
+  "static/favicon.png",
+  "src/lib/assets/favicon.svg",
 ] as const;
 
 // Flutter's default favicon ranks below icons a project declares in its source.

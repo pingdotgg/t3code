@@ -115,6 +115,32 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
+    it.effect("finds SvelteKit favicons below the existing well-known paths", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+
+        const staticCwd = yield* makeTempDir;
+        yield* writeTextFile(staticCwd, "static/favicon.png", "png");
+        expect(yield* resolver.resolvePath(staticCwd)).toBe(
+          path.join(staticCwd, "static", "favicon.png"),
+        );
+
+        const templateCwd = yield* makeTempDir;
+        yield* writeTextFile(templateCwd, "src/lib/assets/favicon.svg", "<svg>svelte</svg>");
+        expect(yield* resolver.resolvePath(templateCwd)).toBe(
+          path.join(templateCwd, "src", "lib", "assets", "favicon.svg"),
+        );
+
+        const mixedCwd = yield* makeTempDir;
+        yield* writeTextFile(mixedCwd, "static/favicon.svg", "<svg>static</svg>");
+        yield* writeTextFile(mixedCwd, "public/favicon.ico", "ico");
+        expect(yield* resolver.resolvePath(mixedCwd)).toBe(
+          path.join(mixedCwd, "public", "favicon.ico"),
+        );
+      }),
+    );
+
     it.effect("resolves an icon declared in web/index.html from web/public", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
