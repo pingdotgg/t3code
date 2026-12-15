@@ -527,6 +527,16 @@ function isCodexThreadNotFoundError(error: unknown): boolean {
   );
 }
 
+// Archiving moves the rollout out of Codex's session index, so archiving an
+// already-archived thread (after a server restart, say) answers this way.
+function isCodexRolloutNotFoundError(error: unknown): boolean {
+  return (
+    isCodexAppServerRequestError(error) &&
+    error.code === -32600 &&
+    error.errorMessage.startsWith("no rollout found for thread id")
+  );
+}
+
 function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
   return seconds === null || seconds === undefined
     ? DateTime.nowUnsafe()
@@ -9980,7 +9990,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
+                yield* client
+                  .request("thread/archive", { threadId: nativeThreadId })
+                  .pipe(Effect.catchIf(isCodexRolloutNotFoundError, () => Effect.void));
                 loadedConfig.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);

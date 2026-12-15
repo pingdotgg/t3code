@@ -2892,6 +2892,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("treats archiving an already-archived thread as archived", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-archive-already-archived",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "thread/archive"
+              ? Effect.fail(
+                  codexRpcError(
+                    method,
+                    -32600,
+                    `no rollout found for thread id ${(params as { readonly threadId: string }).threadId}`,
+                  ),
+                )
+              : fallback(),
+        },
+      });
+      yield* harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports a thread another Codex client is writing to as in use", () =>
     Effect.gen(function* () {
       const { thread, nativeThreadId } = yield* openCodexHarness({
