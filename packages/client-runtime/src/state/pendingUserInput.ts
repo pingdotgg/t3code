@@ -40,6 +40,18 @@ function resolvePendingUserInputOptionValue(
     : null;
 }
 
+/**
+ * Typed text on a multi-select question is a note sent after the checked options, so typing
+ * and checking do not clear each other. Adapters read entries that name no option as free text.
+ */
+export function pendingUserInputTakesNote(question: PendingUserInputQuestion): boolean {
+  return (
+    question.multiSelect === true &&
+    question.allowCustomAnswer !== false &&
+    question.initialAnswer === undefined
+  );
+}
+
 /** The draft's selections that name an offered option, deduplicated, in selection order. */
 export function normalizeSelectedOptionValues(
   question: PendingUserInputQuestion,
@@ -75,6 +87,16 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
+  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  if (pendingUserInputTakesNote(question) && customAnswer !== null) {
+    return selectedOptionValues.length === 0
+      ? selectionsRequired
+        ? null
+        : customAnswer
+      : selectedOptionValues.length >= (question.minSelections ?? 1)
+        ? [...selectedOptionValues, customAnswer]
+        : null;
+  }
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
     return customAnswer;
   }
@@ -82,7 +104,6 @@ export function resolvePendingUserInputAnswer(
     return "";
   }
 
-  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   const fallback =
     customAnswer ??
     (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
@@ -108,7 +129,8 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
+    !pendingUserInputTakesNote(question) &&
+    (question.initialAnswer !== undefined || customAnswer.trim().length > 0)
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   return {
@@ -122,7 +144,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    question.allowCustomAnswer !== false &&
+    !pendingUserInputTakesNote(question) &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -156,7 +182,7 @@ export function togglePendingUserInputOptionSelection(
       : [...selectedOptionValues, resolvedOptionValue];
 
     return {
-      customAnswer: "",
+      customAnswer: pendingUserInputTakesNote(question) ? (draft?.customAnswer ?? "") : "",
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),
