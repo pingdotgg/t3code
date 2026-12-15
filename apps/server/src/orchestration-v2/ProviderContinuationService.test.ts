@@ -107,6 +107,38 @@ const makeGuard = Effect.fnUntraced(function* () {
 });
 
 describe("ProviderContinuationService", () => {
+  it.effect.each(["message_text", "adapter_buffered"] as const)(
+    "dispatches a %s voice request as the user's own message",
+    (delivery) =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const committed = yield* awaitEvent(
+          (event) => event.type === "message.updated" && event.threadId === threadId,
+        );
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "run the tests",
+          delivery,
+          origin: "voice",
+        });
+        yield* Fiber.join(committed);
+        const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+          threadId,
+        );
+        const message = projection.messages[0]!;
+        assert.equal(message.role, "user");
+        assert.equal(
+          message.creationSource,
+          delivery === "adapter_buffered" ? "provider" : "server",
+        );
+        assert.equal(message.text, "run the tests");
+        assert.isUndefined(message.notification);
+      }).pipe(Effect.provide(harnessLayer(`continuation-voice-${delivery}`)), Effect.scoped),
+  );
+
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);

@@ -741,6 +741,108 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   };
 });
 
+describe("CodexAdapter voice conversations", () => {
+  it.effect.each(["request", "realtime"] as const)(
+    "only displays intentional voice errors from a %s failure",
+    (failure) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          client: {
+            onRequest: (method, params, controller, fallback) => {
+              if (method !== "thread/realtime/start") return fallback();
+              if (failure === "request")
+                return Effect.fail(codexRpcError(method, -32603, "private protocol payload"));
+              return controller.emitNotification("thread/realtime/error", {
+                threadId: (params as { threadId: string }).threadId,
+                message: "Voice service is unavailable",
+              });
+            },
+          },
+        });
+        const error = yield* harness.session.startVoiceSession!({
+          providerThread: thread.currentProviderThread(),
+          offerSdp: "v=offer\r\n",
+        }).pipe(Stream.runDrain, Effect.flip);
+        assert.equal(error._tag, "ProviderAdapterProtocolError");
+        if (error._tag === "ProviderAdapterProtocolError")
+          assert.equal(
+            error.detail,
+            failure === "request" ? "Voice conversation failed." : "Voice service is unavailable",
+          );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["completed", "interrupted"] as const)(
+    "executes a voice request exactly once when its native turn is %s",
+    (status) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        const { harness, thread, controller, continuationSignal, nativeThreadId } =
+          yield* openCodexHarness({
+            client: {
+              onRequest: (method, _params, _controller, fallback) =>
+                method === "thread/realtime/start"
+                  ? Deferred.succeed(started, undefined)
+                  : fallback(),
+              onTurnInterrupt: () => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
+            },
+          });
+        const call = yield* harness.session.startVoiceSession!({
+          providerThread: thread.currentProviderThread(),
+          offerSdp: "v=offer\r\n",
+        }).pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(started);
+        const turn = { threadId: nativeThreadId(), turnId: "voice-race" };
+        yield* controller.emitTurnStarted(turn);
+        yield* controller.emitItem({
+          ...turn,
+          phase: "started",
+          item: {
+            type: "userMessage",
+            id: "voice-input",
+            content: [
+              {
+                type: "text",
+                text: "<realtime_delegation><input>Run the tests</input></realtime_delegation>",
+                text_elements: [],
+              },
+            ],
+          },
+        });
+        yield* Deferred.await(interrupted);
+        if (status === "completed") {
+          yield* controller.emitAgentText({ ...turn, text: "All tests passed." });
+          yield* Fiber.interrupt(call);
+        }
+        yield* controller.completeTurn({ ...turn, status });
+        const request = yield* Queue.take(continuationSignal);
+        assert.equal(request.origin, "voice");
+        assert.equal(request.detail, "Run the tests");
+        assert.equal(
+          request.delivery,
+          status === "completed" ? "adapter_buffered" : "message_text",
+        );
+        const messageId = request.messageId!;
+        const { terminal } = yield* thread.turn(request.detail!, { messageId });
+        assert.equal(terminal.status, "completed");
+        if (status === "completed") {
+          assert.equal(assistantMessages(harness).at(-1)?.message.text, "All tests passed.");
+          yield* thread.startTurn(request.detail!, { messageId }).pipe(Effect.flip);
+          const reconnected = yield* openCodexHarness();
+          yield* reconnected.thread.startTurn(request.detail!, { messageId }).pipe(Effect.flip);
+          assert.isFalse(
+            reconnected.controller.requests().some((item) => item.method === "turn/start"),
+          );
+        }
+        assert.lengthOf(
+          controller.requests().filter((item) => item.method === "turn/start"),
+          status === "completed" ? 0 : 1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});
+
 describe("CodexAdapter session lifecycle & initialize", () => {
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {

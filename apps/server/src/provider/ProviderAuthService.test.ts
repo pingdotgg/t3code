@@ -104,6 +104,7 @@ function makeTestSessionManager(
     otherWorkingThreads: () => Effect.succeed([]),
     forgetLoadedProviderThread: () => Effect.void,
     subscribePromptSuggestion: () => Stream.empty,
+    startVoiceSession: () => Stream.empty,
   });
 }
 

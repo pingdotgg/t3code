@@ -3,13 +3,17 @@ import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-i
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
 import {
   acquireAudioSession,
+  createAudioPlaybackSession,
   activateAudioSession,
   isAudioSessionOwner,
   releaseAudioSession,
 } from "../../lib/audioSession";
 
+import type { AudioMode } from "expo-audio";
+import { setVoiceAudioActive } from "../voice-mode/voiceAudio";
+
 const audio = vi.hoisted(() => ({
-  setMode: vi.fn(async (_mode: unknown) => {}),
+  setMode: vi.fn(async (_mode: Partial<AudioMode>) => {}),
   setActive: vi.fn(async (_active: boolean) => {}),
 }));
 vi.mock("expo-audio", () => ({
@@ -403,4 +407,57 @@ describe("global voice input", () => {
       vi.useRealTimers();
     }
   });
+});
+
+it("finishes the previous voice call release before activating its successor", async ({
+  onTestFinished,
+}) => {
+  let recording = true;
+  let holdRelease = false;
+  let currentMode: Partial<AudioMode> = {};
+  const releaseStarted = Promise.withResolvers<void>();
+  const finishRelease = Promise.withResolvers<void>();
+  onTestFinished(() => {
+    audio.setMode.mockReset();
+  });
+  audio.setMode.mockImplementation(async (mode) => {
+    if (mode.allowsRecording === false && holdRelease) {
+      releaseStarted.resolve();
+      await finishRelease.promise;
+    }
+    recording = mode.allowsRecording === true;
+    currentMode = { ...currentMode, ...mode };
+  });
+  await setVoiceAudioActive(true);
+  const player = { play: vi.fn(), pause: vi.fn() };
+  const playback = createAudioPlaybackSession(player);
+  await playback.play();
+  expect(player.play).not.toHaveBeenCalled();
+  playback.pause();
+  expect(recording).toBe(true);
+  holdRelease = true;
+  const release = setVoiceAudioActive(false);
+  await releaseStarted.promise;
+  const successor = setVoiceAudioActive(true);
+  finishRelease.resolve();
+  await Promise.all([release, successor]);
+  expect(recording).toBe(true);
+  audio.setMode.mockRejectedValueOnce(new Error("release failed"));
+  await expect(setVoiceAudioActive(false)).rejects.toThrow("release failed");
+  await setVoiceAudioActive(true);
+  expect(recording).toBe(true);
+  await setVoiceAudioActive(false);
+  expect.soft(currentMode).toEqual({
+    allowsRecording: false,
+    playsInSilentMode: true,
+    interruptionMode: "mixWithOthers",
+    shouldPlayInBackground: false,
+  });
+  const onCancel = vi.fn();
+  audio.setMode.mockRejectedValueOnce(new Error("activation failed"));
+  await expect(setVoiceAudioActive(true, onCancel)).rejects.toThrow("activation failed");
+  expect.soft(onCancel).toHaveBeenCalled();
+  await playback.play();
+  expect.soft(player.play).toHaveBeenCalledOnce();
+  playback.pause();
 });

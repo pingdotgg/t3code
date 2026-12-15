@@ -8322,7 +8322,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8331,7 +8335,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13528,7 +13536,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15179,7 +15197,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15211,10 +15236,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15892,7 +15931,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23417,5 +23465,30 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
+  ],
+  "e0587bbec55de44f": "Röstsamtalet har flyttats till ett annat fönster eller en annan enhet.",
+  "3c8aa837223a0d3a": "Röstsamtalet har avslutats.",
+  "dcd5cf44ea41835c": ["Röstsamtalet har avslutats: ", ["_gt_1"], "."],
+  "d8b3760b9675b6d7": "Åtkomst till mikrofonen nekades.",
+  "e6a2290123ca60a0": "Ingen mikrofon hittades.",
+  "7856b6948aa7961b": "Röstsamtalet misslyckades.",
+  "20aa80a9ea729073": "Leverantörssessionen körs inte längre. Skicka ett meddelande först.",
+  "f9e2186b2d379f76": "Starta röstsamtal",
+  "6b3710c78195e8f1": "Stoppa röstsamtal",
+  "e99496a03d25907b": "Slå på mikrofonen",
+  "8907af7c99c1dfbf": "Stäng av mikrofonen",
+  "04d009b65d979dc5": "Röstsamtalet avslutades",
+  "d0e3a3e536618964": "Det gick inte att starta röstsamtalet",
+  "1f743ee23a0ec5ed": "Talar",
+  "ef84de1d6d09d9da": "Mikrofonen avstängd",
+  "4b4632be2c36ce9f": "Röstanslutning upprättad",
+  "d559881bdc13d8ab": "Ansluter röstsamtal…",
+  "925f5131f24bb630": "Mikrofonnivå",
+  "c4f0185846cb114c": "Högtalarnivå",
+  "fa081cfca6657e83": "Slå på ljudet",
+  "fdacfa462e6fa207": "Stäng av ljudet",
+  "a7e0dc43e1c57d68": "Stoppa röstsamtalet",
+  "1851513e3e9efa4e": "Starta ett röstsamtal",
+  "73b46700d89bcb02": "Röst: Starta eller avsluta samtal",
+  "060e3a33cfb25dc9": "Röst: Slå på eller av mikrofonen"
 }

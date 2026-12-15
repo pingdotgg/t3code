@@ -234,7 +234,9 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
 const microphonePermission =
-  "Allow T3 Code to use your microphone for voice input and video recording.";
+  "Allow T3 Code to use your microphone for voice input, voice conversations and video recording.";
+const cameraPermission =
+  "Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.";
 
 const config: ExpoConfig = {
   name: variant.appName,
@@ -317,8 +319,11 @@ const config: ExpoConfig = {
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
-    // expo-sensors declares this for its pedometer, which the app does not use.
-    blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+    // The app uses neither expo-sensors' pedometer nor WebRTC screen sharing.
+    blockedPermissions: [
+      "android.permission.ACTIVITY_RECOGNITION",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+    ],
     intentFilters: [
       {
         action: "VIEW",
@@ -415,11 +420,13 @@ const config: ExpoConfig = {
         enableBackgroundRecording: false,
       },
     ],
+    // Voice conversations run over WebRTC. Pass both usage strings so its
+    // plugin cannot fall back to generic ones.
+    ["@config-plugins/react-native-webrtc", { cameraPermission, microphonePermission }],
     [
       "expo-camera",
       {
-        cameraPermission:
-          "Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.",
+        cameraPermission,
         microphonePermission,
         barcodeScannerEnabled: true,
         recordAudioAndroid: true,

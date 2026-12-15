@@ -23,6 +23,20 @@ function setup(input: {
   };
 }
 
+it("keeps call audio processing when the preferred microphone disconnects", async () => {
+  const getUserMedia = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException("Disconnected", "OverconstrainedError"))
+    .mockResolvedValue({} as MediaStream);
+  using _env = setup({ getUserMedia });
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  await requestMicrophone("headset", undefined, audio);
+  expect(getUserMedia.mock.calls).toEqual([
+    [{ audio: { ...audio, deviceId: { exact: "headset" } } }],
+    [{ audio }],
+  ]);
+});
+
 it.each(["NotFoundError"])("reopens the Linux desktop microphone once after %s", async (name) => {
   const stream = {} as MediaStream;
   const getUserMedia = vi

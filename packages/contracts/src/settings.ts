@@ -770,6 +770,37 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
+// Matches thread/realtime/listVoices.v3. Omit the voice to keep Codex's configured default.
+const CODEX_VOICE_OPTIONS = [
+  { value: "", label: "Codex default" },
+  { value: "cove", label: "Cove" },
+  { value: "juniper", label: "Juniper" },
+  { value: "maple", label: "Maple" },
+  { value: "spruce", label: "Spruce" },
+  { value: "ember", label: "Ember" },
+  { value: "vale", label: "Vale" },
+  { value: "breeze", label: "Breeze" },
+  { value: "arbor", label: "Arbor" },
+  { value: "sol", label: "Sol" },
+  { value: "marin", label: "Marin" },
+  { value: "aube", label: "Aube" },
+  { value: "bubbie", label: "Bubbie" },
+  { value: "haetsal", label: "Haetsal" },
+  { value: "hanul", label: "Hanul" },
+  { value: "himari", label: "Himari" },
+  { value: "leher", label: "Leher" },
+  { value: "miko", label: "Miko" },
+  { value: "neer", label: "Neer" },
+  { value: "porto", label: "Porto" },
+  { value: "rindo", label: "Rindo" },
+  { value: "rio", label: "Rio" },
+  { value: "rivage", label: "Rivage" },
+  { value: "selva", label: "Selva" },
+  { value: "sonna", label: "Sonna" },
+  { value: "tinta", label: "Tinta" },
+  { value: "viola", label: "Viola" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+
 export const CodexSettings = makeProviderSettingsSchema(
   {
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
@@ -820,9 +851,21 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    voice: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Voice",
+        description: "Voice used by voice conversations. Applies to the next conversation.",
+        providerSettingsForm: {
+          control: "select",
+          options: CODEX_VOICE_OPTIONS,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "voice"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;

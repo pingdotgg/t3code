@@ -8072,7 +8072,13 @@
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
   "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
-  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Aguardando você · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Precisa de você",
   "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
@@ -13619,7 +13625,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
@@ -14281,5 +14294,23 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "e0587bbec55de44f": "A conversa por voz foi transferida para outra janela ou dispositivo.",
+  "3c8aa837223a0d3a": "A conversa por voz foi encerrada.",
+  "dcd5cf44ea41835c": ["A conversa por voz foi encerrada: ", ["_gt_1"], "."],
+  "d8b3760b9675b6d7": "O acesso ao microfone foi negado.",
+  "e6a2290123ca60a0": "Nenhum microfone foi encontrado.",
+  "7856b6948aa7961b": "A conversa por voz falhou.",
+  "20aa80a9ea729073": "A sessão do provedor não está mais ativa. Envie uma mensagem primeiro.",
+  "ceb0119df74115a6": "Encerrar conversa por voz",
+  "f9e2186b2d379f76": "Iniciar conversa por voz",
+  "077f9ec884e17e9e": "Ativar microfone",
+  "7777229329a92acb": "Silenciar microfone",
+  "10613a628ecb5add": "Falha no áudio da conversa",
+  "a693c6ef47cbe77b": "Não foi possível ativar o áudio.",
+  "1c4e8f979f5fe1f0": "Ouvindo",
+  "1f743ee23a0ec5ed": "Falando",
+  "ef84de1d6d09d9da": "Silenciado",
+  "28b6d58a3047819c": "Falha na conversa por voz",
+  "04d009b65d979dc5": "Conversa por voz encerrada"
 }
