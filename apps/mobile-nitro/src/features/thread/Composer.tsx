@@ -629,6 +629,9 @@ export function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  // The suggestion showing when a message went out. The thread looks idle until its new run
+  // arrives, so this hides the last run's suggestion until then or until the send fails.
+  const [sentOverSuggestion, setSentOverSuggestion] = useState<string | null>(null);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -883,6 +886,7 @@ export function Composer(props: {
   const canSendDictation =
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
+  if (sentOverSuggestion !== null && controls?.busy === true) setSentOverSuggestion(null);
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
@@ -1091,6 +1095,7 @@ export function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
+    setSentOverSuggestion(props.run?.promptSuggestion ?? null);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
@@ -1108,8 +1113,10 @@ export function Composer(props: {
         : result._tag === "Failure"
           ? failureText(result.cause)
           : null;
-    if (failure !== null) reviewComments.restore();
-    else {
+    if (failure !== null) {
+      reviewComments.restore();
+      setSentOverSuggestion(null);
+    } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
@@ -1165,7 +1172,8 @@ export function Composer(props: {
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
-    !freshSession
+    !freshSession &&
+    props.run?.promptSuggestion !== sentOverSuggestion
       ? (props.run?.promptSuggestion ?? null)
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
