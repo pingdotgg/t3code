@@ -15,6 +15,7 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExtensionService from "./ExtensionService.ts";
 
 const unexpectedHostOperation = async () => {
@@ -24,11 +25,12 @@ const unexpectedHostOperation = async () => {
 };
 
 const dependencies = Layer.mergeAll(
-  Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({ awaitCommandReady: Effect.void }),
-  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-    latestApplicationSequence: Effect.succeed(0),
-    streamApplicationEvents: () => Stream.never,
+  Layer.succeed(ServerRuntimeStartup.ServerRuntimeStartup, {
+    awaitCommandReady: Effect.void,
+    markHttpListening: Effect.void,
+    enqueueCommand: (effect) => effect,
   }),
+  OrchestrationEventStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
 );
 
 it.layer(NodeServices.layer)("extension development guidance", (it) => {
@@ -147,19 +149,7 @@ it.live("publishes disable and uninstall changes to every connected client", () 
             launch: async () => ({ command: executable, args: [worker] }),
             installPackage: unexpectedHostOperation,
             hostCall: unexpectedHostOperation,
-          }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-                  awaitCommandReady: Effect.void,
-                }),
-                Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-                  latestApplicationSequence: Effect.succeed(0),
-                  streamApplicationEvents: () => Stream.never,
-                }),
-              ),
-            ),
-          ),
+          }).pipe(Layer.provide(dependencies)),
         ),
       ),
     );

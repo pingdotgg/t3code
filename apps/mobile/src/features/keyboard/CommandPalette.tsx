@@ -77,6 +77,7 @@ import { useStartTriage } from "../triage/useStartTriage";
 import { useNewTaskFlow } from "../threads/new-task-flow-provider";
 import { useActiveNewTask } from "../../state/active-new-task";
 import {
+  commandPaletteExtensionTarget,
   filterCommandPaletteItems,
   nextPaletteIndex,
   type CommandPaletteItem,
@@ -308,13 +309,17 @@ export function CommandPalette(props: {
   const serverConfigs = useServerConfigs();
   const newTaskFlow = useNewTaskFlow();
   const activeNewTask = useActiveNewTask();
-  const draftProject = activeNewTask === null ? null : newTaskFlow.selectedProject;
-  const draftEnvironmentId =
-    activeNewTask === null
-      ? null
-      : (draftProject?.environmentId ?? newTaskFlow.stampedEnvironmentId);
-  const extensionEnvironmentId =
-    activeThreadRef?.environmentId ?? draftEnvironmentId ?? searchEnvironmentIds[0];
+  const {
+    onScreenEnvironmentId,
+    environmentId: extensionEnvironmentId,
+    threadId: extensionThreadId,
+    projectId: extensionProjectId,
+  } = commandPaletteExtensionTarget({
+    threadEnvironmentId: activeThreadRef?.environmentId,
+    thread: activeThread,
+    draft: activeNewTask === null ? null : newTaskFlow,
+    fallbackEnvironmentId: searchEnvironmentIds[0],
+  });
   const extensionSupported =
     extensionEnvironmentId &&
     serverConfigs.get(extensionEnvironmentId)?.environment.capabilities.extensions === true;
@@ -327,7 +332,7 @@ export function CommandPalette(props: {
   const startTriage = useStartTriage();
   const triageEnvironmentId = pickTriageEnvironment({
     // The route names the machine even before the thread shell loads.
-    onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
+    onScreen: onScreenEnvironmentId,
     connected: searchEnvironmentIds,
     supportsTriage: (environmentId) =>
       serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
@@ -618,18 +623,19 @@ export function CommandPalette(props: {
                 extensionEnvironmentId,
                 extension,
                 command,
-                activeThread
-                  ? { threadId: activeThread.id, projectId: activeThread.projectId }
-                  : draftProject
-                    ? { projectId: draftProject.id }
+                extensionThreadId
+                  ? { threadId: extensionThreadId, projectId: extensionProjectId }
+                  : extensionProjectId
+                    ? { projectId: extensionProjectId }
                     : undefined,
               ),
           });
       }
     return [...actions, ...projectItems, ...threadItems];
   }, [
-    draftProject,
     extensionEnvironmentId,
+    extensionThreadId,
+    extensionProjectId,
     extensions.data,
     invokeExtension,
     selectTab,

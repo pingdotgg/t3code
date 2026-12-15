@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Node filesystem and package installation boundary for trusted host extensions.
-import * as NodeFSP from "node:fs/promises";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
@@ -98,10 +98,10 @@ export class ExtensionRegistry {
 
   initialize(): Promise<void> {
     return this.exclusive(async () => {
-      await NodeFSP.mkdir(this.directory, { recursive: true });
+      await NodeFS.promises.mkdir(this.directory, { recursive: true });
       let raw: string;
       try {
-        raw = await NodeFSP.readFile(this.registryPath, "utf8");
+        raw = await NodeFS.promises.readFile(this.registryPath, "utf8");
       } catch (cause) {
         if (
           typeof cause === "object" &&
@@ -154,12 +154,12 @@ export class ExtensionRegistry {
   private async persist(entries = [...this.registrations.values()]) {
     const temp = `${this.registryPath}.${NodeCrypto.randomUUID()}.tmp`;
     try {
-      await NodeFSP.writeFile(temp, JSON.stringify(entries), {
+      await NodeFS.promises.writeFile(temp, JSON.stringify(entries), {
         mode: 0o600,
       });
-      await NodeFSP.rename(temp, this.registryPath);
+      await NodeFS.promises.rename(temp, this.registryPath);
     } catch (cause) {
-      await NodeFSP.rm(temp, { force: true });
+      await NodeFS.promises.rm(temp, { force: true });
       throw error("save", "registry", "storage-failed", cause);
     }
   }
@@ -167,7 +167,9 @@ export class ExtensionRegistry {
   private async readManifest(directory: string) {
     try {
       const manifest = decodeManifest(
-        JSON.parse(await NodeFSP.readFile(NodePath.join(directory, "t3-extension.json"), "utf8")),
+        JSON.parse(
+          await NodeFS.promises.readFile(NodePath.join(directory, "t3-extension.json"), "utf8"),
+        ),
       );
       for (const contributions of [
         manifest.commands,
@@ -197,9 +199,9 @@ export class ExtensionRegistry {
         if (!manifest.commands?.some((command) => command.id === item.command))
           throw new Error("Unknown status item command.");
       }
-      await NodeFSP.access(NodePath.resolve(directory, manifest.main));
+      await NodeFS.promises.access(NodePath.resolve(directory, manifest.main));
       for (const panel of manifest.panels ?? [])
-        await NodeFSP.access(NodePath.resolve(directory, panel.entry));
+        await NodeFS.promises.access(NodePath.resolve(directory, panel.entry));
       return manifest;
     } catch (cause) {
       throw error("manifest", directory, "invalid-manifest", cause);
@@ -210,9 +212,9 @@ export class ExtensionRegistry {
     if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:@[a-zA-Z0-9.*^~+<>=|-]+)?$/.test(source))
       throw error("install", source, "invalid-input");
     const stage = NodePath.join(this.directory, "packages", NodeCrypto.randomUUID());
-    await NodeFSP.mkdir(stage, { recursive: true });
+    await NodeFS.promises.mkdir(stage, { recursive: true });
     try {
-      await NodeFSP.writeFile(
+      await NodeFS.promises.writeFile(
         NodePath.join(stage, "package.json"),
         JSON.stringify({ private: true }),
       );
@@ -221,7 +223,7 @@ export class ExtensionRegistry {
       const name = source.replace(/@[^@/]+$/, "");
       return { directory: NodePath.join(stage, "node_modules", name), stage };
     } catch (cause) {
-      await NodeFSP.rm(stage, { recursive: true, force: true });
+      await NodeFS.promises.rm(stage, { recursive: true, force: true });
       throw error("install", source, "install-failed", cause);
     }
   }
@@ -232,7 +234,7 @@ export class ExtensionRegistry {
         sourceType === "npm"
           ? await this.npmPackage(source)
           : {
-              directory: await NodeFSP.realpath(source).catch((cause: unknown) => {
+              directory: await NodeFS.promises.realpath(source).catch((cause: unknown) => {
                 if (
                   typeof cause === "object" &&
                   cause !== null &&
@@ -268,7 +270,8 @@ export class ExtensionRegistry {
         this.changed();
         return this.list();
       } catch (cause) {
-        if (installed.stage) await NodeFSP.rm(installed.stage, { recursive: true, force: true });
+        if (installed.stage)
+          await NodeFS.promises.rm(installed.stage, { recursive: true, force: true });
         throw cause;
       }
     });
@@ -281,7 +284,7 @@ export class ExtensionRegistry {
     const storagePath = NodePath.join(this.directory, "storage", id);
     let host: ExtensionProcess | undefined;
     try {
-      await NodeFSP.mkdir(storagePath, { recursive: true });
+      await NodeFS.promises.mkdir(storagePath, { recursive: true });
       host = new ExtensionProcess({
         cwd: entry.directory,
         launch: await this.options.launch(this.lifecycleCancellation.signal),
@@ -356,7 +359,7 @@ export class ExtensionRegistry {
     const relative = NodePath.relative(NodePath.join(this.directory, "packages"), entry.directory);
     const stage = relative.split(NodePath.sep)[0];
     if (!stage || !/^[0-9a-f-]{36}$/.test(stage)) return;
-    await NodeFSP.rm(NodePath.join(this.directory, "packages", stage), {
+    await NodeFS.promises.rm(NodePath.join(this.directory, "packages", stage), {
       recursive: true,
       force: true,
     });
@@ -396,7 +399,8 @@ export class ExtensionRegistry {
               settings: this.validateSettings(manifest, previous.settings),
             };
           } catch (cause) {
-            if (installed) await NodeFSP.rm(installed.stage, { recursive: true, force: true });
+            if (installed)
+              await NodeFS.promises.rm(installed.stage, { recursive: true, force: true });
             throw cause;
           }
         }
@@ -520,7 +524,7 @@ export class ExtensionRegistry {
       throw error("panel", id, "not-running");
     const panel = entry.manifest.panels?.find((panel) => panel.id === panelId);
     if (!panel) throw error("panel", id, "not-found");
-    return await NodeFSP.readFile(NodePath.resolve(entry.directory, panel.entry), "utf8");
+    return await NodeFS.promises.readFile(NodePath.resolve(entry.directory, panel.entry), "utf8");
   }
 
   async publish(event: { type: string; data: unknown }) {

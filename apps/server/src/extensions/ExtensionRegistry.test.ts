@@ -2,8 +2,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ExtensionError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-// @effect-diagnostics nodeBuiltinImport:off -- Subprocess integration fixtures exercise the real unsandboxed host.
-import * as NodeFSP from "node:fs/promises";
+// oxlint-disable effecttsgo/node-builtin-import -- Subprocess fixtures exercise the real extension host and filesystem.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -14,20 +14,17 @@ import { ExtensionRegistry } from "./ExtensionRegistry.ts";
 
 const encodeExtensionError = Schema.encodeUnknownSync(Schema.toCodecJson(ExtensionError));
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const original = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...original, rename: vi.fn(original.rename) };
-});
-
 it.live(
   "persists lifecycle and settings, runs tools in a host process, and contains activation failures",
   () =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
       yield* Effect.promise(async () => {
-        const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-extension-"));
+        const directory = await NodeFS.promises.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), "t3-extension-"),
+        );
         const source = NodePath.join(directory, "example");
-        await NodeFSP.mkdir(source);
+        await NodeFS.promises.mkdir(source);
         const manifest = {
           id: "test.example",
           name: "Example",
@@ -51,12 +48,12 @@ it.live(
             },
           },
         };
-        await NodeFSP.writeFile(
+        await NodeFS.promises.writeFile(
           NodePath.join(source, "t3-extension.json"),
           JSON.stringify(manifest),
         );
-        await NodeFSP.writeFile(NodePath.join(source, "panel.html"), "<h1>Example</h1>");
-        await NodeFSP.writeFile(
+        await NodeFS.promises.writeFile(NodePath.join(source, "panel.html"), "<h1>Example</h1>");
+        await NodeFS.promises.writeFile(
           NodePath.join(source, "extension.mjs"),
           `export default {activate(context) {
     let received = 0;
@@ -200,7 +197,7 @@ it.live(
           });
           await restored.manage(manifest.id, "enable");
           expect(restored.list()[0]?.status).toBe("running");
-          await NodeFSP.writeFile(
+          await NodeFS.promises.writeFile(
             NodePath.join(source, "extension.mjs"),
             "export default {activate(){throw new Error('fixture-credential=secret-activation-value')}};",
           );
@@ -210,7 +207,7 @@ it.live(
           expect(logs.join("")).not.toContain("secret-activation-value");
           expect(logs.join("")).toContain("Activation failed (runtime-failed).");
           await restored.close();
-          await NodeFSP.writeFile(
+          await NodeFS.promises.writeFile(
             NodePath.join(source, "t3-extension.json"),
             JSON.stringify({ ...manifest, main: "fixture-credential=secret-load-value.mjs" }),
           );
@@ -225,10 +222,10 @@ it.live(
           expect(logs.join("")).toContain("Extension load failed (invalid-manifest).");
           await restored.manage(manifest.id, "uninstall");
           expect(restored.list()).toEqual([]);
-          expect(await NodeFSP.readFile(NodePath.join(source, "panel.html"), "utf8")).toContain(
-            "Example",
-          );
-          await NodeFSP.writeFile(
+          expect(
+            await NodeFS.promises.readFile(NodePath.join(source, "panel.html"), "utf8"),
+          ).toContain("Example");
+          await NodeFS.promises.writeFile(
             NodePath.join(source, "t3-extension.json"),
             JSON.stringify({ ...manifest, apiVersion: 99 }),
           );
@@ -241,7 +238,7 @@ it.live(
         } finally {
           await restored?.close();
           await registry.close();
-          await NodeFSP.rm(directory, { recursive: true, force: true });
+          await NodeFS.promises.rm(directory, { recursive: true, force: true });
         }
       });
     }),
@@ -251,7 +248,9 @@ it.live("updates managed packages transactionally and removes only their owned i
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     yield* Effect.promise(async () => {
-      const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-extension-npm-"));
+      const directory = await NodeFS.promises.mkdtemp(
+        NodePath.join(NodeOS.tmpdir(), "t3-extension-npm-"),
+      );
       let version = "1.0.0";
       let invalid = false;
       let broken = false;
@@ -267,8 +266,8 @@ it.live("updates managed packages transactionally and removes only their owned i
         log: () => {},
         installPackage: async (_source, stage) => {
           const destination = NodePath.join(stage, "node_modules", "test-extension");
-          await NodeFSP.mkdir(destination, { recursive: true });
-          await NodeFSP.writeFile(
+          await NodeFS.promises.mkdir(destination, { recursive: true });
+          await NodeFS.promises.writeFile(
             NodePath.join(destination, "t3-extension.json"),
             JSON.stringify({
               id: invalid ? "wrong.id" : "test.package",
@@ -292,13 +291,13 @@ it.live("updates managed packages transactionally and removes only their owned i
               panels: [{ id: "version", title: "Version", entry: "panel.html" }],
             }),
           );
-          await NodeFSP.writeFile(
+          await NodeFS.promises.writeFile(
             NodePath.join(destination, "main.mjs"),
             broken
               ? "export default {activate(){throw new Error('broken update')}};"
               : `export default {activate(context){context.registerCommand('version',()=>${JSON.stringify(version)});}};`,
           );
-          await NodeFSP.writeFile(NodePath.join(destination, "panel.html"), version);
+          await NodeFS.promises.writeFile(NodePath.join(destination, "panel.html"), version);
         },
       });
       try {
@@ -316,7 +315,7 @@ it.live("updates managed packages transactionally and removes only their owned i
           status: "running",
           manifest: { version: "1.0.0" },
         });
-        expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
+        expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
         invalid = false;
         broken = true;
         await expect(registry.manage("test.package", "update")).rejects.toMatchObject({
@@ -326,13 +325,14 @@ it.live("updates managed packages transactionally and removes only their owned i
           status: "running",
           manifest: { version: "1.0.0" },
         });
-        expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
+        expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
         broken = false;
         version = "1.1.0";
         const previousRuntime = registry.list()[0]?.runtimeId;
+        const rename = NodeFS.promises.rename;
         {
           using _failure = vi
-            .spyOn(NodeFSP, "rename")
+            .spyOn(NodeFS.promises, "rename")
             .mockRejectedValueOnce(new Error("disk failure"));
           await expect(registry.manage("test.package", "update")).rejects.toMatchObject({
             reason: "storage-failed",
@@ -350,19 +350,19 @@ it.live("updates managed packages transactionally and removes only their owned i
               input: { generation: "1.0.0" },
             }),
           ).toBe("1.0.0");
-          expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
+          expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toHaveLength(
+            1,
+          );
         }
 
         const persisting = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
         using _persistence = vi
-          .spyOn(NodeFSP, "rename")
+          .spyOn(NodeFS.promises, "rename")
           .mockImplementationOnce(async (from, to) => {
             persisting.resolve();
             await resume.promise;
-            const original =
-              await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
-            return original.rename(from, to);
+            return rename(from, to);
           });
         const updating = registry.manage("test.package", "update");
         try {
@@ -400,19 +400,17 @@ it.live("updates managed packages transactionally and removes only their owned i
           status: "running",
           manifest: { version: "1.1.0" },
         });
-        expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
+        expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toHaveLength(1);
         await registry.manage("test.package", "uninstall");
-        expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toEqual([]);
+        expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toEqual([]);
         await registry.install("test-extension@latest", "npm");
         const previous = registry.list()[0];
         broken = true;
         version = "1.2.0";
         {
-          const original =
-            await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
           using _rollback = vi
-            .spyOn(NodeFSP, "rename")
-            .mockImplementationOnce(original.rename)
+            .spyOn(NodeFS.promises, "rename")
+            .mockImplementationOnce(rename)
             .mockRejectedValueOnce(new Error("rollback disk failure"));
           await expect(registry.manage("test.package", "update")).rejects.toMatchObject({
             reason: "storage-failed",
@@ -430,17 +428,22 @@ it.live("updates managed packages transactionally and removes only their owned i
             }),
           ).toBe("1.1.0");
           const persisted = JSON.parse(
-            await NodeFSP.readFile(NodePath.join(directory, "registry.json"), "utf8"),
+            await NodeFS.promises.readFile(NodePath.join(directory, "registry.json"), "utf8"),
           );
           expect(persisted[0].manifest.version).toBe("1.2.0");
           expect(
-            await NodeFSP.readFile(NodePath.join(persisted[0].directory, "main.mjs"), "utf8"),
+            await NodeFS.promises.readFile(
+              NodePath.join(persisted[0].directory, "main.mjs"),
+              "utf8",
+            ),
           ).toContain("broken update");
-          expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toHaveLength(2);
+          expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toHaveLength(
+            2,
+          );
         }
       } finally {
         await registry.close();
-        await NodeFSP.rm(directory, { recursive: true, force: true });
+        await NodeFS.promises.rm(directory, { recursive: true, force: true });
       }
     });
   }),
@@ -450,7 +453,7 @@ it.live("cancels an in-progress package installation before waiting for shutdown
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     yield* Effect.promise(async () => {
-      const directory = await NodeFSP.mkdtemp(
+      const directory = await NodeFS.promises.mkdtemp(
         NodePath.join(NodeOS.tmpdir(), "t3-extension-close-"),
       );
       const started = Promise.withResolvers<AbortSignal>();
@@ -465,7 +468,7 @@ it.live("cancels an in-progress package installation before waiting for shutdown
         changed: () => {},
         event: () => {},
         log: () => {},
-        installPackage: async (_source, _directory, signal = new AbortController().signal) => {
+        installPackage: async (_source, _directory, signal) => {
           started.resolve(signal);
           await new Promise<void>((resolve, reject) => {
             signal.addEventListener("abort", () => reject(new Error("installation cancelled")), {
@@ -488,12 +491,12 @@ it.live("cancels an in-progress package installation before waiting for shutdown
         expect(signal.aborted).toBe(true);
         await closing;
         expect(await installed).toBe("failed");
-        expect(await NodeFSP.readdir(NodePath.join(directory, "packages"))).toEqual([]);
+        expect(await NodeFS.promises.readdir(NodePath.join(directory, "packages"))).toEqual([]);
       } finally {
         release.resolve();
         await installed;
         await registry.close();
-        await NodeFSP.rm(directory, { recursive: true, force: true });
+        await NodeFS.promises.rm(directory, { recursive: true, force: true });
       }
     });
   }),

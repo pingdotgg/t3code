@@ -4,17 +4,18 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExtensionEvents from "./ExtensionEvents.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(ApplicationProjectDeletedEvent);
-const event = (sequence: number) =>
-  decodeEvent({
+const event = (sequence: number) => {
+  const { sequence: _, ...unsequenced } = decodeEvent({
     sequence,
     eventId: `event:${sequence}`,
     aggregateKind: "project",
@@ -27,50 +28,67 @@ const event = (sequence: number) =>
     type: "project.deleted",
     payload: { projectId: "project:test", deletedAt: "2026-01-01T00:00:00.000Z" },
   });
+  return unsequenced;
+};
 
 it.effect(
   "starts from live state and resumes delivery after the event subscription fails without replaying history",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const latest = yield* Ref.make(1);
-        const history = yield* Ref.make<readonly ApplicationStoredEvent[]>([event(1)]);
-        const first = yield* Queue.unbounded<ApplicationStoredEvent, PersistenceSqlError>();
-        const second = yield* Queue.unbounded<ApplicationStoredEvent, PersistenceSqlError>();
+        const store = yield* OrchestrationEventStore.OrchestrationEventStore;
         const subscribed = yield* Deferred.make<void>();
+        const disconnected = yield* Deferred.make<void>();
         const reconnected = yield* Deferred.make<void>();
         const delivered = yield* Queue.unbounded<number>();
-        let subscriptions = 0;
-        const dependency = Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-          latestApplicationSequence: Ref.get(latest),
-          streamApplicationEvents: (input) =>
+        const initial = yield* store.appendProjectEvent(event(1));
+        const stream = store.streamApplicationEvents;
+        using subscription = vi
+          .spyOn(store, "streamApplicationEvents")
+          .mockImplementationOnce((input) =>
             Stream.unwrap(
-              Effect.gen(function* () {
-                const live = subscriptions++ === 0 ? first : second;
-                yield* Deferred.succeed(subscriptions === 1 ? subscribed : reconnected, undefined);
-                const retained = yield* Ref.get(history);
-                return Stream.concat(
-                  Stream.fromIterable(
-                    retained.filter((entry) => entry.sequence > (input?.afterSequence ?? 0)),
+              Deferred.succeed(subscribed, undefined).pipe(
+                Effect.as(
+                  Stream.merge(
+                    stream(input),
+                    Stream.fromEffect(
+                      Deferred.await(disconnected).pipe(
+                        Effect.andThen(
+                          Effect.fail(new PersistenceSqlError({ operation: "fixture" })),
+                        ),
+                      ),
+                    ),
                   ),
-                  Stream.fromQueue(live),
-                );
-              }),
+                ),
+              ),
             ),
-        });
+          )
+          .mockImplementationOnce((input) =>
+            Stream.unwrap(Deferred.succeed(reconnected, undefined).pipe(Effect.as(stream(input)))),
+          );
+
         yield* ExtensionEvents.run(({ data }) => {
           Queue.offerUnsafe(delivered, (data as ApplicationStoredEvent).sequence);
-        }).pipe(Effect.provide(dependency), Effect.forkScoped);
+        }).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
-        yield* Queue.offer(first, event(2));
-        expect(yield* Queue.take(delivered)).toBe(2);
-        yield* Ref.set(latest, 2);
-        yield* Ref.set(history, [event(1), event(2)]);
-        yield* Queue.fail(first, new PersistenceSqlError({ operation: "fixture" }));
+        expect(subscription.mock.calls[0]?.[0]).toEqual({ afterSequence: initial.sequence });
+
+        const next = yield* store.appendProjectEvent(event(2));
+        yield* store.publishCommitted([next]);
+        expect(yield* Queue.take(delivered)).toBe(next.sequence);
+
+        yield* Deferred.succeed(disconnected, undefined);
         yield* TestClock.adjust("1 second");
         yield* Deferred.await(reconnected);
-        yield* Queue.offer(second, event(3));
-        expect(yield* Queue.take(delivered)).toBe(3);
+        expect(subscription.mock.calls[1]?.[0]).toEqual({ afterSequence: next.sequence });
+
+        const latest = yield* store.appendProjectEvent(event(3));
+        yield* store.publishCommitted([latest]);
+        expect(yield* Queue.take(delivered)).toBe(latest.sequence);
       }),
+    ).pipe(
+      Effect.provide(
+        OrchestrationEventStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      ),
     ),
 );
