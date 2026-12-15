@@ -341,37 +341,42 @@ it.effect("stops reading side chat activity before discarded command payloads", 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("reads a short side chat tail without walking older history", () =>
+// A short tail must stop at the selected run, and a full page must not pay for the run's older rows.
+it.effect.each([
+  { name: "short-tail", recent: 3, sameRun: false },
+  { name: "full-tail", recent: 32, sameRun: true },
+])("reads a side chat $name without walking older history", ({ name, recent, sameRun }) =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
-    const threadId = yield* addRolledBackRecoveryCandidate("side-short-tail");
+    const threadId = yield* addRolledBackRecoveryCandidate(name);
     const source = yield* store.getThreadRecords(threadId, ["runs", "attempts", "turnItems"]);
     const command = source.turnItems[0]!;
     if (command.type !== "command_execution") return assert.fail("Expected a command");
-    const tailRunId = RunId.make("run:side-short-tail:tail");
+    const tailRunId = RunId.make(`run:${name}:tail`);
+    const historyRunId = sameRun ? tailRunId : `run:${name}:old`;
     yield* sql`
-      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
-      INSERT INTO orchestration_v2_projection_turn_items (
-        turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
-        parent_item_id, ordinal, type, status, updated_at, payload_json
-      )
-      SELECT 'item:side-short-tail:old:' || i, ${threadId}, 'run:side-short-tail:old', NULL,
-        NULL, NULL, NULL, 1 + i, 'command_execution', 'completed', updated_at, '{}'
-      FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = ${command.id}`;
-    for (let i = 0; i < 3; i++) {
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          parent_item_id, ordinal, type, status, updated_at, payload_json
+        )
+        SELECT ${`item:${name}:old:`} || i, ${threadId}, ${historyRunId}, NULL,
+          NULL, NULL, NULL, 1 + i, 'command_execution', 'completed', updated_at, '{}'
+        FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = ${command.id}`;
+    for (let i = 0; i < recent; i++) {
       yield* store.apply({
-        id: EventId.make(`event:side-short-tail:${i}`),
+        id: EventId.make(`event:${name}:${i}`),
         type: "turn-item.updated",
         threadId,
         driver,
         occurredAt: command.updatedAt,
         payload: {
           ...command,
-          id: TurnItemId.make(`item:side-short-tail:${i}`),
+          id: TurnItemId.make(`item:${name}:${i}`),
           runId: tailRunId,
           ordinal: 5000 + i,
-          input: `command-${i}`,
+          input: `command-${i} ${"x".repeat(240)}`,
         },
       });
     }
@@ -384,9 +389,9 @@ it.effect("reads a short side chat tail without walking older history", () =>
     );
     assert.deepEqual(
       digest.map((item) => item.id),
-      [0, 1, 2].map((i) => `item:side-short-tail:${i}`),
+      Array.from({ length: recent }, (_, i) => `item:${name}:${i}`),
     );
-    const path = "file:/side-short-tail-steps?vfs=memdb";
+    const path = `file:/${name}-steps?vfs=memdb`;
     using copy = new NodeSqlite.DatabaseSync(path);
     yield* sql`VACUUM INTO ${path}`;
     const steps = () =>
@@ -397,7 +402,7 @@ it.effect("reads a short side chat tail without walking older history", () =>
       }, 0);
     const withHistory = steps();
     copy.exec(
-      `DELETE FROM orchestration_v2_projection_turn_items WHERE run_id = 'run:side-short-tail:old'`,
+      `DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id LIKE 'item:${name}:old:%'`,
     );
     assert.isAtMost(withHistory, steps() * 1.1);
   }).pipe(Effect.provide(layerTest)),

@@ -5117,14 +5117,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     WHERE ${turnItemMatch(threadId, filter)}
                     ${filter.turnItemTail.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${filter.turnItemTail.before.ordinal}, ${filter.turnItemTail.before.id})`}
                     ${
-                      // Stops a short tail at the selected runs instead of walking older history.
-                      // `+ordinal` keeps MIN off the ordinal index, which walks from the thread's start.
-                      filter.turnItemRunIds === undefined
+                      // Stops a short tail at the selected runs' first rows instead of walking older
+                      // history, seeking each run's start on the run index. Imported rows (null run)
+                      // open the thread, so they need no bound.
+                      filter.turnItemRunIds === undefined || filter.turnItemRunIds.includes(null)
                         ? sql``
                         : sql`AND ordinal >= (
-                          SELECT MIN(+ordinal) FROM orchestration_v2_projection_turn_items
-                          WHERE thread_id = ${threadId}
-                            ${turnItemRunIdsMatch(threadId, filter.turnItemRunIds)}
+                          SELECT MIN((
+                            SELECT MIN(ordinal) FROM orchestration_v2_projection_turn_items
+                            WHERE run_id = wanted.value
+                          ))
+                          FROM json_each(${encodeIdList(filter.turnItemRunIds.filter((id) => id !== null))}) AS wanted
                         )`
                     }
                     ORDER BY ordinal DESC, turn_item_id DESC
