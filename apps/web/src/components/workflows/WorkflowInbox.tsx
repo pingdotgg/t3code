@@ -1533,7 +1533,10 @@ function InboxRowItem({
       ) : (
         <ItemGlyph item={row.item} />
       )}
-      <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
+      <span
+        className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}
+        dir={textDirection(title)}
+      >
         {title}
       </span>
       {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}

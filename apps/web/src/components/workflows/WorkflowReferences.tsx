@@ -9,6 +9,7 @@ import { T } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
 
 import { isElectron } from "~/env";
+import { textDirection } from "~/textDirection";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
@@ -83,7 +84,11 @@ export function WorkflowReferenceChip({
     >
       <WorkflowReferenceMark reference={reference} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
-      {small || title === "" ? null : <span className="min-w-0 truncate">{title}</span>}
+      {small || title === "" ? null : (
+        <span className="min-w-0 truncate" dir={textDirection(title)}>
+          {title}
+        </span>
+      )}
     </button>
   );
 }
