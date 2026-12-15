@@ -177,7 +177,24 @@ function readReceiptPage(db: NodeSqlite.DatabaseSync, after: number) {
       "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='failure_events'),0) AS head",
     )
     .get();
-  return { source, receipts, deadLetters: Number(dead?.depth), head: Number(head?.head) };
+  const state = db
+    .prepare("SELECT generation,pruned_through FROM failure_ledger_state WHERE id=1")
+    .get();
+  if (typeof state?.generation !== "string") throw new Error("Missing ledger generation");
+  const cursorAttempt = db
+    .prepare("SELECT attempt_id FROM failure_events WHERE seq=?")
+    .get(after)?.attempt_id;
+  return {
+    source,
+    generation: state.generation,
+    // Everything at or below this sequence is gone. A cursor below it has lost coverage.
+    prunedThrough: Number(state.pruned_through),
+    // Lets the consumer prove its cursor still names the record it acknowledged, which a restored backup does not.
+    anchor: typeof cursorAttempt === "string" ? local("attempt", cursorAttempt) : null,
+    receipts,
+    deadLetters: Number(dead?.depth),
+    head: Number(head?.head),
+  };
 }
 
 class ReceiptReadError extends Schema.TaggedError<ReceiptReadError>()("ReceiptReadError", {}) {

@@ -162,6 +162,19 @@ export const failureSchema = [
   ...turnCaptureTriggers,
 ];
 
+/** Receipt pages carry this so a consumer can prove loss instead of guessing from sparse sequence numbers. */
+export const ledgerStateSchema = [
+  `CREATE TABLE failure_ledger_state(id INTEGER PRIMARY KEY CHECK(id=1),generation TEXT NOT NULL,
+    pruned_through INTEGER NOT NULL)`,
+  // Deletions before this table existed are unknown, so everything below the oldest retained row counts.
+  `INSERT INTO failure_ledger_state VALUES(1,lower(hex(randomblob(32))),coalesce(
+    (SELECT min(seq)-1 FROM failure_events),
+    (SELECT seq FROM sqlite_sequence WHERE name='failure_events'),0))`,
+  `CREATE TRIGGER failure_event_pruned AFTER DELETE ON failure_events BEGIN
+    UPDATE failure_ledger_state SET pruned_through=max(pruned_through,OLD.seq) WHERE id=1;
+  END`,
+];
+
 const expiringRows = [
   ["failure_events", "ingested_at"],
   ["failure_overflow", "ingested_at"],

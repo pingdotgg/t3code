@@ -15,7 +15,7 @@ import overflowReceipts from "../persistence/CodeShipMigrations/089_OverflowRece
 import nativeCommands from "../persistence/CodeShipMigrations/091_NativeCommandFailures.ts";
 import commandOwnership from "../persistence/CodeShipMigrations/090_CommandFailureOwnership.ts";
 import { recoverySchema } from "./recovery.ts";
-import { failureSchema } from "./ledger.ts";
+import { failureRetention, failureSchema, ledgerStateSchema } from "./ledger.ts";
 import { receiptPage } from "./receipts.ts";
 
 function openLedger(filename = ":memory:") {
@@ -24,7 +24,8 @@ function openLedger(filename = ":memory:") {
     CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,provider,provider_instance_id,payload_json,thread_id,status,completed_at,requested_at);
     CREATE TABLE scheduled_task_runs(run_id,thread_id,started_at,outcome,completed_at,failover_from,failover_reason);
     CREATE TABLE command_runs(task_id,thread_id,status,exit_code,ended_at,required_operation,lost_reason);`);
-  for (const statement of [...failureSchema, ...recoverySchema]) db.exec(statement);
+  for (const statement of [...failureSchema, ...recoverySchema, ...ledgerStateSchema])
+    db.exec(statement);
   return db;
 }
 
@@ -756,3 +757,45 @@ it.effect("backfills only retained failed native commands on upgrade and survive
     }),
   ),
 );
+
+const addEvent = (db: NodeSqlite.DatabaseSync, attempt: string, ingestedAt = at) =>
+  db
+    .prepare(
+      "INSERT INTO failure_events(attempt_id,producer,stage,class,code,occurred_at,ingested_at) VALUES(?,'codeship_gate','landing','required_operation_failed','exit_1',?,?)",
+    )
+    .run(attempt, at, ingestedAt);
+
+it("proves which records retention removed and never infers loss from sparse sequence numbers", () => {
+  using db = openLedger();
+  for (const attempt of ["one", "two"]) addEvent(db, attempt, "2000-01-01T00:00:00.000Z");
+  // Rolled-back inserts leave holes that are not loss.
+  db.exec("UPDATE sqlite_sequence SET seq=seq+5 WHERE name='failure_events'");
+  addEvent(db, "eight", "9999-01-01T00:00:00.000Z");
+  const clean = receiptPage(db, 0);
+  expect(clean.generation).toMatch(/^[a-f0-9]{64}$/);
+  expect(clean).toMatchObject({ prunedThrough: 0, anchor: null, head: 8 });
+  expect(clean.receipts.map((row) => row.seq)).toEqual([1, 2, 8]);
+  expect(receiptPage(db, 2).anchor).toBe(clean.receipts[1]!.attempt);
+
+  for (const statement of failureRetention) db.exec(statement);
+  const pruned = receiptPage(db, 1);
+  expect(pruned).toMatchObject({ generation: clean.generation, prunedThrough: 2, anchor: null });
+  expect(pruned.receipts.map((row) => row.seq)).toEqual([8]);
+  expect(JSON.stringify(pruned)).not.toMatch(/one|two|eight|codeship_gate/);
+});
+
+it("counts records removed before the ledger kept retention evidence and gives each ledger its own generation", () => {
+  using db = openLedger();
+  db.exec("DROP TABLE failure_ledger_state; DROP TRIGGER failure_event_pruned");
+  for (const attempt of ["one", "two", "three"]) addEvent(db, attempt);
+  db.exec("DELETE FROM failure_events WHERE seq=1");
+  for (const statement of ledgerStateSchema) db.exec(statement);
+  expect(receiptPage(db, 0)).toMatchObject({ prunedThrough: 1, head: 3 });
+  using empty = openLedger();
+  addEvent(empty, "only");
+  empty.exec("DROP TABLE failure_ledger_state; DROP TRIGGER failure_event_pruned");
+  empty.exec("DELETE FROM failure_events");
+  for (const statement of ledgerStateSchema) empty.exec(statement);
+  expect(receiptPage(empty, 0)).toMatchObject({ prunedThrough: 1, head: 1, receipts: [] });
+  expect(receiptPage(empty, 0).generation).not.toBe(receiptPage(db, 0).generation);
+});

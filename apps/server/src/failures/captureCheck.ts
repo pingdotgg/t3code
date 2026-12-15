@@ -6,6 +6,7 @@ import {
   commandFailureSql,
   failedTurnSql,
   failureSchema,
+  ledgerStateSchema,
   scheduleAttemptSql,
   turnAttemptSql,
 } from "./ledger.ts";
@@ -25,7 +26,7 @@ function exercise(source: NodeSqlite.DatabaseSync, stamp: string) {
   // Check installed trigger definitions, but only execute SQL from the shipped migrations.
   const installed = source.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?");
   const missing = new Set<string>();
-  for (const sql of failureSchema) {
+  for (const sql of [...failureSchema, ...ledgerStateSchema]) {
     const name = /^CREATE TRIGGER (\w+)/.exec(sql)?.[1];
     if (name && installed.get(name)?.sql !== sql.trim()) missing.add(name);
     db.exec(sql);
