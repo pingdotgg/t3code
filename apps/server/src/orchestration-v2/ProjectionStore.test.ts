@@ -3124,7 +3124,45 @@ const recordsThreadCreated = (threadId: ThreadId) =>
       lastVisitedAt: null,
       deletedAt: null,
     },
-  }) as never;
+  }) as const;
+
+it.effect("limits PR backfill after filtering and retries only pending settled threads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const saved = {
+      projectId: ProjectId.make("project:records"),
+      repository: "acme/project",
+      number: 42,
+      url: "https://github.com/acme/project/pull/42",
+    };
+    for (const name of ["active", "b", "a", "new", "linked", "branchless"]) {
+      const event = recordsThreadCreated(ThreadId.make(name));
+      yield* store.apply({
+        ...event,
+        payload: {
+          ...event.payload,
+          updatedAt: recordsAt(name === "a" || name === "b" ? 1 : 2),
+          branch: name === "branchless" ? null : name,
+          branchPullRequest: name === "linked" ? saved : null,
+          settledOverride: name === "new" ? "settled" : null,
+          settledAt: name === "active" || name === "new" ? null : recordsAt(1),
+        },
+      });
+    }
+    const startup = yield* store.getPullRequestSnapshot({ settled: { recent: 2 } });
+    assert.deepEqual(
+      startup.threads.map((thread) => thread.id),
+      ["a", "active", "new"],
+    );
+    const retry = yield* store.getPullRequestSnapshot({
+      settled: { threadIds: [ThreadId.make("b"), ThreadId.make("linked")] },
+    });
+    assert.deepEqual(
+      retry.threads.map((thread) => thread.id),
+      ["b", "active", "linked"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 const queryPlan = Effect.fn("queryPlan")(function* (statement: string | undefined) {
   assert.isDefined(statement);
@@ -3428,8 +3466,40 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
       yield* projectionStore.getThreadShell(threadId),
     );
   }
-  return { projectId, activeThreadId, forkThreadId, otherThreadId };
+  return { projectId, activeThreadId, archivedThreadId, forkThreadId, otherThreadId };
 });
+
+it.effect(
+  "checkout candidates keep archived runs and provider subagents working without runs",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { projectId, activeThreadId, archivedThreadId, forkThreadId } =
+        yield* assertProjectScopedShells("checkout");
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+        VALUES ('checkout-run', ${archivedThreadId}, 1, ${driver}, ${providerInstanceId},
+          'waiting', ${DateTime.formatIso(yield* DateTime.now)}, '{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,
+        '$.creationSource', 'provider', '$.lineage.relationshipToParent', 'subagent',
+        '$.lineage.parentThreadId', ${forkThreadId}, '$.lineage.rootThreadId', ${forkThreadId})
+        WHERE thread_id = ${activeThreadId}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, root_node_id, kind, status, payload_json)
+        VALUES ('checkout-node', ${activeThreadId}, 'checkout-node', 'root_turn', 'pending', '{}')`;
+
+      const snapshot = yield* store.getShellSnapshot({ projectId, activityCandidatesOnly: true });
+      assert.deepEqual(
+        snapshot.threads.map((t) => [t.id, t.activityRunStatus]),
+        [[activeThreadId, "starting"]],
+      );
+      assert.deepEqual(
+        snapshot.archivedThreads.map((t) => [t.id, t.activityRunStatus]),
+        [[archivedThreadId, "waiting"]],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
   Effect.gen(function* () {
@@ -3511,7 +3581,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     const discovery = yield* store.getPullRequestSnapshot({});
     const sweep = yield* store.getPullRequestSnapshot({
       excludeSubagents: true,
-      unsettledOnly: true,
+      settled: "none",
     });
     assert.deepEqual(
       sweep.threads,
@@ -3781,6 +3851,23 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
     assert.deepEqual(yield* queued(), [
       { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(2)) },
     ]);
+
+    // Moving the settled thread drops its script with the move, so a restart cannot run it there.
+    const move = (worktreePath: string) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(ThreadId.make("thread:settle-script:worktree"));
+        yield* store.apply({
+          id: EventId.make(`event:settle-script:worktree:moved:${worktreePath}`),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, worktreePath },
+        });
+      });
+    yield* move("/worktrees/a");
+    assert.lengthOf(yield* queued(), 1);
+    yield* move("/worktrees/x");
+    assert.deepEqual(yield* queued(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -8308,7 +8395,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       `;
       yield* settledPayload(DateTime.formatIso(now), null);
       assert.isFalse(
-        (yield* projectionStore.getPullRequestSnapshot({ unsettledOnly: true })).threads.some(
+        (yield* projectionStore.getPullRequestSnapshot({ settled: "none" })).threads.some(
           (thread) => thread.id === readThreadId,
         ),
       );

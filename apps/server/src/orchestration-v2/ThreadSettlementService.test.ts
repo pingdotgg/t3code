@@ -657,6 +657,21 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               ),
           ),
         ),
+      getShellSnapshot: (readOptions) => {
+        if (options.projections?.getShellSnapshot) {
+          return options.projections.getShellSnapshot(readOptions);
+        }
+        const worktreePath = readOptions?.worktreePath;
+        const matching = (options.currentThreads ?? []).filter(
+          (candidate) => worktreePath === undefined || candidate.worktreePath === worktreePath,
+        );
+        return Effect.succeed({
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: matching.filter((candidate) => candidate.archivedAt === null) as never,
+          archivedThreads: matching.filter((candidate) => candidate.archivedAt !== null) as never,
+        });
+      },
       getThread: (threadId) => {
         if (options.projections) return options.projections.getThread(threadId);
         const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
@@ -781,6 +796,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     ),
   );
 
+  const persistedSettledAt = new Map<ThreadId, string>();
   return {
     activation,
     settings,
@@ -799,7 +815,31 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     stoppedServers,
     scriptRuns,
     observedEvents,
-    publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
+    publishEvent: (event: OrchestrationV2DomainEvent) =>
+      Effect.gen(function* () {
+        if (
+          options.projections === undefined &&
+          event.type === "thread.settled" &&
+          (event.payload.workspace !== undefined
+            ? event.payload.workspace.resources.some((resource) => resource.ownership === "managed")
+            : event.payload.worktreePath !== null) &&
+          event.payload.settledAt !== null
+        ) {
+          const iso = DateTime.formatIso(event.payload.settledAt);
+          if (persistedSettledAt.get(event.threadId) !== iso) {
+            persistedSettledAt.set(event.threadId, iso);
+            const maybeSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+            if (Option.isSome(maybeSql)) {
+              yield* maybeSql.value`
+                INSERT INTO pending_settle_scripts (thread_id, settled_at)
+                VALUES (${event.threadId}, ${iso})
+                ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
+              `.pipe(Effect.orDie);
+            }
+          }
+        }
+        return yield* PubSub.publish(domainEvents, event);
+      }),
     updateSettings,
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
     publishMerge: PubSub.publish(mergedPullRequests, {
@@ -2178,7 +2218,9 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           };
           const fixture = yield* makeHarness({
             snapshot: makeSnapshot([]),
-            currentThreads: [shared, missing, worktree, group, parent],
+            currentThreads: sharesPrimary
+              ? [shared, missing, worktree, group, parent]
+              : [shared, missing, worktree, group],
             existingWorktreePaths: [
               "/worktrees/thread",
               "/worktrees/frontend",
@@ -2774,5 +2816,31 @@ describe("isSnoozed", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
+  });
+});
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const childOf = (parentThreadId: ThreadId) =>
+      sibling("child", {
+        lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
+      });
+    const used = (
+      others: ReadonlyArray<SettlementShell>,
+      archivedThreads: ReadonlyArray<SettlementShell> = [],
+    ) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, {
+        threads: [shell(), ...others],
+        archivedThreads,
+      });
+
+    expect(used([sibling("open")])).toBe(true);
+    expect(used([sibling("settled", { settledOverride: "settled" })])).toBe(false);
+    expect(used([childOf(settling)])).toBe(false);
+    const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
+    expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
 });
