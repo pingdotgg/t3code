@@ -177,9 +177,9 @@ export interface RpcSession {
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
-  /** Whether a request went out after the last frame came in. */
+  /** Whether a request other than a health probe went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
-  /** Wakes the supervisor on the first request after a frame, including one already sent. */
+  /** Wakes the supervisor on the first such request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
@@ -486,7 +486,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             Effect.suspend(() => {
               if (request._tag === "Request") {
-                awaitingReply.openUnsafe();
+                // The supervisor times its own probe. Counted here, a slow probe
+                // would pass for application work the socket left unanswered.
+                if (request.tag !== WS_METHODS.serverProbe) awaitingReply.openUnsafe();
                 const id = String(request.id);
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);

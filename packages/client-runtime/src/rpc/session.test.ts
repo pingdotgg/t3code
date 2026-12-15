@@ -476,7 +476,7 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
-  it.effect("awaits a reply from a request until the next inbound frame", () =>
+  it.effect("awaits a reply from a request, but not a probe, until the next inbound frame", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
       const session = yield* factory.connect(PREPARED);
@@ -489,6 +489,10 @@ describe("RpcSessionFactory", () => {
 
       yield* Effect.forkChild(session.probe);
       yield* awaitRequest(socket, 1);
+      expect(yield* session.awaitingReply).toBe(false);
+
+      yield* Effect.forkChild(session.client[WS_METHODS.serverGetConfig]({}));
+      yield* awaitRequest(socket, 2);
       expect(yield* session.awaitingReply).toBe(true);
 
       socket.serverMessage(encodeJson({ _tag: "Pong" }));

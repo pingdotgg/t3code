@@ -1370,7 +1370,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Fiber.await(probe).pipe(
             Effect.map((exit) => ({ _tag: "ProbeCompleted" as const, exit })),
           ),
-          takeSignal.pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),
+          // A foreground probe runs no silent socket check of its own, so a
+          // request the socket leaves unanswered meanwhile has to start one.
+          (silentSocket === undefined
+            ? Effect.raceFirst(takeSignal, requestUnanswered)
+            : takeSignal
+          ).pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),
           Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
             Effect.as({ _tag: "TimedOut" as const }),
           ),
@@ -1494,7 +1499,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (signalTimeout !== undefined) {
           // A retry or network signal wants a definite answer, even when its
           // own deadline lands after the foreground one.
-          if (!isForegroundProbe(probeEvent.signal)) toleratesMiss = false;
+          // An unanswered request is no such signal: it only starts the checks.
+          if (
+            !isForegroundProbe(probeEvent.signal) &&
+            probeEvent.signal._tag !== "RequestUnanswered"
+          ) {
+            toleratesMiss = false;
+          }
           if (isLongResume(probeEvent.signal) && !longResume) {
             longResume = true;
             longResumeStartedAt = yield* Clock.monotonicTimeNanos;

@@ -2003,8 +2003,11 @@ describe("EnvironmentSupervisor routes", () => {
     readonly prepareBackup?: (prepared: PreparedConnection) => Effect.Effect<PreparedConnection>;
     readonly firstRoute: ConnectionTarget["_tag"];
     readonly firstRouteRestored?: Ref.Ref<boolean>;
+    readonly awaitingReply?: Effect.Effect<boolean>;
   }) =>
     makeHarness({
+      awaitingReply: (attempt) =>
+        attempt === 1 && options.awaitingReply ? options.awaitingReply : Effect.succeed(false),
       preflight: (route) =>
         (options.firstRouteRestored
           ? Ref.get(options.firstRouteRestored)
@@ -2082,6 +2085,36 @@ describe("EnvironmentSupervisor routes", () => {
           firstRoute,
         );
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("moves to a backup route when a request stalls during a foreground probe", () =>
+    Effect.gen(function* () {
+      const requestSent = yield* Ref.make(false);
+      const harness = yield* makeStalledRouteHarness({
+        firstRoute: "BearerConnectionTarget",
+        awaitingReply: Ref.get(requestSent),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      // The window comes forward with no network change, then a thread is opened.
+      yield* harness.wake("application-active");
+      yield* Ref.set(requestSent, true);
+      // Two seconds show the request unanswered, and one more the host silent.
+      yield* TestClock.adjust("2999 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      yield* TestClock.adjust("1 millis");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+        "RelayConnectionTarget",
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("reconnects on its own route when a slow host check answers and the backup hangs", () =>
