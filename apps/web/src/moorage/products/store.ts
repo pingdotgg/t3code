@@ -18,8 +18,8 @@ import { useSyncExternalStore } from "react";
 import { toastManager } from "~/components/ui/toast";
 import { environmentStartingAtom } from "~/components/workflows/useWorkflowEnvironmentIds";
 import { environmentCatalog } from "~/connection/catalog";
+import { mSource } from "gt-react";
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { m } from "~/i18n/messages";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
@@ -147,7 +147,8 @@ const productsStateAtom = Atom.make((get): ProductsState => {
     return { products: NONE, home, loading: home.state === "starting", fresh: false, error: null };
   const result = get(productsEnvironment.list({ environmentId: home.server.id, input: {} }));
   const list = Option.getOrNull(AsyncResult.value(result));
-  const error = result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null;
+  const error =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, mSource) : null;
   const products = list === null ? NONE : entriesOf(list, get(exampleWorkAtom(home.server.id)));
   const next: ProductsState = {
     products,
@@ -253,7 +254,7 @@ async function send<W, A, E>(
   return {
     error,
     problem:
-      (error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : null) ||
+      (error instanceof Error ? (errorDisplayMessage(error, mSource) ?? error.message) : null) ||
       "It was not kept. Try again in a moment.",
   };
 }
