@@ -223,7 +223,7 @@ export async function remove(environmentId: EnvironmentId, artifact: Artifact) {
     });
     return false;
   }
-  const { removedAt } = result.value;
+  const { count, removedAt } = result.value;
   const toastId = toastManager.add({
     type: "success",
     title: `“${artifact.title}” is in the bin`,
@@ -232,7 +232,7 @@ export async function remove(environmentId: EnvironmentId, artifact: Artifact) {
       children: "Undo",
       onClick: () => {
         toastManager.close(toastId);
-        if (removedAt !== null) void bringBack(environmentId, artifact, removedAt);
+        if (count > 0) void bringBack(environmentId, artifact, removedAt ?? undefined);
       },
     },
   });

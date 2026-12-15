@@ -363,8 +363,8 @@ export type MoorageArtifactsCountResult = typeof MoorageArtifactsCountResult.Typ
 
 export const MoorageArtifactsRemoveResult = Schema.Struct({
   count: NonNegativeInt,
-  /** When they went into the bin; null when nothing did. */
-  removedAt: Schema.NullOr(IsoDateTime),
+  /** When they went into the bin; null when nothing did, and absent from older servers. */
+  removedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
 });
 export type MoorageArtifactsRemoveResult = typeof MoorageArtifactsRemoveResult.Type;
 
