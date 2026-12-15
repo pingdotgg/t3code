@@ -307,10 +307,10 @@ const removeAbandonedCompactions = Effect.fn("DatabaseMaintenance.removeAbandone
   },
 );
 
-const syncFile = Effect.fnUntraced(function* (filePath: string, databasePath: string) {
-  yield* Effect.tryPromise({
+const fsync = (filePath: string, databasePath: string) =>
+  Effect.tryPromise({
     try: async () => {
-      const handle = await NodeFSP.open(filePath, "r+");
+      const handle = await NodeFSP.open(filePath, "r");
       try {
         await handle.sync();
       } finally {
@@ -319,22 +319,6 @@ const syncFile = Effect.fnUntraced(function* (filePath: string, databasePath: st
     },
     catch: (cause) => new DatabaseCompactError({ path: databasePath, cause }),
   });
-});
-
-const syncDirectory = Effect.fnUntraced(function* (directoryPath: string) {
-  if ((yield* HostProcess.Platform) === "win32") return;
-  yield* Effect.tryPromise({
-    try: async () => {
-      const handle = await NodeFSP.open(directoryPath, "r");
-      try {
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-    },
-    catch: (cause) => new DiskSpaceCheckError({ path: directoryPath, cause }),
-  }).pipe(Effect.ignore);
-});
 
 const readLinkInfo = Effect.fnUntraced(function* (resolvedPath: string, databasePath: string) {
   return yield* Effect.tryPromise({
@@ -534,7 +518,7 @@ const make = Effect.gen(function* () {
                     try: () => NodeFSP.chmod(stagedPath, linkInfo.mode & 0o777),
                     catch: (cause) => new DatabaseCompactError({ path: databasePath, cause }),
                   });
-                  yield* syncFile(stagedPath, databasePath);
+                  yield* fsync(stagedPath, databasePath);
                   if (!sameDatabase(target.file, yield* fs.stat(resolved))) {
                     return yield* new DatabaseRepairChangedError({ path: databasePath });
                   }
@@ -555,7 +539,7 @@ const make = Effect.gen(function* () {
                     });
                   }
                   yield* fs.rename(stagedPath, resolved);
-                  yield* syncDirectory(resolvedDirectory);
+                  yield* fsync(resolvedDirectory, databasePath).pipe(Effect.ignore);
                   return stagedSummary;
                 });
                 return yield* onExit ? runBuild : restore(runBuild);
