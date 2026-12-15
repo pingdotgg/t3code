@@ -1130,6 +1130,9 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
 
 const isQuote = (node: Node | null): node is Element =>
   node instanceof Element && node.tagName === "BLOCKQUOTE";
+// GitHub alert callouts render as a wrapper div and copy as a quote with their marker.
+const isQuoteOrCallout = (node: Node | null): node is Element =>
+  isQuote(node) || (node instanceof Element && node.hasAttribute(ALERT_ATTRIBUTE));
 
 function enclosingWrappers(node: Node): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
@@ -1137,10 +1140,10 @@ function enclosingWrappers(node: Node): Element[] {
   if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
     return [node, node.parentElement];
   }
-  // Blocks copied within one quote, nested quotes included, keep their `>` markers.
+  // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) {
     const wrappers: Element[] = [node];
-    for (let parent = node.parentElement; isQuote(parent); parent = parent.parentElement) {
+    for (let parent = node.parentElement; isQuoteOrCallout(parent); parent = parent.parentElement) {
       wrappers.push(parent);
     }
     return wrappers;
