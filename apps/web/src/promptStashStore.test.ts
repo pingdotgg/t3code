@@ -204,28 +204,50 @@ describe("promptStashStore", () => {
     }
   });
 
-  it("lets open tabs restore the text when the encoding tab closes mid-save", async () => {
-    vi.stubGlobal("localStorage", createMemoryStorage());
+  it("lets open tabs restore the text when the encoding tab closes or cannot save its images", async () => {
+    const quotaLimitedStorage = createMemoryStorage();
+    const setItem = quotaLimitedStorage.setItem.bind(quotaLimitedStorage);
+    quotaLimitedStorage.setItem = (key, value) => {
+      if (value.length > 1_000) throw new DOMException("quota", "QuotaExceededError");
+      setItem(key, value);
+    };
+    vi.stubGlobal("localStorage", quotaLimitedStorage);
     vi.stubGlobal("window", new EventTarget());
     vi.resetModules();
     try {
       const encodingTab = await import("./promptStashStore");
       vi.resetModules();
       const { usePromptStashStore: liveTab } = await import("./promptStashStore");
-      encodingTab.usePromptStashStore.getState().stashEntry({
-        ...makeEntry({ id: "abandoned" }),
-        pendingImageCount: 1,
-      });
+      for (const id of ["abandoned", "too-large"]) {
+        encodingTab.usePromptStashStore.getState().stashEntry({
+          ...makeEntry({ id }),
+          pendingImageCount: 1,
+        });
+      }
       window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
       liveTab.getState().stashEntry(makeEntry({ id: "live-tab-new" }));
+      const tooLarge = makeEntry({ id: "too-large", attachmentChars: 2_000 }).attachments;
+      encodingTab.usePromptStashStore.getState().finalizeEntryImages("too-large", {
+        sourceImageIds: tooLarge.map((image) => image.id),
+        attachments: tooLarge,
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      });
+
+      expect(
+        encodingTab.usePromptStashStore.getState().entries.find((entry) => entry.id === "too-large")
+          ?.attachments,
+      ).toEqual(tooLarge);
 
       window.dispatchEvent(new Event("pagehide"));
       window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
 
-      expect(liveTab.getState().entries.find((entry) => entry.id === "abandoned")).toMatchObject({
-        prompt: "prompt abandoned",
-        pendingImageCount: 0,
-      });
+      for (const id of ["abandoned", "too-large"]) {
+        expect(liveTab.getState().entries.find((entry) => entry.id === id)).toMatchObject({
+          prompt: `prompt ${id}`,
+          pendingImageCount: 0,
+        });
+      }
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

@@ -241,7 +241,12 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       pendingImageCount: 0,
     };
     const { written, durable } = persistEntries(nextEntries);
-    if (!written) unpersistedFinalizedEntryIds.add(entryId);
+    if (!written) {
+      // Other tabs wait on the stored pending count; give them the text while we keep the images.
+      const unpersisted = [...unpersistedFinalizedEntryIds, entryId];
+      persistEntries(entries.with(index, clearOrphanedPendingImages(existing)));
+      for (const id of unpersisted) unpersistedFinalizedEntryIds.add(id);
+    }
     set(() => ({ entries: nextEntries }));
     return { attached: true, durable };
   },
@@ -263,11 +268,17 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     });
     // Tabs that are already open wait on our pending images; release that wait if we close first.
     window.addEventListener("pagehide", () => {
-      const entries = latestEntries(usePromptStashStore.getState().entries);
-      if (!entries.some((entry) => locallyEncodingEntries.has(entry))) return;
+      const encodingIds = new Set(
+        usePromptStashStore
+          .getState()
+          .entries.filter((entry) => locallyEncodingEntries.has(entry))
+          .map((entry) => entry.id),
+      );
+      const stored = encodingIds.size > 0 ? readStoredEntries() : null;
+      if (!stored) return;
       persistEntries(
-        entries.map((entry) =>
-          locallyEncodingEntries.has(entry) ? clearOrphanedPendingImages(entry) : entry,
+        stored.map((entry) =>
+          encodingIds.has(entry.id) ? clearOrphanedPendingImages(entry) : entry,
         ),
       );
     });
