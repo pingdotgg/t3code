@@ -96,15 +96,15 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 
 ## Launching from an issue
 
-Every issue, from Linear, a git host (GitHub, GitLab, Azure DevOps, Forgejo and others) or Jira, offers **Start chat** and **Run pipeline** on the web, desktop and mobile. The Nitro mobile app offers **Start chat**.
+Every issue, from Linear, a git host (GitHub, GitLab, Azure DevOps, Forgejo and others) or Jira, offers **Start chat** and **Run pipeline** on the web, desktop and mobile. The trial Nitro mobile app offers only **Start chat**.
 
 - **Project**: The work starts in the project bound to the issue's team or Jira project, with any of its accounts. A git host's issue starts in the repository's own project. Otherwise pick a project beside the buttons; T3 Code remembers it for that team or project on this device.
-- **Workspace**: A new worktree by default, or the local checkout from the menu beside **Start chat**. When the branch already exists, `-2`, `-3` and so on is added.
+- **Workspace**: A new worktree by default, or the local checkout from the menu beside **Start chat** on the web, desktop and mobile. The trial Nitro app has no menu and starts the way the project's new threads do. When the branch already exists, `-2`, `-3` and so on is added.
 - **Branch name**: Set a template per tracker under **Settings → Source control & issues → Branch names from issues**, using `{key}`, `{title}`, `{user}` (your account on the tracker), `{scope}` and `{type}` (Jira's issue type). An empty variable drops the separator next to it, and long titles are shortened. With no template, the branch is the one the tracker suggests (Linear's), else `{user}/{key}-{title}`.
 - **What the agent gets**: The issue is attached as a snapshot with its description, labels, state and latest comments. Linear also carries sub-issues and blockers; for other trackers the launch says they aren't available. Start chat opens a draft you can edit before sending; Run pipeline lets you edit the first step's input. Linear and Jira link the pull request to the issue by its branch, so the prompt asks the agent to keep the branch name.
-- **Linking**: The new thread, or the pipeline's parent thread, is linked to the issue. Remove the issue chip from the draft before sending to start without a link. Unlink a thread on the issue's linked threads: the web and Nitro show an action beside it, the mobile app a long press.
+- **Linking**: The new thread, or the pipeline's parent thread, is linked to the issue. Remove the issue chip from the draft before sending to start without a link. To unlink later on the web or desktop, open the issue beside the thread and click **Unlink from this thread**. On mobile, long-press a thread in the issue's linked threads; in the trial Nitro app, use the menu beside it.
 - **Agents** can do the same: `start_pipeline` and `t3_thread_launch` take an `issue` (its URL, or its key in a project).
-- A server from before this change offers launching only for Linear issues.
+- An older T3 Code server offers launching only for Linear issues.
 
 ## Troubleshooting
 
