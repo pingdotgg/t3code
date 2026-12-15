@@ -140,7 +140,8 @@ function PendingRecording(
     );
   }
   const unavailable =
-    delivered !== undefined || (localUrl === null && pending && "commandId" in pending);
+    (delivered !== undefined && !opened) ||
+    (localUrl === null && pending && "commandId" in pending);
   const failure = deleted
     ? m(msg("This thread was deleted."))
     : (pending?.failure ?? error ?? (unavailable ? m(msg("File unavailable")) : null));
