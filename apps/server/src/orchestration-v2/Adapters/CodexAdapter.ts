@@ -1775,7 +1775,6 @@ type PendingCodexRuntimeRequest =
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
       readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
-      readonly projectApproval?: CodexMcpToolApproval;
     }
   | {
       readonly type: "user_input";
@@ -3815,6 +3814,42 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             context.itemPositions.set(nativeItemId, position);
             return position;
           });
+
+        const emitSystemNotice = Effect.fn("CodexAdapter.emitSystemNotice")(function* (
+          context: ActiveCodexTurnContext,
+          nativeItemId: string,
+          title: string,
+          message: string,
+          level?: "warning",
+        ) {
+          const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.projectionThreadId,
+              runId: context.projectionRunId,
+              nodeId: context.providerNodeId,
+              providerThreadId: context.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
+              parentItemId: null,
+              ordinal,
+              type: "system_notice",
+              status: "completed",
+              title,
+              message,
+              ...(level === undefined ? {} : { level }),
+              startedAt,
+              completedAt: startedAt,
+              updatedAt: startedAt,
+            },
+          });
+        });
 
         const resolveItemOrdinal = (context: ActiveCodexTurnContext, nativeItemId: string) =>
           resolveItemPosition(context, nativeItemId).pipe(
@@ -6097,32 +6132,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (warning) {
               // run.id names the handler, not the run, so a hook firing twice in a turn needs its own item.
               const nativeItemId = `hook-warning:${context.providerTurnId}:${payload.run.id}:${context.itemPositions.size}`;
-              const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CODEX_PROVIDER,
-                    nativeItemId,
-                  }),
-                  threadId: context.projectionThreadId,
-                  runId: context.projectionRunId,
-                  nodeId: context.providerNodeId,
-                  providerThreadId: context.providerThread.id,
-                  providerTurnId: context.providerTurnId,
-                  nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
-                  parentItemId: null,
-                  ordinal,
-                  type: "system_notice",
-                  status: "completed",
-                  title: hookLabel,
-                  message: warning,
-                  startedAt,
-                  completedAt: startedAt,
-                  updatedAt: startedAt,
-                },
-              });
+              yield* emitSystemNotice(context, nativeItemId, hookLabel, warning);
             }
             if (payload.run.status !== "stopped") return;
             const reason = entryText("stop");
@@ -7313,7 +7323,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 type: "approval",
                 requestKind: "mcp-elicitation",
                 decision,
-                ...(projectApproval === undefined ? {} : { projectApproval }),
               });
               return updated;
             });
@@ -7343,6 +7352,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
+            if (resolved === "acceptAlways" && projectApproval && serverSettings) {
+              yield* serverSettings
+                .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
+                .pipe(
+                  Effect.catchTags({
+                    ServerSettingsError: () =>
+                      emitSystemNotice(
+                        context,
+                        `mcp-approval-save-failed:${artifacts.request.id}`,
+                        "Tool approval not saved",
+                        `Approved ${projectApproval.tool} for this call only. T3 Code couldn't save the project approval and will ask again next time.`,
+                        "warning",
+                      ),
+                  }),
+                );
+            }
             // Built-in servers have no entry in Codex's config.toml. T3 checks its own grant
             // on every call so revoking one also takes effect in threads that are still open.
             const response =
@@ -10563,15 +10588,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   cause: toProtocolError(
                     `Codex ${pending.requestKind} request ${requestInput.requestId} requires an approval decision.`,
                   ),
-                });
-              }
-              if (
-                requestInput.decision === "acceptAlways" &&
-                pending.projectApproval !== undefined &&
-                serverSettings !== undefined
-              ) {
-                yield* serverSettings.updateSettings({
-                  rememberCodexMcpToolApproval: pending.projectApproval,
                 });
               }
               yield* Deferred.succeed(pending.decision, requestInput.decision);

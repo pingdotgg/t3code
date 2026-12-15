@@ -26,6 +26,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ServerSettingsError,
   ThreadId,
   TurnItemId,
   type ServerProviderModel,
@@ -1106,7 +1107,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const responses: unknown[] = [];
       let toolName = "delegate_task";
-      const open = Effect.fnUntraced(function* (scenario: string) {
+      const open = Effect.fnUntraced(function* (scenario: string, settings = serverSettings) {
         yield* sessions.set({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make(`thread-${scenario}`),
@@ -1118,7 +1119,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         });
         return yield* openCodexHarness({
           scenario,
-          serverSettings,
+          serverSettings: settings,
           runtimePolicy: { runtimeMode: "approval-required" },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
@@ -1188,6 +1189,25 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const afterRevokeRequest = yield* afterRevoke.awaitRequest();
       yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
       yield* afterRevoke.awaitTerminal();
+      assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+
+      const readOnly = yield* open("mcp-approval-write-failure", {
+        ...serverSettings,
+        updateSettings: () =>
+          Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
+      });
+      const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
+      const unsavedRequest = yield* unsaved.awaitRequest();
+      yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
+      yield* unsaved.awaitTerminal();
+      assert.deepEqual(responses.at(-1), { action: "accept", content: {} });
+      assert.isTrue(
+        readOnly.harness
+          .turnItems()
+          .some(
+            (entry) => entry.type === "system_notice" && entry.message.includes("delegate_task"),
+          ),
+      );
       assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
     }).pipe(
       Effect.scoped,
