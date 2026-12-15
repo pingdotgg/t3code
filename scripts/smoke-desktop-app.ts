@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers -- standalone script with no Effect runtime: spawns the packaged app, prints progress, uses plain deadlines
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers -- standalone launch harness controls the packaged app and Playwright with plain deadlines
 // Launches a packaged desktop app against a seeded T3 home, opens a thread, and checks its
 // messages render. Release jobs run it so a build whose backend or bundle cannot start fails
 // before it is published.
@@ -8,7 +8,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as Effect from "effect/Effect";
 import { chromium, type Browser } from "playwright-core";
+
+import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -22,13 +25,14 @@ const { values } = NodeUtil.parseArgs({
     executable: { type: "string" },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
+    "server-entry": { type: "string" },
     "artifacts-dir": { type: "string" },
   },
 });
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--artifacts-dir <dir>]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>]",
   );
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
@@ -74,6 +78,20 @@ let step = "launching the app";
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 try {
+  if (values["server-entry"]) {
+    step = "building and querying the packaged code index";
+    await Effect.runPromise(
+      smokeCodeIntelligenceProcess(executable, [
+        "--no-global-search-paths",
+        "--liftoff-only",
+        NodePath.resolve(values["server-entry"]),
+      ]),
+    );
+    console.log(
+      "Packaged code index check passed: a fresh generation returned its expected caller.",
+    );
+  }
+  step = "launching the app";
   child = NodeChildProcess.spawn(
     executable,
     [

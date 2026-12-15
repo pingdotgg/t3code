@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -75,6 +76,63 @@ test("release deploys give the Vercel token to the deploy step only", () => {
     assert.equal(withToken.length, 1);
     assert.match(withToken[0], /name: Build staged deployment/);
   }
+});
+
+test("untrusted desktop bundles execute only in preview validation without credentials", () => {
+  const caller = jobs("workflows/fork-ci.yml").desktop_launch;
+  assert.doesNotMatch(caller, /secrets:|contents: write|actions: write/);
+  assert.match(caller, /^ {6}untrusted_bundle: true$/m);
+  assert.match(caller, /^ {6}validation_only: true$/m);
+  assert.match(caller, /^ {6}launch_check: true$/m);
+
+  const workflow = read("workflows/release-desktop.yml");
+  assert.match(workflow, /validation_only:\n {8}required: false\n {8}default: false\n/);
+  const buildSteps = steps(jobs("workflows/release-desktop.yml").build);
+  const rejection = buildSteps.find((step) =>
+    step.startsWith("name: Reject running an untrusted bundle\n"),
+  );
+  assert.match(
+    rejection,
+    /if: inputs\.untrusted_bundle && \(inputs\.launch_check \|\| inputs\.cli_archive\) && !inputs\.validation_only/,
+  );
+  const gateIndex = buildSteps.findIndex((step) =>
+    step.startsWith("name: Reject credentials in validation\n"),
+  );
+  const checkoutIndex = buildSteps.findIndex((step) => step.startsWith("name: Checkout\n"));
+  assert.ok(gateIndex >= 0 && gateIndex < checkoutIndex);
+  const gate = buildSteps[gateIndex];
+  assert.match(gate, /^ {8}if: inputs\.validation_only$/m);
+  const declared = [
+    ...workflow
+      .split("    secrets:\n")[1]
+      .split("    inputs:\n")[0]
+      .matchAll(/^ {6}(\w+):$/gm),
+  ]
+    .map((match) => match[1])
+    .sort();
+  const checked = [...gate.matchAll(/secrets\.(\w+)/g)].map((match) => match[1]).sort();
+  assert.deepEqual(checked, declared);
+  const run = gate.split(/^ {8}run: \|\n/m)[1].replace(/^ {10}/gm, "");
+  for (const [credentials, signing, channel, expected] of [
+    ["false", "false", "preview", 0],
+    ["true", "false", "preview", 1],
+    ["false", "true", "preview", 1],
+    ["false", "false", "nightly", 1],
+  ]) {
+    const result = spawnSync("bash", ["-c", run], {
+      env: {
+        ...process.env,
+        HAS_SIGNING_CREDENTIALS: credentials,
+        REQUIRE_MACOS_SIGNING: signing,
+        RELEASE_CHANNEL: channel,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, expected, result.stderr || result.stdout);
+  }
+  const signedPreview = jobs("workflows/desktop-macos-preview-publish.yml").build;
+  assert.match(signedPreview, /^ {6}untrusted_bundle: true$/m);
+  assert.doesNotMatch(signedPreview, /validation_only: true|launch_check: true/);
 });
 
 test("the version override token covers this repository only", () => {

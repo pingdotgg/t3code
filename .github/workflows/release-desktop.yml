@@ -69,14 +69,19 @@ on:
         required: false
         default: false
       # Whether the job opens the packaged app against a seeded database and
-      # opens a thread before uploading it. Linux AppImage or macOS DMG.
+      # opens a thread before uploading it. macOS also builds and queries a code
+      # index through the packaged Electron analysis worker. Linux AppImage or macOS DMG.
       launch_check:
         required: false
         default: false
         type: boolean
-      # Whether the JS bundle came from a pull request. This job holds the
-      # signing secrets, so packaging then skips every step that runs the bundle.
+      # PR bundles cannot execute in a signing job. Validation may execute them
+      # only after checking that no signing credentials were passed.
       untrusted_bundle:
+        required: false
+        default: false
+        type: boolean
+      validation_only:
         required: false
         default: false
         type: boolean
@@ -191,11 +196,32 @@ jobs:
     steps:
       # The launch check and the CLI archive smoke test both run the bundle.
       - name: Reject running an untrusted bundle
-        if: inputs.untrusted_bundle && (inputs.launch_check || inputs.cli_archive)
+        if: inputs.untrusted_bundle && (inputs.launch_check || inputs.cli_archive) && !inputs.validation_only
         shell: bash
         run: |
-          echo "::error::untrusted_bundle cannot be combined with launch_check or cli_archive, which run the bundle."
+          echo "::error::Running an untrusted bundle requires validation_only without signing credentials."
           exit 1
+
+      - name: Reject credentials in validation
+        if: inputs.validation_only
+        shell: bash
+        env:
+          HAS_SIGNING_CREDENTIALS: >-
+            ${{ secrets.CSC_LINK != '' || secrets.CSC_KEY_PASSWORD != '' ||
+                secrets.APPLE_API_KEY != '' || secrets.APPLE_API_KEY_ID != '' ||
+                secrets.APPLE_API_ISSUER != '' || secrets.MACOS_PROVISIONING_PROFILE != '' ||
+                secrets.AZURE_TENANT_ID != '' || secrets.AZURE_CLIENT_ID != '' ||
+                secrets.AZURE_CLIENT_SECRET != '' || secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' ||
+                secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME != '' ||
+                secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME != '' ||
+                secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME != '' }}
+          REQUIRE_MACOS_SIGNING: ${{ inputs.require_macos_signing }}
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
+        run: |
+          if [[ "$HAS_SIGNING_CREDENTIALS" == "true" || "$REQUIRE_MACOS_SIGNING" == "true" || "$RELEASE_CHANNEL" != "preview" ]]; then
+            echo "::error::validation_only requires the preview channel without signing credentials."
+            exit 1
+          fi
 
       # This repository is public, so Git needs no credentials. checkout's
       # credential cleanup runs submodule foreach even with submodules disabled,
@@ -823,7 +849,8 @@ jobs:
             trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
             app=$(ls -d "$mount"/*.app)
             executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
-            "${check[@]}" --executable "$app/Contents/MacOS/$executable"
+            "${check[@]}" --executable "$app/Contents/MacOS/$executable" \
+              --server-entry "$app/Contents/Resources/app.asar/apps/server/dist/bin.mjs"
           else
             sudo apt-get install -y xvfb
             appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)

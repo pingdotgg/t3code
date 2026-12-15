@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       build: ${{ steps.detect.outputs.build }}
+      desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
@@ -56,6 +57,8 @@ jobs:
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      desktop_version: ${{ steps.desktop_bundle.outputs.version }}
     steps:
       - name: Checkout
         env:
@@ -99,6 +102,53 @@ jobs:
       - name: Exercise release workflow steps
         if: needs.changes.outputs.release_smoke != 'false'
         run: node scripts/release-smoke.ts
+      - name: Stage packaged desktop check
+        id: desktop_bundle
+        if: needs.changes.outputs.desktop_launch != 'false'
+        run: |
+          mv apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
+          echo "version=$(node -p "require('./apps/desktop/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Upload desktop bundle
+        if: needs.changes.outputs.desktop_launch != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop_launch:
+    name: Packaged macOS arm64 check
+    needs: [changes, checks]
+    if: needs.changes.outputs.desktop_launch != 'false'
+    permissions:
+      actions: read
+      contents: read
+    # This executes PR code without passing signing secrets or publishing a release.
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.checks.outputs.desktop_version }}
+      ref: ${{ github.sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: macOS arm64 check
+      runner: macos-latest
+      platform: mac
+      target: dmg
+      arch: arm64
+      rust_target: aarch64-apple-darwin
+      resource_key: darwin-arm64
+      require_macos_signing: false
+      cli_archive: false
+      launch_check: true
+      untrusted_bundle: true
+      validation_only: true
 
   clients:
     name: Client and package tests
@@ -125,7 +175,7 @@ jobs:
       - name: Test release checks
         run: |
           python3 -B .github/scripts/stage-preview-bundle.test.py
-          node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs
+          node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
       - name: Test affected packages
         if: needs.changes.outputs.test != 'false'
         env:
@@ -257,7 +307,7 @@ jobs:
   check:
     name: Fork Check
     if: ${{ !cancelled() && github.repository != 'pingdotgg/t3code' }}
-    needs: [changes, checks, clients, web, server, rust, mobile_native]
+    needs: [changes, checks, desktop_launch, clients, web, server, rust, mobile_native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
