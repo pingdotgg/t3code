@@ -326,9 +326,9 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.emit(Provider.turnCompleted(child)),
         Story.call(Provider.steerTurn, { threadId: parent }),
 
-        // Parent's turn fails before the steer lands and the provider rejects the late steer.
+        // Parent's turn fails before the steer lands. TruCode ends the pending delegated steer
+        // when the turn ends (turnEnded) rather than waiting for the provider to reject it.
         Story.emit(Provider.turnFailed(parent, { message: "upstream 503" })),
-        Story.fail(Provider.steerTurn, Provider.steerError("turn failed")),
 
         // Parent wakes exactly once with the child's result (no duplicate and no outbox retry stall).
         Story.turnStarts(parent, /\[completed\][\s\S]*STEER_SURVIVED_FAIL/),
