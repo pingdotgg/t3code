@@ -1451,3 +1451,99 @@ describe("sidebar thread hover card", () => {
     await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
   });
 });
+
+describe("boring sidebar send reorder", () => {
+  // regression: #56171 a send moved the open thread's project to the top and left its row out of view
+  it("keeps the open row in view when a send moves its project to the top", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const projects = ["alpha", "bravo", "charlie", "delta", "echo"].map(project);
+    // Later projects were sent to more recently, so alpha sits at the bottom.
+    const sentAt = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
+    const threads = projects.flatMap((owner, projectIndex) =>
+      [0, 1, 2].map((slot) => ({
+        ...threadShell(owner.id, projectIndex * 3 + slot),
+        latestUserAuthoredMessageAt: sentAt(projectIndex * 3 + slot),
+      })),
+    );
+    const openThread = threads[0]!;
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: openThread.environmentId,
+      threadId: openThread.id,
+    };
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: projects[0]!.environmentId, projectId: projects[0]!.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
+
+    const ui = () => (
+      <SidebarProvider>
+        <div className="flex h-[360px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    const openRow = () =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="${scopedThreadKey(routeThreadRef)}"]`,
+      )!;
+    await expect.element(page.elementLocator(openRow())).toHaveAttribute("aria-current", "page");
+    const scroller = (() => {
+      let element = openRow().parentElement;
+      while (element !== null && element.scrollHeight <= element.clientHeight) {
+        element = element.parentElement;
+      }
+      return element!;
+    })();
+    const rowInView = () => {
+      const view = scroller.getBoundingClientRect();
+      const row = openRow().getBoundingClientRect();
+      return row.top >= view.top && row.bottom <= view.bottom;
+    };
+    await act(() => {
+      scroller.scrollTop = scroller.scrollHeight;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await expect.poll(rowInView).toBe(true);
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      threads.map((thread) =>
+        thread === openThread ? { ...thread, latestUserAuthoredMessageAt: sentAt(59) } : thread,
+      ),
+    );
+    await screen.rerender(ui());
+
+    const echoRow = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(threads[14]!.environmentId, threads[14]!.id))}"]`,
+    )!;
+    await expect
+      .poll(() => openRow().getBoundingClientRect().top < echoRow.getBoundingClientRect().top)
+      .toBe(true);
+    await expect.poll(rowInView).toBe(true);
+  });
+});
