@@ -9976,7 +9976,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (subagent.childThread === null) {
             const childThread = makeSubagentChildThread({
-              parentThread: input.context.input.appThread,
+              // A nested subagent hangs under the subagent that launched it, not the session's root.
+              parentThread: input.owner?.childThread ?? input.context.input.appThread,
               childThreadId,
               parentNodeId: nodeId,
               activeProviderThreadId: null,

@@ -8961,6 +8961,15 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       assert.equal(outer?.status, "completed");
       assert.equal(nested?.status, "completed");
       assert.equal(nested?.parentNodeId, outer?.id);
+      const createdThreads = h.harness.eventsOf("app_thread.created");
+      const outerThread = createdThreads.find((e) => e.appThread.id === outer?.childThreadId);
+      const nestedThread = createdThreads.find((e) => e.appThread.id === nested?.childThreadId);
+      assert.equal(outerThread?.appThread.lineage.parentThreadId, h.threadId);
+      assert.equal(nestedThread?.appThread.lineage.parentThreadId, outer?.childThreadId);
+      assert.equal(
+        nestedThread?.appThread.lineage.rootThreadId,
+        outerThread?.appThread.lineage.rootThreadId,
+      );
       assert.deepEqual(
         subagentRouting(h.harness.events(), []).assistantTexts(outer?.childThreadId),
         ["OUTER_WORKING", "OUTER_DONE"],
