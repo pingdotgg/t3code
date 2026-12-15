@@ -43,11 +43,12 @@ Fork patches are in the mobile app, `packages/client-runtime`, the web sidebar a
 
 ## Publishing the Android APK
 
+- `.github/workflows/fork-android-apk.yml` builds the recipe below on every push to `main` that touches the mobile app, checks the package name and signing certificate, and replaces `t3code-fork.apk` on the `android-latest` prerelease. An installer on the user's side installs that asset on the phone. The manual steps below publish an `android-dev-*` release, which the in-app updater offers instead.
 - The user's phone runs the development variant (`com.t3tools.t3code.dev`) with Expo OTA off, and the app offers a new APK from this repository's GitHub releases. Build it from a clean commit with `APP_VARIANT=development T3CODE_MOBILE_UPDATES_ENABLED=0 T3CODE_MOBILE_VERSION=<base>-fork.<YYYYMMDD>.<n>`: in `apps/mobile` run `expo prebuild --clean --platform android --no-install`, then in `apps/mobile/android` run `NODE_ENV=production ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a` with JDK 17.
-- `<base>` is the `version` fallback in `app.config.ts`, and `<n>` starts at 1 each day. The app compares these versions, so a build without the `-fork.` suffix cannot check for updates.
-- Keep the Expo template debug keystore that prebuild creates. A different signer cannot install over the user's app without wiping its data.
+- `<base>` is the `version` fallback in `app.config.ts`, and `<n>` starts at 1 each day. The app compares these versions, so a build without the `-fork.` suffix cannot check for updates. Workflow builds use `9000 + run number` as `<n>`, so a manual build meant for a phone that already runs that day's workflow build needs a higher `<n>`.
+- Keep the Expo template debug keystore that prebuild creates. A different signer cannot install over the user's app without wiping its data, and the workflow refuses to publish an APK whose certificate differs from its `SIGNING_CERT_SHA256`.
 - Publish with `gh release create android-dev-<versionName> <apk> --repo kargnas/t3code --prerelease --target <sha>`, with exactly one `.apk` asset. Never leave it a draft: the app reads the API without a token, and drafts are hidden from it. No workflow runs for `android-dev-*` tags.
-- Android and desktop releases share one release list. The desktop updater skips `android-dev-*` because the tag is not semver, so never give an Android release a `v<semver>` tag.
+- Android and desktop releases share one release list. The desktop updater skips `android-dev-*` and `android-latest` because the tags are not semver, so never give an Android release a `v<semver>` tag.
 
 ## Releasing the desktop app for the user's Macs
 

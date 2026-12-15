@@ -1,0 +1,138 @@
+name: Fork Android APK
+
+# Builds the development variant that the user's phone runs and uploads it as a
+# workflow artifact. On main it is also published as `t3code-fork.apk` on the
+# `android-latest` prerelease, which an installer on the user's side picks up.
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/**
+      - assets/dev/**
+      - scripts/lib/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/fork-android-apk.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build APK
+    if: github.repository == 'kargnas/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: fork-android-apk-build-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      APP_VARIANT: development
+      T3CODE_MOBILE_UPDATES_ENABLED: "0"
+      PACKAGE_NAME: com.t3tools.t3code.dev
+      # The Expo template's debug keystore, which prebuild creates and the
+      # release build type signs with. Installed builds carry this certificate,
+      # so another key cannot install over them without wiping the app's data.
+      SIGNING_CERT_SHA256: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # The build runs dependency scripts; it gets no token.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - id: version
+        name: Set version
+        run: |
+          base="$(sed -nE 's/.*T3CODE_MOBILE_VERSION \?\? "([^"]+)".*/\1/p' apps/mobile/app.config.ts)"
+          [ -n "$base" ] || { echo "::error::No version fallback found in apps/mobile/app.config.ts"; exit 1; }
+          version="$base-fork.$(date -u +%Y%m%d).$((9000 + GITHUB_RUN_NUMBER))"
+          echo "T3CODE_MOBILE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: fork-android-gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: fork-android-gradle-${{ runner.os }}-
+
+      - name: Prebuild
+        working-directory: apps/mobile
+        run: vp exec expo prebuild --clean --platform android --no-install
+
+      - name: Build release APK
+        working-directory: apps/mobile/android
+        env:
+          NODE_ENV: production
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+
+      - name: Check package and signature
+        run: |
+          apk="$(ls apps/mobile/android/app/build/outputs/apk/release/*.apk)"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          package="$("$tools/aapt2" dump packagename "$apk")"
+          cert="$("$tools/apksigner" verify --print-certs "$apk" | sed -nE 's/.*certificate SHA-256 digest: //p' | sort -u)"
+          echo "$package $T3CODE_MOBILE_VERSION $cert"
+          [ "$package" = "$PACKAGE_NAME" ] || { echo "::error::Package is $package, expected $PACKAGE_NAME"; exit 1; }
+          [ "$cert" = "$SIGNING_CERT_SHA256" ] || { echo "::error::Signing certificate is $cert, expected $SIGNING_CERT_SHA256"; exit 1; }
+          mv "$apk" "$RUNNER_TEMP/t3code-fork.apk"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3code-fork-apk
+          path: ${{ runner.temp }}/t3code-fork.apk
+          retention-days: 3
+
+  # A separate job, so the write token never meets the build, and a newer push
+  # cannot cancel a publish halfway through replacing the asset.
+  publish:
+    name: Publish to android-latest
+    needs: build
+    if: github.repository == 'kargnas/t3code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: fork-android-apk-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: t3code-fork-apk
+          path: ${{ runner.temp }}
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          notes="Version $VERSION from $GITHUB_SHA"
+          if ! gh release view android-latest >/dev/null 2>&1; then
+            gh release create android-latest --prerelease --target "$GITHUB_SHA" --title "Android latest (fork)" --notes "$notes"
+          fi
+          gh release upload android-latest "$RUNNER_TEMP/t3code-fork.apk" --clobber
+          gh release edit android-latest --notes "$notes"
