@@ -168,7 +168,8 @@ export function TimelineMinimap({
       <div
         className={cn(
           "grid h-full w-full items-center select-none",
-          hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1.5rem,1fr)]",
+          // Keep the arrows clear of the collapsed sidebar handle, which ends at x=24px.
+          hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)]",
         )}
       >
         {hasNavigationRoom ? (
@@ -258,7 +259,7 @@ export function TimelineMinimap({
               <span
                 aria-hidden="true"
                 ref={observeMinimapWave}
-                className="minimap-wave pointer-events-none absolute -inset-y-px left-2 w-3 overflow-hidden"
+                className="minimap-wave pointer-events-none absolute -inset-y-px right-0 left-2 max-w-3 overflow-hidden"
                 style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
               />
             ) : null}
@@ -275,6 +276,7 @@ export function TimelineMinimap({
                   aria-hidden="true"
                   className={cn(
                     "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
+                    hasNavigationRoom && activeDistance === 0 && "max-w-full",
                     activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
                     activeDistance === 0
                       ? "scale-x-100"
