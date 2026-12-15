@@ -58,6 +58,25 @@ describe("socketFrameParts", () => {
     expect(rejoined).toBe(large);
   });
 
+  it("fills every part when ASCII runs border multi-byte text", () => {
+    const payload = SOCKET_FRAME_PART_BYTES - 1;
+    const encoder = new TextEncoder();
+    for (const frame of [
+      "a".repeat(payload * 2 + 10) + "é€😀".repeat(20 * 1024),
+      "a".repeat(payload * 2) + "é€😀".repeat(20 * 1024),
+      "é€😀" + "a".repeat(payload * 2) + "é€😀".repeat(20 * 1024) + "a".repeat(payload),
+    ]) {
+      const parts = splitSocketFrame(frame);
+      for (const part of parts.slice(0, -1)) {
+        const size = encoder.encode(part).length;
+        expect(size).toBeLessThanOrEqual(SOCKET_FRAME_PART_BYTES);
+        expect(size).toBeGreaterThan(SOCKET_FRAME_PART_BYTES - 4);
+      }
+      const rejoined = parts.map((part, i) => (i < parts.length - 1 ? part.slice(1) : part));
+      expect(rejoined.join("")).toBe(frame);
+    }
+  });
+
   it.effect(
     "reassembles default 48 KiB, larger, and mixed part sizes while passing binary through",
     () =>
