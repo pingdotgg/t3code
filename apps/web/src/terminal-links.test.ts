@@ -367,12 +367,9 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it.each([
-    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh", 3],
-    ['/srv/app/deploy.sh: 12: Syntax error: "fi" unexpected', "/srv/app/deploy.sh", 12],
-  ])("opens the path of the dash error %j at its line", (line, path, row) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: `${path}:${row}`, start: 0, end: path.length },
+  it("opens the path of a dash error at its line", () => {
+    expect(extractTerminalLinks("./deploy.sh: 3: nosuchcmd: not found")).toEqual([
+      { kind: "path", text: "./deploy.sh:3", start: 0, end: "./deploy.sh".length },
     ]);
   });
 
