@@ -311,14 +311,19 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
       for (const item of visibleConversationItems(source, page)) {
         const line = summarizeDeltaItem(item);
         if (line === null) continue;
-        lines.push({ runId: item.runId, line });
+        // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets the
+        // page go, so large messages do not pile up across pages.
+        lines.push({
+          runId: item.runId,
+          line: Buffer.from(line, "utf16le").toString("utf16le"),
+        });
         size += line.length + 1;
         // The line that crosses the cap stays in, so the formatter still reports the truncation.
         if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
       }
       const oldest = page.at(-1);
       if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) return lines.reverse();
-      before = oldest;
+      before = { ordinal: oldest.ordinal, id: oldest.id };
     }
   },
 );
