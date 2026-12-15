@@ -2179,17 +2179,13 @@ export function PullRequestDetailPanel({
                             "{count, plural, one {{formatted} comment} other {{formatted} comments}}",
                             {
                               count: detail.commentCount,
-                              formatted: detail.commentCount.toLocaleString(),
+                              formatted: formatCount(detail.commentCount),
                             },
                           )
                     }
                   >
                     <MessageSquareIcon aria-hidden className="size-3" />
-                    {activityError
-                      ? "-"
-                      : activityPending
-                        ? "…"
-                        : detail.commentCount.toLocaleString()}
+                    {activityError ? "-" : activityPending ? "…" : formatCount(detail.commentCount)}
                   </span>
                   <span
                     className="inline-flex items-center gap-1"
@@ -2200,7 +2196,7 @@ export function PullRequestDetailPanel({
                             "{count, plural, one {{formatted} commit} other {{formatted} commits}}",
                             {
                               count: detail.commits.length,
-                              formatted: detail.commits.length.toLocaleString(),
+                              formatted: formatCount(detail.commits.length),
                             },
                           )
                     }
@@ -2210,7 +2206,7 @@ export function PullRequestDetailPanel({
                       ? "-"
                       : activityPending
                         ? "…"
-                        : detail.commits.length.toLocaleString()}
+                        : formatCount(detail.commits.length)}
                   </span>
                   {detail.reviewDecision ? (
                     <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
@@ -2222,11 +2218,11 @@ export function PullRequestDetailPanel({
                       )}
                     >
                       <PullRequestReviewOutcomeIcon outcome="approved" className="size-3" />
-                      <span aria-hidden>{approvalCount.toLocaleString()}</span>
+                      <span aria-hidden>{formatCount(approvalCount)}</span>
                       <span className="sr-only">
                         {gt(
                           "{count, plural, one {{formatted} approval} other {{formatted} approvals}}",
-                          { count: approvalCount, formatted: approvalCount.toLocaleString() },
+                          { count: approvalCount, formatted: formatCount(approvalCount) },
                         )}
                       </span>
                     </span>

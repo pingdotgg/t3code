@@ -26,6 +26,7 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   useEffect,
   useEffectEvent,
@@ -435,6 +436,7 @@ function ConversationGroup({
     disclosure.onChange(next);
   };
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -459,13 +461,13 @@ function ConversationGroup({
               <span className="block text-xs font-semibold">
                 {gt("{count, plural, one {{formatted} comment} other {{formatted} comments}}", {
                   count: events.length,
-                  formatted: events.length.toLocaleString(),
+                  formatted: formatCount(events.length),
                 })}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
                 {gt("{count, plural, one {{formatted} author} other {{formatted} authors}}", {
                   count: actors.length,
-                  formatted: actors.length.toLocaleString(),
+                  formatted: formatCount(actors.length),
                 })}{" "}
                 · <RelativeTime timestamp={first.at} />
               </span>
@@ -523,6 +525,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -589,7 +592,7 @@ function ReviewThreadEvent({
                 ·{" "}
                 {gt("{count, plural, one {{formatted} reply} other {{formatted} replies}}", {
                   count: replyCount,
-                  formatted: replyCount.toLocaleString(),
+                  formatted: formatCount(replyCount),
                 })}
               </>
             ) : null}

@@ -5,6 +5,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -107,6 +108,7 @@ function OpenContentSearchDialog(props: {
 }) {
   const { target } = props;
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
@@ -251,13 +253,13 @@ function OpenContentSearchDialog(props: {
             </span>
           ) : search.truncated ? (
             gt("{results}+ results in {files} files", {
-              results: matches.length.toLocaleString(),
-              files: fileCount.toLocaleString(),
+              results: formatCount(matches.length),
+              files: formatCount(fileCount),
             })
           ) : (
             gt("{results} results in {files} files", {
-              results: matches.length.toLocaleString(),
-              files: fileCount.toLocaleString(),
+              results: formatCount(matches.length),
+              files: formatCount(fileCount),
             })
           )}
         </div>
