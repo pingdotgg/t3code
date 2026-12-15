@@ -139,7 +139,7 @@ function trimClosingDelimiters(rawValue: string, emphasis: string): string {
   const output = closesEmphasis
     ? unpunctuated.slice(0, -emphasis.length).replace(TRAILING_PUNCTUATION_PATTERN, "")
     : unpunctuated;
-  if (output.length === 0) return output;
+  if (!OPENER_BY_CLOSER.has(output.charAt(output.length - 1))) return output;
   // A closer with no opener before it belongs to a wrapper, so `a)b(c)` keeps its balanced `(c)`.
   const depth = new Map<string, number>();
   const unmatched = new Set<number>();
