@@ -174,10 +174,45 @@ describe("HtmlRender", () => {
         "<style>.x\\'y{height:100vh;--label:'ok'}</style>",
         `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
         `<script>document.write("<style>" + 'main{height:100vh}' + "</style>");</script>`,
+        "<style>.menu{display:none;position:absolute;height:55vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>.menu{display:none;position:absolute;min-height:55vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>.menu{position:absolute;max-height:55vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}.menu.open{display:block}</style><div class='menu open'></div>",
+        "<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}.menu{display:block}</style><div class='menu'></div>",
+        "<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}</style><div class='menu' style='display:block'></div>",
+        "<style>.menu{position:absolute;display:flex;max-height:55vh;overflow:auto}</style><div class='menu' hidden></div>",
+        "<style>.menu{visibility:hidden;position:absolute;max-height:55vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>.menu{display:none;max-height:55vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>.menu{display:none;position:absolute;max-height:55vh;overflow:visible}</style><div class='menu'></div>",
+        "<style>.menu{display:none;position:absolute;max-height:100vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>.menu{display:none;position:absolute;max-height:55vmax;overflow:auto}</style><div class='menu'></div>",
+        "<style>@keyframes k{to{display:none;position:absolute;max-height:55vh;overflow:auto}}</style>",
+        "<div hidden='until-found' style='position:absolute;max-height:55vh;overflow:auto'></div>",
+        "<style>div{display:block}</style><div hidden style='position:absolute;max-height:55vh;overflow:auto'></div>",
       ]) {
         const error = yield* htmlRender.prepare(page, true).pipe(Effect.flip);
-        expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
+        expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
       }
+      yield* htmlRender.prepare(
+        '<style>.menu{display:none;position:absolute;top:100%;max-height:55vh;overflow:auto}.menu.open{display:block}.menu::-webkit-scrollbar{width:6px}</style><div class="menu"><div style="height:2000px">item</div></div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<style>.menu{position:absolute;max-height:55vh;overflow:auto}</style><div class="menu" hidden>item</div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<style>.menu{position:absolute;display:flex;max-height:55vh;overflow-y:auto}.menu[hidden]{display:none}</style><div class="menu" hidden>item</div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<div hidden style="position:absolute;max-height:55vh;overflow:hidden auto">item</div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<div style="display:none;position:absolute;max-height:55vh;overflow:auto">item</div>',
+        true,
+      );
       yield* htmlRender.prepare(
         '<style>main{width:100vw;height:320px}</style><img src="data:image/png;base64,AB1vh+2vh/3vhC"><div style="background:url(&quot;data:image/png;base64,AB1vh+2vh/3vhC&quot;)"></div>',
         true,
