@@ -205,6 +205,8 @@ export function TeamRelayAttachments({
                 key={attachment.sha256}
                 type="button"
                 aria-label={gt`Open image ${{ name: attachment.name }}`}
+                // The message's context menu reads these to copy or save this image.
+                data-relay-image={attachment.name}
                 className="overflow-hidden rounded-lg border bg-messaging-elevated outline-none hover:border-input focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 style={box}
                 onClick={() => setOpenIndex(index)}
