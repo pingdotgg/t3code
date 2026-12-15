@@ -712,6 +712,56 @@ describe("EventLog", () => {
       }).pipe(Effect.provide(logLayer(handled)))
     }))
 
+  it.effect("replay rebuilds a fresh projection from a persisted journal in id order, through compactors, before the layer is ready", () =>
+    Effect.gen(function*() {
+      // Shared by both logs, like storage persisted across a reload. Reversed,
+      // since journals promise no read order.
+      const journal = yield* EventJournal.makeMemory
+      const journalLayer = Layer.succeed(EventJournal.EventJournal, {
+        ...journal,
+        entries: Effect.map(journal.entries, (entries) => entries.slice().reverse())
+      })
+      const handled = yield* Ref.make<ReadonlyArray<number>>([])
+      const record = ({ payload }: { readonly payload: typeof ItemPayload.Type }) =>
+        Ref.update(handled, (values) => [...values, payload.item])
+      const itemSchema = EventLog.schema(ItemGroup, UncompactedItemGroup)
+      const makeLayer = (options?: { readonly replay: boolean }) =>
+        EventLog.layer(
+          itemSchema,
+          Layer.mergeAll(
+            EventLog.group(ItemGroup, (handlers) => handlers.handle("ItemAdded", record)),
+            EventLog.group(UncompactedItemGroup, (handlers) => handlers.handle("ItemObserved", record)),
+            // Spans both groups, so replaying only one of them skips it.
+            EventLog.groupCompaction(
+              ItemGroup.add({ tag: "ItemObserved", primaryKey: (payload) => payload.list, payload: ItemPayload }),
+              ({ events, write }) => write(events.at(-1)!._tag, events.at(-1)!.payload)
+            )
+          ).pipe(Layer.provide(EventLog.layerRegistry)),
+          options
+        ).pipe(
+          Layer.provide(journalLayer),
+          Layer.provide(Layer.succeed(EventLog.Identity, testIdentity("test")))
+        )
+
+      yield* EventLog.EventLog.use((log) =>
+        log.writeMany({
+          schema: itemSchema,
+          events: [
+            { event: "ItemAdded", payload: { list: "a", item: 1 } },
+            { event: "ItemAdded", payload: { list: "a", item: 2 } },
+            { event: "ItemObserved", payload: { list: "a", item: 3 } }
+          ]
+        })
+      ).pipe(Effect.provide(makeLayer()))
+      yield* Ref.set(handled, [])
+
+      yield* Effect.gen(function*() {
+        assert.deepStrictEqual(yield* Ref.get(handled), [3])
+        yield* EventLog.EventLog.use((log) => log.replay({ groups: [ItemGroup] }))
+        assert.deepStrictEqual(yield* Ref.get(handled), [3, 1, 2])
+      }).pipe(Effect.provide(makeLayer({ replay: true })))
+    }))
+
   it.effect("writes a batch of events under one lock and handler transaction and returns results in order", () =>
     Effect.gen(function*() {
       const timeline: Array<string> = []
@@ -955,6 +1005,60 @@ describe("EventLog", () => {
           invalidations: 1,
           handled: ["user-1", "user-2"]
         })
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("invalidates entries another tab commits once, without running their handlers", () =>
+    Effect.gen(function*() {
+      const handled = yield* Ref.make<ReadonlyArray<string>>([])
+      const memory = yield* EventJournal.makeMemory
+      const external = yield* PubSub.unbounded<EventJournal.Entry>()
+      const journalLayer = Layer.succeed(
+        EventJournal.EventJournal,
+        EventJournal.EventJournal.of({ ...memory, externalChanges: PubSub.subscribe(external) })
+      )
+      const layer = logLayer(handled, journalLayer).pipe(
+        Layer.provide(EventLog.groupReactivity(UserGroup, ["users"]).pipe(Layer.provide(EventLog.layerRegistry))),
+        Layer.merge(Reactivity.layer)
+      )
+      return yield* Effect.gen(function*() {
+        const registry = yield* EventLog.Registry
+        const reactivity = yield* Reactivity.Reactivity
+        const invalidated = yield* Queue.unbounded<void>()
+        let invalidations = 0
+        reactivity.registerUnsafe(["users"], () => {
+          invalidations++
+          Queue.offerUnsafe(invalidated, undefined)
+        })
+        const sibling = yield* makeCompactionEntry({ id: "user-1" })
+        const remoteEntry = new EventJournal.RemoteEntry({ remoteSequence: 0, entry: sibling })
+
+        // Another tab commits an entry to the shared journal and announces it.
+        yield* memory.writeFromRemote({
+          remoteId: EventJournal.makeRemoteIdUnsafe(),
+          entries: [remoteEntry],
+          effect: () => Effect.void
+        })
+        yield* PubSub.publish(external, sibling)
+        yield* Queue.take(invalidated)
+
+        // The remote then echoes it and disconnects.
+        const changes = yield* Queue.unbounded<EventJournal.RemoteEntry, EventLogRemote.EventLogRemoteError>()
+        yield* Queue.offer(changes, remoteEntry)
+        yield* Queue.fail(changes, new EventLogRemote.EventLogRemoteError({ method: "changes", cause: "offline" }))
+        const connections = yield* Queue.unbounded<void>()
+        yield* registry.registerRemote(EventLogRemote.EventLogRemote.of({
+          id: EventJournal.makeRemoteIdUnsafe(),
+          changes: () => Effect.as(Queue.offer(connections, undefined), changes),
+          write: () => Effect.void,
+          whenAuthenticated: (effect) => effect
+        }))
+        yield* Queue.take(connections)
+        // The reconnection is a barrier: the echo has been processed.
+        yield* TestClock.adjust("200 millis")
+        yield* Queue.take(connections)
+
+        assert.deepStrictEqual({ invalidations, handled: yield* Ref.get(handled) }, { invalidations: 1, handled: [] })
       }).pipe(Effect.provide(layer))
     }))
 

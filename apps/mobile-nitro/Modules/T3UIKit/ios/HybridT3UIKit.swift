@@ -75,6 +75,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func setComposeFabShown(shown: Bool) throws {}
+
   // The navigation chrome is Android's. iOS takes only the text input colors from the config:
   // Nitro UI's TextInput has no color props, and a search field's caret is the system tint.
   // The RN app tints search with its navigation tint, so that caret has its own color.
@@ -1328,6 +1330,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
     isUserInteractionEnabled = !hidden
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
+    #if DEBUG
+    // Lets nitro-ui-dev's warning pill re-measure the bar (patches/nitro-ui-dev@0.4.0.patch).
+    NotificationCenter.default.post(name: Notification.Name("NitroUIDevBottomChromeDidChange"), object: nil)
+    #endif
 
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }
