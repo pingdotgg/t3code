@@ -186,8 +186,9 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
       { environmentId: entry.environmentId, input: { id: entry.widgetId, ...unsynced } },
       { label: serverEnvironment.applyHomeWidgetEdits.label, reportFailure: false },
     );
-    // Only a write moves the version; with nothing applied, the snapshot is already current.
-    if (outcome._tag === "Success" && outcome.value.applied > 0) {
+    // A failed send may still have been applied (a lost response), so it counts too. Only a
+    // success that applied nothing leaves the snapshot current, since nothing moved the version.
+    if (outcome._tag === "Failure" || outcome.value.applied > 0) {
       sentVersions.set(key, entry.updatedAt);
     }
   }
