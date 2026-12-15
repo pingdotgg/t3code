@@ -349,7 +349,7 @@ describe("DesktopClerk", () => {
       // Clerk OAuth callbacks on the app scheme never trigger a channel-switch prompt.
       listeners.get("second-instance")!(
         {},
-        ["nightly", "t3code://app/?__clerk_oauth_attempt=abc"],
+        ["nightly", "zero://app/?__clerk_oauth_attempt=abc"],
         "/tmp",
         nightly,
       );

@@ -447,14 +447,14 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
     await expect.element(page.getByText("project-001")).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>

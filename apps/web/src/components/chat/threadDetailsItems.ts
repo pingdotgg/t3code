@@ -50,9 +50,9 @@ type ThreadDetailsItemSettings = Pick<
 // Items split out of an older one start as that one was set, until changed here.
 const SPLIT_FROM = { repositories: "gitActions", workspace: "environment" } as const;
 
-// People who turned on the retired Labs toggle keep Usage and Context until they change them here.
+// People who turned on the retired Labs toggle keep Usage until they change it here.
 function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "usage") return settings.threadDetailsUsageEnabled;
   if (item.id === "repositories" || item.id === "workspace")
     return settings.threadDetailsItems[SPLIT_FROM[item.id]] ?? true;
   return item.defaultVisible;
