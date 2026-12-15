@@ -222,8 +222,8 @@ test(
       await sideComposer.press("Enter");
 
       const handoffReply = sidePane.getByText("HANDOFF_RESULT", { exact: false });
-      await handoffReply.waitFor({ timeout: 30_000 });
       try {
+        await handoffReply.waitFor({ timeout: 30_000 });
         await expect(handoffReply).toHaveText("HANDOFF_RESULT parent=yes side=yes framing=yes");
       } finally {
         await app.screenshot("side-chat-after-provider-switch");
