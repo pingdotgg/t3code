@@ -1579,20 +1579,6 @@ const make = Effect.gen(function* () {
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
-    // Keys are already canonical, so a plain comparison replaces resolving each one again.
-    const threadsElsewhereInFolder = (
-      keys: ReadonlyArray<string>,
-      guardedPaths: ReadonlyArray<string>,
-      worktreeKey: string,
-    ) => {
-      const guardedKeys = guardedPaths.map(pathKey);
-      let count = 0;
-      for (const key of keys) {
-        if (key === worktreeKey) continue;
-        if (guardedKeys.some((guarded) => key === guarded || inside(guarded, key))) count += 1;
-      }
-      return count;
-    };
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
@@ -1708,9 +1694,13 @@ const make = Effect.gen(function* () {
           ),
         );
         // Threads bound to another checkout or a subdirectory inside the removed folder share it.
+        const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
+          Effect.filter(keys, (key) =>
+            key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
+          ).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = threadsElsewhereInFolder(liveKeys, guardedPaths, worktreeKey);
+        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -1789,7 +1779,7 @@ const make = Effect.gen(function* () {
             canonical(binding.worktreePath),
           );
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
-          const latestElsewhere = threadsElsewhereInFolder(bindingKeys, guardedPaths, worktreeKey);
+          const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           const latestThreadIds = fresh
