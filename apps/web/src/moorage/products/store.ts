@@ -1,156 +1,338 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { chooseProductsHome, productEntriesOf } from "@t3tools/client-runtime/moorage-products";
+import { createMoorageProductsEnvironmentAtoms } from "@t3tools/client-runtime/state/moorage-products";
+import {
+  type AtomCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { EnvironmentId, type MoorageProductsList } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 
+import { toastManager } from "~/components/ui/toast";
+import { environmentStartingAtom } from "~/components/workflows/useWorkflowEnvironmentIds";
+import { environmentCatalog } from "~/connection/catalog";
+import { connectionAtomRuntime } from "~/connection/runtime";
+import { m } from "~/i18n/messages";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentPresentations } from "~/state/presentation";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { formatEnvironmentQueryError } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
+import { expectsPrimaryEnvironment } from "~/state/shell";
 import {
   ALL_SCOPE,
   findWorkScope,
-  PRODUCTS,
+  productScope,
   type ProductEntry,
   type ProjectEntry,
   type WorkScope,
 } from "./data";
+import { BROWSER_COPY_KEY, planCopy, readBrowserCopy } from "./browserCopy";
 import { repositoryKey, repositoryLabel } from "./repository";
 
 /**
- * Prototype stand-in for Moorage Next keeping Products and Projects itself: edits and new
- * Projects are kept in this browser, starting from the sample list.
+ * Products and Projects live on one server, the same for every app (see MOORAGE.md). This module
+ * reads them from there and sends changes there; nothing is kept in the browser but the last
+ * answer, for while that server is away.
  */
-const KEY = "moorage:products:v7";
+export const productsEnvironment = createMoorageProductsEnvironmentAtoms(connectionAtomRuntime);
+
+const HOME_KEY = "moorage:products:home";
 const LAST_PROJECT = "moorage:last-project";
-const listeners = new Set<() => void>();
 
-function load(): ReadonlyArray<ProductEntry> {
-  try {
-    const saved = globalThis.localStorage?.getItem(KEY);
-    if (saved) return JSON.parse(saved) as ProductEntry[];
-  } catch {
-    // A broken copy starts again from the sample list.
-  }
-  return PRODUCTS;
+interface Server {
+  readonly id: EnvironmentId;
+  readonly label: string;
 }
 
-let products = load();
-
-function commit(next: ReadonlyArray<ProductEntry>) {
-  products = next;
-  globalThis.localStorage?.setItem(KEY, JSON.stringify(next));
-  for (const listener of listeners) listener();
+export interface ProductsHome {
+  /** `starting` until it is known which server keeps them; `none` when no server does. */
+  readonly state: "starting" | "none" | "ready";
+  readonly server: Server | null;
+  readonly connected: boolean;
 }
+
+const readRemembered = () => {
+  const saved = globalThis.localStorage?.getItem(HOME_KEY);
+  return saved ? EnvironmentId.make(saved) : null;
+};
+const rememberedHomeAtom = Atom.make(readRemembered()).pipe(Atom.keepAlive);
+
+const keepsProductsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    return config === null ? null : config.environment.capabilities.moorageProducts === true;
+  }),
+);
+
+const exampleWorkAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .moorageExampleWork === true,
+  ),
+);
+
+const homeAtom = Atom.make((get): ProductsHome => {
+  const servers: ReadonlyArray<Server> = [...get(environmentPresentations.presentationsAtom)].map(
+    ([id, { entry }]) => ({ id, label: entry.target.label }),
+  );
+  const primary = get(primaryEnvironmentIdAtom);
+  const { home, waiting } = chooseProductsHome(
+    servers.map(({ id }) => ({ id, keepsProducts: get(keepsProductsAtom(id)) })),
+    primary,
+    get(rememberedHomeAtom),
+  );
+  const server = servers.find(({ id }) => id === home);
+  if (server)
+    return {
+      state: "ready",
+      server,
+      connected: get(environmentPresentations.connectionPhaseAtom(server.id)) === "connected",
+    };
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const starting =
+    !catalog.isReady ||
+    (expectsPrimaryEnvironment() && primary === null) ||
+    (waiting &&
+      Array.from(enabledEnvironmentIds(catalog)).some((id) => get(environmentStartingAtom(id))));
+  return { state: starting ? "starting" : "none", server: null, connected: false };
+}).pipe(Atom.withLabel("moorage-products-home"));
+
+export interface ProductsState {
+  readonly products: ReadonlyArray<ProductEntry>;
+  readonly home: ProductsHome;
+  /** Nothing to show yet, but there will be: pages wait instead of saying it is gone. */
+  readonly loading: boolean;
+  /** The server answered this session, rather than the copy kept from before. */
+  readonly fresh: boolean;
+  readonly error: string | null;
+}
+
+const NONE: ReadonlyArray<ProductEntry> = [];
+const entriesCache = new WeakMap<MoorageProductsList, Map<boolean, ReadonlyArray<ProductEntry>>>();
+
+/** The same array for the same answer, so a refetch that changed nothing draws nothing again. */
+function entriesOf(list: MoorageProductsList, exampleWork: boolean) {
+  const byExample = entriesCache.get(list) ?? new Map<boolean, ReadonlyArray<ProductEntry>>();
+  entriesCache.set(list, byExample);
+  const known = byExample.get(exampleWork);
+  if (known) return known;
+  const made = productEntriesOf(list.products, exampleWork);
+  byExample.set(exampleWork, made);
+  return made;
+}
+
+const productsStateAtom = Atom.make((get): ProductsState => {
+  const home = get(homeAtom);
+  if (home.server === null)
+    return { products: NONE, home, loading: home.state === "starting", fresh: false, error: null };
+  const result = get(productsEnvironment.list({ environmentId: home.server.id, input: {} }));
+  const list = Option.getOrNull(AsyncResult.value(result));
+  const error = result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null;
+  const products = list === null ? NONE : entriesOf(list, get(exampleWorkAtom(home.server.id)));
+  const next: ProductsState = {
+    products,
+    home,
+    loading: list === null && error === null,
+    fresh: list !== null && !result.waiting && home.connected,
+    error,
+  };
+  const before = Option.getOrNull(get.self<ProductsState>());
+  return before !== null &&
+    before.products === next.products &&
+    before.loading === next.loading &&
+    before.fresh === next.fresh &&
+    before.error === next.error &&
+    before.home.state === home.state &&
+    before.home.server?.id === home.server.id &&
+    before.home.server.label === home.server.label &&
+    before.home.connected === home.connected
+    ? before
+    : next;
+}).pipe(Atom.withLabel("moorage-products"));
+
+const productsAtom = Atom.make((get) => get(productsStateAtom).products);
+
+// Products are read on every page, so the list and its live updates stay open for the whole app.
+appAtomRegistry.mount(productsStateAtom);
+appAtomRegistry.subscribe(
+  homeAtom,
+  ({ server }) => {
+    if (server === null || server.id === readRemembered()) return;
+    globalThis.localStorage?.setItem(HOME_KEY, server.id);
+    appAtomRegistry.set(rememberedHomeAtom, server.id);
+  },
+  { immediate: true },
+);
+
+export const readProductsState = () => appAtomRegistry.get(productsStateAtom);
+const readProducts = () => readProductsState().products;
+
+export const useProductsState = () => useAtomValue(productsStateAtom);
 
 export function useProducts(): ReadonlyArray<ProductEntry> {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => products,
-    () => products,
-  );
+  return useAtomValue(productsAtom);
 }
 
-function allProjects(): ReadonlyArray<ProjectEntry> {
-  return products.flatMap((product) => product.projects);
-}
-
-function findProject(slug: string): ProjectEntry | undefined {
-  return allProjects().find((project) => project.slug === slug);
-}
-
-/** The Project as it is now; `findProject` in render would keep the one it found first. */
+/** The Project as it is now. */
 export function useProject(slug: string): ProjectEntry | undefined {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => findProject(slug),
-    () => findProject(slug),
-  );
+  return useProducts()
+    .flatMap((product) => product.projects)
+    .find((project) => project.slug === slug);
 }
 
 /** All, a Product or a Project, as its slug names it now. */
 export function findScope(slug: string): WorkScope | undefined {
-  return findWorkScope(products, slug);
+  return findWorkScope(readProducts(), slug);
 }
 
 export function useScope(slug: string): WorkScope | undefined {
   return findWorkScope(useProducts(), slug);
 }
 
-function monogramOf(name: string): string {
-  const words = name.trim().split(/\s+/);
-  const letters = words.length > 1 ? words[0]![0]! + words[1]![0]! : name.slice(0, 2);
-  return letters.toUpperCase();
+export const useMayChangeProducts = () => {
+  const { server } = useProductsState().home;
+  return useAtomValue(productsEnvironment.changeProject.permissionAtom(server?.id ?? null));
+};
+
+/** Null when it was kept; otherwise what to tell the person. */
+type Problem = string | null;
+
+/** Sends a change to the server that keeps Products, or says why it can't. */
+async function send<W, A, E>(
+  command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: W }, A, E>,
+  input: W,
+): Promise<{ readonly value: A } | { readonly problem: string; readonly error?: unknown }> {
+  const { home } = readProductsState();
+  if (home.server === null)
+    return {
+      problem:
+        home.state === "starting"
+          ? "Still connecting to the server that keeps products."
+          : "No server you are connected to keeps products.",
+    };
+  if (!home.connected)
+    return {
+      problem: `Products are kept on ${home.server.label}, which is not connected now. Try again when it is back.`,
+    };
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId: home.server.id, input },
+    { reportFailure: false, reportDefect: false },
+  );
+  if (result._tag === "Success") return { value: result.value };
+  const error = squashAtomCommandFailure(result);
+  return {
+    error,
+    problem:
+      (error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : null) ||
+      "It was not kept. Try again in a moment.",
+  };
 }
+
+/**
+ * Waits until the list shows what the server kept, so a page never draws the old value after a
+ * change, nor misses a Product that was just added. Gives up after a while: the list follows anyway.
+ */
+function untilShown(shown: (products: ReadonlyArray<ProductEntry>) => boolean): Promise<void> {
+  if (shown(readProducts())) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      stop();
+      clearTimeout(timer);
+      resolve();
+    };
+    const stop = appAtomRegistry.subscribe(productsStateAtom, ({ products }) => {
+      if (shown(products)) done();
+    });
+    const timer = setTimeout(done, 5_000);
+  });
+}
+
+const allProjects = (products: ReadonlyArray<ProductEntry>) =>
+  products.flatMap((product) => product.projects);
+
+const CHANGED_HINT = " Enter saves yours over it; Escape shows the other.";
+
+/** What a field shows under it when its change was not kept. */
+async function saved(
+  sent: { readonly problem: string } | object,
+  shown: (products: ReadonlyArray<ProductEntry>) => boolean,
+): Promise<Problem> {
+  if ("problem" in sent)
+    return sent.problem.includes("changed somewhere else")
+      ? sent.problem + CHANGED_HINT
+      : sent.problem;
+  await untilShown(shown);
+  return null;
+}
+
+const projectNamed = (slug: string) =>
+  allProjects(readProducts()).find((project) => project.slug === slug);
 
 type ProjectFields = Partial<
   Pick<ProjectEntry, "name" | "repository" | "branch" | "setup" | "checks">
 >;
 
-export function updateProject(slug: string, patch: ProjectFields) {
-  commit(
-    products.map((product) => ({
-      ...product,
-      projects: product.projects.map((project) =>
-        project.slug === slug
-          ? {
-              ...project,
-              ...patch,
-              ...(patch.name ? { monogram: monogramOf(patch.name) } : {}),
-            }
-          : project,
-      ),
-    })),
+export async function updateProject(slug: string, patch: ProjectFields): Promise<Problem> {
+  const project = projectNamed(slug);
+  if (!project) return "This project was removed somewhere else.";
+  const sent = await send(productsEnvironment.changeProject, {
+    slug,
+    expectedRevision: project.revision,
+    ...patch,
+  });
+  return saved(sent, (products) =>
+    allProjects(products).some(
+      (entry) => entry.slug === slug && "value" in sent && entry.revision >= sent.value.revision,
+    ),
   );
 }
 
-export function updateProduct(
+export async function updateProduct(
   slug: string,
   patch: { name?: string; areas?: ReadonlyArray<string> },
-) {
-  commit(
-    products.map((product) =>
-      product.slug === slug
-        ? {
-            ...product,
-            ...patch,
-            projects: product.projects.map((project) =>
-              patch.name ? { ...project, product: patch.name } : project,
-            ),
-          }
-        : product,
+): Promise<Problem> {
+  const product = readProducts().find((entry) => entry.slug === slug);
+  if (!product) return "This product was removed somewhere else.";
+  const sent = await send(productsEnvironment.changeProduct, {
+    slug,
+    expectedRevision: product.revision,
+    ...patch,
+  });
+  return saved(sent, (products) =>
+    products.some(
+      (entry) => entry.slug === slug && "value" in sent && entry.revision >= sent.value.revision,
     ),
   );
 }
 
-export function addProject(input: { product: string; repository: string }): ProjectEntry {
-  const repository = repositoryLabel(input.repository);
-  const repoName = repository.split("/").pop() || "project";
-  const name = repoName.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  let slug = repoName.toLowerCase();
-  while (slug === ALL_SCOPE || findProject(slug)) slug = `${slug}-2`;
-  const project: ProjectEntry = {
-    slug,
-    name,
-    monogram: monogramOf(name),
-    product: input.product,
-    repository,
-    branch: "main",
-    setup: "",
-    checks: "",
-    items: [],
-    milestones: [],
-  };
-  commit(
-    products.map((product) =>
-      product.name === input.product
-        ? { ...product, projects: [...product.projects, project] }
-        : product,
-    ),
+/** `product` is the Product's name, as the dialog lists them. */
+export async function addProject(input: {
+  product: string;
+  repository: string;
+}): Promise<{ readonly slug: string } | { readonly problem: string }> {
+  const product = readProducts().find((entry) => entry.name === input.product);
+  if (!product) return { problem: "This product was removed somewhere else." };
+  const sent = await send(productsEnvironment.addProject, {
+    product: product.slug,
+    repository: repositoryLabel(input.repository),
+  });
+  if ("problem" in sent) return sent;
+  await untilShown((products) =>
+    allProjects(products).some((entry) => entry.slug === sent.value.slug),
   );
-  return project;
+  return { slug: sent.value.slug };
 }
 
 /** Closes the Work items, lists and Milestones of removed Projects, wherever they were docked. */
@@ -165,37 +347,49 @@ function closeTabsOf(slugs: ReadonlySet<string>) {
   }
 }
 
-function forget(removed: ReadonlyArray<ProjectEntry>, next: ReadonlyArray<ProductEntry>) {
-  const slugs = new Set(removed.map((project) => project.slug));
-  commit(next);
+/** `scopes` are the removed Projects' slugs, and the Product's scope when it went too. */
+function forget(scopes: ReadonlyArray<string>) {
   // Adding the same repository again must not bring its scope back by itself.
-  rememberScope(lastScopeSlug());
-  closeTabsOf(slugs);
+  const last = globalThis.localStorage?.getItem(LAST_PROJECT);
+  if (last && scopes.includes(last)) rememberScope(ALL_SCOPE);
+  closeTabsOf(new Set(scopes));
 }
 
-/** Takes a Project off the list. Its repository, checkouts and threads are not touched. */
-export function removeProject(slug: string) {
-  forget(
-    allProjects().filter((project) => project.slug === slug),
-    products.map((product) => ({
-      ...product,
-      projects: product.projects.filter((project) => project.slug !== slug),
-    })),
-  );
+/** Takes a Project off the list. Its repository, checkouts, threads and artifacts are not touched. */
+export async function removeProject(slug: string): Promise<Problem> {
+  const project = projectNamed(slug);
+  if (!project) return null;
+  const sent = await send(productsEnvironment.removeProject, {
+    slug,
+    expectedRevision: project.revision,
+  });
+  if ("problem" in sent) return sent.problem;
+  forget([project.slug]);
+  await untilShown((products) => !allProjects(products).some((entry) => entry.slug === slug));
+  return null;
 }
 
 /** Takes a Product and its Projects off the list. */
-export function removeProduct(slug: string) {
-  forget(
-    products.filter((product) => product.slug === slug).flatMap((product) => product.projects),
-    products.filter((product) => product.slug !== slug),
-  );
+export async function removeProduct(slug: string): Promise<Problem> {
+  const product = readProducts().find((entry) => entry.slug === slug);
+  if (!product) return null;
+  const sent = await send(productsEnvironment.removeProduct, {
+    slug,
+    expectedRevision: product.revision,
+  });
+  if ("problem" in sent) return sent.problem;
+  forget([productScope(product), ...product.projects.map((project) => project.slug)]);
+  await untilShown((products) => !products.some((entry) => entry.slug === slug));
+  return null;
 }
 
-/** Why a Product can't have this name, or null. Projects name their Product, so two can't share one. */
+/**
+ * Why a Product can't have this name, or null. Projects name their Product, so two can't share
+ * one. The server decides; this says it while you type.
+ */
 export function productNameProblem(name: string, ownSlug?: string): string | null {
   if (!name) return "Give the product a name.";
-  const taken = products.some(
+  const taken = readProducts().some(
     (product) => product.slug !== ownSlug && product.name.toLowerCase() === name.toLowerCase(),
   );
   return taken ? `There is already a product called ${name}.` : null;
@@ -209,9 +403,9 @@ export function projectWithRepository(
   const key = repositoryKey(repository);
   return key === null
     ? undefined
-    : allProjects().find(
-        (project) => project.slug !== ownSlug && repositoryKey(project.repository) === key,
-      );
+    : readProducts()
+        .flatMap((product) => product.projects)
+        .find((project) => project.slug !== ownSlug && repositoryKey(project.repository) === key);
 }
 
 /** Why a Project can't have this repository, or null. */
@@ -223,42 +417,100 @@ export function repositoryProblem(repository: string, ownSlug?: string): string 
     : null;
 }
 
-export function addProduct(name: string): ProductEntry {
-  const base = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
-  let slug = base;
-  for (let n = 2; products.some((product) => product.slug === slug); n++) slug = `${base}-${n}`;
-  const product: ProductEntry = { slug, name, areas: [], projects: [], goals: [] };
-  commit([...products, product]);
-  return product;
+export async function addProduct(
+  name: string,
+): Promise<{ readonly slug: string } | { readonly problem: string }> {
+  const sent = await send(productsEnvironment.addProduct, { name });
+  if ("problem" in sent) return sent;
+  await untilShown((products) => products.some((entry) => entry.slug === sent.value.slug));
+  return { slug: sent.value.slug };
 }
 
+const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+let copying = false;
+
+/**
+ * Copies the Products this browser kept before the server did, once: what came only from the
+ * sample list stays behind, and the browser's copy is removed afterwards. A refusal for a name or
+ * repository the server already has counts as done; one because the server is away is tried again.
+ */
+async function copyBrowserProducts({ home, fresh, products }: ProductsState) {
+  if (copying || !fresh || home.server === null) return;
+  const old = readBrowserCopy();
+  if (old === null) return;
+  if (!appAtomRegistry.get(productsEnvironment.addProduct.permissionAtom(home.server.id))) return;
+  copying = true;
+  let madeProducts = 0;
+  let madeProjects = 0;
+  let again = false;
+  const settled = (sent: { readonly problem: string; readonly error?: unknown }) => {
+    const tag = (sent.error as { readonly _tag?: string } | undefined)?._tag;
+    if (tag !== "MoorageProductRejectedError") again = true;
+  };
+  for (const { old: product, existing, projects } of planCopy(old, products).products) {
+    let slug = existing?.slug;
+    if (slug === undefined) {
+      const sent = await send(productsEnvironment.addProduct, {
+        name: product.name,
+        areas: product.areas.filter((area) => area.trim() !== ""),
+      });
+      if ("problem" in sent) {
+        settled(sent);
+        continue;
+      }
+      slug = sent.value.slug;
+      madeProducts += 1;
+    }
+    for (const project of projects) {
+      const sent = await send(productsEnvironment.addProject, {
+        product: slug,
+        repository: project.repository,
+        name: project.name,
+        branch: project.branch || "main",
+        setup: project.setup,
+        checks: project.checks,
+      });
+      if ("problem" in sent) settled(sent);
+      else madeProjects += 1;
+    }
+  }
+  copying = false;
+  if (again) return;
+  globalThis.localStorage?.removeItem(BROWSER_COPY_KEY);
+  if (madeProducts + madeProjects > 0)
+    toastManager.add({
+      type: "success",
+      title: `Copied ${plural(madeProducts, "product")} and ${plural(madeProjects, "project")} from this browser to ${home.server.label}.`,
+    });
+}
+
+appAtomRegistry.subscribe(productsStateAtom, (state) => void copyBrowserProducts(state), {
+  immediate: true,
+});
+
+/** The scope used last. While the list is still being read, a saved Project counts as there. */
 export function lastScopeSlug(): string {
   const saved = globalThis.localStorage?.getItem(LAST_PROJECT);
-  return saved && findScope(saved) ? saved : ALL_SCOPE;
+  return saved && (readProductsState().loading || findScope(saved)) ? saved : ALL_SCOPE;
 }
 
 const lastListeners = new Set<() => void>();
+const onProductsChange = (listener: () => void) =>
+  appAtomRegistry.subscribe(productsStateAtom, listener);
 
 /** Runs `listener` when the scope or the Projects change. */
 export function subscribeScope(listener: () => void): () => void {
   lastListeners.add(listener);
-  listeners.add(listener);
+  const stop = onProductsChange(listener);
   return () => {
     lastListeners.delete(listener);
-    listeners.delete(listener);
+    stop();
   };
 }
 
 /** The app's current scope, for pages whose address doesn't name one (threads, Pull requests…). */
 export function useLastScopeSlug(): string {
-  return useSyncExternalStore(
-    (listener) => {
-      lastListeners.add(listener);
-      return () => lastListeners.delete(listener);
-    },
-    lastScopeSlug,
-    lastScopeSlug,
-  );
+  return useSyncExternalStore(subscribeScope, lastScopeSlug, lastScopeSlug);
 }
 
 export function rememberScope(slug: string) {

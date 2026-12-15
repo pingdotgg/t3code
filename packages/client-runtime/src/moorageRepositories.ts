@@ -1,7 +1,6 @@
 import type { RepositoryIdentity, SourceControlProviderKind } from "@t3tools/contracts";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 
-import { PRODUCTS } from "./moorageSampleWork.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** Azure DevOps and Bitbucket answer on more than one host, so a key is compared in one spelling. */
@@ -113,10 +112,13 @@ export function withoutRepositories(hidden: ReadonlyArray<string>) {
   return hidden.length === 0 ? {} : { excludeRepositories: hidden.slice(0, 1_000) };
 }
 
-/** The same part for the phone apps, which have no list to choose from yet: the defaults alone. */
-export function withoutForkOriginals(folders: ReadonlyArray<Folder>) {
-  const own = PRODUCTS.flatMap((product) =>
-    product.projects.flatMap((project) => repositoryKey(project.repository) ?? []),
-  );
+/**
+ * The same part for the phone apps, which have no list to choose from yet: the defaults alone.
+ * `own` are the keys of the Projects' repositories, which are never hidden.
+ */
+export function withoutForkOriginals(
+  folders: ReadonlyArray<Folder>,
+  own: ReadonlyArray<string> = [],
+) {
   return withoutRepositories(hiddenRepositories(repositoryChoices(folders, own)));
 }

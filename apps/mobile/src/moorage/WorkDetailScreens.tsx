@@ -12,6 +12,7 @@ import { ScreenContent } from "../components/ui/ScreenContent";
 import { useAdaptiveWorkspaceLayout } from "../features/layout/adaptive-workspace-context";
 import { useAndroidWorkspaceBack } from "../features/layout/workspace/useAndroidWorkspaceNavigation";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
+import { useProducts } from "./products";
 import { StateDot, WorkRowView } from "./WorkRows";
 import { findProject } from "./work";
 
@@ -95,14 +96,27 @@ function Lines({
   );
 }
 
+/** A Project that is not on the server's list, or not yet read from it. */
+function Gone({ title, loading }: { readonly title: string; readonly loading: boolean }) {
+  return (
+    <Page title={title} subtitle="" action={null}>
+      {loading ? null : (
+        <Text className="p-5 text-foreground-muted">This Project was removed.</Text>
+      )}
+    </Page>
+  );
+}
+
 export function WorkItemScreen({
   route,
 }: StaticScreenProps<{
   readonly slug: string;
   readonly number: number;
 }>) {
-  const project = findProject(route.params.slug);
-  const row = project.items.find((entry) => entry.number === Number(route.params.number));
+  const { products, loading } = useProducts();
+  const project = findProject(products, route.params.slug);
+  const row = project?.items.find((entry) => entry.number === Number(route.params.number));
+  if (!project) return <Gone title={String(route.params.number)} loading={loading} />;
   if (!row)
     return (
       <Page title={String(route.params.number)} subtitle={project.name} action={null}>
@@ -206,14 +220,16 @@ export function MilestoneScreen({
 }>) {
   const navigation = useNavigation();
   const [expanded, setExpanded] = useState(false);
-  const project = findProject(route.params.slug);
-  const milestone = project.milestones.find((entry) => entry.key === route.params.milestone);
-  const members = project.items.filter((row) => milestone?.numbers.includes(row.number));
+  const { products, loading } = useProducts();
+  const project = findProject(products, route.params.slug);
+  const milestone = project?.milestones.find((entry) => entry.key === route.params.milestone);
+  const members = project?.items.filter((row) => milestone?.numbers.includes(row.number)) ?? [];
   const proposed = members.filter((row) => row.state === "proposed").length;
   const groups = GROUPS.map((group) => ({
     ...group,
     rows: members.filter((row) => group.states.includes(row.state)),
   })).filter((group) => group.rows.length > 0);
+  if (!project) return <Gone title="Milestone" loading={loading} />;
   const openItem = (row: WorkRow) =>
     navigation.dispatch(StackActions.push("WorkItem", { slug: project.slug, number: row.number }));
   return (

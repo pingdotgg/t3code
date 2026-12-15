@@ -4,7 +4,6 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import {
   findWorkScope,
   isOpenWork,
-  PRODUCTS,
   type Milestone,
   type ProjectEntry,
   type WorkRow,
@@ -27,6 +26,7 @@ import {
 import { openSettings } from "../features/settings/settings-navigation";
 import { useHardwareBack } from "../lib/backHandler";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
+import { useProducts } from "./products";
 import { MilestoneRowView, WorkRowView } from "./WorkRows";
 import { WorkTitle } from "./WorkTitle";
 import { useWorkScope, workInScope } from "./work";
@@ -71,8 +71,9 @@ export function WorkScreen({ sidebar = false }: { readonly sidebar?: boolean }) 
   const [scope, setScope] = useWorkScope();
   const openItem = useNavigationState(openItemKey);
   const [state, setState] = useState<(typeof STATES)[number]["key"]>("all");
-  const work = workInScope(scope.slug);
-  const showProject = findWorkScope(PRODUCTS, scope.slug)?.project == null;
+  const { products, loading } = useProducts();
+  const work = workInScope(products, scope.slug);
+  const showProject = findWorkScope(products, scope.slug)?.project == null;
   const open = work.rows.filter((entry) => isOpenWork(entry.row));
   const searching = tab.searchMode !== "resting";
   const query = searching ? tab.query.trim().toLowerCase() : "";
@@ -149,13 +150,16 @@ export function WorkScreen({ sidebar = false }: { readonly sidebar?: boolean }) 
         </ScrollView>
       }
       ListEmptyComponent={
-        <View className="px-8 pt-16">
-          <EmptyState
-            title={scope.view === "milestones" ? "No open Milestones" : "Nothing here"}
-            detail={query ? "Nothing matches your search." : "There is none yet."}
-            variant="plain"
-          />
-        </View>
+        // Until the server's list is read, nothing: never "Nothing here" for a moment.
+        loading ? null : (
+          <View className="px-8 pt-16">
+            <EmptyState
+              title={scope.view === "milestones" ? "No open Milestones" : "Nothing here"}
+              detail={query ? "Nothing matches your search." : "There is none yet."}
+              variant="plain"
+            />
+          </View>
+        )
       }
       renderItem={({ item }) =>
         "row" in item ? (

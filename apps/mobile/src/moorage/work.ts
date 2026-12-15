@@ -2,20 +2,23 @@ import { useAtom } from "@effect/atom-react";
 import {
   ALL_SCOPE,
   findWorkScope,
-  PRODUCTS,
+  type ProductEntry,
   type ProjectEntry,
   type WorkRow,
 } from "@t3tools/client-runtime/moorage-sample-work";
 import { Atom } from "effect/reactivity";
 
-const projects = PRODUCTS.flatMap((product) => product.projects);
+const allProjects = (products: ReadonlyArray<ProductEntry>) =>
+  products.flatMap((product) => product.projects);
 
-export const findProject = (slug: string): ProjectEntry =>
-  projects.find((project) => project.slug === slug) ?? projects[0]!;
+export const findProject = (
+  products: ReadonlyArray<ProductEntry>,
+  slug: string,
+): ProjectEntry | undefined => allProjects(products).find((project) => project.slug === slug);
 
 /** Work with the Project each row and Milestone belongs to: one Project's, a Product's, or all of it. */
-export function workInScope(slug: string) {
-  const scoped = findWorkScope(PRODUCTS, slug)?.projects ?? projects;
+export function workInScope(products: ReadonlyArray<ProductEntry>, slug: string) {
+  const scoped = findWorkScope(products, slug)?.projects ?? allProjects(products);
   return {
     rows: scoped
       .flatMap((project) => project.items.map((row) => ({ project, row })))

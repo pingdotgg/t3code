@@ -19,7 +19,13 @@ import { ThreadArtifactsPanel } from "../artifacts/thread/ThreadArtifactsPanel";
 import { goalAddress, type GoalView } from "../goals/goal";
 import { productScope } from "../products/data";
 import type { WorkRowView } from "../products/model";
-import { findScope, lastScopeSlug, useProducts, useProject } from "../products/store";
+import {
+  findScope,
+  lastScopeSlug,
+  useProducts,
+  useProductsState,
+  useProject,
+} from "../products/store";
 import { KIND_ICON } from "../shared/look";
 import { WorkFilterSelect } from "../shared/workFilter";
 import { WorkItemRow } from "../shared/WorkItemRow";
@@ -79,10 +85,11 @@ function WorkListSurface({
   /** The open item, where it is shown over the list. */
   readonly selected?: string | null;
 }) {
-  const products = useProducts();
+  const { products, loading } = useProductsState();
   const [choice, setChoice] = useWorkListChoice(threadRef, slug);
   const { project, all, rows } = workListOf(products, choice);
-  if (!project) return <Gone>No projects yet. Add one under Settings, Products.</Gone>;
+  if (!project)
+    return loading ? null : <Gone>No projects yet. Add one under Settings, Products.</Gone>;
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="grid shrink-0 grid-cols-2 gap-2 border-b p-2">
@@ -165,13 +172,14 @@ function WorkItemSurface({
   const navigate = useNavigate();
   const threadList = useThreadWorkList(threadRef);
   const row = findItem(useProducts(), surface.key);
+  const { loading } = useProductsState();
   const remembered = useOpenMode();
   const maximized = useRightPanelStore(
     (store) => selectThreadRightPanelState(store.byThreadKey, threadRef).maximized === true,
   );
   // Below this a panel, a window and the full size come to the same, so there is no choice.
   const narrow = useMediaQuery("max-lg");
-  if (!row) return <Gone>This item is gone.</Gone>;
+  if (!row) return loading ? null : <Gone>This item is gone.</Gone>;
 
   const modal = remembered === "modal" && !narrow;
   const store = () => useRightPanelStore.getState();
@@ -226,7 +234,8 @@ function MilestoneSurface({
 }) {
   const [slug, ...rest] = milestone.split(":");
   const project = useProject(slug ?? "");
-  if (!project) return <Gone>This Project was removed.</Gone>;
+  const { loading } = useProductsState();
+  if (!project) return loading ? null : <Gone>This Project was removed.</Gone>;
   return <MilestoneView project={project} milestoneKey={rest.join(":")} threadRef={threadRef} />;
 }
 

@@ -35,7 +35,7 @@ import { setFirstStart } from "./firstStart";
 import { workOf, type WorkRowView } from "./model";
 import type { ProjectSearch } from "./projectSearch";
 import { checkoutsOf, chooseScope, defaultCheckout } from "./scope";
-import { lastScopeSlug, useProducts, useScope } from "./store";
+import { lastScopeSlug, useProducts, useProductsState, useScope } from "./store";
 import { useOpenItem } from "./useOpenItem";
 
 function NoProjects() {
@@ -99,9 +99,13 @@ export function ProjectPage({
   readonly address: ProjectSearch;
 }) {
   const scope = useScope(projectSlug);
-  // The address of a Project that was removed, such as one in the browser's history.
+  const { loading } = useProductsState();
+  // The address of a Project that was removed, such as one in the browser's history. While the
+  // list is still being read, nothing is gone yet.
   if (!scope)
-    return <Navigate to="/products/$projectSlug" params={{ projectSlug: ALL_SCOPE }} replace />;
+    return loading ? null : (
+      <Navigate to="/products/$projectSlug" params={{ projectSlug: ALL_SCOPE }} replace />
+    );
   return <ProjectPageFor key={projectSlug} scope={scope} address={address} />;
 }
 

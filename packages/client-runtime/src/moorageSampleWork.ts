@@ -1,7 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- sample content, as a person would have typed it */
 /**
- * Prototype stand-in for the server's Products, Projects and Work: made-up items, the same ones on
- * the web, desktop and phone, until the server keeps them.
+ * Prototype stand-in for the server's Work: made-up items, the same ones on the web, desktop and
+ * phone. The server keeps the Products and Projects; a dev version joins these to its example
+ * Projects by repository (moorageProducts.ts), and the real app shows none of them.
  */
 import {
   MOORAGE_NEXT_GOALS,
@@ -71,6 +72,8 @@ export interface ProjectEntry {
   readonly checks: string;
   readonly items: ReadonlyArray<WorkRow>;
   readonly milestones: ReadonlyArray<Milestone>;
+  /** The server's; send it back with a change. */
+  readonly revision: number;
 }
 
 export interface ProductEntry {
@@ -80,6 +83,12 @@ export interface ProductEntry {
   readonly areas: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<ProjectEntry>;
   readonly goals: ReadonlyArray<Goal>;
+  readonly revision: number;
+}
+
+/** A Product of the made-up list, which the server's Products are joined to. */
+export interface SampleProduct extends Omit<ProductEntry, "projects" | "revision"> {
+  readonly projects: ReadonlyArray<Omit<ProjectEntry, "revision">>;
 }
 
 const STATE_LABEL: Record<WorkRow["state"], string> = {
@@ -517,7 +526,7 @@ const API_ITEMS: ReadonlyArray<WorkRow> = [
   ),
 ];
 
-export const PRODUCTS: ReadonlyArray<ProductEntry> = [
+export const SAMPLE_PRODUCTS: ReadonlyArray<SampleProduct> = [
   {
     slug: "moorage-next",
     name: "Moorage Next",

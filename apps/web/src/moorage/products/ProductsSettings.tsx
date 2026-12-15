@@ -2,7 +2,14 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { Navigate, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { BoxesIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useId, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
 import { ITEM_ROW_CLASSNAME } from "~/components/settings/itemRows";
@@ -31,6 +38,7 @@ import {
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
+import { toastManager } from "~/components/ui/toast";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CrumbIcon } from "./Crumbs";
 import type { ProductEntry, ProjectEntry } from "./data";
@@ -43,7 +51,8 @@ import {
   repositoryProblem,
   updateProduct,
   updateProject,
-  useProducts,
+  useProductsState,
+  type ProductsState,
 } from "./store";
 
 /** The fields Settings search finds, by its ids, and whose page each is on. */
@@ -58,7 +67,10 @@ const FOUND_FIELDS: ReadonlyMap<string, { owner: "product" | "project"; words: s
 const PRODUCT_ICON = <CrumbIcon tone="product" />;
 const PROJECT_ICON = <CrumbIcon tone="project" />;
 
-/** A text field that saves when you leave it, as T3 Code's settings fields do. Escape drops the draft. */
+/**
+ * A text field that saves when you leave it, as T3 Code's settings fields do. Escape drops the
+ * draft. What the server refuses shows under it, and the text stays to be corrected.
+ */
 function Field({
   id,
   label,
@@ -77,19 +89,27 @@ function Field({
   readonly grows?: boolean;
   /** Why a value can't be saved. It shows under the field, and the text stays to be corrected. */
   readonly problemOf?: (value: string) => string | null;
-  readonly onSave: (value: string) => void;
+  /** Resolves with why it was not kept, or null once the list shows it. */
+  readonly onSave: (value: string) => Promise<string | null>;
 }) {
   const errorId = useId();
   const found = useLocation({ select: (location) => id !== undefined && location.hash === id });
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
+  const saving = useRef(false);
+  const commit = async () => {
+    if (draft === null || saving.current) return;
     const next = draft.trim();
     const nextProblem = next === value ? null : (problemOf?.(next) ?? null);
     setProblem(nextProblem);
     if (nextProblem !== null) return;
-    if (next !== value) onSave(next);
+    if (next !== value) {
+      saving.current = true;
+      const refused = await onSave(next);
+      saving.current = false;
+      setProblem(refused);
+      if (refused !== null) return;
+    }
     setDraft(null);
   };
   const props = {
@@ -106,7 +126,7 @@ function Field({
       setDraft(event.target.value);
       setProblem(null);
     },
-    onBlur: commit,
+    onBlur: () => void commit(),
     onKeyDown: (event: KeyboardEvent) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) {
         // Closing an input method's suggestions must not close Settings.
@@ -115,7 +135,7 @@ function Field({
       }
       if (event.key === "Enter") {
         event.preventDefault();
-        commit();
+        void commit();
       }
       if (event.key === "Escape" && draft !== null) {
         // An unhandled Escape closes Settings, and the blur that follows would save.
@@ -334,7 +354,8 @@ function RemoveSection({
   readonly description: string;
   /** What the confirmation says under its question. */
   readonly message: ReadonlyArray<string>;
-  readonly onRemove: () => void;
+  /** Resolves with why it was not removed, or null. */
+  readonly onRemove: () => Promise<string | null>;
 }) {
   const confirmRemoval = async () => {
     const api = readLocalApi();
@@ -344,7 +365,10 @@ function RemoveSection({
         variant: "destructive",
       }),
     );
-    if (confirmed._tag === "Success" && confirmed.value) onRemove();
+    if (!(confirmed._tag === "Success" && confirmed.value)) return;
+    const refused = await onRemove();
+    if (refused !== null)
+      toastManager.add({ type: "error", title: `“${name}” was not removed`, description: refused });
   };
   return (
     <SettingsSection title="Danger">
@@ -494,15 +518,24 @@ function AddProductDialog({
 }) {
   const errorId = useId();
   const [name, setName] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const trimmed = name.trim();
-  const problem = trimmed ? productNameProblem(trimmed) : null;
+  const problem = refused ?? (trimmed ? productNameProblem(trimmed) : null);
   const close = () => {
     setName("");
+    setRefused(null);
     onOpenChange(false);
   };
-  const add = () => {
-    if (!trimmed || problem !== null) return;
-    const added = addProduct(trimmed);
+  const add = async () => {
+    if (!trimmed || problem !== null || adding) return;
+    setAdding(true);
+    const added = await addProduct(trimmed);
+    setAdding(false);
+    if ("problem" in added) {
+      setRefused(added.problem);
+      return;
+    }
     close();
     onAdded(added.slug);
   };
@@ -522,10 +555,13 @@ function AddProductDialog({
               value={name}
               aria-invalid={problem !== null}
               aria-describedby={problem === null ? undefined : errorId}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                setRefused(null);
+              }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Enter") add();
+                if (event.key === "Enter") void add();
               }}
             />
             {problem === null ? null : (
@@ -543,7 +579,11 @@ function AddProductDialog({
           <Button size="sm" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button size="sm" disabled={!trimmed || problem !== null} onClick={add}>
+          <Button
+            size="sm"
+            disabled={!trimmed || problem !== null || adding}
+            onClick={() => void add()}
+          >
             Add product
           </Button>
         </DialogFooter>
@@ -552,8 +592,37 @@ function AddProductDialog({
   );
 }
 
+/**
+ * Which server keeps them, in one line, and why nothing can change while it is away. `quiet` says
+ * it only while something is wrong.
+ */
+function KeptOn({
+  home,
+  quiet = false,
+}: {
+  readonly home: ProductsState["home"];
+  readonly quiet?: boolean;
+}) {
+  const text =
+    quiet && home.connected
+      ? null
+      : home.server === null
+        ? home.state === "none"
+          ? "No server you are connected to keeps products."
+          : null
+        : home.connected
+          ? `Kept on ${home.server.label}.`
+          : `Kept on ${home.server.label}, which is away: this is the last list read, and changes wait until it is back.`;
+  return text === null ? null : (
+    <p className="px-1 text-xs text-muted-foreground" role="status">
+      {text}
+    </p>
+  );
+}
+
 export function ProductsSettings() {
-  const products = useProducts();
+  const state = useProductsState();
+  const { products, home } = state;
   const search = useSearch({ from: "/_chat/settings/products" });
   const hash = useLocation({ select: (location) => location.hash });
   const navigate = useNavigate();
@@ -583,6 +652,10 @@ export function ProductsSettings() {
       hashScrollIntoView: false,
     });
 
+  // Until the list is read, an empty page: never "No products yet" for a moment.
+  if (state.loading)
+    return <SettingsPageContainer className="min-h-full">{null}</SettingsPageContainer>;
+
   if (missing && choices.length === 1)
     return (
       <Navigate
@@ -602,6 +675,7 @@ export function ProductsSettings() {
     return (
       <SettingsPageContainer key={`${product.slug}/${project?.slug ?? ""}`} className="gap-6">
         <Path product={product} project={project} onPick={pick} />
+        <KeptOn home={home} quiet />
         {project ? (
           <>
             <ProjectFields project={project} />
@@ -610,9 +684,10 @@ export function ProductsSettings() {
               name={project.name}
               description="Takes it off the list. Its repository, folders and threads stay."
               message={removalMessage([project], null)}
-              onRemove={() => {
-                removeProject(project.slug);
-                pick(product.slug);
+              onRemove={async () => {
+                const refused = await removeProject(project.slug);
+                if (refused === null) pick(product.slug);
+                return refused;
               }}
             />
           </>
@@ -628,9 +703,10 @@ export function ProductsSettings() {
               name={product.name}
               description="Takes it and its projects off the list. Repositories, folders and threads stay."
               message={removalMessage(product.projects, product)}
-              onRemove={() => {
-                removeProduct(product.slug);
-                pick();
+              onRemove={async () => {
+                const refused = await removeProduct(product.slug);
+                if (refused === null) pick();
+                return refused;
               }}
             />
           </>
@@ -672,6 +748,7 @@ export function ProductsSettings() {
           </PageEmptyState>
         </div>
       )}
+      <KeptOn home={home} />
       <AddProductDialog open={adding} onOpenChange={setAdding} onAdded={(slug) => pick(slug)} />
     </SettingsPageContainer>
   );
