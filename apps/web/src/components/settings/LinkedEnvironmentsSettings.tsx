@@ -441,7 +441,9 @@ export function LinkEnvironmentDialog({
   const mismatch =
     reported !== null && matched !== null && reported.environmentId !== matched.environmentId;
   const needsCheck = typed && (checked === null || mismatch);
-  const expected = machine ?? prefilledExpected ?? matched ?? reported;
+  // An expected ID lets the server move an existing link. Only a known route can
+  // supply it. A typed address can report any machine's ID.
+  const expected = needsAddress ? (prefilledExpected ?? matched) : machine;
   const ready =
     through !== null ||
     (selected !== null &&
@@ -558,7 +560,6 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // Recheck the descriptor on the linking server before it spends a pasted code.
                 ...(expected === null
                   ? {}
                   : {

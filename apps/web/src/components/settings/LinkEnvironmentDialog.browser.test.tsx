@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   through: { allowed: false },
   check: vi.fn(async (_address: string): Promise<unknown> => undefined),
   mint: vi.fn(),
-  connected: false,
+  urls: null as readonly string[] | null,
 }));
 
 vi.mock(import("~/state/peerPairingCode"), () => ({ mintPairingCodeOn: mocks.mint }));
@@ -45,7 +45,7 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
       },
     },
     useLinkableMachines: (() =>
-      mocks.connected
+      mocks.urls !== null
         ? [
             {
               environmentId: "vm",
@@ -54,7 +54,7 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
               machine: "server",
               linked: false,
               connectOnly: false,
-              urls: ["http://build.example.ts.net:3773/"],
+              urls: mocks.urls,
               saved: { enabled: true, connection: { phase: "connected" } },
             },
           ]
@@ -74,8 +74,8 @@ vi.mock(import("~/state/environments"), async (original) => ({
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  usePreparedConnection: (() => (mocks.connected ? Option.some({}) : Option.none())) as never,
-  useEnvironmentScope: (() => mocks.connected) as never,
+  usePreparedConnection: (() => (mocks.urls !== null ? Option.some({}) : Option.none())) as never,
+  useEnvironmentScope: (() => mocks.urls !== null) as never,
   useEnvironmentScopeDenied: (() => false) as never,
 }));
 
@@ -90,8 +90,13 @@ const through = {
   label: "vm",
 };
 
-function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}, connected = false) {
-  mocks.connected = connected;
+const savedUrls = ["http://build.example.ts.net:3773/"];
+
+function renderDialog(
+  prefill: Partial<LinkEnvironmentPrefill> = {},
+  urls: readonly string[] | null = null,
+) {
+  mocks.urls = urls;
   mocks.check.mockReset();
   mocks.check.mockResolvedValue(AsyncResult.success({ environmentId: vmId, label: "Build Mac" }));
   mocks.mint.mockReset();
@@ -207,7 +212,7 @@ describe("LinkEnvironmentDialog", () => {
   });
 
   it("checks a saved origin before offering automatic pairing and waits for Link to mint", async () => {
-    await using _screen = await renderDialog({}, true);
+    await using _screen = await renderDialog({}, savedUrls);
     await userEvent.fill(
       page.getByPlaceholder("https://box.example.ts.net"),
       "http://build.example.ts.net:3773",
@@ -231,8 +236,8 @@ describe("LinkEnvironmentDialog", () => {
     });
   });
 
-  it("never sends an automatic code to an alias claiming a saved machine’s ID", async () => {
-    await using _screen = await renderDialog({}, true);
+  it("keeps a claimed identity out of manual pairing at an unfamiliar address", async () => {
+    await using _screen = await renderDialog({}, savedUrls);
     const address = page.getByPlaceholder("https://box.example.ts.net");
     await userEvent.fill(address, "https://alias.example");
     await userEvent.click(page.getByRole("button", { name: "Check address" }));
@@ -245,9 +250,24 @@ describe("LinkEnvironmentDialog", () => {
     expect(mocks.mint).not.toHaveBeenCalled();
     expect(linkInput()).toMatchObject({
       url: "https://alias.example",
-      expectedEnvironmentId: vmId,
       pairingCode: "USER",
     });
+    expect(linkInput()).not.toHaveProperty("expectedEnvironmentId");
+    expect(linkInput()).not.toHaveProperty("expectedLabel");
+  });
+
+  it("keeps a typed address separate from a selected machine with no known route", async () => {
+    await using _screen = await renderDialog({ choice: vmId }, []);
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      "https://new.example",
+    );
+    await userEvent.fill(page.getByPlaceholder("Paste the code"), "USER");
+    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(linkInput()).toMatchObject({ url: "https://new.example", pairingCode: "USER" });
+    expect(linkInput()).not.toHaveProperty("expectedEnvironmentId");
+    expect(linkInput()).not.toHaveProperty("expectedLabel");
   });
 
   it("allows manual pairing if the browser cannot reach an address the linking machine may reach", async () => {
