@@ -10,8 +10,10 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeModule from "node:module";
 
-// Resolve the real oxlint package via vite-plus so both pnpm virtual-store
-// and hoisted layouts work, and cache the path at module load.
+// oxlint is only a transitive dependency (via vite-plus), so its bin placement
+// varies by package manager: pnpm hoists it into the virtual store, while
+// other layouts expose vite-plus's LSP-only wrapper instead. Resolve the real
+// package through vite-plus rather than hardcoding either layout, and do it at
 const oxlintPackageJsonPath = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("vite-plus/package.json"),
 ).resolve("oxlint/package.json");
@@ -139,27 +141,7 @@ const getOrCreatePendingBatch = (): BatchState => {
   return pendingBatch;
 };
 
-const normalizeFixtureFilename = (
-  filename: string,
-): Effect.Effect<string, OxlintHarnessFailure> => {
-  const normalized = filename.replaceAll("\\", "/").replace(/^[a-zA-Z]:/, "");
-  const segments = normalized.split("/").filter((segment) => segment.length > 0 && segment !== ".");
-  if (segments.includes("..")) {
-    return Effect.fail(
-      new OxlintHarnessFailure({
-        exitCode: 1,
-        stdout: `Fixture filename must stay within its case directory: ${filename}`,
-        stderr: "",
-      }),
-    );
-  }
-  return Effect.succeed(segments.length > 0 ? segments.join("/") : "fixture.ts");
-};
-
-const normalizeLookupKey = (filePath: string, caseInsensitive: boolean): string => {
-  const normalized = filePath.replaceAll("\\", "/");
-  return caseInsensitive ? normalized.toLowerCase() : normalized;
-};
+const caseIndexPattern = /(?:^|[\\/])case-(\d+)[\\/]/;
 
 const formatDiagnostic = (diagnostic: OxlintJsonDiagnostic): string =>
   [
@@ -197,9 +179,7 @@ const spawnAndCollectOutput = Effect.fnUntraced(function* (command: ChildProcess
 const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<BatchFixtureCase>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const caseInsensitivePaths = path.sep === "\\";
-  const rawFixtureDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-oxlint-" });
-  const fixtureDir = yield* fs.realPath(rawFixtureDir);
+  const fixtureDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-oxlint-" });
   const configPath = path.join(fixtureDir, ".oxlintrc.json");
   const repoRoot = path.join(import.meta.dirname, "..", "..");
   const oxlintBin = path.join(path.dirname(oxlintPackageJsonPath), "bin", "oxlint");
@@ -210,14 +190,10 @@ const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<Ba
     readonly rules: Record<string, ReadonlyArray<unknown>>;
   }> = [];
   const targetPaths: Array<string> = [];
-  const pathToCaseIndex = new Map<string, number>();
 
   for (let index = 0; index < cases.length; index += 1) {
     const entry = cases[index]!;
-    const normalizedFilename = yield* normalizeFixtureFilename(entry.filename);
-    const relativePosixPath = `case-${index}/${normalizedFilename}`;
-    const relativeOsPath = path.join(`case-${index}`, ...normalizedFilename.split("/"));
-    const sourcePath = path.join(fixtureDir, relativeOsPath);
+    const sourcePath = path.join(fixtureDir, `case-${index}`, entry.filename);
 
     yield* fs.makeDirectory(path.dirname(sourcePath), { recursive: true });
     yield* fs.writeFileString(sourcePath, entry.source);
@@ -227,12 +203,6 @@ const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<Ba
       rules: { [entry.ruleName]: ["error", ...entry.ruleOptions] },
     });
     targetPaths.push(sourcePath);
-    pathToCaseIndex.set(normalizeLookupKey(relativePosixPath, caseInsensitivePaths), index);
-    pathToCaseIndex.set(normalizeLookupKey(sourcePath, caseInsensitivePaths), index);
-    pathToCaseIndex.set(
-      normalizeLookupKey(path.resolve(rawFixtureDir, relativeOsPath), caseInsensitivePaths),
-      index,
-    );
   }
 
   yield* fs.writeFileString(
@@ -244,8 +214,10 @@ const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<Ba
     }),
   );
 
-  // Spawn via process.execPath so Windows runs the extensionless oxlint bin
-  // with the current Node binary; `--threads 1` avoids worker-pool contention.
+  // Run through the current Node binary: oxlint's bin is an extensionless
+  // shebang script, which Windows cannot spawn directly and which would
+  // otherwise pick up whatever node is first on PATH. `--threads 1` avoids
+  // contention between the many vitest workers each running oxlint.
   const output = yield* spawnAndCollectOutput(
     ChildProcess.make(
       process.execPath,
@@ -281,22 +253,10 @@ const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<Ba
     if (diagnostic.severity === "warning") continue;
     totalErrorDiagnostics += 1;
 
-    const filename = diagnostic.filename;
-    const caseIndex =
-      filename == null || filename.length === 0
-        ? undefined
-        : (pathToCaseIndex.get(normalizeLookupKey(filename, caseInsensitivePaths)) ??
-          pathToCaseIndex.get(
-            normalizeLookupKey(path.resolve(repoRoot, filename), caseInsensitivePaths),
-          ) ??
-          pathToCaseIndex.get(
-            normalizeLookupKey(path.resolve(fixtureDir, filename), caseInsensitivePaths),
-          ) ??
-          pathToCaseIndex.get(
-            normalizeLookupKey(path.resolve(rawFixtureDir, filename), caseInsensitivePaths),
-          ));
+    const match = diagnostic.filename?.match(caseIndexPattern);
+    const caseIndex = match ? Number(match[1]) : undefined;
 
-    if (caseIndex === undefined) {
+    if (caseIndex === undefined || caseIndex >= cases.length) {
       return yield* new OxlintHarnessFailure({
         exitCode: output.exitCode || 1,
         stdout: output.stdout,
