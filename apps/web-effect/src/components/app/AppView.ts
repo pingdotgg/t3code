@@ -52,6 +52,7 @@ import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
 import { ProjectCloneToasts } from "./ProjectCloneToasts.ts";
+import { LegacyThreadMigrationToast } from "./LegacyThreadMigrationToast.ts";
 import { draftSessionProject } from "../sidebar/draftSessions.ts";
 import { issueCopyTarget, pullRequestCopyTarget } from "../../lib/copyReference.ts";
 import { keptDiffSelection, panelSurfaceCopy, rightPanelFrontSurface } from "../panel/panelCopy.ts";
@@ -1105,6 +1106,7 @@ export function AppView(
         }),
         GitHubStarPrompt(h, { key: "github-star-prompt" }),
         PermissionUpdateNotices(h, { key: "permission-update-notices" }),
+        LegacyThreadMigrationToast(h, { key: "legacy-thread-migration" }),
         ProjectCloneToasts(h, {
           key: "project-clone-toasts",
           props: { viewingProject: draftProjectOf(model.route) },

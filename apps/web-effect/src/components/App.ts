@@ -171,6 +171,7 @@ import {
 import * as PromptsSent from "../services/PromptsSent.ts";
 import { CopyReference, issueCopyTarget, pullRequestCopyTarget } from "../lib/copyReference.ts";
 import * as ProjectCloneToastsService from "../services/ProjectCloneToasts.ts";
+import { LegacyThreadMigration } from "./app/LegacyThreadMigrationToast.ts";
 import {
   ChooseProjectCloneAction,
   parseProjectCloneToastId,
@@ -2400,6 +2401,7 @@ export const AppNoDeps = Html.component({
         Layer.provideMerge(PermissionUpdateNoticesService.layer),
       ),
       ChooseProjectCloneAction.layer.pipe(Layer.provideMerge(ProjectCloneToastsService.layer)),
+      LegacyThreadMigration.layer,
     ]),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
