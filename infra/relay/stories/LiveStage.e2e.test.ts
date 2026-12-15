@@ -225,8 +225,13 @@ const send = Effect.fn("LiveStage.send")(function* (
   return { status: response.status, headers: response.headers, text };
 });
 
-const sendJson = (url: string, options?: Parameters<typeof send>[1]) =>
-  send(url, options).pipe(Effect.map((res) => ({ ...res, body: decodeJson(res.text) })));
+const sendJson = Effect.fn("LiveStage.sendJson")(function* (
+  url: string,
+  options?: Parameters<typeof send>[1],
+) {
+  const res = yield* send(url, options);
+  return { ...res, body: decodeJson(res.text) };
+});
 
 const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBaseUrl: string) {
   const baseUrl = rawBaseUrl.replace(/\/+$/u, "");
