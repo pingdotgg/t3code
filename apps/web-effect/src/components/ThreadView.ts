@@ -1927,13 +1927,17 @@ const lastUserRowId = (rows: ReadonlyArray<ThreadRow>) =>
 function anchorStep<R, L>(
   step: ThreadViewStep<R, L>,
   snapshot: ThreadSnapshot,
-  /** apps/web's openThreadsAtLastUserMessage: the thread opens on the reader's last message. */
-  openAtLastUserMessage: boolean,
+  /**
+   * apps/web's openThreadsAtLastUserMessage: the thread opens on the reader's last message. Null
+   * while the settings load: the opening waits for them, as apps/web reads them before it paints.
+   */
+  openAtLastUserMessage: boolean | null,
 ) {
   const rows = snapshot.rows;
   const running = isThreadActiveStatus(snapshot.detail.status);
   const newest = lastUserRowId(rows);
   const seen = step.model.seenUserRow;
+  if (seen === null && openAtLastUserMessage === null) return step;
   if (seen === null || seen.rowId !== newest) {
     const observed = step.evolve({ seenUserRow: { rowId: newest } });
     // Only an opening nothing else has placed yet, such as a citation or a find.
@@ -2140,7 +2144,13 @@ const ThreadViewBase = Html.component({
     },
   },
   queries: {
-    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    settings: {
+      query: LiveClientSettings,
+      args: () => ({}),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? ThreadViewMessage.LoadedClientSettings() : undefined,
+    },
     // apps/web ThreadHandoffFollower: a moved thread's copy follows it to where it continues,
     // unless the user switched that machine off. Only the thread on screen navigates.
     handoffDestination: {
@@ -2448,8 +2458,14 @@ const ThreadViewBase = Html.component({
         return anchorStep(
           landed === null ? step : step.evolve(landed),
           snapshot,
-          clientSetting($.queries.settings, "openThreadsAtLastUserMessage", false),
+          openAtLastUserMessageOf($.queries.settings),
         );
+      },
+      LoadedClientSettings: ($) => {
+        const snapshot = snapshotOf($.queries.thread);
+        return snapshot === null || $.model.seenUserRow !== null
+          ? $
+          : anchorStep($, snapshot, openAtLastUserMessageOf($.queries.settings));
       },
       PressedRetryStream: ($) =>
         $.run(
@@ -4510,6 +4526,10 @@ const ThreadViewBase = Html.component({
                                               earlierError: snapshot.meta.earlierError,
                                               historyGaps: snapshot.meta.historyGaps,
                                               scrollRequest: model.scrollRequest,
+                                              ...(model.seenUserRow === null &&
+                                              openAtLastUserMessageOf(h.queries.settings) === null
+                                                ? { holdOpening: true }
+                                                : {}),
                                               anchorRowId: model.anchor?.rowId ?? null,
                                               // Read when the timeline mounts: shown again, it opens here.
                                               ...(model.settledNonce === model.scrollRequest.nonce
@@ -6584,6 +6604,13 @@ function menuAccess(
       shortcutLabelForCommand(command, { keybindings: keybindingsOf(config) }),
   };
 }
+
+/** apps/web's openThreadsAtLastUserMessage, or null until the settings load. */
+const openAtLastUserMessageOf = (settings: AsyncResult.AsyncResult<ClientSettings, unknown>) =>
+  Option.match(AsyncResult.value(settings), {
+    onNone: () => null,
+    onSome: (value) => value.openThreadsAtLastUserMessage,
+  });
 
 /** A client setting once loaded, else its default. */
 function clientSetting<

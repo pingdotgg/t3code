@@ -79,6 +79,8 @@ export type ThreadRequest = typeof ThreadRequest.Type;
 export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** The thread's timeline query stored a new snapshot. */
   ReceivedSnapshot: {},
+  /** The client settings arrived, which say where a thread opens. */
+  LoadedClientSettings: {},
   /** The timeline's stream failed and the reader asked for it again. */
   PressedRetryStream: {},
   PressedRunScript: { command: Schema.String },

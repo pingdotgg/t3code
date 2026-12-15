@@ -1202,12 +1202,33 @@ describe("ThreadView timeline follow", () => {
     }),
   );
 
+  it.effect("opens at the last message even when the settings arrive after the thread", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("serverOrigin")
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .keepPending("settings")
+        .loaded("thread", turn("idle", ["m-1", "m-2"]));
+      // Nothing is decided, or painted, until the settings say where the thread opens.
+      assert.isNull(s.model.seenUserRow);
+      assert.strictEqual(s.model.scrollRequest.nonce, 0);
+      s.loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: true });
+      const last = turn("idle", ["m-1", "m-2"]).rows.findLast(
+        (row) => row._tag === "UserMessage",
+      )?.id;
+      assert.strictEqual(s.model.scrollRequest.rowId, last);
+      assert.strictEqual(s.model.scrollRequest.align, "start");
+    }),
+  );
+
   it.effect("holds a new turn's message near the top until the turn ends", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
         .keepPending("serverOrigin")
-        .keepPending("settings")
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
         .loaded("thread", turn("idle", ["m-1"]));
@@ -1250,7 +1271,7 @@ describe("ThreadView timeline follow", () => {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
         .keepPending("serverOrigin")
-        .keepPending("settings")
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
         .loaded("thread", turn("idle", ["m-1"]));

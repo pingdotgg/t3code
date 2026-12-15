@@ -53,6 +53,8 @@ export const ThreadTimelineProps = Schema.Struct({
     Schema.Array(Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) })),
   ),
   scrollRequest: ScrollRequest,
+  /** Where the thread opens isn't decided yet: the rows stay unpainted until it is. */
+  holdOpening: Schema.optional(Schema.Boolean),
   /**
    * Where the reader was when this thread was last on screen, read as the list mounts: a row, or
    * the end when null. The list opens there instead of replaying `scrollRequest`, which it already
@@ -829,7 +831,11 @@ export const ThreadTimeline = Html.component({
         );
       const placed = model.placement === "placed";
       const root = h.div
-        .class(placed ? "flex flex-col gap-4" : "invisible flex flex-col gap-4")
+        .class(
+          placed && props.holdOpening !== true
+            ? "flex flex-col gap-4"
+            : "invisible flex flex-col gap-4",
+        )
         .onMount(
           TrackTimelineNavigation({ scrollContainer }).pipe(
             Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
