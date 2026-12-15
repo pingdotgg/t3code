@@ -33,6 +33,7 @@ import {
 } from "@t3tools/shared/thirdPartyLicenses";
 import { msg } from "gt-i18n";
 import { asText } from "../i18n/messages.ts";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -90,6 +91,10 @@ import {
   type CoreThemeStatePatch,
 } from "../domain/settings/CoreThemes.ts";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import {
+  newestAgentSidebarRowLayout,
+  sidebarRowLayoutEditedAt,
+} from "@t3tools/client-runtime/thread-row-layout";
 import * as Environments from "./Environments.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
@@ -944,11 +949,40 @@ export const makeDeviceStores = Effect.gen(function* () {
     updateClientSettings: Effect.fn("SettingsCoreApi.updateClientSettings")(function* (
       patch: ClientSettingsPatch,
     ) {
+      // apps/web's localSidebarRowLayoutSetAt: a layout edited here outranks agent sets before it.
+      const now = DateTime.formatIso(yield* DateTime.now);
       const next = yield* SubscriptionRef.updateAndGet(client, (current) =>
-        mergeClientSettings(current, patch),
+        mergeClientSettings(
+          current,
+          patch.sidebarRowLayout !== undefined && patch.sidebarRowLayoutSetAt === undefined
+            ? {
+                ...patch,
+                sidebarRowLayoutSetAt: sidebarRowLayoutEditedAt(current.sidebarRowLayoutSetAt, now),
+              }
+            : patch,
+        ),
       );
       yield* saveClientSettings(next);
     }),
+    // apps/web's adoptAgentSidebarRowLayout: compared again once queued, so a local edit wins.
+    adoptAgentSidebarRowLayout: Effect.fn("SettingsCoreApi.adoptAgentSidebarRowLayout")(
+      function* (newest: {
+        readonly layout: ClientSettings["sidebarRowLayout"];
+        readonly setAt: string;
+      }) {
+        const current = yield* SubscriptionRef.get(client);
+        if (current.sidebarRowLayoutSetAt >= newest.setAt) return;
+        const next = yield* SubscriptionRef.updateAndGet(client, (latest) =>
+          latest.sidebarRowLayoutSetAt >= newest.setAt
+            ? latest
+            : mergeClientSettings(latest, {
+                sidebarRowLayout: newest.layout,
+                sidebarRowLayoutSetAt: newest.setAt,
+              }),
+        );
+        yield* saveClientSettings(next);
+      },
+    ),
     devicePreferences: SubscriptionRef.changes(device),
     updateDevicePreferences: Effect.fn("SettingsCoreApi.updateDevicePreferences")(function* (
       patch: CoreDevicePreferencesPatch,
@@ -1070,12 +1104,78 @@ export const followDefaultTheme = Effect.fn("SettingsCoreApi.followDefaultTheme"
   );
 });
 
+/**
+ * apps/web's adoptAgentSidebarRowLayout: like the theme, an agent's sidebar row layout applies
+ * once per set, then local edits win. Read from every connected server, so hosted web, which has
+ * no local environment, adopts it too.
+ */
+export const followAgentSidebarRowLayout = Effect.fn("SettingsCoreApi.followAgentSidebarRowLayout")(
+  function* (
+    configs: Stream.Stream<
+      ReadonlyArray<{
+        readonly settings: Pick<
+          ServerSettings,
+          "defaultSidebarRowLayout" | "defaultSidebarRowLayoutSetAt"
+        >;
+      }>
+    >,
+    stores: {
+      readonly clientSettings: Stream.Stream<ClientSettings>;
+      readonly adoptAgentSidebarRowLayout: (newest: {
+        readonly layout: ClientSettings["sidebarRowLayout"];
+        readonly setAt: string;
+      }) => Effect.Effect<void>;
+    },
+  ) {
+    yield* Stream.zipLatest(configs, stores.clientSettings).pipe(
+      Stream.map(([servers, client]) =>
+        newestAgentSidebarRowLayout(servers, client.sidebarRowLayoutSetAt),
+      ),
+      Stream.filter((newest) => newest !== null),
+      Stream.changesWith((a, b) => a.setAt === b.setAt),
+      Stream.runForEach(stores.adoptAgentSidebarRowLayout),
+      Effect.forkScoped,
+    );
+  },
+);
+
+/** Every connected environment's server settings, as they change. */
+const environmentServerSettings = Effect.gen(function* () {
+  const environments = yield* Environments.Environments;
+  const servers = yield* EnvironmentServers.EnvironmentServers;
+  return environments.entries.pipe(
+    Stream.map((entries) => entries.map((entry) => entry.environmentId)),
+    Stream.changesWith((a, b) => a.length === b.length && a.every((id, i) => id === b[i])),
+    Stream.switchMap((ids) => {
+      const known = new Map<EnvironmentId, ServerSettings>();
+      return Stream.mergeAll(
+        ids.map((id) =>
+          servers.config(id).pipe(
+            Stream.map((config) => [id, config?.settings ?? null] as const),
+            Stream.changesWith(
+              ([, a], [, b]) => a?.defaultSidebarRowLayoutSetAt === b?.defaultSidebarRowLayoutSetAt,
+            ),
+          ),
+        ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Stream.map(([id, settings]) => {
+          if (settings === null) known.delete(id);
+          else known.set(id, settings);
+          return [...known.values()].map((entry) => ({ settings: entry }));
+        }),
+      );
+    }),
+  );
+});
+
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, ...stores } = yield* makeDeviceStores;
   yield* followEnvironmentThemes(themeRef);
   yield* followDefaultTheme(themeRef, stores.updateThemeState);
+  yield* followAgentSidebarRowLayout(yield* environmentServerSettings, stores);
 
   const serverState = server.serverState.pipe(
     Stream.mapError((cause) => new SettingsServerStateError({ cause })),

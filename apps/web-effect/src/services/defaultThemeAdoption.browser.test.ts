@@ -5,7 +5,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
-import { followDefaultTheme, makeDeviceStores } from "./SettingsCoreApi.ts";
+import {
+  followAgentSidebarRowLayout,
+  followDefaultTheme,
+  makeDeviceStores,
+} from "./SettingsCoreApi.ts";
 
 const THEME_KEY = "t3code:default-theme-applied:v2:local";
 const KEYS = [
@@ -14,6 +18,7 @@ const KEYS = [
   "t3code:theme",
   "t3code:theme-appearance-mode",
   "t3code:theme-halves:v1",
+  "t3code:client-settings:v1",
 ];
 const SET_AT = "2026-11-13T10:00:00.000Z";
 
@@ -64,4 +69,38 @@ it.live("a default apps/web already applied stays overridden by the user's own t
     assert.strictEqual((yield* adopted).preference, "ocean");
     assert.strictEqual(window.localStorage.getItem("t3code:theme"), "ocean");
   }).pipe(Effect.scoped),
+);
+
+const LAYOUT_SET_AT = "2026-01-01T10:00:00.000Z";
+const agentLayout = { top: ["title"], hidden: ["time"] };
+
+it.live(
+  "an agent's sidebar row layout applies once from any machine, then a local edit wins, as apps/web (#45791)",
+  () =>
+    Effect.gen(function* () {
+      yield* fresh({});
+      const stores = yield* makeDeviceStores;
+      yield* followAgentSidebarRowLayout(
+        Stream.make([
+          { settings: { defaultSidebarRowLayout: {}, defaultSidebarRowLayoutSetAt: "" } },
+          {
+            settings: {
+              defaultSidebarRowLayout: agentLayout,
+              defaultSidebarRowLayoutSetAt: LAYOUT_SET_AT,
+            },
+          },
+        ]).pipe(Stream.concat(Stream.never)),
+        stores,
+      );
+      const adopted = yield* stores.clientSettings.pipe(
+        Stream.filter((client) => client.sidebarRowLayoutSetAt === LAYOUT_SET_AT),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.deepStrictEqual(adopted.sidebarRowLayout, agentLayout);
+      yield* stores.updateClientSettings({ sidebarRowLayout: {} });
+      const edited = Option.getOrThrow(yield* Stream.runHead(stores.clientSettings));
+      assert.deepStrictEqual(edited.sidebarRowLayout, {});
+      assert.isTrue(edited.sidebarRowLayoutSetAt > LAYOUT_SET_AT);
+    }).pipe(Effect.scoped),
 );
