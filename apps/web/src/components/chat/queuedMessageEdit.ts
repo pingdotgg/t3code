@@ -52,6 +52,22 @@ export function attachmentContextIdsForRecord(
   );
 }
 
+/** Preview annotations whose screenshot is this queued attachment. */
+export function screenshotAnnotationContextIds(
+  context: OrchestrationMessageContext | undefined,
+  attachment: Pick<ChatAttachment, "id" | "type">,
+): ComposerContextId[] {
+  const screenshotIds = new Set(attachmentContextIdsForRecord(context, attachment));
+  return (context?.records ?? []).flatMap((record) =>
+    record.kind === "preview-annotation" &&
+    "screenshotContextId" in record &&
+    record.screenshotContextId !== undefined &&
+    screenshotIds.has(record.screenshotContextId)
+      ? [record.contextId]
+      : [],
+  );
+}
+
 export function matchRestorableQueuedAttachment(input: {
   readonly environmentId: EnvironmentId;
   readonly sourceEnvironmentId: EnvironmentId | null;

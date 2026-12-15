@@ -20,6 +20,7 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type PreviewAnnotationContextRecord,
   type PreviewAnnotationPayload,
   type RunId,
   type ScopedThreadRef,
@@ -51,7 +52,12 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
-import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
+import {
+  asKnownContextRecord,
+  buildMessageContext,
+  isResponseContextRecord,
+  previewAnnotationFromRecord,
+} from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -79,6 +85,7 @@ import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   attachmentContextIdsForRecord,
   discardQueuedEditDraft,
+  screenshotAnnotationContextIds,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
@@ -194,6 +201,26 @@ async function submitQueuedRunEdit(input: {
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
+    // A restored annotation's new record cannot name its screenshot, already a kept attachment.
+    const keptScreenshotIds = new Map(
+      keptRecords.flatMap((record) => {
+        const known = asKnownContextRecord(record);
+        return known?.kind === "preview-annotation" &&
+          known.screenshotContextId !== undefined &&
+          keptRecords.some((kept) => kept.contextId === known.screenshotContextId)
+          ? [[known.contextId, known.screenshotContextId] as const]
+          : [];
+      }),
+    );
+    const editedRecords = newRecords.map((record) => {
+      const known = asKnownContextRecord(record);
+      const screenshotContextId = keptScreenshotIds.get(record.contextId);
+      return known?.kind === "preview-annotation" &&
+        known.screenshotContextId === undefined &&
+        screenshotContextId !== undefined
+        ? { ...known, screenshotContextId }
+        : record;
+    });
     const result = await input.editQueuedRun({
       environmentId,
       input: {
@@ -208,7 +235,7 @@ async function submitQueuedRunEdit(input: {
             version: 1,
             records: [
               ...new Map(
-                [...keptRecords, ...newRecords].map(
+                [...keptRecords, ...editedRecords].map(
                   (record) => [record.contextId, record] as const,
                 ),
               ).values(),
@@ -292,6 +319,7 @@ export function useQueuedRunEdit(input: {
           attachment,
           url: urlByAttachmentId.get(attachment.id) ?? null,
           contextIds: attachmentContextIds(attachment),
+          annotationContextIds: screenshotAnnotationContextIds(editing.context, attachment),
         }));
   const existingAttachmentIds = new Set(
     (editing?.existingAttachments ?? []).map((attachment) => attachment.id),
@@ -355,6 +383,15 @@ export function useQueuedRunEdit(input: {
     store.setEnvironmentContexts(
       target,
       records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
+    );
+    store.setPreviewAnnotations(
+      target,
+      records
+        .filter(
+          (record): record is PreviewAnnotationContextRecord =>
+            record.kind === "preview-annotation",
+        )
+        .map(previewAnnotationFromRecord),
     );
     if (reply) store.setReplyTo(target, reply);
     const threadRef = { environmentId, threadId: activeThreadId };

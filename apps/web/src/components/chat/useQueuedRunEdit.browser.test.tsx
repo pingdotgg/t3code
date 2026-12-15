@@ -118,6 +118,11 @@ const THREAD_B: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make(
 const RUN = RunId.make("run-1");
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
+interface SavedEditCall {
+  readonly input: {
+    readonly edit: { readonly context: { readonly records: ReadonlyArray<{ kind: string }> } };
+  };
+}
 
 function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unknown>) {
   return {
@@ -587,6 +592,97 @@ describe("useQueuedRunEdit", () => {
         }),
       }),
     );
+  });
+
+  it("puts a queued message's preview annotation back in the composer for editing", async () => {
+    const { hook } = setup();
+    const comment =
+      "This is a test annotation to demonstrate how the text becomes truncated and not editable";
+    const record = {
+      version: 1 as const,
+      kind: "preview-annotation" as const,
+      contextId: ComposerContextId.make("preview-annotation_a1"),
+      label: "This is a test annotation to demonstrate how th…",
+      annotationId: "a1",
+      pageUrl: "http://localhost:5173/",
+      pageTitle: "Demo page",
+      comment,
+      targetSummary: "1 element",
+      styleChanges: [],
+    };
+    const messageId = MessageId.make("message-1");
+    const text = formatInlineContextReference(record);
+    const messages = [{ id: messageId, text, context: { version: 1, records: [record] } }];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+
+    const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
+    expect(draft?.previewAnnotations.map((annotation) => annotation.comment)).toEqual([comment]);
+  });
+
+  it("saves an edited preview annotation with the screenshot it already had", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const screenshotId = ChatAttachmentId.make("server-screenshot");
+    const screenshot = {
+      type: "image" as const,
+      id: screenshotId,
+      name: "annotation.png",
+      mimeType: "image/png",
+      sizeBytes: 67,
+    };
+    const screenshotRecord = {
+      version: 1 as const,
+      kind: "image" as const,
+      contextId: ComposerContextId.make("image_a1"),
+      label: "annotation.png",
+      attachmentId: screenshotId,
+      name: "annotation.png",
+      mimeType: "image/png",
+      sizeBytes: 67,
+    };
+    const record = {
+      version: 1 as const,
+      kind: "preview-annotation" as const,
+      contextId: ComposerContextId.make("preview-annotation_a1"),
+      label: "Old comment",
+      annotationId: "a1",
+      pageUrl: "http://localhost:5173/",
+      pageTitle: "Demo page",
+      comment: "Old comment",
+      targetSummary: "",
+      styleChanges: [],
+      screenshotContextId: screenshotRecord.contextId,
+    };
+    const messageId = MessageId.make("message-1");
+    const text = formatInlineContextReference(record);
+    const messages = [
+      { id: messageId, text, context: { version: 1, records: [record, screenshotRecord] } },
+    ];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() =>
+      requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [screenshot] }),
+    );
+    expect(requireHook(hook).editingAttachments?.[0]?.annotationContextIds).toEqual([
+      record.contextId,
+    ]);
+    const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
+    const previewAnnotations = (draft?.previewAnnotations ?? []).map((annotation) => ({
+      ...annotation,
+      comment: "New comment",
+    }));
+    await requireHook(hook).saveEdit(
+      { ...savedContent(draft?.prompt ?? ""), previewAnnotations },
+      () => {},
+    );
+
+    const saved = (mocks.editQueuedRun.mock.calls[0]?.[0] as SavedEditCall | undefined)?.input.edit
+      .context.records;
+    expect(saved?.find((entry) => entry.kind === "preview-annotation")).toMatchObject({
+      comment: "New comment",
+      screenshotContextId: screenshotRecord.contextId,
+    });
+    expect(saved).toContainEqual(screenshotRecord);
   });
 
   it("keeps an open edit when the user leaves the thread and comes back", async () => {

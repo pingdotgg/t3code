@@ -5,6 +5,7 @@ import { composerFileNeedsReattach } from "~/composerDraftStore";
 import {
   attachmentContextRecord,
   isSameComposerContextPayload,
+  previewAnnotationFromRecord,
 } from "~/lib/composerContextRecords";
 import {
   composerContextRecordsFromDraft,
@@ -12,6 +13,45 @@ import {
 } from "./composerContextPresentation";
 
 describe("composerContextRecordsFromDraft", () => {
+  it("shows a restored preview annotation's queued screenshot", () => {
+    const annotationContextId = ComposerContextId.make("preview-annotation_a1");
+    const annotation = previewAnnotationFromRecord({
+      version: 1,
+      kind: "preview-annotation",
+      contextId: annotationContextId,
+      label: "Comment",
+      annotationId: "a1",
+      pageUrl: "http://localhost:5173/",
+      pageTitle: "Demo page",
+      comment: "Comment",
+      targetSummary: "",
+      styleChanges: [],
+    });
+    const draftRecords = composerContextRecordsFromDraft({
+      terminalContexts: [],
+      previewAnnotations: [annotation],
+      existingAttachments: [
+        {
+          attachment: {
+            type: "image",
+            id: ChatAttachmentId.make("server-screenshot"),
+            name: "annotation.png",
+            mimeType: "image/png",
+            sizeBytes: 67,
+          },
+          url: "http://127.0.0.1/assets/server-screenshot",
+          contextIds: [],
+          annotationContextIds: [annotationContextId],
+        },
+      ],
+    });
+
+    expect(draftRecords.get(annotationContextId)).toMatchObject({
+      kind: "preview-annotation",
+      screenshot: { previewUrl: "http://127.0.0.1/assets/server-screenshot" },
+    });
+  });
+
   it("resolves existing queued attachments under their original wire context ids", () => {
     const environmentId = EnvironmentId.make("env-1");
     const imageContextId = ComposerContextId.make("image_local-shot");
