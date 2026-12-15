@@ -634,6 +634,22 @@ describe("composerDraftStore context persistence", () => {
       editor.clearComposerContent(alphaRef);
       await vi.advanceTimersByTimeAsync(300);
       expect(savedAlpha()?.prompt).toBe("another draft");
+
+      vi.resetModules();
+      const senderModule = await import("./composerDraftStore");
+      const sender = senderModule.useComposerDraftStore.getState();
+      const otherImage = { ...image, id: "other" };
+      uploader.addImages(alphaRef, hydrateImagesFromPersisted([otherImage]));
+      await uploader.syncPersistedAttachments(alphaRef, [image, otherImage]);
+      sender.clearComposerContent(alphaRef, { keepSavedUntil: Promise.resolve() });
+      await Promise.resolve();
+      senderModule.cancelPendingComposerClear(alphaRef);
+      sender.setPrompt(alphaRef, "another draft");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedAlpha()).toMatchObject({
+        prompt: "another draft",
+        attachments: [image, otherImage],
+      });
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

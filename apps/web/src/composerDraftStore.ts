@@ -154,6 +154,12 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // A send or clear can be followed by a new prompt before the next debounced save.
 const pendingComposerClears = new Set<string>();
 
+/** A failed send puts its message back, so the draft is no longer a fresh one. */
+export function cancelPendingComposerClear(target: ComposerThreadTarget): void {
+  const threadKey = resolveComposerDraftKey(useComposerDraftStore.getState(), target);
+  if (threadKey) pendingComposerClears.delete(threadKey);
+}
+
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   let text: string | null | Promise<string | null>;
   try {
