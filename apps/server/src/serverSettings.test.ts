@@ -1538,6 +1538,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           docs: { enabled: false },
         },
       });
+
+      const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
+      yield* serverSettings.updateProjectMcpServer(project, "docs", null);
+      const removed = yield* serverSettings.updateSettings(removal);
+      assert.deepStrictEqual(removed.projectSettingsOverrides[project], {
+        defaultAutoPull: false,
+        mcpServers: {},
+      });
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
@@ -1868,6 +1876,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isTrue(settings.requireConnectDeviceApproval);
       assert.isFalse(settings.enablePreviewTunnel);
       assert.isFalse(settings.enableAgentBrowserAccess);
+      assert.isFalse(settings.promptSuggestionsEnabled);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 

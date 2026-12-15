@@ -135,6 +135,31 @@ describe("splitPullRequestBody", () => {
       ["user-content-user-content-fnref-2", "#user-content-fn-2"],
     ]);
   });
+
+  it("keeps a media table cell in Markdown after lifted media", () => {
+    const cell = (open: string) =>
+      [
+        `<table>\n<tr><td>${open}https://example.com/demo.mp4\nAfter[^a]\n\n</td></tr>\n</table>`,
+        "Then[^b].",
+        "[^a]: First",
+        "[^b]: Second",
+      ].join("\n\n");
+    const segments = splitPullRequestBody(cell("\n\n"));
+    const after = segments[0]?.kind === "table" ? segments[0].rows[0]![0]!.segments[1]! : null;
+    expect(renderFootnotes(after!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(renderFootnotes(segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(renderFootnotes(segments[2]!).text).toMatch(/First.*Second/su);
+
+    // Without a blank line the cell stays raw HTML across the video.
+    const raw = splitPullRequestBody(cell("\n"));
+    expect(renderFootnotes(raw[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+  });
 });
 
 describe("pullRequestMarkdownExtensions", () => {
@@ -154,6 +179,9 @@ describe("pullRequestCommentPreview", () => {
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
     ],
+    ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
+    ['Linux<img src="linux.svg">Windows', "Linux Windows"],
+    ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });

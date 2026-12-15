@@ -35,14 +35,18 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
   showIds?: boolean;
 }) {
   const { contains } = useComboboxFilter();
+  // Base UI resets a typed query whenever `value` changes identity, so it gets primitive ids.
+  const names = new Map(items.map((entry) => [entry.id, entry.name]));
+  const nameOf = (entryId: string) => names.get(entryId) ?? entryId;
   return (
     <Combobox
-      items={items}
-      itemToStringLabel={(entry: Entry) => entry.name}
-      itemToStringValue={(entry: Entry) => entry.id}
-      filter={(entry: Entry, query) => contains(entry.name, query) || contains(entry.id, query)}
-      value={items.find((entry) => entry.id === value) ?? null}
-      onValueChange={(entry) => onChange(entry?.id ?? "")}
+      items={[...names.keys()]}
+      itemToStringLabel={nameOf}
+      filter={(entryId: string, query) =>
+        contains(nameOf(entryId), query) || contains(entryId, query)
+      }
+      value={names.has(value) ? value : null}
+      onValueChange={(entryId) => onChange(entryId ?? "")}
       autoHighlight
       disabled={disabled}
     >
@@ -50,12 +54,12 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
       <ComboboxPopup>
         <ComboboxEmpty>{empty}</ComboboxEmpty>
         <ComboboxList scrollAreaClassName="max-h-64">
-          {(entry: Entry) => (
-            <ComboboxItem key={entry.id} value={entry}>
+          {(entryId: string) => (
+            <ComboboxItem key={entryId} value={entryId}>
               <span className="flex min-w-0 flex-col">
-                <span className="truncate">{entry.name}</span>
-                {showIds && entry.id && entry.id !== entry.name && (
-                  <span className="truncate text-xs text-muted-foreground">{entry.id}</span>
+                <span className="truncate">{nameOf(entryId)}</span>
+                {showIds && entryId && entryId !== nameOf(entryId) && (
+                  <span className="truncate text-xs text-muted-foreground">{entryId}</span>
                 )}
               </span>
             </ComboboxItem>

@@ -1,14 +1,12 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync probe decides which real-shell suites run.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import {
-  ProjectId,
-  TerminalNotRunningError,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  type TerminalSessionSnapshot,
-} from "@t3tools/contracts";
+import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,11 +16,27 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ServerConfig from "../config.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const threadId = "thread-1";
 const terminalId = "setup-setup";
@@ -45,82 +59,143 @@ const openSnapshot = (history: string): TerminalSessionSnapshot => ({
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly command?: string;
-  readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSession?: TerminalSessionSnapshot;
-  readonly shell?: string | null;
-  readonly trigger?: "setup" | "settle";
+  readonly shell?: string;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
-  const opens: TerminalOpenInput[] = [];
-  const closed: Array<string | undefined> = [];
   const openedSessions: TerminalSessionSnapshot[] = [];
   let session = options.previousSession;
   const writes = yield* Queue.unbounded<string>();
   const outputLines = yield* Queue.unbounded<string>();
-  const terminals = Layer.mock(TerminalManager.TerminalManager)({
-    open: (input) =>
-      Effect.sync(() => opens.push(input)).pipe(
-        Effect.andThen(
-          options.opening
-            ? Deferred.succeed(options.opening, undefined).pipe(Effect.andThen(Effect.never))
-            : Effect.void,
-        ),
-        Effect.map(() => {
-          session ??= openSnapshot(options.history ?? "");
-          openedSessions.push(session);
-          return session;
-        }),
-      ),
-    getShell: () =>
-      options.shell === null
-        ? Effect.fail(new TerminalNotRunningError({ threadId, terminalId }))
-        : Effect.succeed(options.shell ?? "/bin/zsh"),
-    subscribe: (listener) =>
-      Effect.sync(() => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      }),
-    write: (input) => Queue.offer(writes, input.data).pipe(Effect.asVoid),
-    writeAuthorized: (input, canWrite) =>
-      canWrite.pipe(
-        Effect.flatMap((permitted) =>
-          permitted ? Queue.offer(writes, input.data) : Effect.succeed(false),
-        ),
-      ),
-    close: (input) =>
-      Effect.sync(() => {
-        closed.push(input.terminalId);
-        session = undefined;
-      }).pipe(
-        Effect.andThen(
-          Effect.forEach([...listeners], (listener) => listener({ ...event, type: "closed" }), {
-            discard: true,
+  const terminals = Layer.succeed(
+    TerminalManager.TerminalManager,
+    TerminalManager.TerminalManager.of({
+      open: () =>
+        (options.opening
+          ? Deferred.succeed(options.opening, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void
+        ).pipe(
+          Effect.map(() => {
+            session ??= openSnapshot("");
+            openedSessions.push(session);
+            return session;
           }),
         ),
-      ),
-    // As if a prompt hook were still running: the idle check keeps the shell.
-    closeIdle: () => Effect.void,
-    closeOnSettle: () => Effect.void,
-  });
-  const runner = yield* ProjectSetupScriptRunner.make.pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        terminals,
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () => Effect.succeed(null),
+      getShell: () => Effect.succeed(options.shell ?? "/bin/zsh"),
+      attachStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
+      attachOutputStream: () => Stream.die("unused in ProjectSetupScriptRunner tests"),
+      observeStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
+      resyncStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
+      subscribe: (listener) =>
+        Effect.sync(() => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
         }),
-        ServerSettings.layerTest(),
-        NodeCrypto.layer,
+      write: (input) => Queue.offer(writes, input.data).pipe(Effect.asVoid),
+      writeAuthorized: (input, canWrite) =>
+        canWrite.pipe(
+          Effect.flatMap((permitted) =>
+            permitted ? Queue.offer(writes, input.data) : Effect.succeed(false),
+          ),
+        ),
+      resize: () => Effect.void,
+      clear: () => Effect.void,
+      close: () =>
+        Effect.sync(() => {
+          session = undefined;
+        }).pipe(
+          Effect.andThen(
+            Effect.forEach([...listeners], (listener) => listener({ ...event, type: "closed" }), {
+              discard: true,
+            }),
+          ),
+        ),
+      // As if a prompt hook were still running: the idle check keeps the shell.
+      closeIdle: () => Effect.void,
+      closeOnSettle: () => Effect.void,
+      hasActiveSubprocess: () => Effect.succeed(false),
+      listMetadata: Effect.succeed([]),
+      subscribeMetadata: () => Effect.succeed(() => {}),
+    }),
+  );
+  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerSettings = ServerSettings.layerTest();
+  const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
+  const layerConfig = ServerConfig.layerTest("/repo", { prefix: "t3-setup-runner-" }).pipe(
+    Layer.provide(layerNode),
+  );
+  const layerProjectionStore = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(layerDatabase),
+  );
+  const layerEventSink = EventSink.layerFromStores.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        EventStore.layer,
+        ProjectStore.layer,
+        CommandReceiptStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        EffectOutbox.layer,
+        TurnItemPositionStore.layer,
+        layerProjectionStore,
+        ThreadViewers.layer,
+      ).pipe(Layer.provide(layerDatabase)),
+    ),
+  );
+  const layerProjectService = ProjectService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectStore.layer,
+        layerProjectionStore,
+        layerEventSink,
+        IdAllocator.layer,
+        LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerEventSink)),
+        layerConfig,
+        layerSettings,
+        ProjectEnrichmentService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+                resolve: () => Effect.succeed(null),
+              }),
+              ProjectFaviconResolver.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    layerWorkspacePaths,
+                    T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
+                    NodeServices.layer,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ).pipe(
+        Layer.provideMerge(layerDatabase),
+        Layer.provideMerge(layerWorkspacePaths),
+        Layer.provideMerge(layerNode),
       ),
     ),
   );
+  const context = yield* Layer.build(
+    ProjectSetupScriptRunner.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          terminals,
+          layerProjectService,
+          layerProjectionStore,
+          layerSettings,
+          layerNode,
+        ),
+      ),
+    ),
+  );
+  const runner = Context.get(context, ProjectSetupScriptRunner.ProjectSetupScriptRunner);
   const start = runner.runForThread({
     threadId,
     worktreePath: "/repo/.t3/worktrees/feature",
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
-    ...(options.trigger ? { trigger: options.trigger } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -132,24 +207,21 @@ const makeHarness = Effect.fn(function* (options: {
           command: options.command ?? "vp i",
           icon: "configure",
           runOnWorktreeCreate: true,
-          ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
         },
       ],
     },
   });
   const emit = (terminalEvent: TerminalEvent) =>
     Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
-  return { start, listeners, writes, outputLines, emit, openedSessions, opens, closed };
+  return { start, listeners, writes, outputLines, emit, openedSessions };
 });
 
 const setup = Effect.fn(function* (
   options: {
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
-    readonly history?: string;
     readonly previousSession?: TerminalSessionSnapshot;
-    readonly shell?: string | null;
-    readonly trigger?: "setup" | "settle";
+    readonly shell?: string;
   } = {},
 ) {
   const harness = yield* makeHarness(options);
@@ -199,6 +271,16 @@ describe("ProjectSetupScriptRunner", () => {
       expect(sentinel).toBeDefined();
       yield* emit({ ...event, type: "output", data: `${sentinel}0\r\n% ` });
       expect(yield* completion).toMatchObject({ exitCode: 0 });
+    }),
+  );
+
+  it.effect("pastes a one-line command so line-editor plugins cannot edit it", () =>
+    Effect.gen(function* () {
+      const { writes, emit } = yield* setup({ command: "skillshare sync -p" });
+      yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+      const submitted = yield* Queue.take(writes);
+      expect(submitted).toContain("skillshare sync -p");
+      expect(submitted.startsWith("\x1b[200~")).toBe(true);
     }),
   );
 
@@ -272,27 +354,27 @@ describe("ProjectSetupScriptRunner", () => {
       }),
   );
 
-  it.effect.each([false])(
-    "does not type into a shell that exits during startup (before shell lookup: %s)",
-    (beforeShellLookup) =>
-      Effect.gen(function* () {
-        const { result, completion, writes, emit, listeners } = yield* setup(
-          beforeShellLookup ? { shell: null } : {},
-        );
-        if (!beforeShellLookup) {
-          yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
-        }
-        expect(yield* completion).toMatchObject({ exitCode: null });
-        expect(result.status === "started" && (yield* result.commandWritten!)).toBe(false);
-        yield* TestClock.adjust("1 minute");
-        expect(yield* Queue.size(writes)).toBe(0);
-        expect(listeners.size).toBe(0);
-      }),
+  it.effect("does not type into a shell that exits during startup", () =>
+    Effect.gen(function* () {
+      const { result, completion, writes, emit, listeners } = yield* setup();
+      yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
+      expect(yield* completion).toMatchObject({ exitCode: null });
+      expect(result.status === "started" && (yield* result.commandWritten!)).toBe(false);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(writes)).toBe(0);
+      expect(listeners.size).toBe(0);
+    }),
   );
 });
 
-const runObservedSetup = Effect.fnUntraced(function* (command: string) {
-  const { writes, outputLines, emit, completion } = yield* setup({ command });
+const runObservedSetup = Effect.fnUntraced(function* (
+  command: string,
+  shell: "bash" | "pwsh" = "bash",
+) {
+  const { writes, outputLines, emit, completion } = yield* setup({
+    command,
+    ...(shell === "pwsh" ? { shell: "pwsh" } : {}),
+  });
   yield* emit({ ...event, type: "output", data: "\x1b[?2004h" });
   const submitted = yield* Queue.take(writes);
   const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
@@ -305,8 +387,16 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
       ChildProcess.make(
-        "/bin/bash",
-        ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
+        shell === "pwsh" ? "pwsh" : "/bin/bash",
+        shell === "pwsh"
+          ? [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              shellInput.replaceAll("\r", "\n"),
+            ]
+          : ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
         {
           cwd,
           env: { PATH: env.PATH },
@@ -327,7 +417,6 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
   yield* emit({ ...event, type: "closed" });
   return {
     submitted,
-    shellInput,
     lines: yield* Queue.clear(outputLines),
     exitCode: (yield* completion).exitCode,
   };
@@ -357,12 +446,55 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
     }),
   );
 
-  it.live.each([{ name: "an explicit exit", command: "exit 7", exitCode: 7 }])(
-    "reports a nonzero completion for $name",
-    ({ command, exitCode }) =>
-      Effect.gen(function* () {
-        const result = yield* runObservedSetup(command);
-        assert.equal(result.exitCode, exitCode);
-      }),
+  it.live("reports a nonzero completion for an explicit exit", () =>
+    Effect.gen(function* () {
+      const result = yield* runObservedSetup("exit 7");
+      assert.equal(result.exitCode, 7);
+    }),
+  );
+});
+
+const pwshAvailable =
+  NodeChildProcess.spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
+
+describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
+  it.live.each([
+    { name: "a failed cmdlet", command: "Get-Item ./.t3-missing-path", exitCode: 1 },
+    { name: "a missing command", command: "t3-missing-command", exitCode: 1 },
+    { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
+    { name: "a syntax error", command: "if (", exitCode: 1 },
+    { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    {
+      name: "a failed cmdlet after a native success",
+      command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",
+      exitCode: 1,
+    },
+    {
+      name: "a successful statement after a native failure",
+      command: "pwsh -NoProfile -Command 'exit 3'\r\nWrite-Output ok",
+      exitCode: 3,
+    },
+    {
+      name: "a failed cmdlet in a named block",
+      command: "end {\r\n  Get-Item ./.t3-missing-path\r\n}",
+      exitCode: 1,
+    },
+    { name: "a script of named blocks", command: "end {\r\n  Write-Output ok\r\n}", exitCode: 0 },
+  ])("reports $exitCode for $name", ({ command, exitCode }) =>
+    Effect.gen(function* () {
+      const result = yield* runObservedSetup(command, "pwsh");
+      assert.equal(result.exitCode, exitCode);
+    }),
+  );
+
+  it.live("runs a multiline script with literal apostrophes", () =>
+    Effect.gen(function* () {
+      const result = yield* runObservedSetup(
+        ['Write-Output "it\'s ready"', "Write-Output 'it\u2019\u2019s $literal'"].join("\r\n"),
+        "pwsh",
+      );
+      assert.deepEqual(result.lines, ["it's ready", "it\u2019s $literal"]);
+      assert.equal(result.exitCode, 0);
+    }),
   );
 });

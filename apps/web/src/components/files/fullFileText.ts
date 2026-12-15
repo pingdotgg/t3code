@@ -24,6 +24,10 @@ interface Downloaded {
 
 export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
+  if (!text.includes("\r")) {
+    for (let i = prevCr ? 1 : 0; (i = text.indexOf("\n", i)) !== -1; i++) lines++;
+    return lines;
+  }
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
     if (code === 13 || (code === 10 && !prevCr)) lines += 1;
@@ -129,7 +133,7 @@ const makeFullFileMarkdownAtom = (math: boolean) =>
     Atom.make((get) => {
       const result = get(fullFileTextAtom(src));
       return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
-        ? splitMarkdown(result.value.text, undefined, { math })
+        ? splitMarkdown(result.value.text, undefined, { math, mathHtmlBlocks: true })
         : null;
     }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
   );
@@ -142,5 +146,5 @@ const fullFileMarkdownAtoms = {
 export function useFullFileMarkdown(src: string, text: string): SplitMarkdown {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const atom = fullFileMarkdownAtoms[math ? "math" : "text"](src);
-  return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math });
+  return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
 }
