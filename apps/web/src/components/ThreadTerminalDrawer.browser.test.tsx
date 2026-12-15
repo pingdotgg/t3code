@@ -54,7 +54,7 @@ const fixture = vi.hoisted(() => ({
   setPendingSession: (_thread: ScopedThreadRef) => {},
   sessionEvent: (
     _thread: ScopedThreadRef,
-    _type: "snapshot" | "restarted" | "closed" | "output",
+    _type: "snapshot" | "restarted" | "closed" | "output" | "exited",
     _pid = 123,
     _options?: {
       readonly history?: string;
@@ -65,6 +65,7 @@ const fixture = vi.hoisted(() => ({
       readonly cols?: number;
       readonly rows?: number;
       readonly error?: string;
+      readonly exitCode?: number;
     },
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
@@ -204,39 +205,41 @@ vi.mock("../state/terminalSessions", async () => {
         terminalId: "term-1",
         ...(type === "closed"
           ? { type }
-          : type === "output"
-            ? {
-                type,
-                data: options.data ?? "",
-                ...(options.sequence === undefined ? {} : { sequence: options.sequence }),
-              }
-            : {
-                type,
-                snapshot: {
-                  threadId: thread.threadId,
-                  terminalId: "term-1",
-                  cwd: "/repo",
-                  worktreePath: null,
-                  status: "running",
-                  pid,
-                  supportsConditionalWrites: fixture.supportsConditionalWrites,
-                  history: options.history ?? "",
-                  ...(options.incremental === undefined
-                    ? {}
-                    : { incremental: options.incremental }),
-                  ...(options.sessionGeneration === undefined
-                    ? {}
-                    : { sessionGeneration: options.sessionGeneration }),
+          : type === "exited"
+            ? { type, exitCode: options.exitCode ?? 0, exitSignal: null }
+            : type === "output"
+              ? {
+                  type,
+                  data: options.data ?? "",
                   ...(options.sequence === undefined ? {} : { sequence: options.sequence }),
-                  ...(options.cols === undefined ? {} : { cols: options.cols }),
-                  ...(options.rows === undefined ? {} : { rows: options.rows }),
-                  ...(options.error === undefined ? {} : { error: options.error }),
-                  exitCode: null,
-                  exitSignal: null,
-                  label: "Terminal 1",
-                  updatedAt: "2026-11-15T00:00:00.000Z",
-                },
-              }),
+                }
+              : {
+                  type,
+                  snapshot: {
+                    threadId: thread.threadId,
+                    terminalId: "term-1",
+                    cwd: "/repo",
+                    worktreePath: null,
+                    status: "running",
+                    pid,
+                    supportsConditionalWrites: fixture.supportsConditionalWrites,
+                    history: options.history ?? "",
+                    ...(options.incremental === undefined
+                      ? {}
+                      : { incremental: options.incremental }),
+                    ...(options.sessionGeneration === undefined
+                      ? {}
+                      : { sessionGeneration: options.sessionGeneration }),
+                    ...(options.sequence === undefined ? {} : { sequence: options.sequence }),
+                    ...(options.cols === undefined ? {} : { cols: options.cols }),
+                    ...(options.rows === undefined ? {} : { rows: options.rows }),
+                    ...(options.error === undefined ? {} : { error: options.error }),
+                    exitCode: null,
+                    exitSignal: null,
+                    label: "Terminal 1",
+                    updatedAt: "2026-11-15T00:00:00.000Z",
+                  },
+                }),
       }),
     });
   };
@@ -418,6 +421,37 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   });
   await screen.rerender(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
   await act(async () => {
+    vi.runOnlyPendingTimers();
+  });
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
+});
+
+it("keeps the drawer and its history when a shell fails before any input", async () => {
+  const { original } = setup("running");
+  const onCloseTerminal = vi.fn();
+  await using _screen = await render(
+    <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />,
+  );
+  using _timers = fakeTimers();
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(original, "exited", 123, { exitCode: 17 });
+    vi.runOnlyPendingTimers();
+  });
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+  expect(fixture.messages.some((message) => message.includes("Process exited"))).toBe(true);
+
+  // A shell the user typed into closes as before, whatever its exit code.
+  await act(async () => {
+    fixture.sessionEvent(original, "snapshot");
+  });
+  await act(async () => {
+    fixture.typeIntoSurface?.("exit 1\r");
+  });
+  await act(async () => {
+    fixture.sessionEvent(original, "exited", 123, { exitCode: 1 });
     vi.runOnlyPendingTimers();
   });
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);

@@ -502,6 +502,15 @@ export function shouldHandleTerminalExit(
   );
 }
 
+/** A shell that failed on its own before anyone typed in it keeps its drawer and history. */
+export function shouldCloseOnTerminalExit(
+  session: Pick<TerminalSessionState, "status" | "exitCode" | "exitSignal">,
+  hasTypedInput: boolean,
+): boolean {
+  if (session.status !== "exited" || hasTypedInput) return true;
+  return (session.exitCode === null || session.exitCode === 0) && session.exitSignal === null;
+}
+
 interface TerminalViewportProps {
   advancedTypography: boolean;
   threadRef: ScopedThreadRef;
@@ -654,6 +663,7 @@ function TerminalSessionViewport({
     reportFailure: false,
   });
   const hasHandledExitRef = useRef(false);
+  const hasTypedInputRef = useRef(false);
   const selectionActionRequestIdRef = useRef(0);
   const readKeybindings = useEffectEvent(() => keybindings);
   const readThreadShortcutContext = useEffectEvent(() => threadShortcutContext(threadRef));
@@ -718,7 +728,8 @@ function TerminalSessionViewport({
   // Null until a surface sees its first session, so one already closed while loading still closes.
   const synchronizedStatusRef = useRef<TerminalSessionState["status"] | null>(null);
   const synchronizeTerminalStatus = useEffectEvent(
-    (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
+    (terminal: GhosttyTerminalSurface, session: TerminalSessionState) => {
+      const { status, version } = session;
       const synchronized = synchronizedStatusRef.current;
       if (version > 0 && status === "running") {
         hasHandledExitRef.current = false;
@@ -730,11 +741,13 @@ function TerminalSessionViewport({
           terminal,
           status === "closed" ? m(msg("Terminal closed")) : m(msg("Process exited")),
         );
-        window.setTimeout(() => {
-          if (hasHandledExitRef.current) {
-            handleSessionExited();
-          }
-        }, 0);
+        if (shouldCloseOnTerminalExit(session, hasTypedInputRef.current)) {
+          window.setTimeout(() => {
+            if (hasHandledExitRef.current) {
+              handleSessionExited();
+            }
+          }, 0);
+        }
       }
       if (version > 0) synchronizedStatusRef.current = status;
     },
@@ -846,7 +859,7 @@ function TerminalSessionViewport({
       if (latestSession.error !== null)
         writeSystemMessage(terminal, readMessages()(latestSession.error));
       synchronizedStatusRef.current = null;
-      synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
+      synchronizeTerminalStatus(terminal, latestSession);
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
       let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
@@ -870,7 +883,7 @@ function TerminalSessionViewport({
           }
           previousSession = session;
           terminal.setSharedGrid(session.grid);
-          synchronizeTerminalStatus(terminal, session.status, session.version);
+          synchronizeTerminalStatus(terminal, session);
           outputCursorRef.current = synchronizeTerminalSession(
             terminal,
             previous,
@@ -1295,6 +1308,7 @@ function TerminalSessionViewport({
       }
 
       function handleData(data: string): void {
+        hasTypedInputRef.current = true;
         void sendTerminalInput(data, readMessages()(msg("Terminal write failed")));
       }
 
