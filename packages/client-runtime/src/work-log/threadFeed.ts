@@ -1372,7 +1372,17 @@ interface ThreadFeedRunFold {
 export function failedFeedRunIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
-) {
+  cache?: ThreadFeedCache,
+): ReadonlySet<RunId> {
+  const cached = cache?.presentation;
+  if (
+    cached !== null &&
+    cached !== undefined &&
+    cached.feed === feed &&
+    latestRunsEqual(cached.latestRun, latestRun)
+  ) {
+    return cached.failedRunIds;
+  }
   const failed = new Set<RunId>();
   if (latestRun?.status === "failed") failed.add(latestRun.runId);
   for (const entry of feed) {
@@ -1876,6 +1886,7 @@ interface ThreadFeedPresentationBuild {
   readonly restarts: ReadonlyArray<{ readonly entry: number; readonly rowsLength: number }>;
   /** Where each run's entries begin, so a reused prefix never shares a run with the rest. */
   readonly firstEntryByRun: ReadonlyMap<RunId, number>;
+  readonly failedRunIds: ReadonlySet<RunId>;
 }
 
 function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLatestRun | null) {
@@ -2700,6 +2711,7 @@ export function deriveThreadFeedPresentation(
       rows: result,
       restarts: cleanRestarts,
       firstEntryByRun,
+      failedRunIds,
     };
   }
   return result;
