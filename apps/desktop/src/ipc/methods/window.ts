@@ -203,7 +203,9 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
-  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
+  // The renderer polls this even while idle. Skip tracing the call and its backend reads.
+  trace: false,
+  handler: Effect.fnUntraced(function* () {
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const instances = yield* pool.list;
@@ -580,9 +582,9 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
 
 export const pasteAsText = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PASTE_AS_TEXT_CHANNEL,
-  payload: Schema.Undefined,
+  payload: Schema.UndefinedOr(Schema.String),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.pasteAsText")(function* (_input, event) {
+  handler: Effect.fn("desktop.ipc.window.pasteAsText")(function* (threadPopoutName, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const window = yield* electronWindow.main;
     if (
@@ -593,11 +595,18 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
     ) {
       return;
     }
+    // The app prepared one window for this paste: the main window, or the pop-out it names. The
+    // keyboard can move while the request is on its way, and another window is not prepared.
+    const target =
+      threadPopoutName === undefined
+        ? window
+        : yield* (yield* DesktopWindow.DesktopWindow).threadPopout(threadPopoutName);
     const focused = Electron.webContents.getFocusedWebContents();
     if (
       focused &&
       !focused.isDestroyed() &&
-      Electron.BrowserWindow.fromWebContents(focused) === window.value
+      Option.isSome(target) &&
+      Electron.BrowserWindow.fromWebContents(focused) === target.value
     ) {
       focused.paste();
     }

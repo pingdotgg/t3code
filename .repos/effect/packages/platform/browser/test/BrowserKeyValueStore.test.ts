@@ -17,6 +17,13 @@ describe("KeyValueStore / layerIndexedDb", () => {
     IndexedDb.IndexedDb,
     IndexedDb.make({ indexedDB, IDBKeyRange })
   )
+  const layerStub = (indexedDB: unknown) =>
+    BrowserKeyValueStore.layerIndexedDb().pipe(
+      Layer.provide(Layer.succeed(
+        IndexedDb.IndexedDb,
+        IndexedDb.make({ indexedDB: indexedDB as IDBFactory, IDBKeyRange })
+      ))
+    )
 
   testLayer(
     BrowserKeyValueStore.layerIndexedDb({ database: "kvs_test_db" }).pipe(
@@ -86,18 +93,64 @@ describe("KeyValueStore / layerIndexedDb", () => {
         return request
       }
     }
-    const layer = BrowserKeyValueStore.layerIndexedDb({ database: "transaction_repro" }).pipe(
-      Layer.provide(Layer.succeed(
-        IndexedDb.IndexedDb,
-        IndexedDb.make({ indexedDB: failingIndexedDb as unknown as IDBFactory, IDBKeyRange })
-      ))
-    )
+    const layer = layerStub(failingIndexedDb)
 
     return Effect.gen(function*() {
       const store = yield* KeyValueStore.KeyValueStore
       const result = yield* Effect.result(store.set("key", "value"))
       yield* Effect.yieldNow
       assert.isTrue(Result.isFailure(result), "the aborted transaction was reported as successful")
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("fails with KeyValueStoreError when the database cannot be opened", () => {
+    const cause = new DOMException("blocked", "SecurityError")
+    const layer = layerStub({
+      open() {
+        throw cause
+      }
+    })
+
+    return Effect.gen(function*() {
+      const error = yield* Effect.flip(Layer.build(layer))
+      assert.strictEqual(error.method, "open")
+      assert.strictEqual(error.cause, cause)
+    })
+  })
+
+  it.effect("fails with KeyValueStoreError when IndexedDB throws synchronously", () => {
+    const readCause = new DOMException("closed", "InvalidStateError")
+    const writeCause = new DOMException("invalid key", "DataError")
+    let aborted = false
+    const db = {
+      close() {},
+      transaction(_name: string, mode: IDBTransactionMode) {
+        if (mode === "readonly") throw readCause
+        return {
+          objectStore: () => ({
+            put() {
+              throw writeCause
+            }
+          }),
+          abort() {
+            aborted = true
+            throw new DOMException("inactive", "InvalidStateError")
+          }
+        }
+      }
+    }
+    const layer = layerStub({ open: () => ({ readyState: "done", result: db }) })
+
+    return Effect.gen(function*() {
+      const store = yield* KeyValueStore.KeyValueStore
+      const readError = yield* Effect.flip(store.get("key"))
+      assert.strictEqual(readError.method, "get")
+      assert.strictEqual(readError.cause, readCause)
+
+      const writeError = yield* Effect.flip(store.set("key", "value"))
+      assert.strictEqual(writeError.method, "set")
+      assert.strictEqual(writeError.cause, writeCause)
+      assert.isTrue(aborted, "the failed write transaction was not aborted")
     }).pipe(Effect.provide(layer))
   })
 })
