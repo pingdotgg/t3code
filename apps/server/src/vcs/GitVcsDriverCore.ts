@@ -10636,9 +10636,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: checkoutCache.clear,
     warmWorktreeCheckoutCache: Effect.fnUntraced(function* (cwd: string) {
+      const generation = yield* checkoutCache.currentGeneration;
       const repository = yield* resolveRepositoryPaths(cwd).pipe(Effect.orElseSucceed(() => null));
       if (!repository?.worktreeRoot) return;
-      const generation = yield* checkoutCache.currentGeneration;
       yield* checkoutCache.schedule(repository.worktreeRoot, generation);
     }),
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
