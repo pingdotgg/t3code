@@ -26,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { botCredentialName, OWNER_PERSON_ID, StoredBotCredential } from "./BotSecretRequests.ts";
+import { BOT_PROACTIVE_CHANNEL } from "./BotThreads.ts";
 import { botSecretNameRefusal, type BotSecretValue } from "./botSecretEnvironment.ts";
 import { rememberBotSecrets } from "./botSecretRedaction.ts";
 
@@ -78,6 +79,9 @@ export class BotSecretUse extends Context.Service<
 /** Only this host's owner, in T3 Code's own UI or their routines, holds a bot's secrets. */
 const isSecretOwnerTurn = (asker: Pick<BotAsker, "channel" | "id">) =>
   asker.channel === BOT_T3_CHANNEL && asker.id === OWNER_PERSON_ID;
+
+/** Drivers whose adapter puts a bot's secrets in its process environment. */
+export const BOT_SECRET_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent"]);
 
 const failed = (message: string, botId: BotId) => (cause: unknown) =>
   new BotError({ reason: "failed", message, botId, cause });
@@ -143,6 +147,31 @@ const make = Effect.gen(function* () {
     function* ({ threadId, messageId, botId, asker }) {
       held.delete(threadId);
       if (!isSecretOwnerTurn(asker)) return undefined;
+      // As for the owner's gateway credentials: only the owner's private conversations, never one
+      // shared with a guest or over Team Relay, whatever the asker recorded for the message.
+      const context = yield* sql<{
+        readonly channel: string | null;
+        readonly guest_share_id: string | null;
+        readonly team_relay_shared: number;
+      }>`
+        SELECT
+          (SELECT channel FROM bot_conversation WHERE thread_id = ${threadId}) AS channel,
+          (SELECT CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.guestShare.id')
+          END FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}) AS guest_share_id,
+          EXISTS (SELECT 1 FROM team_relay_bot_share WHERE thread_id = ${threadId}) AS team_relay_shared
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows[0]),
+        Effect.mapError(failed("Could not read the bot's conversation.", botId)),
+      );
+      if (
+        (context?.channel !== BOT_T3_CHANNEL && context?.channel !== BOT_PROACTIVE_CHANNEL) ||
+        (context.guest_share_id ?? null) !== null ||
+        context.team_relay_shared !== 0
+      ) {
+        return undefined;
+      }
       const bots = yield* sql<{ readonly enabled: number }>`
         SELECT enabled FROM bot WHERE bot_id = ${botId}
       `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed("Could not read the bot.", botId)));

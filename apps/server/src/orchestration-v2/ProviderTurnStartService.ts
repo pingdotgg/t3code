@@ -1380,16 +1380,18 @@ export const layer: Layer.Layer<
               };
             }
           }
-          // Only the owner's own turns, routines included, get the secrets they saved for the bot.
-          // Adapters that can put them in the process environment tell the bot their names; any
-          // other turn drops what the thread held.
+          // Only the owner's own turns, routines included, get the secrets they saved for the bot,
+          // and only on an adapter that puts them in the process environment; that adapter tells
+          // the bot their names. Any other turn drops what the thread held.
           if (resolvedRuntimePolicy.bot !== undefined && Option.isSome(botSecretUse)) {
             const secretUse = botSecretUse.value;
             const releaseSecrets = secretUse
               .release(projection.thread.id)
               .pipe(Effect.as(undefined));
             const secrets = yield* Effect.result(
-              isBotHelper || Option.isNone(botThreads)
+              isBotHelper ||
+                Option.isNone(botThreads) ||
+                !BotSecretUse.BOT_SECRET_DRIVERS.has(providerThread.driver)
                 ? releaseSecrets
                 : Effect.all({
                     asker: botThreads.value.askerForMessage(

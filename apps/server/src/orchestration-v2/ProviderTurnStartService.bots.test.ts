@@ -1046,7 +1046,8 @@ it.effect(
           yield* seedStartingRun({
             threadId: localOwnerThread,
             projectId: ProjectId.make("project:brain"),
-            instanceId: codex,
+            // Claude's adapter is the one that puts saved secrets in the process environment.
+            instanceId: claude,
             runId: localOwnerRun,
             messageId: localOwnerMsg,
           });

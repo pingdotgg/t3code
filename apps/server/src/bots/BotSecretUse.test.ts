@@ -42,6 +42,12 @@ const seedBot = Effect.gen(function* () {
       '{"mentions":true,"directMessages":true,"routines":true}', 1,
       '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')
   `;
+  // The owner's private chat with the bot in T3 Code.
+  yield* sql`
+    INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json, created_at)
+    VALUES (${BOT}, 't3', 'main', ${THREAD}, '{"channel":"t3","id":"owner","displayName":"Owner"}',
+      '2026-12-09T00:00:00.000Z')
+  `;
 });
 
 /** The owner answers a card the bot asked for. */
@@ -97,6 +103,24 @@ describe("BotSecretUse", () => {
         assert.isUndefined(yield* turn(asker, `message-${asker.channel}`));
         assert.lengthOf(yield* held, 0);
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("gives nothing in a conversation shared with anyone, even on the owner's turn", () =>
+    Effect.gen(function* () {
+      yield* seedBot;
+      yield* give(TOKEN);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO team_relay_bot_share (thread_id, person_id) VALUES (${THREAD}, 'p-guest')`;
+      assert.isUndefined(yield* turn(T3_OWNER_ASKER));
+      assert.lengthOf(yield* held, 0);
+
+      // A thread outside the owner's own channels, such as a relay chat, gets nothing either.
+      yield* sql`DELETE FROM team_relay_bot_share`;
+      yield* sql`UPDATE bot_conversation SET channel = 'team-relay' WHERE thread_id = ${THREAD}`;
+      assert.isUndefined(yield* turn(T3_OWNER_ASKER, "message-2"));
+      yield* sql`UPDATE bot_conversation SET channel = 't3' WHERE thread_id = ${THREAD}`;
+      assert.isDefined(yield* turn(T3_OWNER_ASKER, "message-3"));
     }).pipe(Effect.provide(layer)),
   );
 
