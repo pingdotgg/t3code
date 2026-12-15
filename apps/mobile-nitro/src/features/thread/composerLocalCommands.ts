@@ -36,6 +36,7 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useQueuedRunEdit } from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -65,6 +66,8 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
           )
         : false,
   );
+  // Saving a queued message's edit keeps `/clear` and `/usage-limits` as its text.
+  const editingQueuedMessage = useQueuedRunEdit(hasThread ? threadRef : null) !== null;
   const config = picks.config;
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
@@ -90,9 +93,11 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
     sideChatUnavailableReason,
     offersFreshSession:
       hasThread &&
+      !editingQueuedMessage &&
       shell?.latestRun != null &&
       config?.environment.capabilities.freshContext === true,
     offersUsageLimits:
+      !editingQueuedMessage &&
       provider !== null &&
       hasProviderUsageLimits(
         provider.driver,
@@ -258,10 +263,7 @@ export async function startSideChat(
         titleSeed: deriveThreadTitleSeed(
           {
             text: stripAttachmentOnlyBootstrapPrompt(input.prompt),
-            attachments: input.attachments.map((attachment) => ({
-              type: attachment.type,
-              name: attachment.name,
-            })),
+            attachments: input.attachments,
           },
           mNow,
         ),
@@ -306,28 +308,31 @@ export function sendCodexFeedback(input: {
   readonly reason: { readonly reason?: string };
   readonly clearDraft: () => void;
 }) {
-  return submitCodexFeedback({
-    submission: {
-      id: MessageId.make(randomUUID()),
-      command: input.command,
-      createdAt: new Date().toISOString(),
+  return submitCodexFeedback(
+    {
+      submission: {
+        id: MessageId.make(randomUUID()),
+        command: input.command,
+        createdAt: new Date().toISOString(),
+      },
+      clearDraft: input.clearDraft,
+      onUpdate: (submission) =>
+        appAtomRegistry.update(feedbackFamily(input.key), (current) =>
+          current.some((entry) => entry.id === submission.id)
+            ? current.map((entry) => (entry.id === submission.id ? submission : entry))
+            : [...current, submission],
+        ),
+      upload: () =>
+        runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.uploadFeedback,
+          {
+            environmentId: input.threadRef.environmentId,
+            input: { threadId: input.threadRef.threadId, ...input.reason },
+          },
+          { reportFailure: false },
+        ),
     },
-    clearDraft: input.clearDraft,
-    onUpdate: (submission) =>
-      appAtomRegistry.update(feedbackFamily(input.key), (current) =>
-        current.some((entry) => entry.id === submission.id)
-          ? current.map((entry) => (entry.id === submission.id ? submission : entry))
-          : [...current, submission],
-      ),
-    upload: () =>
-      runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.uploadFeedback,
-        {
-          environmentId: input.threadRef.environmentId,
-          input: { threadId: input.threadRef.threadId, ...input.reason },
-        },
-        { reportFailure: false },
-      ),
-  });
+    mNow,
+  );
 }

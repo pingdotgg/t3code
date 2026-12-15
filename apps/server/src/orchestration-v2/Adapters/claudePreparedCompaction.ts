@@ -120,6 +120,32 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
   });
 }
 
+// On resume Claude queues a notification for inherited background tasks. Its result can
+// arrive before /compact's boundary. Only the parent session owns those tasks.
+export function detachClaudeCompactionTasks(copy: string, sourceSessionId: string) {
+  if (!isUnusedClaudeCompaction(copy)) return undefined;
+  const lines = copy.split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (!line.includes('"backgroundTaskId"')) continue;
+    const entry: unknown = JSON.parse(line);
+    if (
+      field(entry, "type") !== "user" ||
+      field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId
+    )
+      continue;
+    const result = field(entry, "toolUseResult");
+    if (
+      typeof result !== "object" ||
+      result === null ||
+      typeof field(result, "backgroundTaskId") !== "string"
+    )
+      continue;
+    Reflect.deleteProperty(result, "backgroundTaskId");
+    lines[index] = JSON.stringify(entry);
+  }
+  return lines.join("\n");
+}
+
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
 function activeChain(entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> | undefined {
   // Other entries with an id, such as progress, can sit between two chain entries; the walk
