@@ -1,4 +1,8 @@
 import {
+  GitStackedAction,
+  ProjectId,
+  TrimmedNonEmptyString,
+  VcsDriverKind,
   WorktreeMcpFailure,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -7,8 +11,10 @@ import {
   WorktreeMcpHandoffInput,
   WorktreeMcpHandoffResult,
   WorktreeMcpStatusResult,
+  GitRefName,
   ThreadId,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -84,8 +90,78 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const VcsWorktreeTool = Tool.make("t3_vcs_worktree", {
+  description:
+    "Create or remove a git worktree / task folder in a registered project (`create`, `remove`). Never bypasses project layout command approvals.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["create", "remove"]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    refName: Schema.optional(GitRefName),
+    newRefName: Schema.optional(GitRefName),
+    baseRefName: Schema.optional(GitRefName),
+    path: Schema.optional(TrimmedNonEmptyString),
+    force: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    ProjectService.ProjectService,
+    SecureRandom.SecureRandom,
+  ],
+})
+  .annotate(Tool.Title, "Create or remove git worktree")
+  .annotate(Tool.Destructive, true);
+
+const VcsGitTool = Tool.make("t3_vcs_git", {
+  description:
+    "Run VCS/Git status or repository actions inside a registered project or worktree (`status`, `pull`, `create_ref`, `switch_ref`, `init`, `resolve_pr`, `stacked_action`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "status",
+      "pull",
+      "create_ref",
+      "switch_ref",
+      "init",
+      "resolve_pr",
+      "stacked_action",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    refName: Schema.optional(GitRefName),
+    switchRef: Schema.optional(Schema.Boolean),
+    kind: Schema.optional(VcsDriverKind),
+    reference: Schema.optional(TrimmedNonEmptyString),
+    stackedAction: Schema.optional(GitStackedAction),
+    commitMessage: Schema.optional(TrimmedNonEmptyString),
+    featureBranch: Schema.optional(Schema.Boolean),
+    expectedBranch: Schema.optional(GitRefName),
+    filePaths: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    ProjectService.ProjectService,
+    SecureRandom.SecureRandom,
+  ],
+})
+  .annotate(Tool.Title, "Inspect or mutate git repository")
+  .annotate(Tool.Destructive, true);
+
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,
   WorktreeListTool,
+  VcsWorktreeTool,
+  VcsGitTool,
 );

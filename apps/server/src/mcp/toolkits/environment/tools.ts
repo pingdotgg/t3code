@@ -1,16 +1,21 @@
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
+  clampedPositiveInt,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
+  InferenceUsageWindow,
   McpServerName,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
+  ScheduledTaskId,
+  ScheduledTaskWebhookDeliveryId,
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
   TrimmedNonEmptyString,
+  UsageDay,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -150,9 +155,58 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
+const EnvironmentDiagnosticsTool = Tool.make("t3_environment_diagnostics", {
+  ...shared,
+  description:
+    "Read server health, storage, usage, trace logs, inference servers/usage, or ACP registry search/providers (`host_resources`, `process`, `trace`, `database_storage`, `storage_cleanup`, `usage`, `inference_servers`, `inference_usage`, `acp_search`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "host_resources",
+      "process",
+      "trace",
+      "database_storage",
+      "storage_cleanup",
+      "usage",
+      "inference_servers",
+      "inference_usage",
+      "acp_search",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    sinceDay: Schema.optional(UsageDay),
+    untilDay: Schema.optional(UsageDay),
+    timeZone: Schema.optional(TrimmedNonEmptyString),
+    inferenceWindow: Schema.optional(InferenceUsageWindow),
+    query: Schema.optional(Schema.String),
+    limit: Schema.optional(clampedPositiveInt(50)),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Read environment diagnostics")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ScheduledTaskWebhooksTool = Tool.make("t3_scheduled_task_webhooks", {
+  ...shared,
+  description:
+    "Enable/disable a scheduled task (`set_enabled`) or inspect sanitized webhook delivery logs (`list_deliveries`, `get_delivery`). Webhook tokens and auth headers stay redacted.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["set_enabled", "list_deliveries", "get_delivery"]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    id: ScheduledTaskId,
+    enabled: Schema.optional(Schema.Boolean),
+    deliveryId: Schema.optional(ScheduledTaskWebhookDeliveryId),
+    acceptAnyOutcome: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Manage scheduled tasks and webhook deliveries")
+  .annotate(Tool.Destructive, true);
+
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  EnvironmentDiagnosticsTool,
+  ScheduledTaskWebhooksTool,
 );

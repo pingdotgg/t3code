@@ -24,6 +24,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as ControlPlaneHandlers from "./handlers.ts";
 import { ControlPlaneToolkit } from "./tools.ts";
 
@@ -60,11 +61,10 @@ const makeScope = (overrides?: {
   },
 });
 
-const verifiedThreadShell = {
-  id: ThreadId.make("thread-1"),
-  runtimeMode: "full-access",
-  deletedAt: null,
-} as unknown as OrchestrationV2ThreadShell;
+const verifiedThreadShell: OrchestrationV2ThreadShell = {
+  ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("thread-1")),
+  providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+};
 
 const makeLayer = (mcpPolicy: McpPolicyConfig, options?: { readonly verifiedThread?: boolean }) => {
   const shell = options?.verifiedThread === false ? null : verifiedThreadShell;
@@ -223,6 +223,56 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
             Effect.provideService(McpSchema.McpServerClient, mcpClient),
           );
         expect(retractOwner.isError).toBe(true);
+
+        yield* memory.retractEntry(ownerEntry.entryId);
+        const restoreOwner = yield* server
+          .callTool({
+            name: "memory_restore",
+            arguments: { entryId: ownerEntry.entryId },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ agentProfileId: AgentProfileId.make("explorer") }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        expect(restoreOwner.isError).toBe(true);
+        expect(JSON.stringify(restoreOwner.content)).toContain("invalid_request");
+
+        const untrustedEntry = yield* memory.writeEntry({
+          title: "Transient test note",
+          body: "Can be retracted and restored by agent",
+          kind: "fact",
+          trust: "untrusted",
+          agentProfileId: AgentProfileId.make("explorer"),
+          sourceThreadId: ThreadId.make("thread-1"),
+        });
+        yield* server
+          .callTool({
+            name: "memory_retract",
+            arguments: { entryId: untrustedEntry.entryId },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ agentProfileId: AgentProfileId.make("explorer") }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        const restoredUntrusted = yield* server
+          .callTool({
+            name: "memory_restore",
+            arguments: { entryId: untrustedEntry.entryId },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ agentProfileId: AgentProfileId.make("explorer") }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        expect(restoredUntrusted.isError, JSON.stringify(restoredUntrusted.content)).not.toBe(true);
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -348,6 +398,24 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
         const updateRecords = yield* audit.queryAudit({ toolName: "bot_update" });
         expect(createRecords[0]?.outcome).toBe("ask_pending");
         expect(updateRecords[0]?.outcome).toBe("ask_pending");
+
+        const listedApprovals = yield* server
+          .callTool({ name: "t3_mcp_approvals_list", arguments: { limit: 10 } })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ initiator: "user" }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        expect(listedApprovals.isError).not.toBe(true);
+        const structuredApprovals = listedApprovals.structuredContent as {
+          readonly approvals: ReadonlyArray<{ readonly toolName: string }>;
+        };
+        expect(structuredApprovals.approvals.map((item) => item.toolName).sort()).toEqual([
+          "bot_create",
+          "bot_update",
+        ]);
       }).pipe(Effect.provide(testLayer));
     },
   );

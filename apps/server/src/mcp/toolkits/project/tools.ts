@@ -5,6 +5,7 @@ import {
   NonNegativeInt,
   ModelSelection,
   PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectEntryKind,
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
@@ -251,6 +252,92 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const ProjectCreateFromThreadTool = Tool.make("t3_project_create_from_thread", {
+  ...shared,
+  description:
+    "Promote a No project scratch thread and its folder threads into a registered project in place. Omit `threadId` for this thread; defers until turn end if called on its own active turn.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+  }),
+  success: Schema.Struct({
+    projectId: Schema.NullOr(ProjectId),
+    promotesWhenTurnEnds: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Promote thread into a project")
+  .annotate(Tool.Destructive, true);
+
+const ProjectEnsureScratchTool = Tool.make("t3_project_ensure_scratch", {
+  ...shared,
+  description: "Ensure the built-in No project scratch workspace exists and return its projectId.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
+  success: Schema.Struct({ projectId: ProjectId }),
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
+})
+  .annotate(Tool.Title, "Ensure scratch project")
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectFilesTool = Tool.make("t3_project_files", {
+  ...shared,
+  description:
+    "Browse, search, read, or write relative files inside a registered project or thread worktree (`list_entries`, `list_ignored`, `search_entries`, `search_contents`, `read_file`, `write_file`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "list_entries",
+      "list_ignored",
+      "search_entries",
+      "search_contents",
+      "read_file",
+      "write_file",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    directoryPath: Schema.optional(Schema.String),
+    relativePath: Schema.optional(TrimmedNonEmptyString),
+    contents: Schema.optional(Schema.String),
+    allowMissing: Schema.optional(Schema.Boolean),
+    query: Schema.optional(Schema.String),
+    kind: Schema.optional(ProjectEntryKind),
+    imageOnly: Schema.optional(Schema.Boolean),
+    caseSensitive: Schema.optional(Schema.Boolean),
+    wholeWord: Schema.optional(Schema.Boolean),
+    useRegex: Schema.optional(Schema.Boolean),
+    limit: Schema.optional(clampedPositiveInt(500)),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Access project files")
+  .annotate(Tool.Destructive, true);
+
+const WorkspaceFoldersTool = Tool.make("t3_workspace_folders", {
+  ...shared,
+  description:
+    "Inspect project tracked folders, task folders, layout commands, or attach a tracked repository to a thread's task folder (`list`, `scan`, `task_folder`, `layout_commands`, `add_task_folder_repo`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "list",
+      "scan",
+      "task_folder",
+      "layout_commands",
+      "add_task_folder_repo",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    worktreePath: Schema.optional(TrimmedNonEmptyString),
+    repositoryPath: Schema.optional(TrimmedNonEmptyString),
+    startFromOrigin: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Manage workspace and task folders")
+  .annotate(Tool.Destructive, true);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
@@ -260,4 +347,8 @@ export const ProjectToolkit = Toolkit.make(
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
+  ProjectCreateFromThreadTool,
+  ProjectEnsureScratchTool,
+  ProjectFilesTool,
+  WorkspaceFoldersTool,
 );

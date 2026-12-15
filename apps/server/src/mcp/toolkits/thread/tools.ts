@@ -1,4 +1,8 @@
 import {
+  AgentSessionImportInput,
+  CheckpointId,
+  CheckpointScopeId,
+  GitRefName,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -6,6 +10,10 @@ import {
   OrchestrationThreadSearchMatch,
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
+  ReviewDiffChangeType,
+  ReviewDiffPreviewSourceKind,
+  ThreadTag,
+  ThreadWorkspaceDestination,
   TrimmedNonEmptyString,
   ModelSelection,
   RuntimeMode,
@@ -36,7 +44,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, auto-settle, tag, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -47,11 +55,16 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "unsnooze",
       "settle",
       "unsettle",
+      "auto_settle_on",
+      "auto_settle_off",
+      "tag",
+      "untag",
       "archive",
       "unarchive",
       "mark_unread",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    tag: Schema.optional(ThreadTag),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,
@@ -177,11 +190,13 @@ const threadConfiguration = Schema.Struct({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read or update a thread's model (`modelSelection`), `interactionMode`, or `runtimeMode` (cannot exceed caller/server ceiling). Omit `threadId` for this thread. Call with no mode/model fields to read.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    interactionMode: Schema.optional(ProviderInteractionMode),
+    runtimeMode: Schema.optional(RuntimeMode),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
@@ -278,6 +293,112 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadMoveWorkspaceTool = Tool.make("t3_thread_move_workspace", {
+  ...commandTool,
+  description:
+    "Move an open thread into another registered project, No project (`scratch`), or directory, keeping files in place. Calling on this running thread defers until turn end. Directory moves require full-access.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    target: ThreadWorkspaceDestination,
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    cwd: Schema.String,
+    movesWhenTurnEnds: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Move thread workspace")
+  .annotate(Tool.Destructive, true);
+
+const ThreadDiffTool = Tool.make("t3_thread_diff", {
+  ...commandTool,
+  description:
+    "Inspect diffs and branch commits for a thread or project checkout (`turn_diff`, `full_diff`, `branch_commits`, `diff_preview`, `diff_file`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "turn_diff",
+      "full_diff",
+      "branch_commits",
+      "diff_preview",
+      "diff_file",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    projectId: Schema.optional(ProjectId),
+    fromTurnCount: Schema.optional(NonNegativeInt),
+    toTurnCount: Schema.optional(NonNegativeInt),
+    baseRef: Schema.optional(GitRefName),
+    headRef: Schema.optional(Schema.NullOr(GitRefName)),
+    commitSha: Schema.optional(TrimmedNonEmptyString),
+    sourceKind: Schema.optional(ReviewDiffPreviewSourceKind),
+    changeType: Schema.optional(ReviewDiffChangeType),
+    oldPath: Schema.optional(TrimmedNonEmptyString),
+    newPath: Schema.optional(TrimmedNonEmptyString),
+    ignoreWhitespace: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Inspect thread or project diffs")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ThreadCheckpointRollbackTool = Tool.make("t3_thread_checkpoint_rollback", {
+  ...commandTool,
+  description:
+    "Roll back an idle thread to a prior checkpoint (`scopeId`, `checkpointId`), optionally restoring tracked files (`restoreFiles`). Omit `threadId` for another check after stop.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    scopeId: CheckpointScopeId,
+    checkpointId: CheckpointId,
+    restoreFiles: Schema.optional(Schema.Boolean),
+  }),
+})
+  .annotate(Tool.Title, "Rollback thread checkpoint")
+  .annotate(Tool.Destructive, true);
+
+const ThreadInspectTool = Tool.make("t3_thread_inspect", {
+  ...commandTool,
+  description:
+    "Inspect thread relationships and history (`family`, `worktree_threads`, `native_child_work`, `search_thread`, `checkpoints`, `archived_shell`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "family",
+      "worktree_threads",
+      "native_child_work",
+      "search_thread",
+      "checkpoints",
+      "archived_shell",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    projectId: Schema.optional(ProjectId),
+    worktreePath: Schema.optional(TrimmedNonEmptyString),
+    query: Schema.optional(TrimmedNonEmptyString),
+    limit: Schema.optional(clampedPositiveInt(100)),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Inspect thread structure and checkpoints")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ThreadSessionsTool = Tool.make("t3_thread_sessions", {
+  ...commandTool,
+  description:
+    "Scan recoverable provider agent sessions (`scan`) or import recent sessions into a registered project (`import`, needs `projectId`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["scan", "import"]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    expectedWorkspaceRoot: Schema.optional(AgentSessionImportInput.fields.expectedWorkspaceRoot),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Scan or import provider sessions")
+  .annotate(Tool.Destructive, true);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -285,6 +406,11 @@ export const ThreadToolkit = Toolkit.make(
   ThreadTransferTool,
   ThreadOrganizeTool,
   ThreadGroupTool,
+  ThreadMoveWorkspaceTool,
+  ThreadDiffTool,
+  ThreadCheckpointRollbackTool,
+  ThreadInspectTool,
+  ThreadSessionsTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,

@@ -1,17 +1,27 @@
 import {
+  InferenceServerId,
+  NonNegativeInt,
   OrchestratorMcpFailure,
+  ThreadId,
+  TRAINING_LOG_MAX_BYTES,
+  TrainingArtifactId,
   TrainingCancelJobInput,
   TrainingCreateDatasetInput,
+  TrainingDatasetId,
   TrainingDatasetPreview,
   TrainingDatasetSummary,
   TrainingEvalComparison,
+  TrainingEvalRunId,
   TrainingGetJobInput,
   TrainingGetJobResult,
+  TrainingJobId,
   TrainingJobSnapshot,
   TrainingPreviewDatasetInput,
   TrainingRunEvalInput,
   TrainingStartJobInput,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -114,6 +124,57 @@ const TrainingRunEvalTool = Tool.make("training_run_eval", {
   .annotate(Tool.Title, "Run training eval comparison")
   .annotate(Tool.Destructive, true);
 
+const TrainingManageTool = Tool.make("training_manage", {
+  description:
+    "Manage training curation, datasets, jobs, artifacts, and evals (`capabilities`, `list_curated`, `set_curated`, `list_datasets`, `get_dataset`, `convert_dpo_to_sft`, `delete_dataset`, `list_jobs`, `get_job_logs`, `list_artifacts`, `fuse_artifact`, `serve_artifact`, `stop_served_artifact`, `register_artifact`, `list_evals`, `get_eval`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "capabilities",
+      "list_curated",
+      "set_curated",
+      "list_datasets",
+      "get_dataset",
+      "convert_dpo_to_sft",
+      "delete_dataset",
+      "list_jobs",
+      "get_job_logs",
+      "list_artifacts",
+      "fuse_artifact",
+      "serve_artifact",
+      "stop_served_artifact",
+      "register_artifact",
+      "list_evals",
+      "get_eval",
+    ]),
+    threadId: Schema.optional(ThreadId),
+    curated: Schema.optional(Schema.Boolean),
+    bucketName: Schema.optional(TrimmedNonEmptyString),
+    note: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    datasetId: Schema.optional(TrainingDatasetId),
+    jobId: Schema.optional(TrainingJobId),
+    tailBytes: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: TRAINING_LOG_MAX_BYTES })),
+    ),
+    offsetBytes: Schema.optional(NonNegativeInt),
+    artifactId: Schema.optional(TrainingArtifactId),
+    mode: Schema.optional(Schema.Literals(["adapter", "fused"])),
+    autoRegisterInInference: Schema.optional(Schema.Boolean),
+    displayName: Schema.optional(TrimmedNonEmptyString),
+    serverId: Schema.optional(InferenceServerId),
+    evalRunId: Schema.optional(TrainingEvalRunId),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    TrainingService.TrainingService,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Manage local model training")
+  .annotate(Tool.Destructive, true);
+
 export const TrainingToolkit = Toolkit.make(
   TrainingPreviewDatasetTool,
   TrainingCreateDatasetTool,
@@ -121,4 +182,5 @@ export const TrainingToolkit = Toolkit.make(
   TrainingGetJobTool,
   TrainingCancelJobTool,
   TrainingRunEvalTool,
+  TrainingManageTool,
 );

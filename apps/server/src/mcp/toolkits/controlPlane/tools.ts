@@ -1,5 +1,6 @@
 import {
   AgentMemoryEntry,
+  clampedPositiveInt,
   ControlPlaneAgentProfilesResult,
   ControlPlaneAttentionListInput,
   ControlPlaneAttentionListResult,
@@ -10,6 +11,7 @@ import {
   ControlPlaneMemorySearchInput,
   ControlPlaneMemorySearchResult,
   ControlPlaneTreeUsageInput,
+  McpApprovalRecord,
   OrchestratorMcpFailure,
   TreeUsageSummary,
 } from "@t3tools/contracts";
@@ -132,6 +134,32 @@ const MemoryRetractTool = Tool.make("memory_retract", {
   .annotate(Tool.Title, "Retract agent memory")
   .annotate(Tool.Destructive, false);
 
+const MemoryRestoreTool = Tool.make("memory_restore", {
+  ...sharedFailure,
+  description: "Restore a previously retracted untrusted agent-owned memory entry by id.",
+  parameters: ControlPlaneMemoryEntryIdInput,
+  success: AgentMemoryEntry,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    AgentMemoryService.AgentMemoryService,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Restore agent memory")
+  .annotate(Tool.Destructive, false);
+
+const McpApprovalsListTool = Tool.make("t3_mcp_approvals_list", {
+  ...sharedFailure,
+  description: "List pending and recent MCP governance approval requests (read-only).",
+  parameters: Schema.Struct({
+    limit: Schema.optional(clampedPositiveInt(100)),
+  }),
+  success: Schema.Struct({ approvals: Schema.Array(McpApprovalRecord) }),
+  dependencies: [McpInvocationContext.McpInvocationContext],
+})
+  .annotate(Tool.Title, "List MCP approvals")
+  .annotate(Tool.Readonly, true);
+
 export const ControlPlaneToolkit = Toolkit.make(
   TreeUsageTool,
   AgentProfilesTool,
@@ -140,4 +168,6 @@ export const ControlPlaneToolkit = Toolkit.make(
   MemoryFindTool,
   MemoryNoteTool,
   MemoryRetractTool,
+  MemoryRestoreTool,
+  McpApprovalsListTool,
 );

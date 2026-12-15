@@ -4,6 +4,7 @@ import {
   ThreadId,
   type BotId,
   type BotOperationError,
+  type BotRoutineSummary,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -168,6 +169,58 @@ const resolveFactoryCaller = Effect.gen(function* () {
     existingProjectIds: new Set(projects.map((p) => p.id)),
   };
   return { caller, creatorBotId: ctx.callerBotId, ctx };
+});
+
+const BOT_MANAGE_READ_ACTIONS = new Set([
+  "get",
+  "memory_list",
+  "routines_list",
+  "handoffs_list",
+  "inbox_list",
+  "connected_apps_setup_recipe",
+  "settings_get",
+]);
+
+const invalidBot = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const requireBotField = <Value>(value: Value | undefined, name: string) =>
+  value === undefined
+    ? Effect.fail(invalidBot(`This action requires \`${name}\`.`))
+    : Effect.succeed(value);
+
+const redactRoutineWebhook = ({
+  task: { webhook: _webhook, ...task },
+  ...routine
+}: BotRoutineSummary) => ({
+  ...routine,
+  task,
+});
+
+const assertBotReadable = (
+  ctx: {
+    readonly callerBotId: BotId | undefined;
+    readonly origin: BotMutationOrigin;
+  },
+  botId: BotId,
+) =>
+  (ctx.callerBotId !== undefined && botId !== ctx.callerBotId) ||
+  (ctx.callerBotId === undefined && (ctx.origin === "bot_handoff" || ctx.origin === "routine_run"))
+    ? Effect.fail(invalidBot("A bot may only inspect its own records."))
+    : Effect.void;
+
+const assertBotMutable = Effect.fn("mcp.bots.assertBotMutable")(function* (
+  ctx: {
+    readonly callerBotId: BotId | undefined;
+    readonly origin: BotMutationOrigin;
+  },
+  botId: BotId,
+  action: string,
+) {
+  yield* assertHumanOriginForMutation(ctx.origin, action);
+  if (ctx.callerBotId !== undefined && botId !== ctx.callerBotId) {
+    return yield* invalidBot(`A bot may only ${action} for itself.`);
+  }
 });
 
 const assertHumanOriginForMutation = (origin: BotMutationOrigin, action: string) =>
@@ -509,6 +562,254 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         Effect.mapError(mapBotError),
         Effect.map((list) => ({ apps: list })),
       ),
+    ),
+  ),
+  bot_manage: McpToolAccess.either(
+    (input) => BOT_MANAGE_READ_ACTIONS.has(input.action),
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const ctx = yield* resolveBotCallerContext;
+        const bots = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const handoffs = yield* BotHandoffService.BotHandoffService;
+        const apps = yield* BotConnectedAppsService.BotConnectedAppsService;
+        const requireBotRecord = Effect.fn("mcp.bots.requireBotRecord")(function* (botId: BotId) {
+          yield* assertBotReadable(ctx, botId);
+          const bot = yield* store.getBot(botId).pipe(Effect.mapError(mapStoreError));
+          if (bot === null) return yield* invalidBot("Bot not found.");
+          return bot;
+        });
+        switch (input.action) {
+          case "settings_get":
+            if (ctx.origin === "bot_handoff" || ctx.origin === "routine_run") {
+              return yield* invalidBot("Autonomous runs cannot inspect global bot settings.");
+            }
+            return { result: yield* bots.getSettings().pipe(Effect.mapError(mapBotError)) };
+          case "connected_apps_setup_recipe": {
+            const appId = yield* requireBotField(input.appId, "appId");
+            return {
+              result: {
+                recipe: yield* apps.getSetupRecipe(appId).pipe(Effect.mapError(mapBotError)),
+              },
+            };
+          }
+          case "get": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            yield* assertBotReadable(ctx, botId);
+            return { result: { bot: yield* bots.get(botId).pipe(Effect.mapError(mapBotError)) } };
+          }
+          case "memory_list": {
+            const bot = yield* requireBotRecord(yield* requireBotField(input.botId, "botId"));
+            return {
+              result: { files: yield* memory.listFiles(bot).pipe(Effect.mapError(mapMemoryError)) },
+            };
+          }
+          case "routines_list": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            yield* assertBotReadable(ctx, botId);
+            const routines = yield* bots.listRoutines(botId).pipe(Effect.mapError(mapBotError));
+            return { result: { routines: routines.map(redactRoutineWebhook) } };
+          }
+          case "handoffs_list": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            yield* assertBotReadable(ctx, botId);
+            return {
+              result: {
+                handoffs: yield* handoffs
+                  .list({ botId, limit: input.limit })
+                  .pipe(Effect.mapError(mapBotError)),
+              },
+            };
+          }
+          case "inbox_list": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            yield* assertBotReadable(ctx, botId);
+            return {
+              result: {
+                items: yield* store
+                  .listInboxItems({ botId, status: input.status, limit: input.limit })
+                  .pipe(Effect.mapError(mapStoreError)),
+              },
+            };
+          }
+          default:
+            return yield* invalidBot("Unsupported read action.");
+        }
+      }),
+    ),
+    McpToolAccess.writesEnvironment((input) =>
+      Effect.gen(function* () {
+        const ctx = yield* resolveBotCallerContext;
+        const bots = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const handoffs = yield* BotHandoffService.BotHandoffService;
+        const router = yield* BotEventRouter.BotEventRouter;
+        const requireBotRecord = Effect.fn("mcp.bots.requireWritableBot")(function* (
+          botId: BotId,
+          actionLabel: string,
+        ) {
+          yield* assertBotMutable(ctx, botId, actionLabel);
+          const bot = yield* store.getBot(botId).pipe(Effect.mapError(mapStoreError));
+          if (bot === null) return yield* invalidBot("Bot not found.");
+          return bot;
+        });
+        switch (input.action) {
+          case "delete": {
+            if (input.approvedByUser !== true) {
+              return yield* invalidBot(
+                "Obtain explicit user approval (`approvedByUser: true`) before deleting a bot.",
+              );
+            }
+            const botId = yield* requireBotField(input.botId, "botId");
+            yield* assertBotMutable(ctx, botId, "delete bots");
+            return {
+              result: { deleted: yield* bots.delete(botId).pipe(Effect.mapError(mapBotError)) },
+            };
+          }
+          case "memory_delete": {
+            const bot = yield* requireBotRecord(
+              yield* requireBotField(input.botId, "botId"),
+              "delete bot memory files",
+            );
+            const relativePath = yield* requireBotField(input.relativePath, "relativePath");
+            const rawSegments = relativePath.replaceAll("\\", "/").split("/");
+            if (rawSegments.includes("..")) {
+              return yield* invalidBot("relativePath cannot traverse parent directories.");
+            }
+            const normalizedSegments = rawSegments.filter(
+              (segment) => segment !== "" && segment !== ".",
+            );
+            if (
+              normalizedSegments.length === 1 &&
+              normalizedSegments[0]!.toLowerCase() === "identity.md"
+            ) {
+              return yield* invalidBot("Cannot delete `IDENTITY.md` via MCP.");
+            }
+            return {
+              result: {
+                deleted: yield* memory
+                  .deleteFile(bot, relativePath)
+                  .pipe(Effect.mapError(mapMemoryError)),
+              },
+            };
+          }
+          case "playbook_delete": {
+            const bot = yield* requireBotRecord(
+              yield* requireBotField(input.botId, "botId"),
+              "delete bot playbooks",
+            );
+            const slug = yield* requireBotField(input.slug, "slug");
+            return {
+              result: {
+                deleted: yield* memory
+                  .deletePlaybook(bot, slug)
+                  .pipe(Effect.mapError(mapMemoryError)),
+              },
+            };
+          }
+          case "routines_upsert": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            yield* assertBotMutable(ctx, botId, "save bot routines");
+            const title = yield* requireBotField(input.title, "title");
+            const prompt = yield* requireBotField(input.prompt, "prompt");
+            const projectId = yield* requireBotField(input.projectId, "projectId");
+            const schedule = yield* requireBotField(input.schedule, "schedule");
+            const routine = yield* bots
+              .upsertRoutine(
+                {
+                  botId,
+                  title,
+                  prompt,
+                  projectId,
+                  schedule,
+                  ...(input.scheduledTaskId === undefined
+                    ? {}
+                    : { scheduledTaskId: input.scheduledTaskId }),
+                  ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+                  ...(input.playbookSlug === undefined ? {} : { playbookSlug: input.playbookSlug }),
+                },
+                ctx.origin,
+              )
+              .pipe(Effect.mapError(mapBotError));
+            return { result: { routine: redactRoutineWebhook(routine) } };
+          }
+          case "routines_delete": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            const scheduledTaskId = yield* requireBotField(
+              input.scheduledTaskId,
+              "scheduledTaskId",
+            );
+            yield* assertBotMutable(ctx, botId, "delete bot routines");
+            return {
+              result: {
+                deleted: yield* bots
+                  .deleteRoutine({ botId, scheduledTaskId }, ctx.origin)
+                  .pipe(Effect.mapError(mapBotError)),
+              },
+            };
+          }
+          case "routines_run_test": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            const scheduledTaskId = yield* requireBotField(
+              input.scheduledTaskId,
+              "scheduledTaskId",
+            );
+            yield* assertBotMutable(ctx, botId, "run bot routine tests");
+            return {
+              result: yield* bots
+                .runRoutineTest({ botId, scheduledTaskId })
+                .pipe(Effect.mapError(mapBotError)),
+            };
+          }
+          case "handoffs_cancel": {
+            const handoffId = yield* requireBotField(input.handoffId, "handoffId");
+            if (ctx.callerBotId !== undefined) {
+              return yield* invalidBot("Bots cannot cancel handoffs via bot_manage.");
+            }
+            return {
+              result: yield* handoffs
+                .cancel({
+                  handoffId,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                })
+                .pipe(Effect.mapError(mapBotError)),
+            };
+          }
+          case "inbox_respond": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            const itemId = yield* requireBotField(input.itemId, "itemId");
+            yield* assertBotMutable(ctx, botId, "respond to bot inbox items");
+            return {
+              result: {
+                item: yield* router
+                  .respondToInboxItem({
+                    botId,
+                    itemId,
+                    ...(input.decision === undefined ? {} : { decision: input.decision }),
+                    ...(input.answers === undefined ? {} : { answers: input.answers }),
+                  })
+                  .pipe(Effect.mapError(mapBotError)),
+              },
+            };
+          }
+          case "inbox_dismiss": {
+            const botId = yield* requireBotField(input.botId, "botId");
+            const itemId = yield* requireBotField(input.itemId, "itemId");
+            yield* assertBotMutable(ctx, botId, "dismiss bot inbox items");
+            return {
+              result: {
+                item: yield* router
+                  .dismissInboxItem({ botId, itemId })
+                  .pipe(Effect.mapError(mapBotError)),
+              },
+            };
+          }
+          default:
+            return yield* invalidBot("Unsupported write action.");
+        }
+      }),
     ),
   ),
 });

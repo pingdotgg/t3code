@@ -1,11 +1,14 @@
 import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   IssueCapabilities,
   IssueCommentAudience,
   IssueListState,
   IssueOperationError,
+  IssueReactionContent,
   IssueState,
   IssueTrackerKind,
   IssueUnavailableError,
+  IssueUpdateInput,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
   ProjectId,
@@ -388,6 +391,39 @@ const ListThreadIssuesTool = Tool.make("list_thread_issues", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const IssueManageTool = Tool.make("t3_issue_manage", {
+  description:
+    "Manage issue updates, reactions, templates, candidates, linked threads, and connected trackers (`update`, `react`, `templates`, `candidates`, `linked_threads`, `trackers_list`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "update",
+      "react",
+      "templates",
+      "candidates",
+      "linked_threads",
+      "trackers_list",
+    ]),
+    ...IssueTargetInput.fields,
+    scope: Schema.optional(TrimmedNonEmptyString),
+    query: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
+    ),
+    title: Schema.optional(IssueUpdateInput.fields.title),
+    body: Schema.optional(IssueUpdateInput.fields.body),
+    labels: Schema.optional(IssueUpdateInput.fields.labels),
+    assignees: Schema.optional(IssueUpdateInput.fields.assignees),
+    subjectId: Schema.optional(TrimmedNonEmptyString),
+    content: Schema.optional(IssueReactionContent),
+    reacted: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage issues and templates")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
 export const IssuesToolkit = Toolkit.make(
   ListIssuesTool,
   ReadIssueTool,
@@ -397,4 +433,5 @@ export const IssuesToolkit = Toolkit.make(
   LinkIssueTool,
   UnlinkIssueTool,
   ListThreadIssuesTool,
+  IssueManageTool,
 );

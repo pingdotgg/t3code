@@ -536,6 +536,47 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["List", "Listing", "Listed", "connected bot apps"],
     "environment-links",
   ),
+  t3_thread_move_workspace: tool(["Move", "Moving", "Moved", "thread workspace"], "thread-update"),
+  t3_thread_diff: tool(["Inspect", "Inspecting", "Inspected", "thread diffs"], "thread-read"),
+  t3_thread_checkpoint_rollback: tool(
+    ["Rollback", "Rolling back", "Rolled back", "thread checkpoint"],
+    "thread-update",
+  ),
+  t3_thread_inspect: tool(["Inspect", "Inspecting", "Inspected", "thread details"], "thread-read"),
+  t3_thread_sessions: tool(["Scan", "Scanning", "Scanned", "provider sessions"], "thread-list"),
+  t3_project_create_from_thread: tool(
+    ["Promote", "Promoting", "Promoted", "thread into project"],
+    "project-create",
+  ),
+  t3_project_ensure_scratch: tool(
+    ["Ensure", "Ensuring", "Ensured", "scratch project"],
+    "project-create",
+  ),
+  t3_project_files: tool(["Access", "Accessing", "Accessed", "project files"], "project-read"),
+  t3_workspace_folders: tool(
+    ["Inspect", "Inspecting", "Inspected", "workspace folders"],
+    "project-read",
+  ),
+  t3_vcs_worktree: tool(["Manage", "Managing", "Managed", "git worktree"], "worktree-handoff"),
+  t3_vcs_git: tool(["Run", "Running", "Ran", "git operation"], "worktree-status"),
+  t3_environment_diagnostics: tool(
+    ["Read", "Reading", "Read", "environment diagnostics"],
+    "environment-read",
+  ),
+  t3_scheduled_task_webhooks: tool(
+    ["Manage", "Managing", "Managed", "scheduled task webhooks"],
+    "schedule-update",
+  ),
+  memory_restore: tool(["Restore", "Restoring", "Restored", "a memory note"], "thread-update"),
+  t3_mcp_approvals_list: tool(["List", "Listing", "Listed", "MCP approvals"], "mcp-server-list"),
+  t3_preview_control_get: tool(
+    ["Read", "Reading", "Read", "preview control state"],
+    "browser",
+    "browser",
+  ),
+  bot_manage: tool(["Manage", "Managing", "Managed", "a bot"], "thread-update"),
+  training_manage: tool(["Manage", "Managing", "Managed", "model training"], "thread-update"),
+  t3_issue_manage: tool(["Manage", "Managing", "Managed", "issue details"], "read-issue"),
 } satisfies Record<string, T3McpToolDefinition>;
 
 /** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */
@@ -647,8 +688,10 @@ export function resolveT3McpToolDefinition(
 const ACTION_SUMMARIES: Readonly<
   Record<string, (input: SummaryInput) => T3McpToolSummaryAction | undefined>
 > = {
-  t3_thread_configure: ({ modelSelection }) =>
-    modelSelection === undefined ? "thread-configuration" : "thread-configure",
+  t3_thread_configure: ({ modelSelection, interactionMode, runtimeMode }) =>
+    modelSelection === undefined && interactionMode === undefined && runtimeMode === undefined
+      ? "thread-configuration"
+      : "thread-configure",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
 };

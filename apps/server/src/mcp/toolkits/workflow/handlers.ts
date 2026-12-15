@@ -1,10 +1,14 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
+import * as WorkflowRuntime from "../../../workflows/WorkflowRuntime.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { requireOptionalService } from "../../threadAccess.ts";
 import { WORKFLOW_READ_ACTIONS, WorkflowToolkit } from "./tools.ts";
 
 const invalid = (message: string) =>
@@ -36,6 +40,21 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           return {
             entries: yield* workflows.stored(input.key ?? "").pipe(Effect.mapError(refused)),
           };
+        }
+        if (input.action === "counts") {
+          const counts = yield* Stream.runHead(workflows.counts);
+          return { counts: Option.getOrNull(counts) };
+        }
+        if (input.action === "about") {
+          const subject = yield* required(input.subject, "subject");
+          return yield* workflows.about({ subject }).pipe(Effect.mapError(refused));
+        }
+        if (input.action === "get_definition") {
+          const definitions = yield* requireOptionalService(
+            WorkflowRuntime.WorkflowDefinitions,
+            "WorkflowDefinitions",
+          );
+          return { definitions: yield* definitions.read };
         }
         if (input.action === "list") {
           const paged = input.limit !== undefined || input.before !== undefined;
@@ -125,6 +144,23 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
             value === undefined ? workflows.storeDelete(key) : workflows.storeSet(key, value)
           ).pipe(Effect.mapError(refused));
           return { entries: yield* workflows.stored(key).pipe(Effect.mapError(refused)) };
+        }
+        if (input.action === "save_definition") {
+          const name = yield* required(input.name, "name");
+          const source = yield* required(input.source, "source");
+          const definitions = yield* requireOptionalService(
+            WorkflowRuntime.WorkflowDefinitions,
+            "WorkflowDefinitions",
+          );
+          return { definitionResult: yield* definitions.save(name, source) };
+        }
+        if (input.action === "delete_definition") {
+          const name = yield* required(input.name, "name");
+          const definitions = yield* requireOptionalService(
+            WorkflowRuntime.WorkflowDefinitions,
+            "WorkflowDefinitions",
+          );
+          return { definitionResult: yield* definitions.remove(name) };
         }
         const runId = yield* required(input.runId, "runId");
         yield* (

@@ -4,8 +4,11 @@ import {
   BotFactoryUpdateInput,
   BotHandoff,
   BotHandoffCreateInput,
+  BotHandoffId,
   BotHandle,
   BotId,
+  BotInboxItemId,
+  BotInboxItemStatus,
   BotManagedThreadLink,
   BotMemoryFile,
   BotMemoryReadInput,
@@ -13,14 +16,19 @@ import {
   BotPlaybook,
   BotPlaybookListInput,
   BotPlaybookSaveInput,
+  BotRoutineUpsertInput,
+  BotSlug,
   BotSummary,
   BotThreadsLaunchInput,
   BotThreadsListInput,
   OrchestratorMcpFailure,
   ProjectId,
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
@@ -199,6 +207,54 @@ const BotConnectedAppsListTool = Tool.make("bot_connected_apps_list", {
   .annotate(Tool.Title, "List bot connected apps")
   .annotate(Tool.Readonly, true);
 
+const BotManageTool = Tool.make("bot_manage", {
+  ...shared,
+  description:
+    "Manage bots safely (`get`, `delete`, `memory_list`, `memory_delete`, `playbook_delete`, `routines_list`, `routines_upsert`, `routines_delete`, `routines_run_test`, `handoffs_list`, `handoffs_cancel`, `inbox_list`, `inbox_respond`, `inbox_dismiss`, `connected_apps_setup_recipe`, `settings_get`). Deleting a bot needs `approvedByUser: true`; `IDENTITY.md` cannot be deleted; webhook secrets stay redacted.",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "get",
+      "delete",
+      "memory_list",
+      "memory_delete",
+      "playbook_delete",
+      "routines_list",
+      "routines_upsert",
+      "routines_delete",
+      "routines_run_test",
+      "handoffs_list",
+      "handoffs_cancel",
+      "inbox_list",
+      "inbox_respond",
+      "inbox_dismiss",
+      "connected_apps_setup_recipe",
+      "settings_get",
+    ]),
+    botId: Schema.optional(BotId),
+    approvedByUser: Schema.optional(Schema.Boolean),
+    relativePath: Schema.optional(TrimmedNonEmptyString),
+    slug: Schema.optional(BotSlug),
+    scheduledTaskId: Schema.optional(ScheduledTaskId),
+    title: Schema.optional(TrimmedNonEmptyString),
+    prompt: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(65_536))),
+    projectId: Schema.optional(ProjectId),
+    schedule: Schema.optional(BotRoutineUpsertInput.fields.schedule),
+    enabled: Schema.optional(Schema.Boolean),
+    playbookSlug: Schema.optional(Schema.NullOr(BotSlug)),
+    handoffId: Schema.optional(BotHandoffId),
+    reason: Schema.optional(Schema.String),
+    itemId: Schema.optional(BotInboxItemId),
+    status: Schema.optional(BotInboxItemStatus),
+    decision: Schema.optional(ProviderApprovalDecision),
+    answers: Schema.optional(ProviderUserInputAnswers),
+    appId: Schema.optional(TrimmedNonEmptyString),
+    limit: Schema.optional(BotThreadsListInput.fields.limit),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Manage mncode bots")
+  .annotate(Tool.Destructive, true);
+
 export const BotsToolkit = Toolkit.make(
   BotListTool,
   BotDesignGuideTool,
@@ -214,4 +270,5 @@ export const BotsToolkit = Toolkit.make(
   BotPlaybookSaveTool,
   BotHandoffCreateTool,
   BotConnectedAppsListTool,
+  BotManageTool,
 );

@@ -61,4 +61,25 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
       return {};
     }),
   ),
+  t3_preview_control_get: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const { scope } = yield* access;
+      const brokerOption = yield* Effect.serviceOption(
+        PreviewAutomationBroker.PreviewAutomationBroker,
+      );
+      if (Option.isNone(brokerOption)) {
+        return {
+          holder: "agent" as const,
+          takenAt: null,
+          releasedAt: null,
+          humanNote: null,
+          requiresFreshSnapshot: false,
+        };
+      }
+      return yield* brokerOption.value.getControlState({
+        environmentId: scope.environmentId,
+        threadId: scope.thread.threadId,
+      });
+    }),
+  ),
 });

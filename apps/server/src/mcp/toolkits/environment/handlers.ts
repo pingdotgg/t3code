@@ -6,19 +6,32 @@ import {
   type ProjectId,
   type SecretRef,
   type ServerSettings,
+  UsageDay,
 } from "@t3tools/contracts";
+import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as ServerConfig from "../../../config.ts";
+import * as ProcessDiagnostics from "../../../diagnostics/ProcessDiagnostics.ts";
+import * as TraceDiagnostics from "../../../diagnostics/TraceDiagnostics.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as InferenceServerRegistry from "../../../inference/InferenceServerRegistry.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as DatabaseStorage from "../../../persistence/DatabaseStorage.ts";
+import * as InferenceRequests from "../../../persistence/InferenceRequests.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as StorageCleanup from "../../../storageCleanup.ts";
+import * as UsageService from "../../../usage/UsageService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller, unavailable } from "../../threadAccess.ts";
+import { readCaller, requireOptionalService, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -39,6 +52,36 @@ function cutInstructions(text: string, limit: number) {
     starts.push(index);
   }
   return { text, truncated: false };
+}
+
+const invalidEnv = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const SENSITIVE_HEADER_KEY = /(authorization|cookie|token|secret|signature|api[-_]?key|password)/i;
+
+function redactWebhookHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).map(([key, value]) => [
+      key,
+      SENSITIVE_HEADER_KEY.test(key) ? "[redacted]" : value,
+    ]),
+  );
+}
+
+function redactWebhookQuery(query: string): string {
+  if (query.trim() === "") return query;
+  try {
+    const params = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
+    for (const key of params.keys()) {
+      if (SENSITIVE_HEADER_KEY.test(key)) {
+        params.set(key, "[redacted]");
+      }
+    }
+    const serialized = params.toString();
+    return query.startsWith("?") ? `?${serialized}` : serialized;
+  } catch {
+    return "[redacted]";
+  }
 }
 
 export function preferences(settings: ServerSettings) {
@@ -385,5 +428,159 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         ? update
         : executor.withLock(scope.thread.threadId, update);
     }),
+  ),
+  t3_environment_diagnostics: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      yield* access;
+      switch (input.action) {
+        case "host_resources": {
+          const resources = yield* HostResources.HostResources;
+          return { result: yield* resources.read };
+        }
+        case "process": {
+          const diagnostics = yield* requireOptionalService(
+            ProcessDiagnostics.ProcessDiagnostics,
+            "ProcessDiagnostics",
+          );
+          return { result: yield* diagnostics.read };
+        }
+        case "trace": {
+          const config = yield* requireOptionalService(ServerConfig.ServerConfig, "ServerConfig");
+          const traceService = yield* requireOptionalService(
+            TraceDiagnostics.TraceDiagnostics,
+            "TraceDiagnostics",
+          );
+          return {
+            result: yield* traceService.read({
+              traceFilePath: config.serverTracePath,
+              maxFiles: config.traceMaxFiles,
+            }),
+          };
+        }
+        case "database_storage": {
+          const storage = yield* requireOptionalService(
+            DatabaseStorage.DatabaseStorage,
+            "DatabaseStorage",
+          );
+          const status = yield* Stream.runHead(storage.status);
+          return { result: Option.getOrNull(status) };
+        }
+        case "storage_cleanup": {
+          const cleanup = yield* requireOptionalService(
+            StorageCleanup.StorageCleanup,
+            "StorageCleanup",
+          );
+          return { result: yield* cleanup.latestReport };
+        }
+        case "usage": {
+          const usage = yield* requireOptionalService(UsageService.UsageService, "UsageService");
+          const now = yield* DateTime.now;
+          const since = DateTime.subtract(now, { days: 7 });
+          const sinceDay = input.sinceDay ?? UsageDay.make(DateTime.formatIso(since).slice(0, 10));
+          const untilDay = input.untilDay ?? UsageDay.make(DateTime.formatIso(now).slice(0, 10));
+          const timeZone =
+            input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+          return {
+            result: yield* usage
+              .readSummary({ sinceDay, untilDay, timeZone })
+              .pipe(Effect.mapError((error) => invalidEnv(error.message))),
+          };
+        }
+        case "inference_servers": {
+          const servers = yield* requireOptionalService(
+            InferenceServerRegistry.InferenceServerRegistry,
+            "InferenceServerRegistry",
+          );
+          return { result: { servers: yield* servers.current } };
+        }
+        case "inference_usage": {
+          const log = yield* requireOptionalService(
+            InferenceRequests.InferenceRequestLog,
+            "InferenceRequestLog",
+          );
+          return {
+            result: yield* log.summarize(input.inferenceWindow ?? "24h"),
+          };
+        }
+        case "acp_search": {
+          const catalog = yield* requireOptionalService(
+            AcpRegistrySupport.AcpRegistryCatalog,
+            "AcpRegistryCatalog",
+          );
+          const found = yield* catalog
+            .search({
+              query: input.query ?? "",
+              ...(input.limit === undefined ? {} : { limit: input.limit }),
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                invalidEnv(error instanceof Error ? error.message : String(error)),
+              ),
+            );
+          return { result: found };
+        }
+      }
+    }),
+  ),
+  t3_scheduled_task_webhooks: McpToolAccess.either(
+    (input) => input.action !== "set_enabled",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        yield* access;
+        const tasks = yield* requireOptionalService(
+          ScheduledTaskService.ScheduledTaskService,
+          "ScheduledTaskService",
+        );
+        if (input.action === "list_deliveries") {
+          const list = yield* tasks
+            .listWebhookDeliveries({
+              id: input.id,
+              ...(input.acceptAnyOutcome === undefined
+                ? {}
+                : { acceptAnyOutcome: input.acceptAnyOutcome }),
+            })
+            .pipe(Effect.mapError((error) => invalidEnv(error.message)));
+          return { result: list };
+        }
+        if (input.deliveryId === undefined) {
+          return yield* invalidEnv("get_delivery requires deliveryId.");
+        }
+        const detail = yield* tasks
+          .getWebhookDelivery({
+            id: input.id,
+            deliveryId: input.deliveryId,
+            ...(input.acceptAnyOutcome === undefined
+              ? {}
+              : { acceptAnyOutcome: input.acceptAnyOutcome }),
+          })
+          .pipe(Effect.mapError((error) => invalidEnv(error.message)));
+        return {
+          result: {
+            delivery: {
+              ...detail.delivery,
+              query: redactWebhookQuery(detail.delivery.query),
+              headers: redactWebhookHeaders(detail.delivery.headers),
+            },
+          },
+        };
+      }),
+    ),
+    McpToolAccess.writes((input) =>
+      Effect.gen(function* () {
+        yield* access;
+        if (input.enabled === undefined) {
+          return yield* invalidEnv("set_enabled requires enabled.");
+        }
+        const tasks = yield* requireOptionalService(
+          ScheduledTaskService.ScheduledTaskService,
+          "ScheduledTaskService",
+        );
+        const updated = yield* tasks
+          .setEnabled({ id: input.id, enabled: input.enabled })
+          .pipe(Effect.mapError((error) => invalidEnv(error.message)));
+        const { webhook: _webhook, ...safeTask } = updated.task;
+        return { result: { task: safeTask } };
+      }),
+    ),
   ),
 });

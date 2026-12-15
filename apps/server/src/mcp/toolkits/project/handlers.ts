@@ -59,16 +59,80 @@ import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
+  assertTargetWithinLimits,
   loadCaller,
   newCommandId,
   readCaller,
+  readThread,
+  requireOptionalService,
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
+import * as KnownWorkspaces from "../../../workspace/KnownWorkspaces.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
+import * as WorkspaceEntries from "../../../workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../../../workspace/WorkspaceFileSystem.ts";
+import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+
+const invalidProject = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const requiredField = <Value>(value: Value | undefined, name: string) =>
+  value === undefined
+    ? Effect.fail(invalidProject(`This action needs \`${name}\`.`))
+    : Effect.succeed(value);
+
+const assertRelativeWorkspacePath = (relativePath: string) => {
+  if (
+    relativePath.includes("\0") ||
+    relativePath.startsWith("/") ||
+    relativePath.startsWith("\\") ||
+    /^[A-Za-z]:/.test(relativePath) ||
+    relativePath.split(/[\\/]/).includes("..")
+  ) {
+    return Effect.fail(invalidProject("relativePath must stay inside the workspace root."));
+  }
+  return Effect.succeed(relativePath);
+};
+
+const resolveRegisteredWorkspace = Effect.fn("mcp.project.resolveRegisteredWorkspace")(
+  function* (input: {
+    readonly projectId?: ProjectId | undefined;
+    readonly threadId?: ThreadId | undefined;
+  }) {
+    if (input.threadId !== undefined) {
+      const { projection } = yield* readThread(input.threadId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects
+        .getById(projection.thread.projectId)
+        .pipe(Effect.mapError(unavailable));
+      if (Option.isNone(project)) return yield* invalidProject("The project was not found.");
+      return {
+        project: project.value,
+        cwd: projection.thread.worktreePath ?? project.value.workspaceRoot,
+        threadId: projection.thread.id,
+      };
+    }
+    const caller = yield* readCaller();
+    const projectId = yield* resolveProjectId(caller, input.projectId);
+    const projects = yield* Project.ProjectService;
+    const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+    if (Option.isNone(project)) return yield* invalidProject("The project was not found.");
+    return {
+      project: project.value,
+      cwd:
+        input.projectId === undefined && caller.caller?.worktreePath != null
+          ? caller.caller.worktreePath
+          : project.value.workspaceRoot,
+      threadId: caller.caller?.id,
+    };
+  },
+);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -991,5 +1055,232 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // An existing destination is never adopted.
     { linkedCallers: "allowed" },
+  ),
+  t3_project_create_from_thread: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const callerContext = yield* readCaller();
+      const { caller, projection } = yield* readThread(input.threadId);
+      if (caller === undefined || caller.id !== projection.thread.id) {
+        yield* assertTargetWithinLimits(
+          callerContext.limits,
+          projection.thread,
+          callerContext.scope.client,
+        );
+      }
+      const workspaceService = yield* requireOptionalService(
+        ThreadWorkspaceService.ThreadWorkspaceService,
+        "ThreadWorkspaceService",
+      );
+      return yield* workspaceService
+        .promoteForAgent({
+          threadId: projection.thread.id,
+          byOwnAgent: caller?.id === projection.thread.id,
+        })
+        .pipe(Effect.mapError((error) => invalidProject(error.message)));
+    }),
+  ),
+  t3_project_ensure_scratch: McpToolAccess.writesEnvironment(() =>
+    Effect.flatMap(ManagedProjectFolders.ManagedProjectFolders, (folders) =>
+      folders.ensureScratchProject.pipe(Effect.mapError((error) => invalidProject(error.message))),
+    ),
+  ),
+  t3_project_files: McpToolAccess.either(
+    (input) => input.action !== "write_file",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { cwd } = yield* resolveRegisteredWorkspace(input);
+        if (input.action === "read_file") {
+          const relativePath = yield* assertRelativeWorkspacePath(
+            yield* requiredField(input.relativePath, "relativePath"),
+          );
+          const fsService = yield* requireOptionalService(
+            WorkspaceFileSystem.WorkspaceFileSystem,
+            "WorkspaceFileSystem",
+          );
+          const file = yield* fsService
+            .readFile({
+              cwd,
+              relativePath,
+              ...(input.allowMissing === undefined ? {} : { allowMissing: input.allowMissing }),
+            })
+            .pipe(Effect.mapError((error) => invalidProject(error.message)));
+          return { result: file };
+        }
+        const entries = yield* requireOptionalService(
+          WorkspaceEntries.WorkspaceEntries,
+          "WorkspaceEntries",
+        );
+        switch (input.action) {
+          case "list_entries": {
+            const directoryPath =
+              input.directoryPath !== undefined && input.directoryPath !== ""
+                ? yield* assertRelativeWorkspacePath(input.directoryPath)
+                : undefined;
+            const listed = yield* entries
+              .list({
+                cwd,
+                ...(directoryPath === undefined ? {} : { directoryPath }),
+              })
+              .pipe(Effect.mapError((error) => invalidProject(error.message)));
+            return { result: listed };
+          }
+          case "list_ignored": {
+            const ignored = yield* entries
+              .listIgnoredFiles({
+                cwd,
+                ...(input.query === undefined ? {} : { query: input.query }),
+              })
+              .pipe(Effect.mapError((error) => invalidProject(error.message)));
+            return { result: ignored };
+          }
+          case "search_entries": {
+            const found = yield* entries
+              .search({
+                cwd,
+                query: input.query ?? "",
+                limit: input.limit ?? 50,
+                ...(input.kind === undefined ? {} : { kind: input.kind }),
+                ...(input.imageOnly === undefined ? {} : { imageOnly: input.imageOnly }),
+              })
+              .pipe(Effect.mapError((error) => invalidProject(error.message)));
+            return { result: found };
+          }
+          case "search_contents": {
+            const query = yield* requiredField(input.query, "query");
+            const matches = yield* entries
+              .searchContents({
+                cwd,
+                query,
+                limit: input.limit ?? 50,
+                caseSensitive: input.caseSensitive ?? false,
+                wholeWord: input.wholeWord ?? false,
+                useRegex: input.useRegex ?? false,
+              })
+              .pipe(Effect.mapError((error) => invalidProject(error.message)));
+            return { result: matches };
+          }
+          default:
+            return yield* invalidProject("Unsupported read action.");
+        }
+      }),
+    ),
+    McpToolAccess.writesEnvironment((input) =>
+      Effect.gen(function* () {
+        const { cwd } = yield* resolveRegisteredWorkspace(input);
+        const relativePath = yield* assertRelativeWorkspacePath(
+          yield* requiredField(input.relativePath, "relativePath"),
+        );
+        const contents = yield* requiredField(input.contents, "contents");
+        const fsService = yield* requireOptionalService(
+          WorkspaceFileSystem.WorkspaceFileSystem,
+          "WorkspaceFileSystem",
+        );
+        const written = yield* fsService
+          .writeFile({ cwd, relativePath, contents })
+          .pipe(Effect.mapError((error) => invalidProject(error.message)));
+        return { result: written };
+      }),
+    ),
+  ),
+  t3_workspace_folders: McpToolAccess.either(
+    (input) => input.action !== "add_task_folder_repo",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        switch (input.action) {
+          case "list": {
+            const { project } = yield* resolveRegisteredWorkspace(input);
+            const folders = yield* requireOptionalService(
+              WorkspaceFolders.WorkspaceFolders,
+              "WorkspaceFolders",
+            );
+            return {
+              result: yield* folders
+                .list({ projectId: project.id })
+                .pipe(Effect.mapError((error) => invalidProject(error.message))),
+            };
+          }
+          case "scan": {
+            const { project } = yield* resolveRegisteredWorkspace(input);
+            const folders = yield* requireOptionalService(
+              WorkspaceFolders.WorkspaceFolders,
+              "WorkspaceFolders",
+            );
+            return {
+              result: yield* folders
+                .scan({ workspaceRoot: project.workspaceRoot })
+                .pipe(Effect.mapError((error) => invalidProject(error.message))),
+            };
+          }
+          case "task_folder": {
+            const taskFolders = yield* requireOptionalService(
+              TaskFolders.TaskFolders,
+              "TaskFolders",
+            );
+            let target = input.worktreePath;
+            if (target !== undefined) {
+              const known = yield* requireOptionalService(
+                KnownWorkspaces.KnownWorkspaces,
+                "KnownWorkspaces",
+              );
+              if (!(yield* known.containsPath(target))) {
+                return yield* invalidProject(
+                  "worktreePath is outside every registered project or worktree.",
+                );
+              }
+            } else {
+              target = (yield* resolveRegisteredWorkspace(input)).cwd;
+            }
+            const found = yield* taskFolders
+              .find(target)
+              .pipe(Effect.mapError((error) => invalidProject(error.message)));
+            return { result: { taskFolder: found } };
+          }
+          case "layout_commands": {
+            const { project } = yield* resolveRegisteredWorkspace(input);
+            const taskFolders = yield* requireOptionalService(
+              TaskFolders.TaskFolders,
+              "TaskFolders",
+            );
+            return {
+              result: yield* taskFolders
+                .layoutCommands(project.id)
+                .pipe(Effect.mapError((error) => invalidProject(error.message))),
+            };
+          }
+          default:
+            return yield* invalidProject("Unsupported read action.");
+        }
+      }),
+    ),
+    McpToolAccess.writesEnvironment((input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const threadId = input.threadId ?? caller.caller?.id;
+        if (threadId === undefined) {
+          return yield* invalidProject("add_task_folder_repo requires threadId.");
+        }
+        const repositoryPath = yield* requiredField(input.repositoryPath, "repositoryPath");
+        const known = yield* requireOptionalService(
+          KnownWorkspaces.KnownWorkspaces,
+          "KnownWorkspaces",
+        );
+        if (!(yield* known.containsPath(repositoryPath))) {
+          return yield* invalidProject(
+            "repositoryPath is outside every registered project or tracked folder.",
+          );
+        }
+        const taskFolders = yield* requireOptionalService(TaskFolders.TaskFolders, "TaskFolders");
+        const taskFolder = yield* taskFolders
+          .addRepository({
+            threadId,
+            repositoryPath,
+            ...(input.startFromOrigin === undefined
+              ? {}
+              : { startFromOrigin: input.startFromOrigin }),
+          })
+          .pipe(Effect.mapError((error) => invalidProject(error.message)));
+        return { result: taskFolder };
+      }),
+    ),
   ),
 });

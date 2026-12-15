@@ -3,6 +3,7 @@ import {
   NonNegativeInt,
   OrchestratorMcpFailure,
   PreviewAutomationError,
+  PreviewControlState,
   PreviewListResult,
   PreviewTabId,
 } from "@t3tools/contracts";
@@ -48,4 +49,18 @@ const PreviewCloseTool = Tool.make("t3_preview_close", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-export const PreviewControlsToolkit = Toolkit.make(PreviewListTool, PreviewCloseTool);
+const PreviewControlGetTool = Tool.make("t3_preview_control_get", {
+  ...shared,
+  description:
+    "Read the browser preview human/agent wheel control state (`holder`, `requiresFreshSnapshot`, `humanNote`) for this thread.",
+  success: PreviewControlState,
+})
+  .annotate(Tool.Title, "Get preview control state")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+export const PreviewControlsToolkit = Toolkit.make(
+  PreviewListTool,
+  PreviewCloseTool,
+  PreviewControlGetTool,
+);

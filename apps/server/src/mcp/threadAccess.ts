@@ -23,6 +23,7 @@ import {
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -153,6 +154,21 @@ export const unavailable = () =>
     code: "orchestration_error",
     message: "The operation could not be completed.",
   });
+
+/** Looks up an optional server capability without forcing minimal toolkit tests to wire every layer. */
+export const requireOptionalService = Effect.fn("mcp.requireOptionalService")(function* <I, S>(
+  service: Context.Service<I, S>,
+  label: string,
+) {
+  const found = yield* Effect.serviceOption(service);
+  if (Option.isNone(found)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `${label} is unavailable in this environment.`,
+    });
+  }
+  return found.value;
+});
 
 export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,

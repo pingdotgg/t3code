@@ -4974,6 +4974,222 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "moveWorkspaceForAgent defers own-agent move until turn end, supersedes earlier deferrals, and rejects busy non-caller moves",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+
+        const destA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-move-a-" });
+        const destB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-move-b-" });
+        const destC = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-move-c-" });
+        const projA = ProjectId.make("agent-move-proj-a");
+        const projB = ProjectId.make("agent-move-proj-b");
+        const projC = ProjectId.make("agent-move-proj-c");
+        for (const [id, title, rootDir] of [
+          [projA, "ProjA", destA],
+          [projB, "ProjB", destB],
+          [projC, "ProjC", destC],
+        ] as const) {
+          yield* projects.create({
+            commandId: CommandId.make(`agent-move-create-${id}`),
+            projectId: id,
+            title,
+            workspaceRoot: rootDir,
+          });
+        }
+
+        const { folder, createThread } = yield* setup("agent-workspace-move");
+        const threadId = yield* createThread("deferred-move", folder);
+
+        const immediate = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projA },
+          byOwnAgent: false,
+        });
+        assert.deepEqual(immediate, { projectId: projA, cwd: destA, movesWhenTurnEnds: false });
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("agent-move-start-turn"),
+          threadId,
+          messageId: MessageId.make("agent-move-msg"),
+          text: "Move after finishing turn.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const busyRefusal = yield* workspace
+          .moveWorkspaceForAgent({
+            threadId,
+            target: { type: "project", projectId: projB },
+            byOwnAgent: false,
+          })
+          .pipe(Effect.flip);
+        assert.match(busyRefusal.message, /Finish or stop/);
+
+        const invalidRefusal = yield* workspace
+          .moveWorkspaceForAgent({
+            threadId,
+            target: { type: "directory", path: `${destB}/missing-subdir` },
+            byOwnAgent: true,
+          })
+          .pipe(Effect.flip);
+        assert.match(invalidRefusal.message, /The destination directory is unavailable/);
+
+        const deferredFirst = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projB },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredFirst, { projectId: projB, cwd: destB, movesWhenTurnEnds: true });
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+
+        const deferredSupersede = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projC },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredSupersede, {
+          projectId: projC,
+          cwd: destC,
+          movesWhenTurnEnds: true,
+        });
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const moveCommitted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const activeRun = runs[0]!;
+        const now = yield* DateTime.now;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "turn completed in fixture",
+        });
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make("agent-move-complete-turn"),
+          events: [
+            {
+              id: EventId.make("agent-move-run-completed"),
+              type: "run.updated",
+              threadId,
+              runId: activeRun.id,
+              occurredAt: now,
+              payload: { ...activeRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+
+        const movedEvent = yield* Fiber.join(moveCommitted);
+        assert.isTrue(Option.isSome(movedEvent));
+        assert.equal((yield* shellOf(threadId))?.projectId, projC);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "promoteForAgent defers own-agent promotion until turn end and refuses when a sibling folder thread is active",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+
+        const { folder, createThread } = yield* setup("agent-promote");
+        const threadId = yield* createThread("promote-self", folder);
+        const siblingId = yield* createThread("promote-sibling", folder);
+
+        const startTurn = (targetThreadId: ThreadId, tag: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`agent-promote-start-${tag}`),
+            threadId: targetThreadId,
+            messageId: MessageId.make(`agent-promote-msg-${tag}`),
+            text: "Working...",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const finishTurn = Effect.fn(function* (targetThreadId: ThreadId, tag: string) {
+          const { runs } = yield* orchestrator.getThreadProjection(targetThreadId);
+          const run = runs.at(-1)!;
+          const now = yield* DateTime.now;
+          yield* outbox.cancelUnsettled({
+            threadId: targetThreadId,
+            effectTypes: ["provider-turn.start"],
+            reason: "turn completed in fixture",
+          });
+          yield* eventSink.writeWithEffects({
+            commandId: CommandId.make(`agent-promote-finish-${tag}`),
+            events: [
+              {
+                id: EventId.make(`agent-promote-done-${tag}`),
+                type: "run.updated",
+                threadId: targetThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+            effects: [],
+          });
+        });
+
+        yield* startTurn(siblingId, "sibling");
+        const siblingBusy = yield* workspace
+          .promoteForAgent({ threadId, byOwnAgent: true })
+          .pipe(Effect.flip);
+        assert.match(siblingBusy.message, /still working/i);
+        yield* finishTurn(siblingId, "sibling");
+
+        yield* startTurn(threadId, "self");
+        const deferred = yield* workspace.promoteForAgent({ threadId, byOwnAgent: true });
+        assert.deepEqual(deferred, { projectId: null, promotesWhenTurnEnds: true });
+        assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const moveCommitted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        yield* finishTurn(threadId, "self");
+        const promotedEvent = yield* Fiber.join(moveCommitted);
+        assert.isTrue(Option.isSome(promotedEvent));
+
+        const selfShell = yield* shellOf(threadId);
+        const siblingShell = yield* shellOf(siblingId);
+        assert.notEqual(selfShell?.projectId, SCRATCH_PROJECT_ID);
+        assert.equal(siblingShell?.projectId, selfShell?.projectId);
+        const project = yield* projects.getById(selfShell!.projectId);
+        assert.equal(Option.getOrUndefined(project)?.workspaceRoot, folder);
+      }).pipe(Effect.scoped),
+  );
 });
 
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it) => {
