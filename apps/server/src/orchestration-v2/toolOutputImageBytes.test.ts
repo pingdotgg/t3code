@@ -126,6 +126,29 @@ describe("stripUnservedToolOutputImageBytes", () => {
     ]);
   });
 
+  it("keeps the image an MCP app receives in its tool result", () => {
+    const panelImage = { type: "image", mimeType: "image/png", data: PNG_BASE64 };
+    const item = toolItem(
+      {
+        t3McpApp: {
+          attachmentId: "mcp-app-html",
+          server: "grafana",
+          tool: "get_panel_image",
+          resourceUri: "ui://mcp-grafana/panel-viewer.html",
+        },
+        result: {
+          content: [panelImage, { type: "text", text: "http://localhost:3000/d/abc?viewPanel=1" }],
+          structuredContent: { deeplink: "http://localhost:3000/d/abc?viewPanel=1" },
+        },
+      },
+      "mcp__grafana__get_panel_image",
+    );
+
+    const stripped = stripUnservedToolOutputImageBytes(item);
+
+    expect(stripped).toBe(item);
+  });
+
   it("strips every image body when viewedImagePath previews Claude's Read result", () => {
     const item = toolItem(
       {
