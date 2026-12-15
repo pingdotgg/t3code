@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import {
-  guestSharePermissions,
+  guestSharePermissionOptions,
+  guestLinkLifetime,
+  guestFullAccessWarning,
   guestPermissionLabels,
   guestPermissionDescriptions,
   guestShareNotice,
@@ -11,9 +13,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, type GuestSharePermission } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  guestSharePermission,
+  AuthOrchestrationOperateScope,
+  type GuestSharePermission,
+} from "@t3tools/contracts";
 import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
 import { Platform, ScrollView, Share, View } from "react-native";
@@ -61,7 +68,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   );
   const guestShare = useThreadGuestShare(threadRef);
   const shareExpired = useDeadlinePassed(
-    guestShare === null ? null : Date.parse(guestShare.expiresAt),
+    guestShare === null || guestShare.expiresAt === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
   const hasPendingMessages =
@@ -80,11 +87,15 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     reportFailure: false,
   });
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const permissions = useAtomValue(environmentServerConfigsAtom, (configs) =>
-    guestSharePermissions(
-      configs.get(environmentId)?.environment.capabilities.guestSharePermissions,
-      canOperate,
-    ),
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const capabilities = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities,
+  );
+  const { permissions, options, fullAccessDenial, linkLifetime } = guestSharePermissionOptions(
+    capabilities,
+    canOperate,
+    canReadFiles,
   );
   const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
@@ -140,7 +151,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   };
 
   const createdShareExpired = useDeadlinePassed(
-    state.status === "created" ? Date.parse(state.share.expiresAt) : null,
+    state.status === "created" && state.share.expiresAt !== null
+      ? Date.parse(state.share.expiresAt)
+      : null,
   );
   const createdLink =
     state.status === "created" &&
@@ -165,7 +178,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
         <>
           <View className="gap-2">
             <Text className="text-sm font-medium text-foreground">
-              {m(guestPermissionLabels[createdLink.share.permission ?? "approval"])}
+              {m(guestPermissionLabels[guestSharePermission(createdLink.share)])}
             </Text>
             <View className="rounded-2xl border border-input-border bg-input px-3.5 py-3">
               <Text selectable numberOfLines={3} className="text-sm text-foreground">
@@ -173,7 +186,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             </View>
             <Text className="px-1 text-xs text-foreground-muted">
-              <T>Send it to one person. It works once and expires in 24 hours.</T>
+              {m(guestLinkLifetime(createdLink.share.expiresAt))}
             </Text>
           </View>
           <View className="flex-row gap-3">
@@ -211,21 +224,28 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             </Text>
           </View>
           <View className="gap-2">
-            {permissions.length > 1
-              ? permissions.map((option) => (
+            {options.length > 1
+              ? options.map((option) => (
                   <Button
                     key={option}
                     label={m(guestPermissionLabels[option])}
                     tone={permission === option ? "primary" : "secondary"}
                     {...(permission === option ? { icon: "checkmark" as const } : {})}
                     fullWidth
-                    disabled={creating}
+                    disabled={creating || !permissions.includes(option)}
                     onPress={() => setPermission(option)}
                   />
                 ))
               : null}
+            {fullAccessDenial ? (
+              <Text className="text-xs text-foreground-muted">{m(fullAccessDenial)}</Text>
+            ) : null}
             <Text className="text-sm text-foreground-secondary">
-              {m(guestPermissionDescriptions[permission])}
+              {m(
+                permission === "full"
+                  ? guestFullAccessWarning
+                  : guestPermissionDescriptions[permission],
+              )}
             </Text>
           </View>
           <View className="gap-1.5">
@@ -242,9 +262,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
                   : gt`A guest link is active. A new link ends the current one.`}
               </Text>
             ) : (
-              <Text className="text-sm text-foreground">
-                <T>The link works once and expires in 24 hours.</T>
-              </Text>
+              <Text className="text-sm text-foreground">{m(linkLifetime)}</Text>
             )}
             {hasPendingMessages ? (
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>

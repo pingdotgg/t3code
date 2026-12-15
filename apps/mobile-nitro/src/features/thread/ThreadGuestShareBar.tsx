@@ -73,7 +73,7 @@ export function ThreadGuestShareBar(props: {
   const expiresAt = share?.expiresAt;
 
   useEffect(() => {
-    if (expiresAt === undefined) return;
+    if (expiresAt === undefined || expiresAt === null) return;
     const timer = setTimeout(
       () => setExpiredAt(expiresAt),
       Math.max(0, Date.parse(expiresAt) - Date.now()),
@@ -123,7 +123,7 @@ export function ThreadGuestShareBar(props: {
         iosRenderer="label"
         layout={{ flex: 1, minWidth: 0 }}
       >
-        {expiredAt === share.expiresAt
+        {share.expiresAt !== null && expiredAt === share.expiresAt
           ? m(msg("Guest link expired"))
           : activeGuestShareLabel(share, m)}
       </Text>

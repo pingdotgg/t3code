@@ -2,7 +2,16 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { canShareWithGuest, guestSharePermissions } from "./guestShare.ts";
 
-it("offers trusted links only on capable hosts to users who can run the agent", () => {
+it("limits guest permissions to the server capabilities and the creator’s scopes", () => {
+  const full = { supportsFull: true, canReadFiles: true };
+  expect(guestSharePermissions(false, true, full)).toEqual(["approval"]);
+  expect(guestSharePermissions(true, false, full)).toEqual(["view", "approval"]);
+  expect(guestSharePermissions(true, true, { ...full, canReadFiles: false })).toEqual([
+    "view",
+    "approval",
+    "trusted",
+  ]);
+  expect(guestSharePermissions(true, true, full)).toEqual(["view", "approval", "trusted", "full"]);
   expect(guestSharePermissions(undefined, true)).toEqual(["approval"]);
   expect(guestSharePermissions(true, false)).toEqual(["view", "approval"]);
   expect(guestSharePermissions(true, true)).toEqual(["view", "approval", "trusted"]);

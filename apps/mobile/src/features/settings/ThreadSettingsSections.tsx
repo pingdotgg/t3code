@@ -1,4 +1,8 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import { guestLinksDescription } from "@t3tools/client-runtime/state/guest-share";
+import {
+  backgroundCompactionDescription,
+  managedCapabilityDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -128,6 +132,12 @@ export function SettingsLabsRouteScreen() {
               ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
               : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
           }
+        />
+        <MachineBetaSection
+          title={gt`Guest links`}
+          icon="person.badge.plus"
+          setting="guestSharingEnabled"
+          description={m(guestLinksDescription)}
         />
         <MachineBetaSection
           title={gt`Fast worktree checkout`}
@@ -382,6 +392,7 @@ export function NewThreadSettingsSection() {
 }
 
 type MachineBetaSetting =
+  | "guestSharingEnabled"
   | "fastWorktreeCheckout"
   | "promptSuggestionsEnabled"
   | "threadGroupsEnabled"
@@ -483,6 +494,7 @@ function MachineBetaSection({
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { environments } = useEnvironments();
   const supported = environments.filter(
@@ -503,19 +515,20 @@ function MachineBetaSection({
       <SettingsSection title={gt`Beta: ${{ feature: title }}`}>
         {supported.map((environment) => {
           const policy = environment.serverConfig?.managedPolicy;
-          const managed = isManagedSettingPath(policy, setting);
+          const enabled = environment.serverConfig?.settings[setting] === true;
+          const denial = isManagedSettingPath(policy, setting)
+            ? gt`Managed by ${{ organization: policy?.organization }}.`
+            : setting === "guestSharingEnabled" && !enabled
+              ? managedCapabilityDenial(policy, "connect", m)
+              : undefined;
           return (
             <SettingsSwitchRow
               key={environment.environmentId}
               icon={icon}
               label={environment.label}
-              {...(managed
-                ? {
-                    subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,
-                  }
-                : {})}
-              value={environment.serverConfig?.settings[setting] === true}
-              disabled={managed || !writable.has(environment.environmentId)}
+              {...(denial === undefined ? {} : { subtitle: denial })}
+              value={enabled}
+              disabled={denial !== undefined || !writable.has(environment.environmentId)}
               onValueChange={(value) =>
                 void updateSettings({
                   environmentId: environment.environmentId,

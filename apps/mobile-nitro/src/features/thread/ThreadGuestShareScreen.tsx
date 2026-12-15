@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   canShareWithGuest,
-  guestSharePermissions,
+  guestSharePermissionOptions,
+  guestLinkLifetime,
+  guestFullAccessWarning,
   guestPermissionLabels,
   guestPermissionDescriptions,
   guestShareNotice,
@@ -11,7 +13,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, type GuestSharePermission } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  guestSharePermission,
+  AuthOrchestrationOperateScope,
+  type GuestSharePermission,
+} from "@t3tools/contracts";
 import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
@@ -80,18 +87,22 @@ export function ThreadGuestShareScreen() {
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const guestShare = thread?.projection.thread.guestShare ?? null;
   const shareExpired = useDeadlinePassed(
-    guestShare === null ? null : Date.parse(guestShare.expiresAt),
+    guestShare === null || guestShare.expiresAt === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const permissions = useAtomValue(environmentServerConfigsAtom, (configs) =>
-    guestSharePermissions(
-      configs.get(environmentId)?.environment.capabilities.guestSharePermissions,
-      canOperate,
-    ),
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const capabilities = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities,
+  );
+  const { permissions, options, fullAccessDenial, linkLifetime } = guestSharePermissionOptions(
+    capabilities,
+    canOperate,
+    canReadFiles,
   );
   const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
@@ -129,7 +140,9 @@ export function ThreadGuestShareScreen() {
   };
 
   const createdExpired = useDeadlinePassed(
-    state.status === "created" ? Date.parse(state.share.expiresAt) : null,
+    state.status === "created" && state.share.expiresAt !== null
+      ? Date.parse(state.share.expiresAt)
+      : null,
   );
   // A link stays shown until the thread moves on past it, or a guest redeems it.
   const createdLink =
@@ -150,7 +163,7 @@ export function ThreadGuestShareScreen() {
           <>
             <View key="link" layout={{ gap: 8 }}>
               <Text fontSize={14} color={theme.foreground}>
-                {m(guestPermissionLabels[createdLink.share.permission ?? "approval"])}
+                {m(guestPermissionLabels[guestSharePermission(createdLink.share)])}
               </Text>
               <View
                 layout={{ padding: 14, borderWidth: 1 }}
@@ -165,7 +178,7 @@ export function ThreadGuestShareScreen() {
                 </Text>
               </View>
               <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 4 }}>
-                {m(msg("Send it to one person. It works once and expires in 24 hours."))}
+                {m(guestLinkLifetime(createdLink.share.expiresAt))}
               </Text>
             </View>
             <View key="actions" layout={{ flexDirection: "row", gap: 12 }}>
@@ -211,21 +224,30 @@ export function ThreadGuestShareScreen() {
               </Text>
             </View>
             <View key="permissions" layout={{ gap: 8 }}>
-              {permissions.length > 1
-                ? permissions.map((option) => (
+              {options.length > 1
+                ? options.map((option) => (
                     <Button
                       key={option}
                       label={m(guestPermissionLabels[option])}
                       tone={permission === option ? "primary" : "secondary"}
                       {...(permission === option ? { icon: "checkmark" as const } : {})}
                       fullWidth
-                      disabled={creating}
+                      disabled={creating || !permissions.includes(option)}
                       onPress={() => setPermission(option)}
                     />
                   ))
                 : null}
+              {fullAccessDenial ? (
+                <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                  {m(fullAccessDenial)}
+                </Text>
+              ) : null}
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                {m(guestPermissionDescriptions[permission])}
+                {m(
+                  permission === "full"
+                    ? guestFullAccessWarning
+                    : guestPermissionDescriptions[permission],
+                )}
               </Text>
             </View>
             <View key="status" layout={{ gap: 6 }}>
@@ -244,7 +266,7 @@ export function ThreadGuestShareScreen() {
                           msg`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`,
                         )
                       : m(msg("A guest link is active. A new link ends the current one."))
-                    : m(msg("The link works once and expires in 24 hours."))}
+                    : m(linkLifetime)}
               </Text>
               {hasPendingMessages ? (
                 <Text fontSize={14} color={theme.muted} numberOfLines={0}>

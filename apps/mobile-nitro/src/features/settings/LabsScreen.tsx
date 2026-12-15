@@ -1,4 +1,8 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import { guestLinksDescription } from "@t3tools/client-runtime/state/guest-share";
+import {
+  backgroundCompactionDescription,
+  managedCapabilityDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -38,6 +42,7 @@ interface LabsEnvironment {
 }
 
 type MachineBetaSetting =
+  | "guestSharingEnabled"
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled";
@@ -222,6 +227,21 @@ function LabsSettings() {
           ))}
         </GroupedSection>
       )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="guest-links"
+          title={m(msg`Beta: ${{ feature: m(msg("Guest links")) }}`)}
+          footer={m(guestLinksDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="guestSharingEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {fastCheckout.length === 0 ? null : (
         <GroupedSection
           key="checkout"
@@ -287,17 +307,18 @@ function MachineBetaRow(props: {
   const m = useMessages();
   const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
   const policy = environment.config.managedPolicy;
-  const managed = isManagedSettingPath(policy, setting);
+  const enabled = environment.config.settings[setting] === true;
+  const denial = isManagedSettingPath(policy, setting)
+    ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+    : setting === "guestSharingEnabled" && !enabled
+      ? managedCapabilityDenial(policy, "connect", m)
+      : undefined;
   return (
     <ToggleRow
       title={environment.label}
-      {...(managed
-        ? {
-            description: m(msg`Managed by ${{ organization: policy?.organization }}.`),
-          }
-        : {})}
-      value={environment.config.settings[setting] === true}
-      disabled={managed || !writable}
+      {...(denial === undefined ? {} : { description: denial })}
+      value={enabled}
+      disabled={denial !== undefined || !writable}
       onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
     />
   );

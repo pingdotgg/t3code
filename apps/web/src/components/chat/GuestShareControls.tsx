@@ -1,6 +1,8 @@
 import {
   activeGuestShareLabel,
-  guestSharePermissions,
+  guestSharePermissionOptions,
+  guestLinkLifetime,
+  guestFullAccessWarning,
   guestPermissionLabels,
   guestPermissionDescriptions,
   guestShareNotice,
@@ -11,6 +13,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
+  guestSharePermission,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type GuestMessageId,
@@ -70,7 +74,7 @@ export function GuestShareDialogHost() {
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string; readonly permission: GuestSharePermission }
+  | { readonly status: "created"; readonly url: string; readonly share: ThreadGuestShare }
   | { readonly status: "failed"; readonly message: string };
 
 function GuestShareDialog({
@@ -97,11 +101,15 @@ function GuestShareDialog({
     },
   });
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const permissions = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
-    guestSharePermissions(
-      configs.get(threadRef.environmentId)?.environment.capabilities.guestSharePermissions,
-      canOperate,
-    ),
+  const canReadFiles = useEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
+  const capabilities = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(threadRef.environmentId)?.environment.capabilities,
+  );
+  const { permissions, options, fullAccessDenial, linkLifetime } = guestSharePermissionOptions(
+    capabilities,
+    canOperate,
+    canReadFiles,
   );
   const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
@@ -116,7 +124,7 @@ function GuestShareDialog({
       setState({
         status: "created",
         url: result.value.url,
-        permission: result.value.share.permission ?? "approval",
+        share: result.value.share,
       });
       return;
     }
@@ -147,8 +155,15 @@ function GuestShareDialog({
         </DialogHeader>
         <DialogPanel>
           {state.status === "created" ? (
-            <p className="text-sm font-medium">{m(guestPermissionLabels[state.permission])}</p>
-          ) : permissions.length > 1 ? (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">
+                {m(guestPermissionLabels[guestSharePermission(state.share)])}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {m(guestLinkLifetime(state.share.expiresAt))}
+              </p>
+            </div>
+          ) : options.length > 1 ? (
             <RadioGroup
               value={permission}
               disabled={state.status === "creating"}
@@ -158,14 +173,31 @@ function GuestShareDialog({
                 if (selected) setPermission(selected);
               }}
             >
-              {permissions.map((option) => (
-                <label key={option} className="flex cursor-pointer items-start gap-3">
-                  <Radio value={option} className="mt-0.5" />
+              {options.map((option) => (
+                <label
+                  key={option}
+                  className="flex cursor-pointer items-start gap-3 has-disabled:cursor-not-allowed"
+                >
+                  <Radio
+                    disabled={!permissions.includes(option)}
+                    value={option}
+                    className="mt-0.5"
+                  />
                   <span className="flex flex-col gap-0.5 text-sm">
                     <span className="font-medium">{m(guestPermissionLabels[option])}</span>
-                    <span className="text-muted-foreground">
-                      {m(guestPermissionDescriptions[option])}
-                    </span>
+                    {option === "full" && permission === "full" && !fullAccessDenial ? (
+                      <span className="font-medium text-warning-foreground">
+                        {m(guestFullAccessWarning)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {m(
+                          option === "full" && fullAccessDenial
+                            ? fullAccessDenial
+                            : guestPermissionDescriptions[option],
+                        )}
+                      </span>
+                    )}
                   </span>
                 </label>
               ))}
@@ -188,9 +220,7 @@ function GuestShareDialog({
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
+              {activeShare !== null ? gt`A new link ends the current one.` : m(linkLifetime)}
             </p>
           )}
           {state.status === "failed" ? (
@@ -264,7 +294,7 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
 
 function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   const m = useMessages();
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  const expired = useDeadlinePassed(share.expiresAt === null ? null : Date.parse(share.expiresAt));
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (

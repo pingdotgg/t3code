@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  GUEST_MESSAGE_MAX_LENGTH,
   GUEST_SHARE_PARAM,
   GUEST_SKILLS_ROUTE,
   GuestSkills,
@@ -26,7 +25,7 @@ import {
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 
 const decodeSkills = Schema.decodeUnknownSync(GuestSkills);
-async function fetchGuestSkills(shareId: GuestShareId, signal: AbortSignal) {
+async function fetchGuestSkills(shareId: string, signal: AbortSignal) {
   const response = await fetch(
     `${GUEST_SKILLS_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
     { signal },
@@ -35,12 +34,12 @@ async function fetchGuestSkills(shareId: GuestShareId, signal: AbortSignal) {
   return decodeSkills(await response.json());
 }
 
-const guestSkills = Atom.family((shareId: GuestShareId | null) =>
+const guestSkills = Atom.family((key: string | null) =>
   Atom.make(
-    shareId === null
+    key === null
       ? Effect.succeed([])
       : Effect.tryPromise({
-          try: (signal) => fetchGuestSkills(shareId, signal),
+          try: (signal) => fetchGuestSkills(key.slice(0, key.indexOf("\0")), signal),
           catch: () => "unavailable" as const,
         }),
   ),
@@ -49,6 +48,8 @@ const guestSkills = Atom.family((shareId: GuestShareId | null) =>
 export function useGuestSkillMenu(
   shareId: GuestShareId,
   provider: ProviderDriverKind | null,
+  instanceId: string | null,
+  maxLength: number,
   text: string,
   onChange: (text: string) => void,
 ) {
@@ -60,7 +61,7 @@ export function useGuestSkillMenu(
   const [highlight, setHighlight] = useState<string | null>(null);
   const token = provider && cursor !== null ? detectComposerTrigger(text, cursor) : null;
   const trigger = token?.kind === "slash-command" || token?.kind === "skill" ? token : null;
-  const result = useAtomValue(guestSkills(trigger ? shareId : null));
+  const result = useAtomValue(guestSkills(trigger ? `${shareId}\0${instanceId ?? ""}` : null));
   const skills = AsyncResult.isSuccess(result) ? result.value : [];
   const items =
     trigger && provider
@@ -85,8 +86,7 @@ export function useGuestSkillMenu(
   };
   const replace = (start: number, end: number, replacement: string) => {
     const element = input.current;
-    if (!element || text.length - (end - start) + replacement.length > GUEST_MESSAGE_MAX_LENGTH)
-      return;
+    if (!element || text.length - (end - start) + replacement.length > maxLength) return;
     element.focus();
     element.setRangeText(replacement, start, end, "end");
     onChange(element.value);

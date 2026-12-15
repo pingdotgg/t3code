@@ -77,7 +77,7 @@ export function ThreadGuestShareBar(props: {
   const expiresAt = share?.expiresAt;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that flips the share label when the guest link expires
   useEffect(() => {
-    if (expiresAt === undefined) return;
+    if (expiresAt === undefined || expiresAt === null) return;
     const timer = setTimeout(
       () => setExpiredAt(expiresAt),
       Math.max(0, Date.parse(expiresAt) - Date.now()),
@@ -110,7 +110,9 @@ export function ThreadGuestShareBar(props: {
     <View className="flex-row items-center gap-2 px-4 pb-2">
       <SymbolView name="person.2" size={12} tintColorClassName="accent-foreground-muted" />
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-        {expiredAt === share.expiresAt ? gt`Guest link expired` : activeGuestShareLabel(share, m)}
+        {share.expiresAt !== null && expiredAt === share.expiresAt
+          ? gt`Guest link expired`
+          : activeGuestShareLabel(share, m)}
       </Text>
       <Button label={gt`Stop sharing`} tone="text" disabled={disabled} onPress={stopSharing} />
     </View>
