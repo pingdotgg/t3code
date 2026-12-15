@@ -88,16 +88,6 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
   );
 }
 
-/**
- * An "overlap" tab sits on the logo, so it is smaller than the shared tab and reaches past the
- * slot's right edge. `overhang` stays inside the gap that follows the icon.
- */
-const OVERLAP_TAB = {
-  compact: { height: 12, fontSize: 9, paddingHorizontal: 2.5, overhang: 5 },
-  default: { height: 13, fontSize: 10, paddingHorizontal: 3, overhang: 2 },
-} as const;
-const OVERLAP_TAB_DROP = 4;
-
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
@@ -141,10 +131,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     iconUrl: props.acpRegistryIconUrl,
   });
 
-  const tab = providerInstanceTabMetrics(props.size === "compact" ? 14 : 20);
+  const compact = props.size === "compact";
+  const tab = providerInstanceTabMetrics(compact ? 14 : 20);
   const rem = (px: number) => `${px / 16}rem`;
   const corner = props.badgePlacement === "corner";
-  const overlapTab = OVERLAP_TAB[props.size === "compact" ? "compact" : "default"];
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
@@ -155,19 +145,19 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             : "text-foreground",
         )}
         style={{
-          height: rem(corner ? tab.height : overlapTab.height),
+          height: rem(tab.height),
           ...(corner
             ? { width: rem(tab.cornerWidth) }
-            : { padding: `0 ${rem(overlapTab.paddingHorizontal)}` }),
+            : { padding: `0 ${rem(compact ? 2.5 : tab.paddingHorizontal)}` }),
           borderRadius: rem(tab.borderRadius),
-          fontSize: rem(corner ? tab.fontSize : overlapTab.fontSize),
+          fontSize: rem(tab.fontSize),
           boxShadow: `0 0 0 ${rem(tab.ring)} ${indicatorBackground}`,
           ...(accentColor
             ? {}
             : { background: "color-mix(in srgb, var(--foreground) 24%, var(--background))" }),
           ...(corner
             ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
-            : { right: rem(-overlapTab.overhang), bottom: rem(-OVERLAP_TAB_DROP) }),
+            : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
         }}
         aria-hidden
       >
