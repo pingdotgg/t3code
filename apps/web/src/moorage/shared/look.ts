@@ -83,5 +83,6 @@ export function itemStatus(row: WorkRowView): ItemStatus {
 export function taskStatus(state: MoorageWorkState): ItemStatus {
   if (state === "to_do") return { key: "not-started", label: "To do" };
   if (state === "dropped") return { key: "rejected", label: "Dropped" };
+  if (state === "landed") return { key: "merged", label: "Merged" };
   return { key: "done", label: "Done" };
 }

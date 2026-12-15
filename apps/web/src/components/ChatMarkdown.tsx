@@ -270,6 +270,8 @@ interface ChatMarkdownProps {
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
+  /** Moorage: a conversation's message, where the items and artifacts it names show as chips. */
+  moorageMentions?: boolean | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
@@ -624,6 +626,7 @@ function useChatMarkdownState(
     cwd,
     agentDirectories,
     threadRef,
+    moorageMentions = false,
     pullRequestPanelRef,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
@@ -1255,6 +1258,7 @@ function useChatMarkdownState(
     issuesEnabled,
     skills,
     threadRef,
+    moorageMentions,
     updateThreadPullRequestLink,
     windowsDrivePaths,
   };
@@ -1491,8 +1495,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
-    const moorageMention = useMoorageMention(href, props, node, threadRef, children);
-    if (moorageMention) return moorageMention;
+    const chip = useMoorageMention(href, props, node, children, use(ChatMarkdownRendererContext));
+    if (chip) return chip;
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;

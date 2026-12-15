@@ -225,11 +225,17 @@ export const productsAtom = Atom.make((get) => get(productsStateAtom).products);
 
 const NO_ITEMS: ReadonlyArray<MoorageWorkSummary> = [];
 
+/** The server whose Work the app shows, or null. */
+export const workServerAtom = Atom.make((get) => {
+  const { server } = get(homeAtom);
+  return server !== null && get(keepsWorkAtom(server.id)) ? server.id : null;
+});
+
 /** Every item Work keeps, Tasks too, which the Projects' rows leave out. */
 export const workItemsAtom = Atom.make((get) => {
-  const { server } = get(homeAtom);
-  if (server === null || !get(keepsWorkAtom(server.id))) return NO_ITEMS;
-  const result = get(workEnvironment.list({ environmentId: server.id, input: {} }));
+  const environmentId = get(workServerAtom);
+  if (environmentId === null) return NO_ITEMS;
+  const result = get(workEnvironment.list({ environmentId, input: {} }));
   return Option.getOrNull(AsyncResult.value(result))?.items ?? NO_ITEMS;
 });
 

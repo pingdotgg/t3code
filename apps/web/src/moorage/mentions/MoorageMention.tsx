@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { MoorageWorkSummary, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, MoorageWorkSummary, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import type { ReactElement, ReactNode } from "react";
 
@@ -11,29 +11,16 @@ import { lookOf, type Artifact } from "../artifacts/kinds";
 import { serverInAddress } from "../artifacts/server";
 import { openThreadArtifact } from "../artifacts/thread/openArtifact";
 import { openWorkItemBeside } from "../panel/MoorageSurfaceContent";
-import { KIND_LABEL, findItem, itemName, keyOfNumber } from "../panel/workItem";
+import { KIND_LABEL, itemName, itemOfNumber } from "../panel/workItem";
 import { findWorkScope, type ProductEntry } from "../products/data";
-import { readProjectSearch } from "../products/projectSearch";
-import { productsAtom, workItemsAtom } from "../products/store";
+import { productsAtom, workItemsAtom, workServerAtom } from "../products/store";
 import { KIND_ICON, STATUS_LOOK, itemStatus, taskStatus, type ItemStatus } from "../shared/look";
-import { readWorkMarker, workMentionInLabel, type WorkMention } from "./workMention";
+import { readAddress, type AddressMention } from "./address";
+import { workMentionInLabel, type WorkMention } from "./workMention";
 
 type Mention =
-  /** Prose, or a link that leads nowhere: unknown, it stays its text. */
   | { readonly type: "work"; readonly work: WorkMention }
-  | {
-      readonly type: "address";
-      readonly slug: string;
-      readonly href: string;
-      readonly item: number;
-    }
-  | {
-      readonly type: "artifact";
-      readonly slug: string;
-      readonly href: string;
-      readonly number: number;
-      readonly env: string | undefined;
-    }
+  | AddressMention
   /** A link that leads nowhere, named after one of the thread's own artifacts. */
   | { readonly type: "titled"; readonly title: string };
 
@@ -41,73 +28,49 @@ type Mention =
 // the chat drops.
 const leadsNowhere = (href: string | undefined) => !href || /^[\w-]*#\d+$/.test(href);
 
-const searchValue = (raw: string): unknown => {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-};
-
-/** The app's own address of an item or an artifact, on any of its origins. */
-function readAddress(href: string): Mention | null {
-  if (!href.includes("/products/")) return null;
-  let url: URL;
-  try {
-    url = new URL(href, window.location.origin);
-  } catch {
-    return null;
-  }
-  const [, slug] = /^\/products\/([^/]+)\/?$/.exec(url.pathname) ?? [];
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || slug === undefined) return null;
-  const search = readProjectSearch(
-    Object.fromEntries([...url.searchParams].map(([key, value]) => [key, searchValue(value)])),
-  );
-  const at = { slug: decodeURIComponent(slug), href };
-  if (search.view === "artifacts")
-    return search.artifact === undefined
-      ? null
-      : { type: "artifact", ...at, number: search.artifact, env: search.env };
-  return search.item === undefined ? null : { type: "address", ...at, item: search.item };
-}
-
-function readMention(href: string | undefined, marker: unknown, node: unknown): Mention | null {
-  if (marker !== undefined) {
-    const work = readWorkMarker(marker);
-    return work && { type: "work", work };
-  }
+function readMention(href: string | undefined, node: unknown): Mention | null {
   if (leadsNowhere(href)) {
     const label = hastPlainTextDeep(node).trim();
     const work = workMentionInLabel(label);
     if (work) return { type: "work", work };
     return label === "" ? null : { type: "titled", title: label };
   }
-  return href === undefined ? null : readAddress(href);
+  return href === undefined ? null : readAddress(href, window.location);
 }
 
 function workRow(products: ReadonlyArray<ProductEntry>, mention: Mention) {
   if (mention.type === "artifact" || mention.type === "titled") return null;
   if (mention.type === "address" && findWorkScope(products, mention.slug) === undefined)
     return null;
-  const number = mention.type === "work" ? mention.work.number : mention.item;
-  const row = findItem(products, keyOfNumber(products, number));
+  const row = itemOfNumber(products, mention.type === "work" ? mention.work.number : mention.item);
   if (row === undefined) return null;
   return mention.type === "work" && mention.work.kind !== null && mention.work.kind !== row.kind
     ? null
     : row;
 }
 
+const summariesByNumber = new WeakMap<
+  ReadonlyArray<MoorageWorkSummary>,
+  ReadonlyMap<number, MoorageWorkSummary>
+>();
+
+function summaryOf(items: ReadonlyArray<MoorageWorkSummary>, number: number) {
+  let byNumber = summariesByNumber.get(items);
+  if (byNumber === undefined)
+    summariesByNumber.set(items, (byNumber = new Map(items.map((item) => [item.number, item]))));
+  return byNumber.get(number);
+}
+
 /** A Task has no row: it shows in its Story or Bug, which its chip opens. */
 function taskOf(
   items: ReadonlyArray<MoorageWorkSummary>,
   products: ReadonlyArray<ProductEntry>,
-  mention: Mention | null,
+  mention: Mention,
 ) {
-  if (mention?.type !== "work" || (mention.work.kind ?? "task") !== "task") return null;
-  const { number } = mention.work;
-  const task = items.find((item) => item.number === number);
+  if (mention.type !== "work" || (mention.work.kind ?? "task") !== "task") return null;
+  const task = summaryOf(items, mention.work.number);
   if (task?.kind !== "task" || task.archived || task.parent === null) return null;
-  const parent = findItem(products, keyOfNumber(products, task.parent));
+  const parent = itemOfNumber(products, task.parent);
   return parent === undefined ? null : { task, parent };
 }
 
@@ -128,20 +91,35 @@ const artifactHere = (
 
 const NO_PRODUCTS = Atom.make((): ReadonlyArray<ProductEntry> => []);
 const NO_ITEMS = Atom.make((): ReadonlyArray<MoorageWorkSummary> => []);
+const NO_SERVER = Atom.make((): EnvironmentId | null => null);
 
 /**
- * A Work Item or artifact a message names, as its chip, which opens it beside the thread. Null
- * for any other link, and for an address that names nothing known, which stays a link.
+ * A Work Item or artifact a conversation's message names, as its chip, which opens it beside the
+ * thread. A link that leads nowhere and names nothing known shows as its text; null for any other
+ * link, and for every link outside a conversation's messages.
  */
 export function useMoorageMention(
   href: string | undefined,
   props: object,
   node: unknown,
-  threadRef: ScopedThreadRef | undefined,
   children: ReactNode,
+  markdown: {
+    readonly threadRef: ScopedThreadRef | undefined;
+    readonly moorageMentions: boolean;
+    readonly isStreaming: boolean;
+  },
 ): ReactElement | null {
-  const marker = (props as Record<string, unknown>)["data-moorage-work"];
-  const mention = readMention(href, marker, node);
+  const threadRef = markdown.moorageMentions ? markdown.threadRef : undefined;
+  const read = threadRef === undefined ? null : readMention(href, node);
+  const ofWork = read?.type === "work" || read?.type === "address";
+  const workServer = useAtomValue(ofWork ? workServerAtom : NO_SERVER);
+  const mention =
+    // A number still streaming in ("Bug 2" before "Bug 23") would show another item.
+    (markdown.isStreaming && read?.type !== "titled") ||
+    // Work's numbers are its own server's: a thread on another server names other things.
+    (ofWork && workServer !== threadRef?.environmentId)
+      ? null
+      : read;
   const products = useAtomValue(
     mention === null || mention.type === "titled" ? NO_PRODUCTS : productsAtom,
   );
@@ -151,15 +129,20 @@ export function useMoorageMention(
   const wanted =
     mention?.type === "titled" ? mention.title : artifactHere(products, mention, threadRef);
   const artifact = useNamedArtifact(threadRef, wanted);
-  if (mention === null) return null;
-  const asText = mention.type === "work" ? <>{children}</> : null;
-  if (threadRef === undefined) return asText;
+  const marked = (props as Record<string, unknown>)["data-moorage-work"] !== undefined;
+  const asText =
+    marked || read?.type === "work" || (read?.type === "titled" && !href) ? <>{children}</> : null;
+  if (mention === null || threadRef === undefined) return asText;
   const copy =
     mention.type === "work" || mention.type === "titled"
       ? hastPlainTextDeep(node)
       : `[${hastPlainTextDeep(node) || mention.href}](${mention.href})`;
   if (wanted !== null)
-    return artifact ? <ArtifactChip artifact={artifact} threadRef={threadRef} copy={copy} /> : null;
+    return artifact ? (
+      <ArtifactChip artifact={artifact} threadRef={threadRef} copy={copy} />
+    ) : (
+      asText
+    );
   const row = workRow(products, mention);
   if (row)
     return (

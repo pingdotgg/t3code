@@ -22,6 +22,24 @@ export function keyOfNumber(products: ReadonlyArray<ProductEntry>, number: numbe
   return `${project?.slug ?? ""}:${number}`;
 }
 
+const rowsByNumber = new WeakMap<
+  ReadonlyArray<ProductEntry>,
+  ReadonlyMap<number, NonNullable<ReturnType<typeof projectItem>>>
+>();
+
+/** The item with this number, in any Project, read from one lookup per list. */
+export function itemOfNumber(products: ReadonlyArray<ProductEntry>, number: number) {
+  let rows = rowsByNumber.get(products);
+  if (rows === undefined) {
+    const made = new Map<number, NonNullable<ReturnType<typeof projectItem>>>();
+    for (const project of products.flatMap((product) => product.projects))
+      for (const row of project.items)
+        if (!made.has(row.number)) made.set(row.number, { ...row, project });
+    rowsByNumber.set(products, (rows = made));
+  }
+  return rows.get(number);
+}
+
 /** An item by its key, in any Project. */
 export function findItem(products: ReadonlyArray<ProductEntry>, key: string) {
   const [slug, number] = key.split(":");
