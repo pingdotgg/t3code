@@ -279,6 +279,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
+  | "lastErrorClass"
   | "activityRunStartedAt"
   | "activityRunStatus"
   | "pendingRuntimeRequest"
@@ -306,7 +307,7 @@ export function isSnoozed(
     | "pendingGuestMessageCount"
     | "latestRunId"
   > &
-    Partial<Pick<ProjectionSettlementCandidate, "limitRecovery">>,
+    Partial<Pick<ProjectionSettlementCandidate, "limitRecovery" | "lastErrorClass">>,
   nowMs: number,
 ): boolean {
   const snoozedUntilMs = epochMillis(thread.snoozedUntil);
@@ -324,6 +325,7 @@ export function isSnoozed(
   }
   const completedAtMs = epochMillis(thread.latestRunCompletedAt);
   const resumesAtReset =
+    thread.lastErrorClass === "usage_limit" &&
     thread.limitRecovery?.autoResume === true &&
     thread.latestRunId !== null &&
     thread.limitRecovery.runId === thread.latestRunId;
@@ -1651,6 +1653,8 @@ type SettlementThreadRow = Pick<
   | "latest_run_started_at"
   | "latest_run_completed_at"
   | "latest_run_quiet_tools_json"
+  | "last_error"
+  | "terminal_failure_payload_json"
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
@@ -11865,6 +11869,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
               (
+                SELECT json_extract(session.payload_json, '$.lastError')
+                FROM orchestration_v2_projection_provider_session_bindings binding
+                CROSS JOIN orchestration_v2_projection_provider_sessions session
+                  ON session.provider_session_id = binding.provider_session_id
+                WHERE r.status = 'failed'
+                  AND binding.thread_id = t.thread_id
+                  AND session.provider_instance_id = t.provider_instance_id
+                ORDER BY session.updated_at DESC, session.provider_session_id DESC
+                LIMIT 1
+              ) AS last_error,
+              (
+                SELECT item.payload_json
+                FROM orchestration_v2_projection_turn_items item
+                WHERE r.status = 'failed'
+                  AND item.thread_id = t.thread_id
+                  AND item.run_id = r.run_id
+                  AND item.type = 'error' AND item.status = 'failed'
+                  AND item.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+                ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
+                LIMIT 1
+              ) AS terminal_failure_payload_json,
+              (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
@@ -11983,6 +12009,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
+                const terminalFailureItem =
+                  row.terminal_failure_payload_json === null
+                    ? null
+                    : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
+                const { lastErrorClass } = threadErrorSummary(
+                  terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
+                  row.last_error,
+                );
                 return {
                   ...thread,
                   pinnedAt: thread.pinnedAt ?? null,
@@ -11991,6 +12025,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   snoozedUntil: thread.snoozedUntil ?? null,
                   snoozedAt: thread.snoozedAt ?? null,
                   status,
+                  lastErrorClass,
                   latestRunId,
                   latestRunRequestedAt:
                     row.latest_run_requested_at === null

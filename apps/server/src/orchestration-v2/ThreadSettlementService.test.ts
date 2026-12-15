@@ -158,6 +158,7 @@ describe("isAutoSettlementCandidate", () => {
     const limited = shell({
       ...snoozed,
       status: "failed",
+      lastErrorClass: "usage_limit",
       latestRunId: RunId.make("run-limited"),
       latestRunCompletedAt: at(-30 * 60 * 1_000),
     });
@@ -169,6 +170,12 @@ describe("isAutoSettlementCandidate", () => {
     expect(ThreadSettlementService.isSnoozed({ ...limited, limitRecovery: recovery }, NOW_MS)).toBe(
       true,
     );
+    expect(
+      ThreadSettlementService.isSnoozed(
+        { ...limited, lastErrorClass: "provider_error", limitRecovery: recovery },
+        NOW_MS,
+      ),
+    ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(
         { ...limited, limitRecovery: { ...recovery, autoResume: false } },
