@@ -12,11 +12,8 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const DAY_MS = 86_400_000;
 
-/**
- * Per installation: its latest release, when this server first saw it as the latest, and whether
- * a failed install of it was retried.
- */
-export type SeenReleases = Map<string, { version: string; seenAt: number; retried: boolean }>;
+/** Per installation: its latest release, when it may next be installed, and attempts so far. */
+export type SeenReleases = Map<string, { version: string; installAt: number; attempts: number }>;
 
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
@@ -63,25 +60,17 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       seen.delete(installation);
       continue;
     }
-    // Whenever the latest release changes, or comes back, its day starts again.
+    // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
+    // is installed: one pulled or marked broken in that time never is. Whenever the latest release
+    // changes, or comes back, its day starts again. A failed install is retried once, a day later.
     let release = seen.get(installation);
     if (release?.version !== latest) {
-      release = { version: latest, seenAt: now, retried: false };
+      release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
       seen.set(installation, release);
     }
-    // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
-    // is installed: one that is pulled or marked broken in that time never is.
-    if (now - release.seenAt < DAY_MS) continue;
-    const state = next.updateState;
-    // Only a failure since this release became the latest counts as its attempt.
-    const retrying =
-      (state?.status === "failed" || state?.status === "unchanged") &&
-      Date.parse(state.finishedAt ?? "") >= release.seenAt;
-    // One retry a day after a failure; after that, the next release.
-    if (retrying && (release.retried || Date.parse(state?.finishedAt ?? "") > now - DAY_MS)) {
-      continue;
-    }
+    if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
+    const finishedAt = next.updateState?.finishedAt;
     yield* runner
       .updateProvider({
         provider: next.driver,
@@ -94,9 +83,12 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
             : Effect.succeed(false),
       })
       .pipe(Effect.ignore);
-    // A dropped update puts back the state it replaced, so only a finished attempt is a new one.
+    // A dropped update puts back the state it replaced, so only a finished attempt counts.
     const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
-    if (retrying && after?.updateState?.finishedAt !== state?.finishedAt) release.retried = true;
+    if (after?.updateState?.finishedAt !== finishedAt) {
+      release.attempts += 1;
+      release.installAt = now + DAY_MS;
+    }
   }
 });
 

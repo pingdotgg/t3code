@@ -501,6 +501,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const canStart = typeof target === "string" ? undefined : target.canStart;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -663,11 +664,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             }
             // The wait for another installer can outlast the reason an automatic update was
             // started, and a newer release can land after it was chosen.
-            if (
-              typeof target !== "string" &&
-              target.canStart &&
-              !(yield* target.canStart(candidateVersion))
-            ) {
+            if (canStart && !(yield* canStart(candidateVersion))) {
               return yield* finish(previousUpdateState);
             }
 
@@ -755,11 +752,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }
+                        // The latest release can change while the drain runs.
                         if (
-                          typeof target !== "string" &&
-                          target.canStart &&
-                          // The latest release can change while the drain runs.
-                          !(yield* target.canStart((yield* resolveCandidate).candidateVersion))
+                          canStart &&
+                          !(yield* canStart((yield* resolveCandidate).candidateVersion))
                         ) {
                           drainedOut = true;
                           return MANAGED_UPDATE_SUCCEEDED;
