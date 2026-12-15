@@ -49,6 +49,7 @@ import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { derive as deriveIds } from "@t3tools/provider-core/server/IdAllocator";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -16960,5 +16961,72 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isFalse(selExpandedIds.has(String(selSubstantive.itemId)));
         assert.isFalse(selExpandedIds.has(String(selSignoff.itemId)));
       }),
+  );
+
+  it.effect("marks getThreadShell helper spans as routine spans", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-10-01T12:00:00.000Z");
+      const threadId = ThreadId.make("thread:shell-routine-spans");
+      yield* store.apply({
+        id: EventId.make("event:shell-routine-spans:1"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: threadId,
+          projectId: ProjectId.make("project:shell-routine-spans"),
+          title: "Shell routine spans",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            rootThreadId: threadId,
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+
+      const endedSpans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            endedSpans.push(span);
+          };
+          return span;
+        },
+      });
+
+      const shell = yield* store.getThreadShell(threadId).pipe(Effect.withTracer(tracer));
+      assert.isNotNull(shell);
+
+      for (const spanName of [
+        "ProjectionStore.readShellRows",
+        "ProjectionStore.decodeShells",
+        "ProjectionStore.shellForkCounts",
+      ]) {
+        const span = endedSpans.find((candidate) => candidate.name === spanName);
+        assert.isDefined(span, `Expected ${spanName} span to be recorded`);
+        assert.strictEqual(span?.attributes.get(ROUTINE_ATTRIBUTE), true);
+      }
+    }),
   );
 });
