@@ -1,126 +1,64 @@
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
+  <img src="./fork/branding/web-192.png" width="80" height="80" alt="J4 Code icon" />
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">J4 Code</h1>
 
-<p align="center">The open-source control plane for coding agents.</p>
+<p align="center">One interface for the coding agents on your machine.</p>
 
 > [!IMPORTANT]
-> This is J4 Code, a fork of T3 Code. Pull requests go into `main`, and upstream is merged into it every week. See [Contributing to J4 Code](./.github/CONTRIBUTING.md).
+> **J4 Code is an unofficial fork** based on the [T3 Code](https://github.com/pingdotgg/t3code) source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. For the official product, go to [t3.codes](https://t3.codes).
 
 <p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
+  <a href="https://github.com/DIGIMONDO-GmbH/j4code/releases/latest"><strong>Download</strong></a> ·
   <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
+  <a href="./.github/CONTRIBUTING.md">Contributing</a>
 </p>
 
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
+  <img src="./fork/branding/readme-hero.webp" width="100%" alt="J4 Code showing a finished pipeline run: the coordinator sums up the Implement, Review and Test steps, which are listed as completed beside it" />
 </p>
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+J4 Code runs the coding agents on your machine and gives them one interface on desktop, web and phone. It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent, using the subscriptions you are already signed in to.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+DIGIMONDO GmbH maintains it. Upstream is merged in every week.
 
-## What you get
+## What the fork changes
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+- **Pipelines.** Chain agent steps into a repeatable run, for example implement, review, test.
+- **Issue trackers.** Linear projects and milestones, self-hosted Jira Data Center, and starting a chat or a pipeline from any tracker's issue.
+- **Multi-repo projects.** One project can span several repositories.
+- **Host capacity.** New turns wait in a queue while the machine has no headroom.
+- **HTML full screen.** A chat link to an `.html` file opens full screen.
+- **No telemetry.** No product analytics, tracing or crash reports leave the app.
+- **No hosted relay.** Builds ship without upstream's tunnel service. Connect remote devices over your local network or Tailscale.
 
 ## Install
 
-### Desktop app
+Every [release](https://github.com/DIGIMONDO-GmbH/j4code/releases/latest) has builds for macOS (Apple Silicon), Linux, headless Linux servers, Android and iOS, and its notes give the steps for each, including how each one updates.
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
-
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
-```
-
-On Windows, in PowerShell:
-
-```powershell
-irm https://t3.codes/install.ps1 | iex
-```
-
-To try it once without an install, run `npx t3@latest`.
-
-### Phone
-
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
-### Sign in to an agent
-
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+J4 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
 ## Documentation
 
-- [Install and first run](./docs/user/install.md)
+The [docs](./docs/README.md) come from upstream and are merged with it, so they say "T3 Code" where the app says "J4 Code". Their install pages describe upstream's own downloads; for J4 Code use the release notes instead.
+
 - [Remote access from a phone or another machine](./docs/user/remote-access.md)
 - [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
+- [Source control and issue trackers](./docs/user/source-control.md)
+- [Pipelines](./docs/user/pipelines.md)
 - [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
 
 ## Contributing
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
+Pull requests go into `main` of this repository, never upstream. Read [Contributing to J4 Code](./.github/CONTRIBUTING.md) first. [`fork/README.md`](./fork/README.md) explains the weekly upstream merge and how releases are built and rebranded.
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+Problems with J4 Code belong in this repository. Please don't report them to upstream.
 
-## License
+## License and trademarks
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+The source code is licensed under the [MIT License](./LICENSE).
 
-## Trademarks and forks
+That license does not cover T3 Tools, Inc.'s trademarks. "T3 Code", "T3 Connect", "T3 Tools", the T3 wordmark, logos and application icons belong to T3 Tools, Inc.; see upstream's [TRADEMARK.md](./TRADEMARK.md). The T3 brand files are still in this source tree because it tracks upstream. J4 Code's releases replace them with its own name and icons at build time and fail the build if a T3 mark would ship.
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+If you fork J4 Code and publish it, use your own name and icons for it as well.
