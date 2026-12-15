@@ -86,7 +86,10 @@ fork's file.
   so `newestCliReleaseVersion` in `packages/shared/src/cliRelease.ts` takes the highest version
   rather than the first one listed, and `resolveNewestVersion` in `apps/server/src/cli/update.ts`
   reads only full pages of 100, without T3 Code's short first page. Its test in `update.test.ts`
-  lists the pages it reads. Both install scripts also take the highest version.
+  lists the pages it reads, and the test in `packages/shared/src/cliRelease.test.ts` keeps the
+  out-of-order list. Both install scripts also take the highest version. They all read only the
+  first page, so `moorage-release.yml` keeps the 50 newest nightly releases and deletes older ones
+  (their tags stay).
 - Artifacts, the server's side. Ours alone: `apps/server/src/moorage/`,
   `packages/contracts/src/moorageArtifacts.ts` and
   `packages/client-runtime/src/state/moorageArtifacts.ts`. T3 Code's files hold a few lines each:
@@ -322,6 +325,8 @@ which belongs to T3 Code's stable track, and no release is published on that tra
 - To withdraw a bad release, delete it on GitHub. Servers that already run it stay on it until a newer
   one is published, so publish a fix.
 - Never push T3 Code's tags or reuse its version numbers here.
+- A release made by hand uses the workflow's numbering. A wrongly numbered one (a later date, a higher
+  base version) is taken ahead of every correct release, so delete it at once.
 - `scripts/moorage-next/build-release.sh <version> <folder>` builds the same files by hand, in a
   checkout made for it. It needs `cargo-xwin` and Rust's `x86_64-pc-windows-msvc` target beside the
   toolchain below.

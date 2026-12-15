@@ -183,3 +183,16 @@ jobs:
             --title "Moorage Next $VERSION" \
             --notes "The Moorage Next server for Linux x64 and Windows x64, built from $SHA."
           gh release edit "$tag" --draft=false
+
+      # Servers and install scripts read one page of 100 releases and take the highest version, and
+      # GitHub does not list them in version order. Keeping 50 keeps every release on that page.
+      - name: Remove old releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 1000 --exclude-drafts --json tagName --jq '.[].tagName' |
+            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' || true; } |
+            sort -V -r | tail -n +51 |
+            while read -r tag; do gh release delete "$tag" --yes; done
