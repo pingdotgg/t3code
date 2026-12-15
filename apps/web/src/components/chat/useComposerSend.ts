@@ -440,8 +440,8 @@ export function useComposerSend(input: ComposerSendInput) {
       if (!sendCtx || quickReplyBlocked()) return;
       sendCtx = quickReplySendContext(sendCtx, quickText);
     }
-    const clearSentDraft = () => {
-      clearComposerDraftContent(composerDraftTarget);
+    const clearSentDraft = (options?: { readonly keepSavedUntil?: Promise<unknown> }) => {
+      clearComposerDraftContent(composerDraftTarget, options);
       if (isCurrentRouteThread()) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();
@@ -1449,7 +1449,7 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
-    if (quickText === undefined) clearSentDraft();
+    if (quickText === undefined) clearSentDraft({ keepSavedUntil: turnAttachmentsPromise });
 
     const title = deriveComposerSendTitle(sendSnapshot);
     const threadCreateModelSelection = createModelSelection(
