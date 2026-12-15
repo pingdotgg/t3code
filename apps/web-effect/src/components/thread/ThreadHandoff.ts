@@ -1042,21 +1042,26 @@ export const HandoffRequestCardNoDeps = Html.component({
     return h.section
       .attr("data-v2-item-type", "handoff_request")
       .attr("aria-label", m(msg("Move this thread")))
-      .class("flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4")
+      .class("flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1")
       .children(
         h.div
-          .class("flex min-w-0 flex-col gap-1")
+          .class("flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1")
           .children(
+            h.span
+              .class("flex shrink-0 text-icon-muted")
+              .children(LucideIcon(h, MonitorUp, { size: 16 })),
             h.h3
-              .class("flex items-center gap-1.5 text-sm font-medium text-foreground")
-              .children(
-                h.span
-                  .class("flex shrink-0 text-icon-muted")
-                  .children(LucideIcon(h, MonitorUp, { size: 14 })),
-                m(msg("Move this thread to another machine?")),
-              ),
+              .class("min-w-0 flex-1 text-sm font-medium text-foreground")
+              .children(m(msg("Move this thread to another machine?"))),
+          ),
+        h.div
+          .attr("data-handoff-move", "")
+          .class(
+            "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5",
+          )
+          .children(
             h.p
-              .class("text-xs text-muted-foreground")
+              .class("min-w-0 px-1 text-xs text-muted-foreground")
               .children(
                 m(
                   msg(
@@ -1064,117 +1069,124 @@ export const HandoffRequestCardNoDeps = Html.component({
                   ),
                 ),
               ),
-          ),
-        Select.Root(h, {
-          key: "handoff-machine",
-          props: {
-            open: model.machineSelectOpen,
-            items: [
-              ...options.map((option) => ({
-                value: option.environmentId as string,
-                label: option.label,
-                disabled: !movable(option),
-              })),
-              ...linkable.map((machine) => ({
-                value: machine.environmentId as string,
-                label: machine.label,
-              })),
-            ],
-            value: target?.environmentId ?? null,
-            placeholder: optionsLoading(result)
-              ? m(msg("Asking linked machines…"))
-              : m(msg("Choose a machine")),
-            disabled: disabled || (options.length === 0 && linkable.length === 0),
-          },
-          onEmit: Select.events(h, {
-            onOpen: () => HandoffRequestCardMessage.RequestedMachineSelect({ open: true }),
-            onClose: () => HandoffRequestCardMessage.RequestedMachineSelect({ open: false }),
-            onPick: (value) => HandoffRequestCardMessage.PickedMachine({ value }),
-          }),
-          view: (select) =>
-            h.div.class("contents").children(
-              Select.Trigger(h, select, { size: "sm" }).attr(
-                "aria-label",
-                m(msg("Machine to continue on")),
-              ),
-              Select.Content(h, select, {
-                children: [
-                  ...options.map((option) =>
-                    Select.Item(h, select, {
-                      value: option.environmentId,
-                      label: movable(option) ? option.label : `${option.label}: ${option.reason}`,
-                    }).key(option.environmentId),
-                  ),
-                  ...linkable.map((machine) =>
-                    Select.Item(h, select, {
-                      value: machine.environmentId,
-                      label: m(msg`${{ machine: machine.label }} (not linked yet)`),
-                    }).key(machine.environmentId),
-                  ),
+            Select.Root(h, {
+              key: "handoff-machine",
+              props: {
+                open: model.machineSelectOpen,
+                items: [
+                  ...options.map((option) => ({
+                    value: option.environmentId as string,
+                    label: option.label,
+                    disabled: !movable(option),
+                  })),
+                  ...linkable.map((machine) => ({
+                    value: machine.environmentId as string,
+                    label: machine.label,
+                  })),
                 ],
+                value: target?.environmentId ?? null,
+                placeholder: optionsLoading(result)
+                  ? m(msg("Asking linked machines…"))
+                  : m(msg("Choose a machine")),
+                disabled: disabled || (options.length === 0 && linkable.length === 0),
+              },
+              onEmit: Select.events(h, {
+                onOpen: () => HandoffRequestCardMessage.RequestedMachineSelect({ open: true }),
+                onClose: () => HandoffRequestCardMessage.RequestedMachineSelect({ open: false }),
+                onPick: (value) => HandoffRequestCardMessage.PickedMachine({ value }),
               }),
-            ),
-        }),
-        toLink !== undefined &&
-          h.div
-            .class("flex min-w-0 flex-col gap-2")
-            .children(
-              h.p
-                .class("text-xs text-muted-foreground")
-                .children(
-                  m(
-                    msg`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`,
+              view: (select) =>
+                h.div.class("contents").children(
+                  Select.Trigger(h, select, { size: "sm" }).attr(
+                    "aria-label",
+                    m(msg("Machine to continue on")),
                   ),
+                  Select.Content(h, select, {
+                    children: [
+                      ...options.map((option) =>
+                        Select.Item(h, select, {
+                          value: option.environmentId,
+                          label: movable(option)
+                            ? option.label
+                            : `${option.label}: ${option.reason}`,
+                        }).key(option.environmentId),
+                      ),
+                      ...linkable.map((machine) =>
+                        Select.Item(h, select, {
+                          value: machine.environmentId,
+                          label: m(msg`${{ machine: machine.label }} (not linked yet)`),
+                        }).key(machine.environmentId),
+                      ),
+                    ],
+                  }),
                 ),
-              linkAccessPicker(h, m, model.access, disabled),
-            ),
-        needsProject &&
-          candidates.length > 0 &&
-          projectPicker(h, m, {
-            key: `project:${target?.environmentId ?? ""}`,
-            open: model.projectSelectOpen,
-            candidates,
-            project,
-            disabled,
-            onOpen: (open) => HandoffRequestCardMessage.RequestedProjectSelect({ open }),
-            onPick: (value) => HandoffRequestCardMessage.PickedProject({ value }),
-          }),
-        needsProject &&
-          candidates.length === 0 &&
-          !state.clone &&
-          h.p
-            .class("text-xs text-muted-foreground")
-            .children(chosen?.reason ?? m(msg("No project is available on this machine."))),
-        shownError !== null
-          ? h.p.attr("role", "alert").class("text-xs text-destructive").children(shownError)
-          : !h.props.canAnswer &&
-              h.p
-                .class("text-xs text-muted-foreground")
+            }),
+            toLink !== undefined &&
+              h.div
+                .class("flex min-w-0 flex-col gap-2")
                 .children(
-                  m(msg("Only someone who can run agents on this machine can move it or decline.")),
+                  h.p
+                    .class("px-1 text-xs text-muted-foreground")
+                    .children(
+                      m(
+                        msg`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`,
+                      ),
+                    ),
+                  linkAccessPicker(h, m, model.access, disabled),
                 ),
-        h.div.class("flex items-center justify-end gap-2").children(
-          Button(h, {
-            size: "sm",
-            variant: "ghost-muted",
-            disabled,
-            onPress: HandoffRequestCardMessage.PressedDecline(),
-          }).children(m(msg("Not now"))),
-          Button(h, {
-            size: "sm",
-            disabled:
-              disabled ||
-              target === undefined ||
-              (needsProject && state.projectId === undefined && !state.clone),
-            onPress: HandoffRequestCardMessage.PressedMove(),
-          }).children(
-            state.clone
-              ? m(msg("Add project and move"))
-              : toLink === undefined
-                ? m(msg("Move"))
-                : m(msg("Link and move")),
+            needsProject &&
+              candidates.length > 0 &&
+              projectPicker(h, m, {
+                key: `project:${target?.environmentId ?? ""}`,
+                open: model.projectSelectOpen,
+                candidates,
+                project,
+                disabled,
+                onOpen: (open) => HandoffRequestCardMessage.RequestedProjectSelect({ open }),
+                onPick: (value) => HandoffRequestCardMessage.PickedProject({ value }),
+              }),
+            needsProject &&
+              candidates.length === 0 &&
+              !state.clone &&
+              h.p
+                .class("px-1 text-xs text-muted-foreground")
+                .children(chosen?.reason ?? m(msg("No project is available on this machine."))),
+            shownError !== null
+              ? h.p
+                  .attr("role", "alert")
+                  .class("px-1 text-xs text-destructive")
+                  .children(shownError)
+              : !h.props.canAnswer &&
+                  h.p
+                    .class("px-1 text-xs text-muted-foreground")
+                    .children(
+                      m(
+                        msg(
+                          "Only someone who can run agents on this machine can move it or decline.",
+                        ),
+                      ),
+                    ),
+            h.div.class("flex flex-wrap items-center justify-end gap-1").children(
+              Button(h, {
+                disabled:
+                  disabled ||
+                  target === undefined ||
+                  (needsProject && state.projectId === undefined && !state.clone),
+                onPress: HandoffRequestCardMessage.PressedMove(),
+              }).children(
+                state.clone
+                  ? m(msg("Add project and move"))
+                  : toLink === undefined
+                    ? m(msg("Move"))
+                    : m(msg("Link and move")),
+              ),
+              Button(h, {
+                variant: "ghost-muted",
+                disabled,
+                onPress: HandoffRequestCardMessage.PressedDecline(),
+              }).children(m(msg("Not now"))),
+            ),
           ),
-        ),
         model.cloning &&
           target !== undefined &&
           state.source !== undefined &&

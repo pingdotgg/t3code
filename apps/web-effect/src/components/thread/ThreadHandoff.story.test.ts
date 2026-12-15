@@ -9,7 +9,10 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Story } from "effect/ui/testing";
+import { Locator, Story } from "effect/ui/testing";
+import { HtmlScene } from "effect/ui/html/testing";
+
+import { I18n } from "../../i18n/I18n.ts";
 
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 
@@ -119,6 +122,20 @@ describe("HandoffRequestCard", () => {
         );
       assert.strictEqual(s.model.error, "Laptop is offline");
     }),
+  );
+
+  it.effect(
+    "the machine picker and its answers sit together in one inner card, Move first, as apps/web (#53624)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(HandoffRequestCardNoDeps, cardProps);
+        s.shared(I18n, { locale: "en" })
+          .loaded("options", [option(laptop, "Laptop")])
+          .loaded("links", [])
+          .loaded("sourceShell", emptyShell)
+          .expect(Locator.attr("data-handoff-move", ""))
+          .toHaveText(/It moves with its conversation.*MoveNot now$/s);
+      }),
   );
 
   it.effect("Not now declines the request", () =>
