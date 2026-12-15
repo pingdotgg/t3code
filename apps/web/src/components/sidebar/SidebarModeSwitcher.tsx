@@ -162,6 +162,7 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
 
 // Match the single owner conversation each bot row can open. Older chats,
 // relay conversations and routine work also appear in the shell snapshot.
+const emptyBotRows = Atom.make(new Map<string, string>());
 const botRowByThread = Atom.make((get) => {
   const rows = new Map<string, string>();
   const configs = get(environmentPresentations.serverConfigsAtom);
@@ -205,7 +206,8 @@ function BotsSwitcherBadge({
     messages,
   );
 
-  const rows = useAtomValue(botRowByThread);
+  // Avoid populating the shared bot list cache before any chat exists.
+  const rows = useAtomValue(botThreads.length === 0 ? emptyBotRows : botRowByThread);
   const activeBot = useActiveBotRoute();
   let hasAttention = (relayBots.data ?? []).some(
     (bot) => bot.kind === "team" && teamRelayBotState(bot) === "pending",
