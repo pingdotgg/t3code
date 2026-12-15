@@ -32,7 +32,7 @@
     "record:trogonai-replay": "node scripts/record-trogonai-acp-replay-fixture.ts",
     "record:muse-replay": "node scripts/record-muse-msp-replay-fixture.ts",
     "generate": "graphqlgen",
-    "generate:scheduler": "node scripts/generate-scheduler.ts",
+    "generate:proto": "node scripts/generate-proto.ts",
     "generate:expo-schema": "node scripts/fetch-expo-schema.ts"
   },
   "dependencies": {

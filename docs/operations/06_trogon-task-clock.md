@@ -59,5 +59,6 @@ zero before retiring the credentials or selecting another owner.
 
 Use a clean checkout of the scheduler revision linked above with its TypeScript
 workspace dependencies installed. From `apps/server`, run
-`vp run generate:scheduler "$TROGONAI"`, where `TROGONAI` is the checkout root.
-The generator checks the pinned schema tree before rebuilding the client bindings.
+`vp run generate:proto "$TROGONAI"`, where `TROGONAI` is the checkout root.
+The generator checks the pinned schema tree before rebuilding the server bindings
+in `apps/server/src/_generated/proto/`.

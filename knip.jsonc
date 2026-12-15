@@ -71,7 +71,7 @@
       // The generated operations export every selection's class.
       "ignoreIssues": {
         "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
-        "src/scheduledTasks/trogon/_generated/**": ["exports", "types"],
+        "src/_generated/proto/**": ["exports", "types"],
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.

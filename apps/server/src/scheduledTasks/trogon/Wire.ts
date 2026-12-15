@@ -17,17 +17,17 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { CATCHUP_WINDOW_MS } from "../Schedule.ts";
-import { StatusSchema } from "./_generated/google/rpc/status_pb.ts";
-import { DecideRequestSchema } from "./_generated/trogonai/decider/v1/decide_request_pb.ts";
-import { DecideResponseSchema } from "./_generated/trogonai/decider/v1/decide_response_pb.ts";
-import { GetScheduleRequestSchema } from "./_generated/trogonai/scheduler/schedules/queries/v1/get_schedule_request_pb.ts";
-import { GetScheduleResponseSchema } from "./_generated/trogonai/scheduler/schedules/queries/v1/get_schedule_response_pb.ts";
-import { ScheduleSummarySchema } from "./_generated/trogonai/scheduler/schedules/queries/v1/schedule_summary_pb.ts";
-import { CreateScheduleSchema } from "./_generated/trogonai/scheduler/schedules/v1/create_schedule_pb.ts";
-import { PauseScheduleSchema } from "./_generated/trogonai/scheduler/schedules/v1/pause_schedule_pb.ts";
-import { RemoveScheduleSchema } from "./_generated/trogonai/scheduler/schedules/v1/remove_schedule_pb.ts";
-import { ResumeScheduleSchema } from "./_generated/trogonai/scheduler/schedules/v1/resume_schedule_pb.ts";
-import type { ScheduleSchema } from "./_generated/trogonai/scheduler/schedules/v1/schedule_pb.ts";
+import { StatusSchema } from "../../_generated/proto/google/rpc/status_pb.ts";
+import { DecideRequestSchema } from "../../_generated/proto/trogonai/decider/v1/decide_request_pb.ts";
+import { DecideResponseSchema } from "../../_generated/proto/trogonai/decider/v1/decide_response_pb.ts";
+import { GetScheduleRequestSchema } from "../../_generated/proto/trogonai/scheduler/schedules/queries/v1/get_schedule_request_pb.ts";
+import { GetScheduleResponseSchema } from "../../_generated/proto/trogonai/scheduler/schedules/queries/v1/get_schedule_response_pb.ts";
+import { ScheduleSummarySchema } from "../../_generated/proto/trogonai/scheduler/schedules/queries/v1/schedule_summary_pb.ts";
+import { CreateScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/create_schedule_pb.ts";
+import { PauseScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/pause_schedule_pb.ts";
+import { RemoveScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/remove_schedule_pb.ts";
+import { ResumeScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/resume_schedule_pb.ts";
+import type { ScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/schedule_pb.ts";
 
 export type Timing =
   | { readonly type: "at"; readonly at: string }

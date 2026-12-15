@@ -39,25 +39,21 @@ const template = JSON.stringify({
   ],
 });
 
-export const generate = Effect.fn("generateScheduler")(function* (checkout: string) {
+export const generate = Effect.fn("generateProto")(function* (checkout: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const cwd = path.resolve(checkout, "tsworkspace/packages/proto");
-  const output = path.resolve(import.meta.dirname, "../src/scheduledTasks/trogon/_generated");
+  const output = path.resolve(import.meta.dirname, "../src/_generated/proto");
   const temp = yield* fs.makeTempDirectoryScoped();
-  const image = path.join(temp, "scheduler.bin");
+  const image = path.join(temp, "proto.bin");
 
   const tree = yield* spawner.string(
     ChildProcess.make("git", ["rev-parse", "HEAD:proto"], { cwd }),
   );
   if (tree.trim() !== protoTree)
-    return yield* new GenerationError({ message: "Unexpected scheduler schema revision." });
-  const run = Effect.fn("generateScheduler.run")(function* (
-    cmd: string,
-    args: string[],
-    dir: string,
-  ) {
+    return yield* new GenerationError({ message: "Unexpected TrogonAI schema revision." });
+  const run = Effect.fn("generateProto.run")(function* (cmd: string, args: string[], dir: string) {
     const status = yield* spawner.exitCode(
       ChildProcess.make(cmd, args, { cwd: dir, stderr: "inherit" }),
     );
@@ -111,7 +107,7 @@ export const generate = Effect.fn("generateScheduler")(function* (checkout: stri
 
 if (import.meta.main) {
   Command.make(
-    "generate:scheduler",
+    "generate:proto",
     { checkout: Argument.String("trogonai-checkout") },
     ({ checkout }) => Effect.scoped(generate(checkout)),
   ).pipe(
