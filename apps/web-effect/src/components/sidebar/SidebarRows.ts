@@ -95,7 +95,7 @@ import {
   resolveFolderDot,
   type TopStatusIcon,
   wokeAtUnseen,
-  currentPullRequestUrl,
+  groupPullRequestCount,
 } from "./sidebarLogic.ts";
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
 import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
@@ -1747,9 +1747,7 @@ export interface OutlineRow {
 export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) {
   const { group, members, collapsed, active, section } = heading;
   const dot = collapsed ? resolveFolderDot(members) : null;
-  const pullRequestCount = members.filter(
-    (member) => currentPullRequestUrl(member) !== null,
-  ).length;
+  const pullRequestCount = groupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${heading.partial ? "+" : ""}`;
   const menuOpen =
     ctx.model.menu?.target === "group" &&
@@ -1866,11 +1864,7 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
                   h.span.attr("aria-hidden", "true").children(pullRequestLabel),
                   h.span
                     .class("sr-only")
-                    .children(
-                      ctx.m(
-                        msg`${plural({ count: pullRequestCount }, { one: gtPart`${{ shown: pullRequestLabel }} thread with a pull request`, other: gtPart`${{ shown: pullRequestLabel }} threads with a pull request` })}`,
-                      ),
-                    ),
+                    .children(ctx.m(msg`Pull requests: ${{ count: pullRequestLabel }}`)),
                 ),
             h.span
               .class(

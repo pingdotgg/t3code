@@ -16,6 +16,7 @@ import { mergeShells, tagFilterRoute } from "../app/appState.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
+  groupPullRequestCount,
   partitionThreads,
   resolveFolderDot,
   resolveGroupHeadingStatus,
@@ -61,6 +62,26 @@ describe("sidebar rows", () => {
     assert.strictEqual(statusOf(thread("idle", "a")), null);
     assert.strictEqual(statusOf(thread("idle", "a"), thread("running", "b")), "working");
     assert.strictEqual(statusOf(thread("running", "a"), thread("failed", "b")), "failed");
+  });
+
+  it("a group heading counts each visible pull request once, not threads with one, as apps/web", () => {
+    const link = (number: number, source: "agent" | "stack-dismissed" = "agent") => ({
+      host: "github.com",
+      repository: "acme/api",
+      number,
+      url: `https://github.com/acme/api/pull/${number}`,
+      source,
+      linkedAt: "2026-11-26T01:00:00.000Z",
+    });
+    const stack = thread("idle", "a", {
+      pullRequests: [link(1), link(2), link(3, "stack-dismissed")],
+    });
+    // A fork keeps its source's links.
+    const fork = thread("idle", "b", { pullRequests: [link(1)] });
+    const legacy = thread("idle", "c", {
+      pullRequest: { number: 9, url: "https://github.com/acme/api/pull/9" },
+    });
+    assert.strictEqual(groupPullRequestCount([stack, fork, legacy]), 3);
   });
 
   it("keep a collapsed group blue while a thread works or waits, as apps/web (#55414)", () => {

@@ -31,7 +31,10 @@ import {
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import {
+  threadSearchPullRequests,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -584,6 +587,17 @@ export function currentPullRequestUrl(thread: SidebarThread): string | null {
     thread.pullRequest?.url ??
     null
   );
+}
+
+/** client-runtime's threadGroupPullRequestCount: a fork keeps its source's pull requests, so each counts once. */
+export function groupPullRequestCount(members: ReadonlyArray<SidebarThread>): number {
+  const urls = new Set<string>();
+  for (const thread of members) {
+    const visible = visibleThreadPullRequests(thread.pullRequests ?? []);
+    for (const link of visible) urls.add(link.url);
+    if (visible.length === 0 && thread.pullRequest) urls.add(thread.pullRequest.url);
+  }
+  return urls.size;
 }
 
 /**
