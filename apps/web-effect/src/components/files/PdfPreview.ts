@@ -1,4 +1,4 @@
-import { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { ResolvedKeybindingsConfig, ThreadId } from "@t3tools/contracts";
 import { Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import * as Schema from "effect/Schema";
@@ -9,6 +9,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../../lib/keybindings.ts";
 import { Button, InputGroup, LucideIcon, type LucideIconNode } from "../../ui/index.ts";
+import { FileSaveActions } from "./FileSaveActions.ts";
 import { MountPdfPages, type PdfPagesEvent } from "./pdfPages.ts";
 import { PDF_MAX_ZOOM, PDF_MIN_ZOOM, stepPdfZoom } from "./pdfLayout.ts";
 import {
@@ -32,6 +33,14 @@ export const PdfPreviewProps = Schema.Struct({
   positionKey: Schema.optional(Schema.String),
   /** The keymap that names the preview's find shortcut; the defaults without it. */
   keybindings: Schema.optional(ResolvedKeybindingsConfig),
+  /** apps/web's pdfActions: a workspace file's Save file, which sits in the PDF's toolbar. */
+  save: Schema.optional(
+    Schema.Struct({
+      threadId: Schema.NullOr(ThreadId),
+      cwd: Schema.String,
+      relativePath: Schema.String,
+    }),
+  ),
 });
 
 const PdfPreviewModel = Schema.Struct({
@@ -246,6 +255,11 @@ export const PdfPreview = Html.component({
         .attr("aria-label", label)
         .attr("title", label)
         .children(LucideIcon(h, node, { size: 14 }));
+    const save = h.props.save;
+    const saveAction =
+      save === undefined
+        ? null
+        : FileSaveActions(h, { key: "save", props: { ...save, copyUrl: null } });
     const toolbar =
       ready && pages !== null
         ? h.div
@@ -295,6 +309,7 @@ export const PdfPreview = Html.component({
                 PdfPreviewMessage.PressedZoomIn(),
                 Plus,
               ),
+              saveAction,
             )
         : null;
     const findLabel = m(msg("Find in PDF"));
@@ -411,18 +426,24 @@ export const PdfPreview = Html.component({
         h.div.class("relative flex min-h-0 min-w-0 flex-1 flex-col").children(
           findBar,
           model.error !== null
-            ? SurfaceFailure(
-                h,
-                m,
-                model.error,
-                showLoadAnyway ? undefined : PdfPreviewMessage.PressedRetry(),
-                showLoadAnyway
-                  ? {
-                      onPress: PdfPreviewMessage.PressedLoadAnyway(),
-                      sizeBytes: model.tooLarge?.sizeBytes,
-                      src: h.props.url,
-                    }
-                  : undefined,
+            ? h.div.class("flex min-h-0 flex-1 flex-col").children(
+                SurfaceFailure(
+                  h,
+                  m,
+                  model.error,
+                  showLoadAnyway ? undefined : PdfPreviewMessage.PressedRetry(),
+                  showLoadAnyway
+                    ? {
+                        onPress: PdfPreviewMessage.PressedLoadAnyway(),
+                        sizeBytes: model.tooLarge?.sizeBytes,
+                        src: h.props.url,
+                      }
+                    : undefined,
+                ),
+                // apps/web: a PDF that failed to show can still be saved, unless Load anyway is offered.
+                !showLoadAnyway &&
+                  saveAction !== null &&
+                  h.div.class("flex justify-center pb-6").children(saveAction),
               )
             : model.incorrectPassword !== null
               ? PasswordPrompt(h, {

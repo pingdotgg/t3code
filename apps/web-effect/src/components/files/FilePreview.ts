@@ -1307,8 +1307,8 @@ export const FilePreviewNoDeps = Html.component({
       onNone: () => false,
       onSome: ({ state }) => state.mode === "local-exec",
     });
-    // The browser's PDF viewer has its own Save.
-    const rendersOwnSave = kind === "pdf" && usesBrowserPdfViewer(isLocalFile);
+    // The browser's PDF viewer has its own Save, and the in-app one shows it in its toolbar.
+    const rendersOwnSave = kind === "pdf";
     const largeText = isLargeText(props.relativePath, file);
     const tips: Tips<FilePreviewMessage> = {
       openId: model.tooltip,
@@ -1645,6 +1645,11 @@ export const FilePreviewNoDeps = Html.component({
                   isLocalFile,
                   positionKey: JSON.stringify([props.environmentId, props.cwd, props.relativePath]),
                   keybindings,
+                  save: {
+                    threadId: urlThreadId(props),
+                    cwd: props.cwd,
+                    relativePath: props.relativePath,
+                  },
                 },
               });
       }

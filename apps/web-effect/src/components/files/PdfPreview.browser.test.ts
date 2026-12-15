@@ -8,6 +8,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import * as Toast from "../../ui/Toast.ts";
 import { PdfPreview } from "./PdfPreview.ts";
 
 /** Page 1's title is drawn in two runs with a font change, so pdf.js splits it into two spans. */
@@ -55,9 +56,19 @@ const Host = Html.component({
     I18n(h, {
       props: {},
       view: () =>
-        h.div
-          .class("flex h-[600px] w-[500px] flex-col")
-          .children(PdfPreview(h, { props: { url: h.props.url, name: "Planning PDF" } })),
+        Toast.Provider(h, {
+          children: [
+            h.div.class("flex h-[600px] w-[500px] flex-col").children(
+              PdfPreview(h, {
+                props: {
+                  url: h.props.url,
+                  name: "Planning PDF",
+                  save: { threadId: null, cwd: "/repo", relativePath: "docs/planning.pdf" },
+                },
+              }),
+            ),
+          ],
+        }),
     }),
 });
 
@@ -78,6 +89,12 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
     );
     const region = container.querySelector<HTMLElement>('[role="region"]');
     expect(region?.getAttribute("aria-label")).toBe("Planning PDF");
+    // apps/web's pdfActions: Save file sits in the PDF's toolbar, after Zoom in.
+    const toolbarButtons = Array.from(
+      container.querySelectorAll("button"),
+      (button) => button.getAttribute("aria-label") ?? "",
+    );
+    expect(toolbarButtons.indexOf("Save file")).toBeGreaterThan(toolbarButtons.indexOf("Zoom in"));
     yield* Effect.promise(() =>
       expectElement
         .poll(() => region?.querySelector('canvas[aria-label="Page 1"]') !== null, {
