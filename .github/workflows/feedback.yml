@@ -63,19 +63,29 @@ jobs:
           # Separate PID, network and mount namespaces keep the runner, OIDC endpoint,
           # workflow commands and host credentials out of the proposed code's reach.
           empty_home=$(mktemp -d)
+          mkdir -p "$empty_home/.cache"
+          # Post-job actions must never read a checkout or tools modified by a test.
+          cd "$RUNNER_TEMP"
+          mv "$GITHUB_WORKSPACE" "$RUNNER_TEMP/candidate"
+          mkdir "$GITHUB_WORKSPACE"
+          mv "$HOME/.vite-plus" "$empty_home/.vite-plus"
           sudo bwrap --die-with-parent --new-session --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
+            --cap-add CAP_SETUID --cap-add CAP_SETGID --cap-add CAP_SETPCAP \
             --clearenv --setenv CI true --setenv HOME "$HOME" --setenv USER runner \
             --setenv PATH "$HOME/.vite-plus/bin:/usr/bin:/bin" \
             --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
             --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm \
             --bind "$empty_home" "$HOME" \
-            --bind "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" --chdir "$GITHUB_WORKSPACE" \
-            --bind "$HOME/.vite-plus" "$HOME/.vite-plus" \
+            --bind "$RUNNER_TEMP/candidate" "$GITHUB_WORKSPACE" --chdir "$GITHUB_WORKSPACE" \
             --ro-bind "$HOME/.cache/ms-playwright" "$HOME/.cache/ms-playwright" \
             setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs --bounding-set=-all \
-            bash -ec 'vp run --no-cache check:changed "$1" --concurrency 2 --timeout 360 && git diff --quiet HEAD' -- "$BASE" \
+            bash -ec 'vp --version && vp run --no-cache check:changed "$1" --concurrency 2 --timeout 360 && git diff --quiet HEAD' -- "$BASE" \
             > "$RUNNER_TEMP/checks.log" 2>&1 || {
-              echo "::error::The proposed revision did not pass offline checks."
+              # Never print user code, feedback or untrusted workflow commands.
+              echo "::error::Offline verification exited with status $?."
+              for stage in bwrap setpriv 'command not found' 'Permission denied' 'No such file' 'check:changed:' 'FAIL  check' 'FAIL  format' 'FAIL  test' 'FAIL  i18n' 'FAIL  knip' 'FAIL  react compiler' TIMEOUT; do
+                if grep -Fq "$stage" "$RUNNER_TEMP/checks.log"; then echo "Diagnostic: $stage"; fi
+              done
               exit 1
             }
 

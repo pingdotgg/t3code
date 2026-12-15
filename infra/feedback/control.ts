@@ -67,14 +67,24 @@ export const isSha = (id: unknown): id is string =>
   typeof id === "string" && /^[a-f0-9]{40}$/.test(id);
 
 export async function mainHead() {
-  const response = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/main`, {
-    headers: { "user-agent": "s3-feedback", accept: "application/vnd.github+json" },
+  // Unauthenticated REST quotas are shared across Workers. Ask Git for this ref
+  // directly with protocol v2, including the packet lengths and flush marker.
+  const response = await fetch(`https://github.com/${repo}.git/git-upload-pack`, {
+    method: "POST",
+    headers: {
+      "user-agent": "s3-feedback",
+      "git-protocol": "version=2",
+      "content-type": "application/x-git-upload-pack-request",
+      accept: "application/x-git-upload-pack-result",
+    },
+    body: "0014command=ls-refs\n0001001fref-prefix refs/heads/main\n0000",
     redirect: "manual",
     signal: AbortSignal.timeout(12000),
   });
-  const data = response.ok ? await response.json<{ object?: { sha?: string } }>() : null;
-  if (!isSha(data?.object?.sha)) throw refused(503, "Main is unavailable.");
-  return data.object.sha;
+  const refs = response.ok ? await response.text() : "";
+  const head = /^003d([0-9a-f]{40}) refs\/heads\/main\n/m.exec(refs)?.[1];
+  if (!head) throw refused(503, "Main is unavailable.");
+  return head;
 }
 
 export interface Run {
