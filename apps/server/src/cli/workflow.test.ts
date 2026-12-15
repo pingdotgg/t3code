@@ -141,7 +141,7 @@ it.effect("list pages with --limit and --before, and says on stderr when more ru
 );
 
 it.effect(
-  "show --json preserves structured step results past 8,000 chars and resultTruncated",
+  "show --json preserves structured step results past 8,000 chars and resultCompleteness",
   () =>
     Effect.gen(function* () {
       const bigObject = { payload: "x".repeat(8_001 - '{"payload":""}'.length) };
@@ -168,10 +168,24 @@ it.effect(
           threadId: null,
           environmentId: null,
           result: '{"old":"clipped…',
-          resultTruncated: true,
+          resultCompleteness: "truncated",
           said: null,
           startedAt: "2026-11-20T00:00:01.000Z",
           endedAt: "2026-11-20T00:00:02.000Z",
+        },
+        {
+          name: "legacy-ambiguous",
+          kind: "step",
+          status: "completed",
+          attempts: 1,
+          detail: null,
+          threadId: null,
+          environmentId: null,
+          result: '{"k":"ambiguous…',
+          resultCompleteness: "unknown",
+          said: null,
+          startedAt: "2026-11-20T00:00:02.000Z",
+          endedAt: "2026-11-20T00:00:03.000Z",
         },
       ];
       const shown = yield* runCli(["show", "run-1", "--json"], () =>
@@ -182,8 +196,10 @@ it.effect(
         readonly steps: ReadonlyArray<WorkflowStep>;
       };
       assert.deepStrictEqual(parsed.steps[0]?.result, bigObject);
-      assert.isUndefined(parsed.steps[0]?.resultTruncated);
+      assert.isUndefined(parsed.steps[0]?.resultCompleteness);
       assert.strictEqual(parsed.steps[1]?.result, '{"old":"clipped…');
-      assert.isTrue(parsed.steps[1]?.resultTruncated);
+      assert.strictEqual(parsed.steps[1]?.resultCompleteness, "truncated");
+      assert.strictEqual(parsed.steps[2]?.result, '{"k":"ambiguous…');
+      assert.strictEqual(parsed.steps[2]?.resultCompleteness, "unknown");
     }),
 );

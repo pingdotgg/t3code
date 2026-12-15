@@ -93,10 +93,11 @@ export const WorkflowStep = Schema.Struct({
   /** What it produced: a step's value, an agent's data or reply, the answer to a question. */
   result: Schema.NullOr(Schema.Json),
   /**
-   * True when `result` is an older clipped string preview whose full structured value was not
-   * stored. Absent when `result` is complete.
+   * Absent when `result` is complete (including every step stored now). `"truncated"` when an
+   * older row is known to hold a clipped string preview; `"unknown"` when an older string row
+   * could be either a grapheme-boundary clipped preview or a literal string.
    */
-  resultTruncated: Schema.optional(Schema.Boolean),
+  resultCompleteness: Schema.optional(Schema.Literals(["truncated", "unknown"])),
   /** What an agent said in closing, when its result is data and not that reply. */
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */

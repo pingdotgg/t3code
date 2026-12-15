@@ -49,7 +49,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
-import WorkflowStepResultTruncatedMigration from "../persistence/Migrations/148_WorkflowStepResultTruncated.ts";
+import WorkflowStepResultCompletenessMigration from "../persistence/Migrations/148_WorkflowStepResultCompleteness.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1093,7 +1093,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
-      Effect.andThen(WorkflowStepResultTruncatedMigration),
+      Effect.andThen(WorkflowStepResultCompletenessMigration),
     ),
     database,
   );
@@ -2430,21 +2430,24 @@ it.effect(
           yield* workflows.waitFor(runId, (run) => run.status === "completed");
           yield* sql`
             INSERT INTO workflow_steps (
-              run_id, name, kind, status, attempts, result_json, result_truncated, started_at, ended_at
-            ) VALUES (
-              ${runId}, 'legacy', 'step', 'completed', 1, ${JSON.stringify(legacyClipped)}, 1,
-              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z'
-            )
+              run_id, name, kind, status, attempts, result_json, result_completeness, started_at, ended_at
+            ) VALUES
+              (${runId}, 'legacy-clipped', 'step', 'completed', 1, ${JSON.stringify(legacyClipped)}, 'truncated',
+               '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z'),
+              (${runId}, 'legacy-ambiguous', 'step', 'completed', 1, ${JSON.stringify('{"k":"ambiguous…')}, 'unknown',
+               '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z')
           `;
 
           const detail = yield* workflows.get(runId);
           const byName = new Map(detail.steps.map((s) => [s.name, s]));
           assert.deepStrictEqual(byName.get("structured")?.result, fullObject);
-          assert.isUndefined(byName.get("structured")?.resultTruncated);
+          assert.isUndefined(byName.get("structured")?.resultCompleteness);
           assert.strictEqual(byName.get("text")?.result, fullString);
-          assert.isUndefined(byName.get("text")?.resultTruncated);
-          assert.strictEqual(byName.get("legacy")?.result, legacyClipped);
-          assert.isTrue(byName.get("legacy")?.resultTruncated);
+          assert.isUndefined(byName.get("text")?.resultCompleteness);
+          assert.strictEqual(byName.get("legacy-clipped")?.result, legacyClipped);
+          assert.strictEqual(byName.get("legacy-clipped")?.resultCompleteness, "truncated");
+          assert.strictEqual(byName.get("legacy-ambiguous")?.result, '{"k":"ambiguous…');
+          assert.strictEqual(byName.get("legacy-ambiguous")?.resultCompleteness, "unknown");
 
           const listed = Option.getOrThrow(yield* Stream.runHead(workflows.watch)).runs;
           assert.deepStrictEqual(listed.find((run) => run.runId === runId)?.result, {

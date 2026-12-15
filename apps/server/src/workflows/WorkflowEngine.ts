@@ -1580,7 +1580,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           threadId: step.thread_id,
           environmentId: step.environment_id,
           result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
-          ...(Number(step.result_truncated) === 1 ? { resultTruncated: true } : {}),
+          ...(step.result_completeness === "complete"
+            ? {}
+            : { resultCompleteness: step.result_completeness }),
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
           startedAt: step.started_at,

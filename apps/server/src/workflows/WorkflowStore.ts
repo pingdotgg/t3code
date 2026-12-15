@@ -95,7 +95,7 @@ export interface StepRow {
   readonly thread_id: string | null;
   readonly environment_id: string | null;
   readonly result_json: string | null;
-  readonly result_truncated: number | bigint;
+  readonly result_completeness: "complete" | "truncated" | "unknown";
   readonly said: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
@@ -1609,7 +1609,8 @@ export const make = Effect.gen(function* () {
       const keptSaid =
         words === "" ? null : words.length <= STEP_SAID_KEPT ? words : stepSaidCut(words);
       yield* sql`
-        UPDATE workflow_steps SET result_json = ${full}, result_truncated = 0, said = ${keptSaid}
+        UPDATE workflow_steps
+        SET result_json = ${full}, result_completeness = 'complete', said = ${keptSaid}
         WHERE run_id = ${runId} AND name = ${name}
       `.pipe(Effect.orDie);
     }),
@@ -1890,7 +1891,7 @@ export const make = Effect.gen(function* () {
       return yield* sql<StepRow>`
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
-               s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.result_truncated, s.said,
+               s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.result_completeness, s.said,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me

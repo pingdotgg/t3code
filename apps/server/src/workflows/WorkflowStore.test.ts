@@ -21,8 +21,9 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
-import WorkflowStepResultTruncatedMigration from "../persistence/Migrations/148_WorkflowStepResultTruncated.ts";
+import WorkflowStepResultCompletenessMigration from "../persistence/Migrations/148_WorkflowStepResultCompleteness.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 const sender = { answeredBy: "t3 CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
@@ -49,7 +50,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
-        Effect.andThen(WorkflowStepResultTruncatedMigration),
+        Effect.andThen(WorkflowStepResultCompletenessMigration),
       ),
     );
     return yield* Effect.provide(
@@ -977,13 +978,13 @@ it.effect("keeps full structured and string step results past 8,000 chars while 
       assert.strictEqual(WorkflowStore.jsonValue(byName.get("string")!.result_json!), longString);
       assert.strictEqual(byName.get("at-8001")!.said, `${"s".repeat(7_998)}…`);
       for (const step of byName.values()) {
-        assert.strictEqual(Number(step.result_truncated), 0);
+        assert.strictEqual(step.result_completeness, "complete");
       }
     }),
   ),
 );
 
-it.effect("migration marks pre-existing clipped step results without flagging real strings", () =>
+it.effect("migration classifies legacy clipped, ambiguous grapheme-cut, and real string rows", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1005,17 +1006,24 @@ it.effect("migration marks pre-existing clipped step results without flagging re
         const legacyObject = JSON.stringify(`{"k":"${"x".repeat(7_994)}…`);
         // 4,000 emoji occupy > 8,000 UTF-16 units even though SQLite length() counts ~4,010 code points.
         const legacyEmoji = JSON.stringify(`{"k":"${"\u{1F600}".repeat(3_997)}…`);
+        // A multi-code-unit ZWJ grapheme cluster at 8,000 shrinks the legacy clipped preview to
+        // 7,999 UTF-16 units, indistinguishable from a legitimate legacy string of the same text.
+        const zwjSource = JSON.stringify({ k: `${"x".repeat(7_987)}👨‍👩‍👧‍👦done` });
+        const legacyZwjCut = JSON.stringify(`${graphemePrefix(zwjSource, 8_000)}…`);
         const exactObject = JSON.stringify({ k: "y".repeat(8_000 - '{"k":""}'.length) });
         const realStringAtBoundary = JSON.stringify(`${"z".repeat(7_997)}…`);
         const shortEllipsisString = JSON.stringify('{"not":"truncated"}…');
         assert.isAbove(legacyObject.length, 8_000);
         assert.isAbove(legacyEmoji.length, 8_000);
+        assert.strictEqual(zwjSource.length, 8_010);
+        assert.strictEqual(legacyZwjCut.length, 7_999);
         assert.strictEqual(exactObject.length, 8_000);
         assert.strictEqual(realStringAtBoundary.length, 8_000);
 
         for (const [name, resultJson] of [
           ["legacy-object", legacyObject],
           ["legacy-emoji", legacyEmoji],
+          ["legacy-zwj-cut", legacyZwjCut],
           ["exact-object", exactObject],
           ["real-string-boundary", realStringAtBoundary],
           ["short-ellipsis", shortEllipsisString],
@@ -1029,29 +1037,34 @@ it.effect("migration marks pre-existing clipped step results without flagging re
           `;
         }
 
-        yield* WorkflowStepResultTruncatedMigration;
+        yield* WorkflowStepResultCompletenessMigration;
 
         const rows = yield* sql<{
           readonly name: string;
           readonly result_json: string;
-          readonly result_truncated: number | bigint;
+          readonly result_completeness: string;
         }>`
-          SELECT name, result_json, result_truncated FROM workflow_steps
+          SELECT name, result_json, result_completeness FROM workflow_steps
           WHERE run_id = 'r-old' ORDER BY name
         `;
-        const truncatedByName = Object.fromEntries(
-          rows.map((row) => [row.name, Number(row.result_truncated)]),
+        const completenessByName = Object.fromEntries(
+          rows.map((row) => [row.name, row.result_completeness]),
         );
-        assert.deepStrictEqual(truncatedByName, {
-          "exact-object": 0,
-          "legacy-emoji": 1,
-          "legacy-object": 1,
-          "real-string-boundary": 0,
-          "short-ellipsis": 0,
+        assert.deepStrictEqual(completenessByName, {
+          "exact-object": "complete",
+          "legacy-emoji": "truncated",
+          "legacy-object": "truncated",
+          "legacy-zwj-cut": "unknown",
+          "real-string-boundary": "complete",
+          "short-ellipsis": "complete",
         });
         assert.strictEqual(
           rows.find((row) => row.name === "legacy-object")?.result_json,
           legacyObject,
+        );
+        assert.strictEqual(
+          rows.find((row) => row.name === "legacy-zwj-cut")?.result_json,
+          legacyZwjCut,
         );
       }),
       database,
