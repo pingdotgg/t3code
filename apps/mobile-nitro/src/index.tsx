@@ -56,13 +56,21 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
 // Start evaluating the app before the first React commit. Keep evaluation failures renderable.
-const appLoad = Promise.all([
-  import("./state/environments.ts"),
-  import("./state/registry.ts"),
-  import("./state/relaySessionRestore.ts"),
-  import("./state/threadList.ts"),
-  import("./state/threads.ts"),
-])
+// GT must be set up before any shared runtime code runs: client-runtime renders English error
+// text with gt-i18n's mSource, which throws until initializeGT(), and a connection layer that
+// throws while building leaves the catalog and T3 Connect empty. initializeGT needs the polyfills.
+const appLoad = import("./platform/intlPolyfills.ts")
+  .then(() => import("./i18n/messages.ts"))
+  .then(({ ensureGTInitialized }) => ensureGTInitialized())
+  .then(() =>
+    Promise.all([
+      import("./state/environments.ts"),
+      import("./state/registry.ts"),
+      import("./state/relaySessionRestore.ts"),
+      import("./state/threadList.ts"),
+      import("./state/threads.ts"),
+    ]),
+  )
   .then(
     async ([
       { environmentCatalog, environmentShell },
@@ -151,9 +159,6 @@ const appLoad = Promise.all([
       };
 
       try {
-        await import("./platform/intlPolyfills.ts");
-        const { ensureGTInitialized } = await import("./i18n/messages.ts");
-        await ensureGTInitialized();
         markStartupPhase("App import started");
         if (!cloudStarted && stopLiveListener === undefined) {
           // Empty or still-loading catalog: ensure cloud account starts promptly if no direct target claims priority.
