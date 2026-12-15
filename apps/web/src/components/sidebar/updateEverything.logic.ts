@@ -51,7 +51,10 @@ export interface RestartingMachine {
   readonly continuesThreads: boolean;
 }
 
-/** Restart recovery does not continue a run left waiting on the user; see restartContinuationBlockReason on the server. */
+/**
+ * Restart recovery does not continue a run blocked on an approval (restartContinuationBlockReason
+ * on the server). Questions stay counted: the shell shows link cards, which do not block, the same way.
+ */
 export function resumesAfterRestart(
   thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">,
 ): boolean {
@@ -59,6 +62,7 @@ export function resumesAfterRestart(
   return (
     request === null ||
     request.blocking === false ||
+    request.kind === "user_input" ||
     request.kind === "dynamic_tool_call" ||
     request.kind === "auth_refresh"
   );

@@ -333,12 +333,17 @@ describe("resolveRestoredRetry", () => {
 });
 
 describe("resumesAfterRestart", () => {
-  const request = (kind: "command" | "dynamic_tool_call", blocking?: boolean) => ({
+  const request = (
+    kind: "command" | "dynamic_tool_call" | "user_input",
+    blocking?: boolean,
+    userOnly?: boolean,
+  ) => ({
     pendingRuntimeRequest: {
       id: RuntimeRequestId.make("request-1"),
       kind,
       createdAt: DateTime.makeUnsafe(0),
       ...(blocking === undefined ? {} : { blocking }),
+      ...(userOnly === undefined ? {} : { userOnly }),
     },
   });
 
@@ -347,5 +352,7 @@ describe("resumesAfterRestart", () => {
     expect(resumesAfterRestart(request("command", true))).toBe(false);
     expect(resumesAfterRestart(request("command", false))).toBe(true);
     expect(resumesAfterRestart(request("dynamic_tool_call", true))).toBe(true);
+    // A link card looks like this and does not stop a continuation.
+    expect(resumesAfterRestart(request("user_input", true, true))).toBe(true);
   });
 });
