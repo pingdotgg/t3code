@@ -35,7 +35,6 @@ import type {
 import {
   type ContextMenuItem,
   type EnvironmentId,
-  type ProjectId,
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -1629,41 +1628,36 @@ export function sortScopedProjectsForSidebar<
   );
 }
 
+export interface ThreadGroupDestinationSpec {
+  readonly key: string;
+  readonly projectRef: ScopedProjectRef;
+  readonly projectLabel: string;
+  readonly balanced?: boolean;
+}
+
 export interface ThreadGroupDestination {
   readonly projectRef: ScopedProjectRef;
   readonly projectLabel: string;
-  /** The machine's name, when the destinations are on more than one machine. */
   readonly environmentLabel: string | null;
 }
 
-/**
- * Where "New thread in group" can start a thread: each project and machine that holds a member
- * of the group, in member order. `projectLabel` returns null where a thread cannot start: the
- * project is gone or archived, or its machine is offline, has Thread groups off, or does not
- * let this client start threads.
- */
 export function threadGroupDestinations(input: {
-  readonly members: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-  }>;
-  readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
+  readonly members: readonly ScopedProjectRef[];
+  readonly resolveDestination: (projectRef: ScopedProjectRef) => ThreadGroupDestinationSpec | null;
   readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
 }): ThreadGroupDestination[] {
-  const seen = new Set<string>();
-  const destinations: Array<Omit<ThreadGroupDestination, "environmentLabel">> = [];
+  const destinations = new Map<string, ThreadGroupDestinationSpec>();
+  const machines = new Set<EnvironmentId>();
   for (const { environmentId, projectId } of input.members) {
-    const key = `${environmentId}:${projectId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const projectRef = { environmentId, projectId };
-    const projectLabel = input.projectLabel(projectRef);
-    if (projectLabel !== null) destinations.push({ projectRef, projectLabel });
+    const destination = input.resolveDestination({ environmentId, projectId });
+    if (!destination || destinations.has(destination.key)) continue;
+    destinations.set(destination.key, destination);
+    if (!destination.balanced) machines.add(destination.projectRef.environmentId);
   }
-  const machines = new Set(destinations.map(({ projectRef }) => projectRef.environmentId));
-  return destinations.map((destination) => ({
-    ...destination,
+  return Array.from(destinations.values(), ({ projectRef, projectLabel, balanced }) => ({
+    projectRef,
+    projectLabel,
     environmentLabel:
-      machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
+      !balanced && machines.size > 1 ? input.environmentLabel(projectRef.environmentId) : null,
   }));
 }

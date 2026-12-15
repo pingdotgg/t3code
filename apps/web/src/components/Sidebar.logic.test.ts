@@ -38,7 +38,11 @@ import {
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  scopeThreadRef,
+  scopedProjectKey,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
@@ -713,19 +717,34 @@ describe("Working shelf (beta)", () => {
         const remote = EnvironmentId.make("remote");
         const offline = EnvironmentId.make("offline");
         const web = ProjectId.make("web");
-        const destinations = (members: ReadonlyArray<readonly [EnvironmentId, string]>) =>
+        const destinations = (
+          members: ReadonlyArray<readonly [EnvironmentId, string]>,
+          balancedProject?: ProjectId,
+        ) =>
           threadGroupDestinations({
             members: members.map(([environmentId, projectId]) => ({
               environmentId,
               projectId: ProjectId.make(projectId),
             })),
-            // The offline machine and the archived project take no new thread.
-            projectLabel: ({ environmentId, projectId }) =>
-              environmentId === offline || projectId === "archived" ? null : `Project ${projectId}`,
+            resolveDestination: (projectRef) => {
+              const { environmentId, projectId } = projectRef;
+              if (environmentId === offline || projectId === "archived") return null;
+              const balanced = projectId === balancedProject;
+              return {
+                key: balanced ? projectId : scopedProjectKey(projectRef),
+                projectRef,
+                projectLabel: `Project ${projectId}`,
+                balanced,
+              };
+            },
             environmentLabel: (environmentId) => `Machine ${environmentId}`,
           });
 
-        // One place to start: the menu item opens its draft with no submenu.
+        const localWeb = {
+          projectRef: { environmentId: local, projectId: web },
+          projectLabel: "Project web",
+          environmentLabel: null,
+        };
         expect(
           destinations([
             [local, "web"],
@@ -733,19 +752,24 @@ describe("Working shelf (beta)", () => {
             [offline, "web"],
             [local, "archived"],
           ]),
-        ).toEqual([
-          {
-            projectRef: { environmentId: local, projectId: web },
-            projectLabel: "Project web",
-            environmentLabel: null,
-          },
+        ).toEqual([localWeb]);
+        const copies = [
+          [local, "web"],
+          [remote, "web"],
+        ] as const;
+        expect(destinations(copies, web)).toEqual([localWeb]);
+        expect(destinations(copies).map((d) => d.environmentLabel)).toEqual([
+          "Machine local",
+          "Machine remote",
         ]);
         expect(
-          destinations([
-            [local, "web"],
-            [remote, "web"],
-          ]).map((destination) => `${destination.projectLabel} on ${destination.environmentLabel}`),
-        ).toEqual(["Project web on Machine local", "Project web on Machine remote"]);
+          destinations([...copies, [remote, "api"]], web).map((d) => d.environmentLabel),
+        ).toEqual([null, null]);
+        expect(
+          destinations([...copies, [remote, "api"], [local, "cli"]], web).map(
+            (d) => d.environmentLabel,
+          ),
+        ).toEqual([null, "Machine remote", "Machine local"]);
       });
 
       it("moves a group as one block, past another group and never into it", () => {

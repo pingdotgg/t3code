@@ -66,6 +66,7 @@ import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
+  scopedProjectKey,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
@@ -908,13 +909,15 @@ function useSidebarLookups() {
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
-  const projectDisplayNameByKey = new Map(
-    projectGroups.flatMap((group) =>
-      group.memberProjectRefs.map(
-        (project) => [`${project.environmentId}:${project.projectId}`, group.displayName] as const,
-      ),
-    ),
-  );
+  const projectDisplayNameByKey = new Map<string, string>();
+  const projectGroupByKey = new Map<string, SidebarProjectSnapshot>();
+  for (const group of projectGroups) {
+    for (const ref of group.memberProjectRefs) {
+      const key = scopedProjectKey(ref);
+      projectDisplayNameByKey.set(key, group.displayName);
+      projectGroupByKey.set(key, group);
+    }
+  }
   // Built from projects alone, not the sidebar's groups, which are rebuilt on every thread update
   // and would hand every row new arrays.
   const projectIconFallbacksByKey = new Map(
@@ -941,6 +944,7 @@ function useSidebarLookups() {
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
+    projectGroupByKey,
     projectIconFallbacksByKey,
   };
 }
@@ -1001,6 +1005,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
+    projectGroupByKey,
     projectIconFallbacksByKey,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
@@ -1082,6 +1087,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
+  const loadBalancingEnabled = useClientSettings((settings) => settings.loadBalancingEnabled);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
@@ -1484,6 +1490,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     outline.section === "pinned"
       ? (pinnedThreadsByGroup.get(outline.group.id) ?? EMPTY_THREADS)
       : outline.members;
+  const isEligibleGroupProjectRef = (projectRef: ScopedProjectRef) => {
+    const project = projectByKey.get(`${projectRef.environmentId}:${projectRef.projectId}`);
+    return (
+      project !== undefined &&
+      project.archivedAt == null &&
+      connectedEnvironmentIds.includes(projectRef.environmentId) &&
+      readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
+      readEnvironmentScope(projectRef.environmentId, AuthOrchestrationOperateScope)
+    );
+  };
+  const resolveGroupDestination = (projectRef: ScopedProjectRef) => {
+    const key = `${projectRef.environmentId}:${projectRef.projectId}` as const;
+    const projectGroup = loadBalancingEnabled ? projectGroupByKey.get(key) : undefined;
+    if (projectGroup && !projectGroup.isScratch) {
+      const eligibleRefs = projectGroup.memberProjectRefs.filter(isEligibleGroupProjectRef);
+      const chosenRef =
+        eligibleRefs.find((ref) => scopedProjectKey(ref) === key) ?? eligibleRefs[0];
+      if (!chosenRef) return null;
+      return {
+        key: projectGroup.projectKey,
+        projectRef: chosenRef,
+        projectLabel: projectGroup.displayName,
+        balanced: new Set(eligibleRefs.map((ref) => ref.environmentId)).size > 1,
+      };
+    }
+    const project = projectByKey.get(key);
+    if (!project || !isEligibleGroupProjectRef(projectRef)) return null;
+    return {
+      key,
+      projectRef,
+      projectLabel: projectDisplayNameByKey.get(key) ?? project.title,
+      balanced: false,
+    };
+  };
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
@@ -4084,21 +4124,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 members: threads.filter(
                                   (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                                 ),
-                                projectLabel: (projectRef) => {
-                                  const key =
-                                    `${projectRef.environmentId}:${projectRef.projectId}` as const;
-                                  const project = projectByKey.get(key);
-                                  return project &&
-                                    project.archivedAt == null &&
-                                    connectedEnvironmentIds.includes(projectRef.environmentId) &&
-                                    readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
-                                    readEnvironmentScope(
-                                      projectRef.environmentId,
-                                      AuthOrchestrationOperateScope,
-                                    )
-                                    ? (projectDisplayNameByKey.get(key) ?? project.title)
-                                    : null;
-                                },
+                                resolveDestination: resolveGroupDestination,
                                 environmentLabel: (environmentId) =>
                                   environmentLabelById.get(environmentId) ?? null,
                               })
