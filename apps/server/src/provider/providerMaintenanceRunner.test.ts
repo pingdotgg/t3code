@@ -389,8 +389,10 @@ describe("providerMaintenanceRunner", () => {
       );
       yield* sweep;
       yield* settings.updateSettings({ autoUpdateProviders: true, providerUpdateDelayHours: 24 });
-      // Each pass reads the same file with no shared memory.
+      // A background probe already found the release while another server was busy.
+      yield* Ref.set(otherServerBusy, true);
       yield* sweep;
+      yield* Ref.set(otherServerBusy, false);
       yield* TestClock.adjust("12 hours");
       yield* sweep;
       assert.deepStrictEqual(installed, []);
@@ -408,6 +410,18 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, []);
 
       yield* Ref.set(otherServerBusy, false);
+      // A failed atomic write must not leave an uncounted install behind.
+      const fs = yield* FileSystem.FileSystem;
+      const cannotCommit = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) => fs.rename(from, to === filePath ? filePath + "/missing" : to),
+      });
+      const failedSave = yield* sweep.pipe(
+        Effect.provideService(FileSystem.FileSystem, cannotCommit),
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(failedSave));
+      assert.deepStrictEqual(installed, []);
       yield* sweep;
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
