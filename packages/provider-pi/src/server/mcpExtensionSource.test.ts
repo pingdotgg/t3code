@@ -135,6 +135,20 @@ describe("Pi orchestration prompt section", () => {
     assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
+
+  it("routes same-provider subagents to delegate_task when Pi has no native subagent tool", async () => {
+    const bridge = await loadMcpBridge();
+    const sections: Record<string, string> = {};
+    await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(sections.t3_code_orchestration, "use your native tool");
+    assert.include(
+      sections.t3_code_orchestration,
+      "Use `delegate_task` for subagents, including when the child uses your provider and model.",
+    );
+  });
 });
 
 describe("Pi image media types", () => {
