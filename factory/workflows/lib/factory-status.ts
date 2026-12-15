@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 
 import { ciFromStatusCheckRollup, deriveMergeQueue, parseLatestGateComment } from "./pr-gates.ts";
 import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
+import { deriveJobCrew, deriveJobProject, deriveJobRunKey, deriveJobSeat } from "./job-facts.ts";
 
 export const MAX_STATUS_BYTES = 64 * 1024;
 export const PROBE_EVERY_MS = 15 * 60_000;
@@ -226,6 +227,9 @@ const agentRow = (row: Row, projects: ReadonlyArray<FactoryProject>) => ({
 export interface RawWorker extends WorkerRow {
   readonly dispatchId?: unknown;
   readonly runId?: unknown;
+  readonly title?: unknown;
+  readonly displayName?: unknown;
+  readonly agentId?: unknown;
   readonly workerState?: unknown;
   readonly resource?: { readonly worktreeId?: unknown } | null | undefined;
   readonly projection?:
@@ -263,6 +267,15 @@ const workerRow = (
   now: number,
 ) => {
   const { projection } = row;
+  const listed = worktrees.get(projection?.workspace?.id ?? row.resource?.worktreeId);
+  const path = projection?.workspace?.id ?? row.resource?.worktreeId;
+  const place = placeOf(path, worktrees, projects);
+  const providerId = projection?.provider?.id;
+  const modelId = projection?.provider?.model;
+  const crew = deriveJobCrew(providerId, modelId) ?? deriveJobCrew(row.agentId, modelId);
+  const project =
+    place.project ?? deriveJobProject(projection?.workspace?.id ?? listed?.worktree, projects);
+  const seat = deriveJobSeat(row.title ?? row.displayName ?? listed?.displayName);
   const categories = projection?.attention?.categories;
   const attention = (Array.isArray(categories) ? categories : [])
     .filter((word) => !DESCRIPTIVE.includes(word))
@@ -275,6 +288,7 @@ const workerRow = (
   const updatedAt = instant(
     projection?.stage?.modelWait?.since ?? projection?.evidence?.lastObservedAt ?? 0,
   );
+  const runKey = deriveJobRunKey(row.runId);
   return {
     key: keyOf(row.dispatchId),
     state: scrub(row.workerState, 40),
@@ -282,10 +296,13 @@ const workerRow = (
     liveness,
     flag: workerFlag(stage, liveness, projection?.liveness?.reason, updatedAt, now),
     attention,
-    ...placeOf(projection?.workspace?.id ?? row.resource?.worktreeId, worktrees, projects),
-    crew: orNull(scrub(projection?.provider?.id, 40)),
-    model: orNull(scrub(projection?.provider?.model, 80)),
-    ...(typeof row.runId === "string" ? { runKey: keyOf(row.runId) } : {}),
+    project,
+    worktree: place.worktree,
+    ...(place.branch === undefined ? {} : { branch: place.branch }),
+    crew,
+    model: orNull(scrub(modelId, 80)),
+    ...(runKey === null ? {} : { runKey }),
+    ...(seat === null ? {} : { seat }),
     ...(updatedAt === 0 ? {} : { updatedAt }),
   };
 };
