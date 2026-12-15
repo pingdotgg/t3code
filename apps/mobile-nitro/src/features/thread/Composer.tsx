@@ -12,6 +12,7 @@ import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
+  FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -53,6 +54,7 @@ import {
   type ComposerTrigger,
   detectComposerTrigger,
   isClearComposerCommand,
+  isForkComposerCommand,
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
@@ -1006,13 +1008,14 @@ export const Composer = memo(function Composer(props: {
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
-  // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
+  // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
     holdsOnlyText: attachments.length === 0,
     sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
     usageLimits: local.offersUsageLimits,
     codexFeedback: local.codexFeedback && !redirectsApproval,
+    fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
   const presentation = resolveComposerSendPresentation(
@@ -1074,6 +1077,20 @@ export const Composer = memo(function Composer(props: {
     if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
       clearDraft();
       setUsageOpenedAt(Date.now());
+      return;
+    }
+    if (
+      local.handlesFork &&
+      sending.length === 0 &&
+      records.length === 0 &&
+      isForkComposerCommand(text)
+    ) {
+      if (!local.forkLatest) {
+        setError(m(FORK_UNAVAILABLE));
+        return;
+      }
+      clearDraft();
+      local.forkLatest();
       return;
     }
     const sideChat = threadCommand ? parseSideChatCommand(text) : null;

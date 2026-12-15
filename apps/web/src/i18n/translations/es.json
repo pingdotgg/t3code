@@ -3153,6 +3153,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
+  "e1ab36b38fcf0d73": "No hay ninguna respuesta desde la que bifurcar.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -11500,6 +11501,7 @@
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
+  "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
   "cdba0f49a3696806": "Iniciar una sesión nueva; los mensajes anteriores siguen visibles",
   "5b64e8bec77304dd": "Ejecutar comando del proveedor",
   "e9be2b28ba668425": ["Skill de ", ["scope"]],

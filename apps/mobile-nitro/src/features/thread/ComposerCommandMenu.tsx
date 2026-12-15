@@ -115,7 +115,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command: "side" | "btw" | "clear" | "fork" | "usage";
       readonly label: string;
       readonly description: string;
     }
@@ -284,7 +284,7 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (command: "side" | "btw" | "clear" | "fork" | "usage", description: string) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -300,6 +300,9 @@ function slashItems(input: {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
+  if (input.atPromptStart && input.local.forkLatest) {
+    local("fork", resolve(msg("Fork from the last response")));
+  }
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
@@ -312,6 +315,7 @@ function slashItems(input: {
     for (const command of commands) {
       const name = command.name.toLowerCase();
       if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+      if (name === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -904,6 +908,7 @@ function MenuPopover(props: {
     }
     props.onEdit(trigger, replacementFor(item));
     if (item.type === "model-picker") openModelPicker(props.threadRef);
+    if (item.type === "command" && item.command === "fork") props.local.forkLatest?.();
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);
     }

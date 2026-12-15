@@ -32,6 +32,7 @@ import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
+import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
@@ -48,7 +49,7 @@ const SHELL_WAIT_MS = 2_000;
 
 /**
  * The composer's own commands for a thread, as apps/mobile's composer state offers them: `/side`,
- * `/clear`, `/usage`, Codex's `/feedback` and whether `/compact` has anything to compact.
+ * `/fork`, `/clear`, `/usage`, Codex's `/feedback` and whether `/compact` has anything to compact.
  */
 export function useComposerLocalCommands(
   threadRef: ScopedThreadRef,
@@ -71,6 +72,15 @@ export function useComposerLocalCommands(
   );
   // Saving a queued message's edit keeps `/clear` and `/usage-limits` as its text.
   const editingQueuedMessage = useQueuedRunEdit(hasThread ? threadRef : null) !== null;
+  const pending = useAtomValue(
+    hasThread ? environmentThreadDetails.pendingRequestsAtom(threadRef) : NO_SHELL,
+  );
+  const handlesFork =
+    !editingQueuedMessage && !pending?.approvals.length && !pending?.userInputs.length;
+  const forkTarget = useAtomValue(
+    environmentThreadDetails.latestForkTargetAtom(hasThread && handlesFork ? threadRef : null),
+  );
+  const { fork } = useForkFromRun(threadRef);
   const config = picks.config;
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
@@ -94,6 +104,8 @@ export function useComposerLocalCommands(
     modelSelection: picks.selection,
     runtimeMode: picks.runtimeMode,
     sideChatUnavailableReason,
+    handlesFork,
+    forkLatest: forkTarget ? () => void fork(forkTarget) : undefined,
     offersFreshSession:
       hasThread &&
       !editingQueuedMessage &&

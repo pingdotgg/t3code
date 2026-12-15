@@ -3553,6 +3553,7 @@
   "4dd0ee6dfdf759be": "Trocar modelo",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
+  "18617c48ad63b6fb": "Criar fork a partir da última resposta",
   "1569c234ac53787a": "Iniciar uma sessão nova",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
@@ -7640,6 +7641,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "e1ab36b38fcf0d73": "Nenhuma resposta disponível para criar um fork.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
   "faf9a54c3da0cfa0": "Hub de dispositivos",
