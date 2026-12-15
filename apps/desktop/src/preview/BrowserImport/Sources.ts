@@ -480,19 +480,27 @@ const listSafariProfiles = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const library = context.path.dirname(root);
   const metadata = context.path.join(library, "Safari", "SafariTabs.db");
-  const declared = yield* Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    return yield* decodeSafariProfiles(
-      yield* sql`
+  const canReadMetadata =
+    (yield* databaseFileExists(metadata)) &&
+    (yield* fileSystem.access(metadata, { readable: true }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    ));
+  const declared = canReadMetadata
+    ? yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* decodeSafariProfiles(
+          yield* sql`
       select title, external_uuid from bookmarks
       where parent = 0 and type = 1 and subtype = 2 and deleted = 0
       order by order_index
     `,
-    );
-  }).pipe(
-    Effect.provide(NodeSqliteClient.layer({ filename: metadata, readonly: true })),
-    Effect.orElseSucceed(() => []),
-  );
+        );
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: metadata, readonly: true })),
+        Effect.orElseSucceed(() => []),
+      )
+    : [];
   const defaultProfile = declared.find((profile) => profile.external_uuid === "DefaultProfile");
   const profiles: Array<BrowserImportSourceProfile> = [
     {

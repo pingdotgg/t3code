@@ -406,9 +406,31 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
       ),
   );
 
-  const issueRemotes = yield* Cache.makeWith(readProviderRemotes, {
+  const readIssueRemotes = Effect.fn("SourceControlProviderRegistry.readIssueRemotes")(
+    (cwd: string) =>
+      Effect.gen(function* () {
+        const handle = yield* vcsRegistry.detect({ cwd });
+        if (handle === null) return null;
+        const remotes = yield* handle.driver.listRemotes(cwd);
+        return remotes.remotes;
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SourceControlProviderError({
+              provider: SourceControlProviderKind.make("unknown"),
+              operation: "detectProvider",
+              cwd,
+              detail: "Failed to detect source control provider.",
+              cause,
+            }),
+        ),
+      ),
+  );
+
+  const issueRemotes = yield* Cache.makeWith(readIssueRemotes, {
     capacity: PROVIDER_DETECTION_CACHE_CAPACITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? PROVIDER_DETECTION_CACHE_TTL : Duration.zero),
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && exit.value !== null ? PROVIDER_DETECTION_CACHE_TTL : Duration.zero,
   });
   const detectIssueContext = Effect.fn("SourceControlProviderRegistry.detectIssueContext")(
     function* (
@@ -418,6 +440,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     ) {
       if (refresh) yield* Cache.invalidate(issueRemotes, cwd);
       const remotes = yield* Cache.get(issueRemotes, cwd);
+      if (remotes === null) return null;
       const selected = selectRequirementRemote(remotes);
       if (!selected) return null;
       const context =

@@ -106,6 +106,7 @@ function makeRegistry(input: {
     readonly name: string;
     readonly url: string;
   }>;
+  readonly isRepository?: () => boolean;
   readonly discovery?: ReadonlyArray<SourceControlProviderDiscoverySpec>;
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly readConfigValue?: SourceControlHost.SourceControlHost["Service"]["git"]["readConfigValue"];
@@ -126,6 +127,20 @@ function makeRegistry(input: {
         },
       }),
   } satisfies Partial<VcsDriver.VcsDriver["Service"]>;
+  const vcsHandle = {
+    kind: "git" as const,
+    repository: {
+      kind: "git" as const,
+      rootPath: "/repo",
+      metadataPath: null,
+      freshness: {
+        source: "live-local" as const,
+        observedAt: TEST_EPOCH,
+        expiresAt: Option.none(),
+      },
+    },
+    driver: driver as unknown as VcsDriver.VcsDriver["Service"],
+  };
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
   return SourceControlProviderRegistry.makeWithProviders(
@@ -149,21 +164,8 @@ function makeRegistry(input: {
     Effect.provide(
       Layer.mergeAll(
         Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-          resolve: () =>
-            Effect.succeed({
-              kind: "git",
-              repository: {
-                kind: "git",
-                rootPath: "/repo",
-                metadataPath: null,
-                freshness: {
-                  source: "live-local" as const,
-                  observedAt: TEST_EPOCH,
-                  expiresAt: Option.none(),
-                },
-              },
-              driver: driver as unknown as VcsDriver.VcsDriver["Service"],
-            }),
+          detect: () => Effect.succeed(input.isRepository?.() === false ? null : vcsHandle),
+          resolve: () => Effect.succeed(vcsHandle),
         }),
         TestSourceControlHost.layer({
           ...(input.readConfigValue === undefined
@@ -380,6 +382,27 @@ it.effect("uses a grouping hint only for the selected issue remote", () =>
     remotes.splice(1);
     expect((yield* lookup).context).toEqual(issueRemoteHint);
   }),
+);
+
+it.effect(
+  "treats a non-repository directory as having no issue remote without caching the absence",
+  () =>
+    Effect.gen(function* () {
+      let isRepository = false;
+      const registry = yield* makeRegistry({
+        remotes: [{ name: "origin", url: "https://github.com/team/project.git" }],
+        isRepository: () => isRepository,
+      });
+
+      const missing = yield* registry.resolveHandle({ cwd: "/folder", issueRemoteHint: null });
+      assert.isNull(missing.context);
+      assert.strictEqual(missing.provider.kind, "unknown");
+
+      isRepository = true;
+      const initialized = yield* registry.resolveHandle({ cwd: "/folder", issueRemoteHint: null });
+      assert.strictEqual(initialized.provider.kind, "github");
+      assert.strictEqual(initialized.context?.remoteUrl, "https://github.com/team/project.git");
+    }),
 );
 
 it.effect(
