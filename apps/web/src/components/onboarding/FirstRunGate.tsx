@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 import {
   ensureClientSettingsHydrated,
@@ -17,6 +17,7 @@ import {
   resolveFirstRunDecision,
   resolveHostedFirstRunDecision,
   transitionFirstRunGateState,
+  type FirstRunDecision,
   type FirstRunGateState,
 } from "../../onboarding/firstRun.logic";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "../../state/entities";
@@ -60,10 +61,48 @@ const threadCountAtom = Atom.make(
   (get) => get(environmentThreadShells.threadShellsAtom).length,
 ).pipe(Atom.withLabel("web-onboarding-thread-count"));
 
-const soleThreadAtom = Atom.make((get) => {
+interface SoleFirstRunThread {
+  readonly id: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+  readonly latestRun: boolean | null;
+  readonly latestUserMessageAt: string | null;
+  readonly runtime: boolean | null;
+}
+
+const soleThreadAtom = Atom.make((get): SoleFirstRunThread | null => {
   const threads = get(environmentThreadShells.threadShellsAtom);
-  return threads.length === 1 ? threads[0]! : null;
-}).pipe(Atom.withLabel("web-onboarding-sole-thread"));
+  if (threads.length !== 1) return null;
+  const thread = threads[0]!;
+  return {
+    id: thread.id,
+    projectId: thread.projectId,
+    environmentId: thread.environmentId,
+    latestRun: thread.latestRun === null ? null : true,
+    latestUserMessageAt: thread.latestUserMessageAt === null ? null : "",
+    runtime: thread.runtime === null ? null : true,
+  };
+}).pipe(
+  Atom.withEquality(
+    (previous: SoleFirstRunThread | null, next: SoleFirstRunThread | null) =>
+      previous === next ||
+      (previous !== null &&
+        next !== null &&
+        previous.id === next.id &&
+        previous.projectId === next.projectId &&
+        previous.environmentId === next.environmentId &&
+        previous.latestRun === next.latestRun &&
+        previous.latestUserMessageAt === next.latestUserMessageAt &&
+        previous.runtime === next.runtime),
+  ),
+  Atom.withLabel("web-onboarding-sole-thread"),
+);
+
+interface PendingFirstRunView {
+  readonly decision: FirstRunDecision;
+  readonly stalled: boolean;
+  readonly wizardOwnsRoute: boolean;
+}
 
 export function FirstRunGate({
   enabled,
@@ -74,11 +113,66 @@ export function FirstRunGate({
   readonly hostedStatic: boolean;
   readonly children: React.ReactNode;
 }) {
-  const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
   const hydrationStatus = useClientSettingsHydrationStatus();
   const hydrated = hydrationStatus === "ready";
   const onboardingCompletedAt = useClientSettings((settings) => settings.onboardingCompletedAt);
+  const settingsReadFailed = hydrationStatus === "failed" || hydrationStatus === "retrying";
+  const bypass =
+    (!enabled && !hostedStatic) ||
+    (hostedStatic && hydrated) ||
+    (hydrated && onboardingCompletedAt !== null);
+
+  const [pendingView, setPendingView] = useState<PendingFirstRunView>(() => ({
+    decision: bypass ? "app" : "pending",
+    stalled: false,
+    wizardOwnsRoute: false,
+  }));
+
+  const decision = bypass ? "app" : pendingView.decision;
+  const showChildren =
+    !settingsReadFailed &&
+    (decision === "app" || (decision === "wizard" && !pendingView.wizardOwnsRoute));
+
+  return (
+    <>
+      {!bypass && !settingsReadFailed ? (
+        <FirstRunGateMonitor
+          enabled={enabled}
+          hostedStatic={hostedStatic}
+          hydrated={hydrated}
+          onboardingCompletedAt={onboardingCompletedAt}
+          initialDecision={pendingView.decision}
+          onViewChange={setPendingView}
+        />
+      ) : null}
+      {settingsReadFailed ? (
+        <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />
+      ) : showChildren ? (
+        children
+      ) : pendingView.stalled ? (
+        <FirstRunRecovery reason="connection" />
+      ) : null}
+    </>
+  );
+}
+
+function FirstRunGateMonitor({
+  enabled,
+  hostedStatic,
+  hydrated,
+  onboardingCompletedAt,
+  initialDecision,
+  onViewChange,
+}: {
+  readonly enabled: boolean;
+  readonly hostedStatic: boolean;
+  readonly hydrated: boolean;
+  readonly onboardingCompletedAt: string | null;
+  readonly initialDecision: FirstRunDecision;
+  readonly onViewChange: (updater: (current: PendingFirstRunView) => PendingFirstRunView) => void;
+}) {
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const { isReady: environmentCatalogReady } = useEnvironments();
   const projects = useProjects();
@@ -88,15 +182,11 @@ export function FirstRunGate({
   const serverWelcome = useAtomValue(primaryServerWelcomeAtom);
   const primaryShellLive = useAtomValue(primaryShellLiveAtom);
   const workspaceEvidenceLive = useAtomValue(workspaceEvidenceLiveAtom);
-  const [gateState, setGateState] = useState<FirstRunGateState>(() => ({
-    decision:
-      (!enabled && !hostedStatic) || (hydrated && onboardingCompletedAt !== null)
-        ? "app"
-        : "pending",
+  const [gateState, setGateState] = useState<FirstRunGateState>({
+    decision: initialDecision,
     stalled: false,
-  }));
+  });
   const { decision, stalled } = gateState;
-  const settingsReadFailed = hydrationStatus === "failed" || hydrationStatus === "retrying";
   // The server's sole cwd-bootstrap project/thread still counts as fresh so npx t3 users see onboarding.
   const serverCwd = serverConfig?.cwd ?? null;
   const primaryEnvironmentId = serverConfig?.environment.environmentId ?? null;
@@ -169,16 +259,18 @@ export function FirstRunGate({
     }
   }, [decision, navigate, wizardOwnsRoute]);
 
-  if (settingsReadFailed) {
-    return <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />;
-  }
-  if (decision === "wizard" && !wizardOwnsRoute) {
-    return children;
-  }
-  if (decision !== "app") {
-    return stalled ? <FirstRunRecovery reason="connection" /> : null;
-  }
-  return children;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes unresolved first-run gate state from the mount-scoped monitor without remounting app children
+  useLayoutEffect(() => {
+    onViewChange((current) =>
+      current.decision === decision &&
+      current.stalled === stalled &&
+      current.wizardOwnsRoute === wizardOwnsRoute
+        ? current
+        : { decision, stalled, wizardOwnsRoute },
+    );
+  }, [decision, onViewChange, stalled, wizardOwnsRoute]);
+
+  return null;
 }
 
 function FirstRunRecovery({
