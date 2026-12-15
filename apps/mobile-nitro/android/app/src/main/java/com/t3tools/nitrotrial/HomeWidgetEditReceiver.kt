@@ -27,12 +27,12 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
             ACTION_TOGGLE -> {
               val item = intent.getIntExtra(EXTRA_ITEM, -1).takeIf { it >= 0 } ?: return@update
               val items = entry.optJSONObject("items") ?: JSONObject()
-              items.put(
-                "$element.$item",
-                JSONObject()
-                  .put("text", name)
-                  .put("done", intent.getBooleanExtra(EXTRA_VALUE, false)),
-              )
+              // A second tap before the widget redraws carries the same rendered value; flip the
+              // pending one instead, as the counter steps from its pending value.
+              val pending = items.optJSONObject("$element.$item")?.takeIf { it.optString("text") == name }
+              val done = pending?.let { !it.optBoolean("done") }
+                ?: intent.getBooleanExtra(EXTRA_VALUE, false)
+              items.put("$element.$item", JSONObject().put("text", name).put("done", done))
               entry.put("items", items)
             }
             ACTION_COUNTER -> {

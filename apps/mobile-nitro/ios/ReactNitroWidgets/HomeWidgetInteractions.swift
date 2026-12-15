@@ -117,7 +117,9 @@ struct ToggleHomeWidgetItemIntent: AppIntent {
 
   func perform() async throws -> some IntentResult {
     HomeWidgetEditStore.update(key: key) {
-      $0.items["\(element).\(item)"] = .init(text: text, done: done)
+      // A second tap before the widget redraws carries the same value; flip the pending one.
+      let pending = $0.done(element: element, item: item, text: text)
+      $0.items["\(element).\(item)"] = .init(text: text, done: pending.map { !$0 } ?? done)
     }
     WidgetCenter.shared.reloadTimelines(ofKind: HomeWidgetStore.kind)
     return .result()
