@@ -1944,7 +1944,7 @@ export function rankSearchGroups<G, T, M extends SearchGroupMatch>(
     let hasStrong = false;
     const matchedGroups: Array<{
       readonly group: G;
-      readonly items: ReadonlyArray<RankedSearchItem<T, M>>;
+      readonly items: Array<IndexedRankedSearchItem<T, M>>;
       readonly best: number;
       readonly order: number;
     }> = [];
@@ -1980,13 +1980,7 @@ export function rankSearchGroups<G, T, M extends SearchGroupMatch>(
         }
       }
       if (best < 0) continue;
-      kept.sort(compareIndexedSearchItems);
-      matchedGroups.push({
-        group,
-        items: kept.map(({ item, match }) => ({ item, match })),
-        best,
-        order: groupIndex,
-      });
+      matchedGroups.push({ group, items: kept, best, order: groupIndex });
     }
 
     return { hasStrong, matchedGroups };
@@ -1996,8 +1990,12 @@ export function rankSearchGroups<G, T, M extends SearchGroupMatch>(
   if (!result.hasStrong) {
     result = rank(true);
   }
+  // Sort only the pass that wins: the typo fallback discards the first one.
   result.matchedGroups.sort((left, right) => right.best - left.best || left.order - right.order);
-  return result.matchedGroups.map(({ group, items }) => ({ group, ranked: items }));
+  return result.matchedGroups.map(({ group, items }) => ({
+    group,
+    ranked: items.sort(compareIndexedSearchItems).map(({ item, match }) => ({ item, match })),
+  }));
 }
 
 /** `rankSearchGroups` for a single list. */
