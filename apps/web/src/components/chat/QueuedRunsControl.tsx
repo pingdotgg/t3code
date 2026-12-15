@@ -74,6 +74,7 @@ const QUEUE_VISIBLE_ROWS = 3;
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
   editLatest: (repeat: boolean) => boolean;
+  hasQueued: () => boolean;
 }
 
 type ThreadQueueProjection = Parameters<typeof deriveThreadQueueWorkflowState>[0];
@@ -225,6 +226,7 @@ export function QueuedRunsControl({
   };
 
   useImperativeHandle(ref, () => ({
+    hasQueued: () => queued.length > 0 || optimisticQueued.length > 0,
     steerNext(repeat) {
       const next = queued[0];
       if (!next) return optimisticQueued.length > 0;

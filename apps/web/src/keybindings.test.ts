@@ -287,6 +287,34 @@ describe("thread navigation helpers", () => {
       ),
     );
   });
+
+  it("gives Option+Up/Down to threads, the queued message, or Messaging, never two at once", () => {
+    const resolve = (key: "ArrowUp" | "ArrowDown", context: Record<string, boolean>) =>
+      resolveShortcutCommand(event({ key, altKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { editableFocus: false, ...context },
+      });
+    const composer = { composerFocus: true, editableFocus: true };
+
+    assert.strictEqual(resolve("ArrowUp", {}), "thread.previous");
+    assert.strictEqual(resolve("ArrowDown", {}), "thread.next");
+    assert.strictEqual(resolve("ArrowUp", { hasQueuedMessage: true }), "thread.previous");
+    assert.strictEqual(resolve("ArrowUp", composer), "thread.previous");
+    assert.strictEqual(resolve("ArrowDown", composer), "thread.next");
+    assert.strictEqual(
+      resolve("ArrowUp", { ...composer, hasQueuedMessage: true }),
+      "thread.editQueuedMessage",
+    );
+    assert.strictEqual(
+      resolve("ArrowDown", { ...composer, hasQueuedMessage: true }),
+      "thread.next",
+    );
+    // Text fields and the terminal keep the keys for the caret.
+    assert.isNull(resolve("ArrowUp", { editableFocus: true }));
+    assert.isNull(resolve("ArrowDown", { terminalFocus: true }));
+    assert.strictEqual(resolve("ArrowUp", { messagingFocus: true }), "messaging.previous");
+    assert.strictEqual(resolve("ArrowDown", { messagingFocus: true }), "messaging.next");
+  });
 });
 
 describe("bracket shortcuts on Japanese (JIS) keyboards", () => {

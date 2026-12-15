@@ -59,6 +59,10 @@ type WhenToken =
   | { type: "lparen" }
   | { type: "rparen" };
 
+// Text fields and the terminal keep Option+arrows for the caret; Messaging uses them for its list.
+const ALT_ARROW_THREAD_TRAVERSAL_WHEN =
+  "!messagingFocus && !terminalFocus && (!editableFocus || composerFocus)";
+
 export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+b", command: "sidebar.toggle" },
   { key: "f6", command: "workspace.focusNext" },
@@ -137,9 +141,28 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+0", command: "split.balance", when: "!terminalFocus && splitViewActive" },
   { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
-  { key: "alt+arrowup", command: "messaging.previous", when: "!composerFocus && !terminalFocus" },
-  { key: "alt+arrowdown", command: "messaging.next", when: "!composerFocus && !terminalFocus" },
-  { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
+  {
+    key: "alt+arrowup",
+    command: "messaging.previous",
+    when: "messagingFocus && !composerFocus && !terminalFocus",
+  },
+  {
+    key: "alt+arrowdown",
+    command: "messaging.next",
+    when: "messagingFocus && !composerFocus && !terminalFocus",
+  },
+  // In the composer, Option+Up edits the last queued message when there is one.
+  {
+    key: "alt+arrowup",
+    command: "thread.previous",
+    when: `${ALT_ARROW_THREAD_TRAVERSAL_WHEN} && (!composerFocus || !hasQueuedMessage)`,
+  },
+  { key: "alt+arrowdown", command: "thread.next", when: ALT_ARROW_THREAD_TRAVERSAL_WHEN },
+  {
+    key: "alt+arrowup",
+    command: "thread.editQueuedMessage",
+    when: "composerFocus && hasQueuedMessage",
+  },
   { key: "mod+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
   {
     key: "mod+enter",

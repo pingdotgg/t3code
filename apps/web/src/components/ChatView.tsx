@@ -169,6 +169,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { registerActiveChatShortcutContext } from "../activeChatShortcutContext";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { SplitViewActiveContext, WorkspacePaneContext } from "./split/splitViewContext";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
@@ -3220,6 +3221,7 @@ export default function ChatView(props: ChatViewProps) {
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
+      hasQueuedMessage: routeKind !== "draft" && queuedRunsControlRef.current?.hasQueued() === true,
       turnRunning: phase === "running" || phase === "connecting",
       // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
       composerEmpty:
@@ -3236,6 +3238,14 @@ export default function ChatView(props: ChatViewProps) {
     };
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets the sidebar's thread traversal, which hears keys first, read this chat's composer and queue
+  useEffect(() => {
+    if (embedded || backgroundThread) return;
+    return registerActiveChatShortcutContext(() => {
+      const { composerFocus, hasQueuedMessage } = getShortcutContextStable();
+      return { composerFocus, hasQueuedMessage };
+    });
+  }, [backgroundThread, embedded, getShortcutContextStable]);
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
@@ -3687,7 +3697,7 @@ export default function ChatView(props: ChatViewProps) {
           ref={queuedRunsControlRef}
           steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
+            context: { composerFocus: true, hasQueuedMessage: true },
           })}
           environmentId={activeThread.environmentId}
           threadId={activeThread.id}
