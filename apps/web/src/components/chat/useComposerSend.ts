@@ -1,5 +1,6 @@
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
+import type { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
@@ -325,6 +326,8 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
+  /** Links a draft's issue to its thread on first send; best effort, failures only logged. */
+  readonly linkDraftIssue: (threadRef: ScopedThreadRef, issue: DraftLinkedIssue) => void;
 }
 
 /**
@@ -410,6 +413,7 @@ export function useComposerSend(input: ComposerSendInput) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    linkDraftIssue,
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const handleNewThread = useNewThreadHandler();
@@ -442,6 +446,7 @@ export function useComposerSend(input: ComposerSendInput) {
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
+    linkDraftIssue,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
@@ -1553,6 +1558,19 @@ export function useComposerSend(input: ComposerSendInput) {
     const sentDraftThreadRef = isLocalDraftThread
       ? scopeThreadRef(environmentId, threadIdForSend)
       : null;
+    // Capture draft link metadata before clearing the composer or awaiting uploads so edits made
+    // while attachments upload cannot retarget this send; the draft stays intact for retries.
+    const draftSessionAtSend =
+      isLocalDraftThread && draftId !== null
+        ? useComposerDraftStore.getState().getDraftSession(draftId)
+        : null;
+    const checkoutPullRequestUrl = checkoutPullRequestUrlToLink(draftSessionAtSend);
+    const draftLinkedIssue =
+      draftSessionAtSend?.linkedIssue !== undefined &&
+      draftSessionAtSend.environmentId === environmentId &&
+      draftSessionAtSend.linkedIssue.projectId === activeProject.id
+        ? draftSessionAtSend.linkedIssue
+        : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget);
@@ -1672,13 +1690,6 @@ export function useComposerSend(input: ComposerSendInput) {
         submissionIntent === "background" && isLocalDraftThread
           ? scopeThreadRef(environmentId, threadIdForSend)
           : null;
-      // Read the live session, not the render snapshot: the draft is finalized away once the
-      // thread exists.
-      const checkoutPullRequestUrl = isLocalDraftThread
-        ? checkoutPullRequestUrlToLink(
-            draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
-          )
-        : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
       const finishProjectCheck =
         baseBranchForWorktree === undefined && !sendQueuesBehindSetup && isCurrentRouteThread()
@@ -1753,6 +1764,9 @@ export function useComposerSend(input: ComposerSendInput) {
             scopeThreadRef(environmentId, threadIdForSend),
             checkoutPullRequestUrl,
           );
+        }
+        if (draftLinkedIssue) {
+          linkDraftIssue(scopeThreadRef(environmentId, threadIdForSend), draftLinkedIssue);
         }
         setKeepFullHistory(routeThreadKey, false);
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);

@@ -1,4 +1,5 @@
 import { type M, msg } from "gt-react-native";
+import { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
@@ -54,6 +55,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.optional(Schema.Boolean),
   pullRequestReference: Schema.optional(Schema.String),
+  linkedIssue: Schema.optional(DraftLinkedIssue),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
 });
@@ -90,6 +92,7 @@ export interface QueuedThreadCreation {
   readonly worktreePath: string | null;
   readonly startFromOrigin?: boolean;
   readonly pullRequestReference?: string;
+  readonly linkedIssue?: DraftLinkedIssue;
   /** Tracked repositories the new worktree takes, by path; absent leaves the choice to the server. */
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */

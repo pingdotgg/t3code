@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
+import { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentShellState,
@@ -496,6 +497,7 @@ export interface ComposerDraft {
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
+  readonly linkedIssue?: DraftLinkedIssue;
   readonly project?: ComposerDraftProject;
 }
 
@@ -538,6 +540,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "interactionMode"
   | "freshContext"
   | "workspaceSelection"
+  | "linkedIssue"
   | "project"
 >;
 
@@ -573,6 +576,7 @@ const ComposerDraftSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
+  linkedIssue: Schema.optional(DraftLinkedIssue),
   project: Schema.optional(ComposerDraftProjectSchema),
 });
 
@@ -1811,6 +1815,7 @@ export function clearComposerDraftContentState(
   const {
     importedShareIds: _importedShareIds,
     context: _context,
+    linkedIssue: _linkedIssue,
     modelSelection,
     workspaceSelection,
     project: _project,
@@ -1979,7 +1984,8 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.linkedIssue === b.linkedIssue
   );
 }
 
@@ -2009,7 +2015,8 @@ export function undoComposerDraftMergeState(
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
-      | "workspaceSelection",
+      | "workspaceSelection"
+      | "linkedIssue",
   >(
     key: K,
   ): ComposerDraft[K] => (existing[key] === merged[key] ? snapshot[key] : existing[key]);
@@ -2031,6 +2038,7 @@ export function undoComposerDraftMergeState(
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
     workspaceSelection: undoSetting("workspaceSelection"),
+    linkedIssue: undoSetting("linkedIssue"),
   };
   return withComposerDraft(current, draftKey, draft);
 }
@@ -2151,7 +2159,7 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection, ...retained } = normalizeDraft(existing);
+    const { workspaceSelection, linkedIssue, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =
@@ -2168,6 +2176,10 @@ export function retargetNewTaskDraft(
                 : {}),
             }
           : undefined;
+    const keptLinkedIssue =
+      options?.keepPullRequestWorkspace && linkedIssue !== undefined
+        ? { ...linkedIssue, projectId: project.projectId }
+        : undefined;
     // Keep bytes across environment moves but drop server-specific upload stamps.
     const attachments = retained.attachments.map((attachment) =>
       attachment.uploadEnvironmentId !== undefined &&
@@ -2180,6 +2192,7 @@ export function retargetNewTaskDraft(
       [draftKey]: {
         ...retained,
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
+        ...(keptLinkedIssue ? { linkedIssue: keptLinkedIssue } : {}),
         attachments,
         project: {
           environmentId: project.environmentId,

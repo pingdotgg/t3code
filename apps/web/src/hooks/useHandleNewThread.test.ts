@@ -305,7 +305,10 @@ describe.each([
       "remote-project",
       expect.anything(),
       opened?.draftId,
-      expect.objectContaining({ envMode: "local" }),
+      expect.objectContaining({
+        envMode: "local",
+        ...(draft !== null ? { linkedIssue: null } : {}),
+      }),
     );
     testState.draftStore.setDraftThreadContext.mockClear();
 
@@ -335,6 +338,12 @@ describe("useNewThreadHandler", () => {
     );
 
     expect(opened?.draftId).toBe("draft-open");
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      "draft-open",
+      expect.objectContaining({ linkedIssue: null }),
+    );
     expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
       "draft-open",
       "Read the playbook. ",
