@@ -1508,9 +1508,13 @@ export const layer = Layer.effect(
     });
     yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd: scanCwd }) =>
       Effect.gen(function* () {
-        const scannedFrom = [...(yield* Ref.get(scanDirectoriesRef))]
-          .filter(([, directory]) => directory === scanCwd)
-          .map(([cwd]) => cwd);
+        // A report naming a requested cwd proves it scans itself, so retire its fallback.
+        const scannedFrom = yield* Ref.modify(scanDirectoriesRef, (current) => {
+          const next = new Map(current);
+          next.delete(scanCwd);
+          const cwds = [...next].filter(([, directory]) => directory === scanCwd);
+          return [cwds.map(([cwd]) => cwd), next.size === current.size ? current : next] as const;
+        });
         yield* Effect.forEach(
           [scanCwd, ...scannedFrom],
           (cwd) =>

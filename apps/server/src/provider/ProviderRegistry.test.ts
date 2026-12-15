@@ -2518,6 +2518,13 @@ it.layer(
         yield* (yield* h.nextScan("/project"))("plugin");
         yield* (yield* h.nextScan("/barrier"))("initial");
         assert.deepEqual(yield* h.skillsOf("/worktree"), ["plugin"]);
+        // Once the worktree reports itself, a later root report no longer overwrites it.
+        yield* Queue.offer(h.first.rescans, "/worktree");
+        yield* (yield* h.nextScan("/worktree"))("branch");
+        yield* Queue.offer(h.first.rescans, "/project");
+        yield* Queue.offer(h.first.rescans, "/barrier");
+        yield* (yield* h.nextScan("/barrier"))("initial");
+        assert.deepEqual(yield* h.skillsOf("/worktree"), ["branch"]);
       }),
     );
 
