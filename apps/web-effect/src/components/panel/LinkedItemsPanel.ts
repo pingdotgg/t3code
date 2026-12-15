@@ -255,6 +255,8 @@ export const LinkedItemsPanelNoDeps = Html.component({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const { links, issues } = h.props;
+    const showRepository =
+      new Set(links.map((link) => `${link.host.toLowerCase()}/${link.repository}`)).size > 1;
     const linkButton = (variant: "outline" | "ghost") =>
       Button(h, {
         variant,
@@ -340,18 +342,49 @@ export const LinkedItemsPanelNoDeps = Html.component({
               .on("click", () => LinkedItemsPanelMessage.PressedRow({ key }))
               .children(
                 h.span.class("flex min-w-0 items-center gap-1.5").children(
+                  // The number and the title share a baseline; its tooltip names the repository.
                   h.span
                     .attr(
                       "title",
-                      `${sourceLabel(link, m)} · ${formatRelativeTimeLabel(link.linkedAt, undefined, m)}`,
+                      [
+                        link.repository,
+                        sourceLabel(link, m),
+                        m(
+                          msg({
+                            context: "followed by a relative time such as 5m ago or just now",
+                          })`linked ${{ time: formatRelativeTimeLabel(link.linkedAt, undefined, m) }}`,
+                        ),
+                      ].join("\n"),
                     )
-                    .class("shrink-0 font-mono text-xs text-muted-foreground")
-                    .children(`#${link.number}`),
+                    .class("shrink-0 self-baseline font-mono text-xs text-muted-foreground")
+                    .children(
+                      !showRepository && h.span.class("sr-only").children(`${link.repository} `),
+                      `#${link.number}`,
+                    ),
                   h.span
-                    .class("min-w-0 truncate text-sm")
+                    .class("min-w-0 self-baseline truncate text-sm")
                     .children(snapshot?.title ?? link.repository),
                 ),
-                h.span.class("truncate text-xs text-muted-foreground").children(link.repository),
+                (showRepository || snapshot !== null) &&
+                  h.span
+                    .class("flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground")
+                    .children(
+                      showRepository &&
+                        h.span
+                          .attr("title", link.repository)
+                          .class("min-w-0 max-w-32 truncate font-mono")
+                          .children(link.repository),
+                      snapshot !== null &&
+                        h.span
+                          .class("flex min-w-0 items-center gap-1 font-mono")
+                          .children(
+                            h.span.class("min-w-0 truncate").children(snapshot.headBranch),
+                            h.span.class("shrink-0").children("→"),
+                            h.span
+                              .class("max-w-[45%] shrink-0 truncate")
+                              .children(snapshot.baseBranch),
+                          ),
+                    ),
               ),
             open && snapshot?.checksState ? ChecksStateGlyph(h, snapshot.checksState, m) : null,
             open && snapshot?.reviewDecision
@@ -398,6 +431,15 @@ export const LinkedItemsPanelNoDeps = Html.component({
       });
     };
 
+    // apps/web names a repository the links share once, in the heading, not on every row.
+    const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
+    const sharedRepositoryLabel =
+      sharedRepository === null
+        ? null
+        : h.span
+            .attr("title", sharedRepository)
+            .class("min-w-0 truncate font-mono font-normal")
+            .children(sharedRepository);
     const openCount = links.filter(
       (link) => link.snapshot === null || link.snapshot.state === "open",
     ).length;
@@ -438,10 +480,17 @@ export const LinkedItemsPanelNoDeps = Html.component({
         issues.length > 0 && links.length > 0
           ? h.h2
               .class(
-                "mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground",
+                "mt-2 flex min-w-0 items-baseline justify-between gap-3 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground",
               )
-              .children(m(msg("Pull requests")))
-          : null,
+              .children(
+                h.span.class("shrink-0").children(m(msg("Pull requests"))),
+                sharedRepositoryLabel,
+              )
+          : sharedRepositoryLabel !== null
+            ? h.h2
+                .class("flex min-w-0 px-2 pt-0.5 pb-1 text-xs text-muted-foreground")
+                .children(sharedRepositoryLabel)
+            : null,
         links.map((link) => h.div.key(linkKey(link)).children(row(link))),
       ),
       model.error === null

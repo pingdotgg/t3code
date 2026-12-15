@@ -93,5 +93,9 @@ it.effect("opens the branch's pull request and its linked items in the panel", (
     const summary = Locator.attr("data-linked-items-summary", "");
     yield* play.expect(Locator.inside(summary, Locator.text("1 linked"))).toExist();
     yield* play.expect(Locator.inside(summary, Locator.text("1 open"))).toExist();
+    // A repository every link shares is named once above them, as in apps/web.
+    yield* play
+      .expect(Locator.inside(Locator.tag("h2"), Locator.text("pingdotgg/t3code")))
+      .toExist();
   }).pipe(Effect.provide(testLayer)),
 );
