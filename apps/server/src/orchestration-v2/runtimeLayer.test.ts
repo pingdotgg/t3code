@@ -3751,19 +3751,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect("settles a thread its own agent settled once the turn completes", () =>
+  it.effect.each(["settle", "archive"] as const)("defers self-%s until completion", (action) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const projectId = ProjectId.make("runtime-layer-settle-after-run-project");
-      const threadId = ThreadId.make("runtime-layer-settle-after-run-thread");
+      const projectId = ProjectId.make(`runtime-layer-${action}-after-run-project`);
+      const threadId = ThreadId.make(`runtime-layer-${action}-after-run-thread`);
 
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("runtime-layer-settle-after-run-create"),
+        commandId: CommandId.make(`runtime-layer-${action}-after-run-create`),
         threadId,
         projectId,
         title: "Settle after run",
@@ -3777,10 +3777,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         type: "message.dispatch",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("runtime-layer-settle-after-run-message"),
+        commandId: CommandId.make(`runtime-layer-${action}-after-run-message`),
         threadId,
-        messageId: MessageId.make("runtime-layer-settle-after-run-message"),
-        text: "Fix it and then settle this thread.",
+        messageId: MessageId.make(`runtime-layer-${action}-after-run-message`),
+        text: `Fix it and then ${action} this thread.`,
         attachments: [],
         modelSelection,
         dispatchMode: { type: "start_immediately" },
@@ -3788,22 +3788,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
       if (run === undefined) return yield* Effect.die(new Error("Run missing."));
 
-      const settled = yield* orchestrator
-        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.settled" })
+      const applied = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: action === "archive" ? "thread.archived" : "thread.settled",
+        })
         .pipe(Stream.runHead, Effect.forkChild);
-      const result = yield* threadManagement.settleThread({
+      const result = yield* threadManagement.settleOrArchiveThread({
+        action,
         threadId,
-        commandId: CommandId.make("runtime-layer-settle-after-run-settle"),
+        commandId: CommandId.make(`runtime-layer-${action}-after-run-request`),
         byOwnAgent: true,
       });
-      assert.deepEqual(result, { settlesWhenTurnEnds: true });
+      assert.deepEqual(
+        result,
+        action === "archive" ? { archivesWhenTurnEnds: true } : { settlesWhenTurnEnds: true },
+      );
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride);
       const now = yield* DateTime.now;
       yield* eventSink.write({
-        commandId: CommandId.make("runtime-layer-settle-after-run-completed"),
+        commandId: CommandId.make(`runtime-layer-${action}-after-run-completed`),
         events: [
           {
-            id: EventId.make("runtime-layer-settle-after-run-completed"),
+            id: EventId.make(`runtime-layer-${action}-after-run-completed`),
             type: "run.updated",
             threadId,
             runId: run.id,
@@ -3812,10 +3821,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           },
         ],
       });
-      yield* Fiber.join(settled);
+      yield* Fiber.join(applied);
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(projection.thread.settledOverride, "settled");
+      assert.equal(projection.runs[0]?.status, "completed");
+      if (action === "archive") assert.isNotNull(projection.thread.archivedAt);
+      else assert.equal(projection.thread.settledOverride, "settled");
     }),
   );
 
@@ -3990,6 +4001,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const preparation = before.turnItems.find((item) => item.type === "command_execution")!;
       assert.equal(preparation.status, "running");
       assert.isEmpty((yield* orchestrator.getThreadShell(threadId))!.pendingBackgroundTasks);
+
+      const stale = yield* orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive-after-new-work"),
+          threadId,
+          expectedLatestRunId: run.id,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(stale, Orchestrator.OrchestratorDispatchError);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
 
       // Disposing a cohort writes its owner again after archive cancels it.
       const now = yield* DateTime.now;
