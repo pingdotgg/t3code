@@ -23232,7 +23232,7 @@
   "e8b1eff0331c7115": "Espera alta",
   "4c87b38125336ea7": "Espera moderada",
   "8c4d63afc3ec27fc": "Pouco espaço em disco",
-  "aee581ab0e7f28f7": "O T3 Code guarda os dados aqui",
+  "47a1d55c2a1254fa": ["O ", ["product"], " guarda os dados aqui"],
   "efe351f7ec99eea8": "Não foi possível ler esta resposta.",
   "15dd6ee655517763": "Não foi possível retomar a leitura.",
   "f6b33f6c6ccc404d": "Ações da seleção",

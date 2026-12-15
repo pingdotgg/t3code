@@ -264,15 +264,17 @@ function FleetMachineLoadRow({
   if (load === null) return null;
   return (
     <li className="col-span-full grid grid-cols-subgrid items-center not-first:pt-2 @min-[44rem]/fleet-load:not-first:pt-0">
-      <Button
-        type="button"
-        variant="link"
-        size="xs"
-        className="col-span-3 min-w-0 justify-start text-start @min-[44rem]/fleet-load:col-span-1"
-        onClick={() => onSelect({ kind: "node", id: node.id })}
-      >
-        <span className="truncate">{node.label}</span>
-      </Button>
+      {/* The track caps the link at its label width and lets it shrink so the label truncates. */}
+      <div className="col-span-3 grid min-w-0 grid-cols-[minmax(0,max-content)] @min-[44rem]/fleet-load:col-span-1">
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          onClick={() => onSelect({ kind: "node", id: node.id })}
+        >
+          <span className="truncate">{node.label}</span>
+        </Button>
+      </div>
       <MachineLoadGauges load={load} tooltipSide="top" allDisks />
     </li>
   );
