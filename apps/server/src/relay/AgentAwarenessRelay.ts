@@ -724,6 +724,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
     const hasHeldOutcome = heldOutcomeRunIds.get(threadId) === (threadShell?.latestRunId ?? null);
+    const childWaitHidesOutcome = hasHeldOutcome && snapshot.subagentWait !== null;
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
@@ -735,7 +736,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     ) {
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
-      heldOutcomeRunIds.delete(threadId);
+      if (!childWaitHidesOutcome) heldOutcomeRunIds.delete(threadId);
       yield* setPendingRemoval(threadId, false);
       yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
         environmentId,
@@ -752,9 +753,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (snapshot.state === null && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
     if (!requiresConfirmation) publishConfirmDeadlines.delete(threadId);
     if (terminal) heldOutcomeRunIds.set(threadId, threadShell?.latestRunId ?? null);
-    else if (snapshot.state !== null && !(hasHeldOutcome && snapshot.subagentWait !== null)) {
-      heldOutcomeRunIds.delete(threadId);
-    }
+    else if (snapshot.state !== null && !childWaitHidesOutcome) heldOutcomeRunIds.delete(threadId);
     if (publishPause !== undefined) {
       publishPause.threads.add(threadId);
       if (!requiresConfirmation || publishConfirmDeadlines.has(threadId)) return;
@@ -859,7 +858,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
     }
     publishConfirmDeadlines.delete(threadId);
-    heldOutcomeRunIds.delete(threadId);
+    if (!childWaitHidesOutcome) heldOutcomeRunIds.delete(threadId);
     if (isHeartbeatPhase(state?.phase)) {
       heartbeatDueByWorkingThread.set(threadId, false);
     } else {

@@ -342,7 +342,9 @@ describe("AgentAwarenessRelay", () => {
           Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
       });
       yield* relay.publishThread(THREAD_ID);
-      yield* setShell(shell({ status: "completed" }));
+      const completed = shell({ status: "completed", latestRunId: RunId.make("parent") });
+      yield* setShell(completed);
+      yield* relay.publishThread(THREAD_ID);
       yield* setShell(waitingChild());
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 2);
@@ -352,8 +354,10 @@ describe("AgentAwarenessRelay", () => {
       // A rename keeps the same request's alert time, so the phone doesn't re-alert.
       yield* setShell(
         shell({
-          status: "completed",
+          ...completed,
           title: "Renamed thread",
+          settledOverride: "settled",
+          settledAt: yield* DateTime.now,
           updatedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
         }),
       );
@@ -362,6 +366,7 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[2]?.state?.threadTitle, "Renamed thread");
       assert.equal(publications[2]?.state?.updatedAt, publications[1]?.state?.updatedAt);
 
+      yield* relay.publishThread(THREAD_ID);
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
       yield* TestClock.adjust("5 seconds");
