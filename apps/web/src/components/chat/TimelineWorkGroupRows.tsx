@@ -400,7 +400,6 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
@@ -430,11 +429,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           />
         ) : (
           <span
-            ref={shimmer ? observeVisibleAnimation : undefined}
+            ref={observeVisibleAnimation}
             className="relative shrink-0 overflow-hidden whitespace-nowrap"
           >
             {label}
-            {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
+            <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay>
           </span>
         )}
         {backgroundWorktreeSetup ? (
