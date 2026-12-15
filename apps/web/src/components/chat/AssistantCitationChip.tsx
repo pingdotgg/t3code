@@ -22,7 +22,7 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
-  useCitationSideChatParentId,
+  useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
@@ -40,19 +40,18 @@ import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
-  const sideChatParentId = useCitationSideChatParentId(
+  const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
-  const sourceThread = { sideChatParentId };
   return {
-    ...assistantCitationRoute(citation, sourceThread),
+    ...assistantCitationRoute(citation, parentThreadId),
     "data-markdown-copy": serializeAssistantCitation(citation),
     onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
       event.preventDefault();
-      openAssistantCitation(navigate, citation, sourceThread);
+      openAssistantCitation(navigate, citation, parentThreadId);
     },
   };
 }
