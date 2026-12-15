@@ -54,9 +54,9 @@ const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
-// A bare `name.ext` needs `:line:col`, a TS or C# location, or at line start a Bash `: line N:` or Terraform `on ... line N,`.
+// A bare `name.ext` needs `:line:col`, a TS or C# location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:` or Terraform `on ... line N,`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
+  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -88,9 +88,10 @@ const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 // number is read from the text after it.
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
-// The `, line 12` that a Python traceback puts after the quoted file name, and the ` line: 12`
-// that Gradle puts after `Build file '...'`.
-const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
+// The `, line 12` that a Python traceback puts after the quoted file name, the ` line: 12`
+// that Gradle puts after `Build file '...'` and the `: line 12` that Ansible puts after
+// `appears to be in '...'`.
+const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: |': line )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 // The `: 3: ` of dash, read only when one of dash's own messages (from its parser, `set`, `cd`,
