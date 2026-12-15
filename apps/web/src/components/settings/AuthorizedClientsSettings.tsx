@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
@@ -251,7 +251,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 ? gt`Could not copy pairing URL`
                 : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
-          description: canCopyToClipboard ? error.message : gt`Showing the full value instead.`,
+          description: canCopyToClipboard
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : gt`Showing the full value instead.`,
         }),
       );
     },
@@ -676,7 +678,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? error.message)
           : gt`Failed to create pairing URL.`;
       toastManager.add(
         stackedThreadToast({
