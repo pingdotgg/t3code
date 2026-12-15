@@ -11,9 +11,20 @@ export function extractFenceLanguage(className: string | undefined): string {
   return match?.[1] ?? "text";
 }
 
+// Fence ids the highlighter has no lexer for, each mapped to a close one it has.
+const HIGHLIGHTER_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+  console: "shellsession",
+  gitignore: "ini",
+  ipython: "python",
+  py3: "python",
+  python3: "python",
+  terminal: "shellsession",
+};
+
 export function highlighterLanguageOf(language: string): string {
-  // Shiki doesn't bundle a gitignore grammar; ini is a close match.
-  return language === "gitignore" ? "ini" : language;
+  return Object.hasOwn(HIGHLIGHTER_LANGUAGE_ALIASES, language)
+    ? HIGHLIGHTER_LANGUAGE_ALIASES[language]!
+    : language;
 }
 
 const FENCE_TITLE_ATTR_REGEX =
