@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   DeviceId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
@@ -153,7 +152,9 @@ const fixture = Effect.fn("fixture")(function* (
     readonly onPlatformAvailability?: Effect.Effect<void>;
   } = {},
 ) {
-  const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.provide(ServerSettings.layerTest()),
+  );
   const starts: string[] = [];
   const agentStarts: string[] = [];
   const agentStops: string[] = [];
@@ -395,28 +396,7 @@ const fixture = Effect.fn("fixture")(function* (
   ).pipe(
     Effect.provide(NodeCrypto.layer),
     Effect.provideService(DeviceHost.DeviceHost, host),
-    Effect.provideService(
-      ServerSettings.ServerSettingsService,
-      ServerSettings.ServerSettingsService.of({
-        updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
-        updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
-        withSettingsSnapshot: (use) => Effect.flatMap(Ref.get(settings), use),
-        start: Effect.void,
-        ready: Effect.void,
-        getSettings: Ref.get(settings),
-        updateSettings: (patch) =>
-          Ref.updateAndGet(settings, (current) => ({
-            ...current,
-            enableDeviceSupport: patch.enableDeviceSupport ?? current.enableDeviceSupport,
-            enableAgentDeviceAccess:
-              patch.enableAgentDeviceAccess ?? current.enableAgentDeviceAccess,
-            deviceOnboardingCompleted:
-              patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
-          })),
-        streamChanges: Stream.empty,
-        subscribeChanges: Effect.succeed(Stream.empty),
-      }),
-    ),
+    Effect.provideService(ServerSettings.ServerSettingsService, settings),
   );
   // The host ending a device on its own, as Expo does at a session's limits.
   const endDevice = () => {
@@ -463,7 +443,7 @@ describe("device setup consent", () => {
       Effect.gen(function* () {
         const { service, starts, settings } = yield* fixture();
         const state = yield* service.configure({ enabled: true });
-        expect((yield* Ref.get(settings)).enableDeviceSupport).toBe(true);
+        expect((yield* settings.getSettings).enableDeviceSupport).toBe(true);
         expect(state.devices.map((device) => [device.id, device.booted])).toEqual([
           ["Pixel_API_35", false],
         ]);
@@ -471,7 +451,7 @@ describe("device setup consent", () => {
         const disabled = yield* service.configure({ enabled: false });
         expect(disabled.hostStatus).toBe("disabled");
         expect(disabled.devices).toEqual([]);
-        expect((yield* Ref.get(settings)).enableDeviceSupport).toBe(false);
+        expect((yield* settings.getSettings).enableDeviceSupport).toBe(false);
         expect(yield* service.readinessIfSupported()).toBeNull();
         expect(starts).toEqual(["start", "stop"]);
       }),
@@ -594,13 +574,13 @@ describe("device setup consent", () => {
 
       yield* service.configure({ agentAccessEnabled: true });
       expect(agentStarts).toEqual(["start"]);
-      expect((yield* Ref.get(settings)).enableAgentDeviceAccess).toBe(true);
+      expect((yield* settings.getSettings).enableAgentDeviceAccess).toBe(true);
       expect((yield* service.state).agentAccessEnabled).toBe(true);
 
       yield* service.configure({ agentAccessEnabled: false, onboardingCompleted: true });
       expect(agentStops).toEqual(["stop"]);
       expect((yield* service.state).onboardingCompleted).toBe(true);
-      expect((yield* Ref.get(settings)).deviceOnboardingCompleted).toBe(true);
+      expect((yield* settings.getSettings).deviceOnboardingCompleted).toBe(true);
     }),
   );
 });
@@ -644,7 +624,7 @@ describe("device discovery after server restart", () => {
   it.effect("captures an explicit device before any client lists devices", () =>
     Effect.gen(function* () {
       const { service, settings, requests } = yield* fixture();
-      yield* Ref.update(settings, (current) => ({ ...current, enableDeviceSupport: true }));
+      yield* settings.updateSettings({ enableDeviceSupport: true });
       expect((yield* service.state).devices).toEqual([]);
       const capture = yield* service.screenshot({ deviceId: DeviceId.make("Pixel_API_35") });
       expect(capture.device.id).toBe("Pixel_API_35");

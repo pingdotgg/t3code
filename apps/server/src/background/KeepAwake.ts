@@ -157,22 +157,9 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
-// request watch with checks running (or unanswered after a push). One waiting on a person must not
-// hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
-// a payload that is not JSON, which would stop run detection too.
-export const hasActiveWork = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly active: number }>`
-    SELECT (
+// Background work `backgroundWorkHoldsCompletion` holds a thread for.
+const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
       EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-          INDEXED BY orchestration_v2_projection_runs_recovery_idx
-        -- SQLite needs the index's own WHERE term to pick a partial index; the narrower IN does not count.
-        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-          AND status IN ('preparing', 'starting', 'running')
-      )
-      OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
         WHERE (CASE WHEN json_valid(provider_thread.payload_json)
@@ -193,6 +180,24 @@ export const hasActiveWork = Effect.gen(function* () {
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
           )
       )
+`;
+
+// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
+// request watch with checks running (or unanswered after a push). One waiting on a person must not
+// hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
+// a payload that is not JSON, which would stop run detection too.
+export const hasActiveWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        -- SQLite needs the index's own WHERE term to pick a partial index; the narrower IN does not count.
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status IN ('preparing', 'starting', 'running')
+      )
+      OR ${pendingBackgroundWork(sql)}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
           INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
@@ -216,6 +221,57 @@ export const hasActiveWork = Effect.gen(function* () {
   return rows[0]?.active === 1;
 });
 
+/**
+ * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
+ * work. Unlike keep-awake, a pull request watch does not count.
+ */
+export const hasProviderWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      )
+      OR ${pendingBackgroundWork(sql)}
+    ) AS active
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0]?.active === 1;
+});
+
+/** Whether this server has active work, read again on every event that can change it. */
+export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
+  check: typeof hasActiveWork,
+) {
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const sql = yield* SqlClient.SqlClient;
+  const hasWork = check.pipe(
+    Effect.provideService(SqlClient.SqlClient, sql),
+    retryWithBackoff("keep-awake could not read active work"),
+  );
+  // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
+  return Stream.unwrap(
+    events.latestApplicationSequence.pipe(
+      retryWithBackoff("keep-awake could not read the event cursor"),
+      Effect.map((afterSequence) =>
+        Stream.concat(
+          Stream.succeed(undefined),
+          events
+            .streamApplicationEvents({ afterSequence })
+            .pipe(
+              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
+            ),
+        ),
+      ),
+    ),
+  ).pipe(
+    Stream.mapEffect(() => hasWork),
+    // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
+    Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
+    Stream.retry(backoff),
+  );
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -230,35 +286,8 @@ export const layer = Layer.effectDiscard(
     const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
     if (command === undefined) return;
     const settings = yield* Settings.ServerSettingsService;
-    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const sql = yield* SqlClient.SqlClient;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
-    const hasWork = hasActiveWork.pipe(
-      Effect.provideService(SqlClient.SqlClient, sql),
-      retryWithBackoff("keep-awake could not read active work"),
-    );
-    // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
-    const active = Stream.unwrap(
-      events.latestApplicationSequence.pipe(
-        retryWithBackoff("keep-awake could not read the event cursor"),
-        Effect.map((afterSequence) =>
-          Stream.concat(
-            Stream.succeed(undefined),
-            events
-              .streamApplicationEvents({ afterSequence })
-              .pipe(
-                Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
-              ),
-          ),
-        ),
-      ),
-    ).pipe(
-      Stream.mapEffect(() => hasWork),
-      // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-      Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
-      Stream.retry(backoff),
-    );
+    const active = yield* activeWork(hasActiveWork);
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
