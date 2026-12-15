@@ -1156,7 +1156,9 @@ private constructor(
             i++
           }
           beginView()
-          out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density))
+          // A chunk can end halfway through CRLF. Keep the table prefix stable for accessibility focus.
+          val source = lines.subList(tableStart, i).joinToString("\n").removeSuffix("\r")
+          out.emit(TableSegment(source, rows, columns, quoteDepth, style, density))
           afterList = false
           continue
         }
