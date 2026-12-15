@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
@@ -113,8 +114,11 @@ describe("open question delivery", () => {
     const untrack = trackOpenQuestionAttachmentDraft(threadRef, request);
     try {
       const { bridge, acknowledgeSnapShot } = makeBridge();
-      await deliverSnapShot(bridge, capture, () =>
-        resolveSnapShotAttachmentTarget(pins, capture.id, threadRef),
+      await deliverSnapShot(
+        bridge,
+        capture,
+        () => resolveSnapShotAttachmentTarget(pins, capture.id, threadRef),
+        new Map(),
       );
       const store = useComposerDraftStore.getState();
       expect(store.getComposerDraft(first)?.images.map(({ id }) => id)).toEqual([capture.id]);
@@ -130,11 +134,11 @@ describe("open question delivery", () => {
 });
 
 describe("durable snapshot delivery", () => {
-  it.each([false])(
-    "retains a capture on quota failure and retries without duplicates (staged: %s)",
-    async (staged) => {
+  it.each(["retry", "remove"])(
+    "respects the draft after a failed capture save (%s)",
+    async (action) => {
       using _env = setup();
-      const target = scopeThreadRef(environmentId, ThreadId.make("quota-thread"));
+      const target = scopeThreadRef(environmentId, ThreadId.make(`capture-${action}`));
       const capture = {
         id: "12345678-1234-1234-1234-123456789abc",
         name: "window.png",
@@ -154,38 +158,35 @@ describe("durable snapshot delivery", () => {
         readSnapShot: async () => capture,
         acknowledgeSnapShot,
       } as unknown as DesktopBridge;
-      const write = storage.setItem.getMockImplementation()!;
-      storage.setItem.mockImplementation(() => {
-        throw new Error("QuotaExceededError");
-      });
-      try {
-        if (staged) {
-          const store = useComposerDraftStore.getState();
-          store.addImage(target, {
-            type: "image",
-            ...capture,
-            previewUrl: capture.dataUrl,
-            file: new File([new Uint8Array([1, 2, 3])], capture.name, { type: capture.mimeType }),
-          });
-          void store.syncPersistedAttachments(target, [capture]);
-        }
-        await expect(deliverSnapShot(bridge, capture, () => target)).rejects.toThrow(
-          "could not be saved",
-        );
-        expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-        expect(
-          useComposerDraftStore.getState().getComposerDraft(target)?.nonPersistedImageIds,
-        ).toContain(capture.id);
-        storage.setItem.mockImplementation(write);
-        await deliverSnapShot(bridge, capture, () => target);
-        expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
-        expect(useComposerDraftStore.getState().getComposerDraft(target)?.images).toHaveLength(1);
-        expect(
-          useComposerDraftStore.getState().getComposerDraft(target)?.persistedAttachments,
-        ).toHaveLength(1);
-      } finally {
-        storage.setItem.mockImplementation(write);
+      const attachedTargets = new Map();
+      const store = useComposerDraftStore.getState();
+      store.setPrompt(target, "Existing draft");
+      window.dispatchEvent(new Event("beforeunload"));
+      const read = storage.getItem;
+      const getItem = vi.spyOn(storage, "getItem");
+      if (action === "remove") {
+        getItem.mockImplementation((key) => {
+          if (key === COMPOSER_DRAFT_STORAGE_KEY) throw new Error("Read failed");
+          return read(key);
+        });
+      } else {
+        storage.setItem.mockImplementationOnce(() => {
+          throw new Error("QuotaExceededError");
+        });
       }
+      const deliver = () => deliverSnapShot(bridge, capture, () => target, attachedTargets);
+      await expect(deliver()).rejects.toThrow("could not be saved");
+      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+      expect(store.getComposerDraft(target)?.nonPersistedImageIds).toContain(capture.id);
+
+      getItem.mockRestore();
+      if (action === "remove") store.removeImage(target, capture.id);
+      await deliver();
+      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
+      const expected = action === "remove" ? [] : [capture.id];
+      const draft = store.getComposerDraft(target);
+      expect(draft?.images.map(({ id }) => id) ?? []).toEqual(expected);
+      expect(draft?.persistedAttachments.map(({ id }) => id) ?? []).toEqual(expected);
     },
   );
 });

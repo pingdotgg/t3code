@@ -14,6 +14,7 @@ import {
   type ComposerImageAttachment,
   type DraftId,
   type PersistedComposerImageAttachment,
+  resolveLiveComposerDraftTarget,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import {
@@ -161,13 +162,21 @@ async function afterNextPaint(): Promise<void> {
   });
 }
 
-export async function deliverSnapShot(
+async function attachSnapShot(
   bridge: DesktopBridge,
   item: DesktopPendingSnapShot,
   resolveTarget: () => CaptureTarget,
-): Promise<void> {
-  const m = await getMessages();
+  attached: CaptureTarget | undefined,
+): Promise<{ target: CaptureTarget; image: ComposerImageAttachment } | null> {
   const store = useComposerDraftStore.getState();
+  if (attached) {
+    // A retry owns only the image already inserted. Removing or sending it consumes the capture.
+    const target = resolveLiveComposerDraftTarget(attached);
+    const image = target && store.getComposerDraft(target)?.images.find(({ id }) => id === item.id);
+    return target && image ? { target, image } : null;
+  }
+
+  const m = await getMessages();
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
   const { compressImageToByteLimit, dataUrlToFile, readFileAsDataUrl } =
@@ -211,6 +220,31 @@ export async function deliverSnapShot(
           store.addImages(target, [image]).includes(capture.id);
     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
   }
+  return { target, image };
+}
+
+export async function deliverSnapShot(
+  bridge: DesktopBridge,
+  capture: DesktopPendingSnapShot,
+  resolveTarget: () => CaptureTarget,
+  attachedTargets: Map<string, CaptureTarget>,
+): Promise<void> {
+  const attachment = await attachSnapShot(
+    bridge,
+    capture,
+    resolveTarget,
+    attachedTargets.get(capture.id),
+  );
+  if (!attachment) {
+    finishSnapShotAnimation(capture.id);
+    await bridge.acknowledgeSnapShot(capture.id);
+    attachedTargets.delete(capture.id);
+    return;
+  }
+  const { target, image } = attachment;
+  const store = useComposerDraftStore.getState();
+  attachedTargets.set(capture.id, target);
+  const { readFileAsDataUrl } = await import("../../lib/imageCompression");
   const persisted: PersistedComposerImageAttachment = {
     id: image.id,
     name: image.name,
@@ -227,6 +261,7 @@ export async function deliverSnapShot(
     !draft?.persistedAttachments.some(({ id }) => id === capture.id) ||
     draft.nonPersistedImageIds.includes(capture.id)
   ) {
+    const m = await getMessages();
     throw new Error(m(msg("The captured window could not be saved to the draft.")));
   }
 
@@ -238,6 +273,7 @@ export async function deliverSnapShot(
     await afterNextPaint();
   }
   await bridge.acknowledgeSnapShot(capture.id);
+  attachedTargets.delete(capture.id);
   dispatchSnapShotComposerFocus();
 }
 
@@ -277,6 +313,7 @@ export function SnapShotCoordinator() {
   const animateCaptures = useClientSettings((settings) => settings.snapShotAnimations);
   const enabled = useClientSettings((settings) => settings.snapShotEnabled);
   const captureTargetsRef = useRef(new Map<string, Promise<CaptureTarget | null>>());
+  const attachedTargetsRef = useRef(new Map<string, CaptureTarget>());
   const questionPinsRef = useRef(new Map<string, DraftId | null>());
   const targetResolutionRef = useRef<Promise<CaptureTarget | null> | null>(null);
   const drainingRef = useRef<Promise<void> | null>(null);
@@ -378,9 +415,9 @@ export function SnapShotCoordinator() {
             resolveCaptureTarget,
           );
           if (!getClientSettings().snapShotEnabled) return;
-          const target = capturedTarget
-            ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef)
-            : null;
+          const target =
+            attachedTargetsRef.current.get(item.id) ??
+            (capturedTarget ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef) : null);
           if (!target) {
             if (!defaultProjectFallbackReady) continue;
             await dismissSnapShotAnimation(item.id);
@@ -400,12 +437,16 @@ export function SnapShotCoordinator() {
             // Pending captures may have arrived without a requested event; pin before reading.
             resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);
             // The draft may be sent while the capture is read, so resolve its target again.
-            await deliverSnapShot(bridge, item, () =>
-              resolveSnapShotAttachmentTarget(
-                questionPinsRef.current,
-                item.id,
-                resolveExistingSnapShotTarget(target, routeThreadRef) ?? target,
-              ),
+            await deliverSnapShot(
+              bridge,
+              item,
+              () =>
+                resolveSnapShotAttachmentTarget(
+                  questionPinsRef.current,
+                  item.id,
+                  resolveExistingSnapShotTarget(target, routeThreadRef) ?? target,
+                ),
+              attachedTargetsRef.current,
             );
             captureTargetsRef.current.delete(item.id);
             questionPinsRef.current.delete(item.id);
@@ -491,6 +532,7 @@ export function SnapShotCoordinator() {
         case "failed": {
           if (event.id) {
             captureTargetsRef.current.delete(event.id);
+            attachedTargetsRef.current.delete(event.id);
             questionPinsRef.current.delete(event.id);
           }
           dismissFailedSnapShot(
