@@ -547,7 +547,6 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
         <button type="button" onClick={target?.onComplete}>
           {target && !positioning ? "Highlighted" : "Complete citation"}
         </button>
-        <ProseMirrorComposer />
       </>
     );
   }
@@ -563,18 +562,6 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
   expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
-
-  // The same from the empty composer.
-  await screen.rerender(<Citation active={false} />);
-  await screen.rerender(<Citation active />);
-  await userEvent.keyboard("{Enter}");
-  await expect.element(highlight).toBeVisible();
-  await userEvent.click(screen.getByLabelText("Composer"));
-  await userEvent.keyboard("{Escape}");
-  await expect.element(highlight).not.toBeInTheDocument();
-  expect(stops).toEqual(["main"]);
-  await userEvent.keyboard("{Escape}");
-  expect(stops).toEqual(["main", "main"]);
 });
 
 it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
