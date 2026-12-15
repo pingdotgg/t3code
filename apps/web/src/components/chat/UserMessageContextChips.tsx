@@ -19,6 +19,7 @@ import {
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
+import { textDirection } from "~/textDirection";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
@@ -157,6 +158,8 @@ function UserMessagePreviewAnnotationDetails(props: {
   const messages = useMessages();
   const visibleElements = props.record.elements ?? [];
   const targetText = previewAnnotationTargetText(props.record, messages);
+  const pageLabel =
+    props.record.pageTitle?.trim() || props.record.pageUrl || gt("Preview annotation");
   return (
     <div className="max-w-full overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {props.image?.previewUrl ? (
@@ -182,11 +185,14 @@ function UserMessagePreviewAnnotationDetails(props: {
         </div>
       )}
       <div className="min-w-0 px-3 py-2.5">
-        <div className="text-message-foreground text-xs font-medium">
-          {props.record.pageTitle?.trim() || props.record.pageUrl || gt("Preview annotation")}
+        <div className="text-message-foreground text-xs font-medium" dir={textDirection(pageLabel)}>
+          {pageLabel}
         </div>
         {props.record.comment ? (
-          <div className="mt-1 whitespace-pre-wrap wrap-break-word text-sm">
+          <div
+            className="mt-1 whitespace-pre-wrap wrap-break-word text-sm"
+            dir={textDirection(props.record.comment)}
+          >
             {props.record.comment}
           </div>
         ) : null}
@@ -242,11 +248,15 @@ function UserMessageElementDetails({
   const sourceLabel = record.source?.fileName
     ? `${record.source.fileName}${record.source.lineNumber === null ? "" : `:${record.source.lineNumber}`}`
     : null;
+  const pageLabel = record.pageTitle?.trim() || record.pageUrl;
   return (
     <div className="max-w-full overflow-hidden rounded-lg border border-border/70 bg-background/70">
       <div className="border-b border-border/70 px-3 py-2.5">
-        <div className="truncate text-message-foreground text-xs font-medium">
-          {record.pageTitle?.trim() || record.pageUrl}
+        <div
+          className="truncate text-message-foreground text-xs font-medium"
+          dir={textDirection(pageLabel)}
+        >
+          {pageLabel}
         </div>
         <div className="mt-0.5 truncate text-secondary-label text-3xs">{record.pageUrl}</div>
       </div>
