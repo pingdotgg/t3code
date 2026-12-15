@@ -373,11 +373,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("reads no line from a number that is not followed by a colon", () => {
-    expect(extractTerminalLinks("./deploy.sh: 3 files").map((link) => link.text)).toEqual([
-      "./deploy.sh",
-    ]);
-  });
+  it.each(["./deploy.sh: 3 files", "./app.log: 3: started"])(
+    "reads no line from the number in %j",
+    (line) => {
+      expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([line.split(":")[0]]);
+    },
+  );
 
   it("finds Windows absolute paths with forward slashes", () => {
     const line = "see C:/Users/someone/project/src/file.ts:42 for details";
