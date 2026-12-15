@@ -435,6 +435,18 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
+    ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
+    ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
+    ["ERROR in ./src/index.js 5:0-30 later", "./src/index.js", null],
+  ])("opens the module in the webpack error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
+    ]);
+  });
+
   it("leaves a position after a single space off the path", () => {
     const line = "compiled src/styles/main.scss 2:6 times";
     const start = line.indexOf("src/styles/main.scss");
