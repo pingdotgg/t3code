@@ -31,7 +31,6 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -59,34 +58,11 @@ function handoffEndpointsAtom(
 
 const DIVIDER_LABEL = { flexShrink: 1 } as const;
 
-/** A divider's label; while active it shimmers in medium weight, like apps/mobile's. */
-export function ContextDividerLabel(props: {
-  readonly label: string;
-  readonly color: string;
-  readonly active: boolean;
-}) {
-  const theme = useTheme();
-  if (!props.active) {
-    return (
-      <Text fontSize={12} color={props.color} numberOfLines={2} layout={DIVIDER_LABEL}>
-        {props.label}
-      </Text>
-    );
-  }
-  const copy = (color: string) => (
-    <Text fontSize={12} fontWeight="medium" color={color} numberOfLines={1} layout={DIVIDER_LABEL}>
-      {props.label}
-    </Text>
-  );
-  return <Shimmer active base={copy(theme.muted)} highlight={copy(theme.foreground)} />;
-}
-
 /** Shared horizontal rule divider with optional icon, label, and detail row. */
 export function ThreadContextDivider(props: {
   readonly label: string;
   readonly icon?: string;
   readonly failed?: boolean;
-  readonly active?: boolean;
   readonly children?: ReactNode;
 }) {
   const theme = useTheme();
@@ -106,7 +82,9 @@ export function ThreadContextDivider(props: {
         {props.icon === undefined ? null : (
           <Icon name={props.icon} size={12} color={theme.iconSubtle} />
         )}
-        <ContextDividerLabel label={props.label} color={color} active={props.active === true} />
+        <Text fontSize={12} color={color} numberOfLines={2} layout={DIVIDER_LABEL}>
+          {props.label}
+        </Text>
         <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
       </View>
       {props.children === undefined ? null : (
@@ -185,10 +163,11 @@ export function ThreadMovedDivider(props: {
 }
 
 /** A same-harness model or effort change. Shows only what changed. */
-export function ThreadModelSwitchDivider(props: {
+export function ThreadModelSwitchNote(props: {
   readonly environmentId: EnvironmentId;
   readonly modelSwitch: OrchestrationV2ModelSwitch;
 }) {
+  const theme = useTheme();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
   if (change === null) return null;
@@ -203,9 +182,15 @@ export function ThreadModelSwitchDivider(props: {
   };
   const { from, to } = props.modelSwitch;
   return (
-    <ThreadContextDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-    />
+    <Text
+      fontSize={12}
+      textAlign="end"
+      color={theme.muted}
+      numberOfLines={0}
+      layout={{ flexShrink: 1 }}
+    >
+      {`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+    </Text>
   );
 }
 

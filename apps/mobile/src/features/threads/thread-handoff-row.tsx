@@ -110,10 +110,9 @@ export function ThreadMovedDivider(props: {
 }
 
 /** A same-harness model or effort change. Shows only what changed. */
-export function ThreadModelSwitchDivider(props: {
+export function ThreadModelSwitchNote(props: {
   environmentId: EnvironmentId;
   modelSwitch: OrchestrationV2ModelSwitch;
-  iconColor: ColorValue;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
@@ -129,10 +128,9 @@ export function ThreadModelSwitchDivider(props: {
   };
   const { from, to } = props.modelSwitch;
   return (
-    <ThreadContextDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-      iconColor={props.iconColor}
-    />
+    <Text className="min-w-0 shrink text-right text-xs text-foreground-muted">
+      {`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+    </Text>
   );
 }
 

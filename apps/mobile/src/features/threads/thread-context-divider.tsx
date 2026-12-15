@@ -3,13 +3,11 @@ import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { ShimmeringWorkContent } from "./thread-work-log";
 
 export function ThreadContextDivider(props: {
   label: string;
   icon?: AppSymbolName;
   iconColor: ColorValue;
-  active?: boolean;
   failed?: boolean;
   children?: ReactNode;
 }) {
@@ -22,27 +20,15 @@ export function ThreadContextDivider(props: {
           {props.icon ? (
             <SymbolView name={props.icon} size={12} tintColor={props.iconColor} type="monochrome" />
           ) : null}
-          {props.active ? (
-            <ShimmeringWorkContent
-              className="flex-none"
-              textClassName="font-t3-medium"
-              compact
-              icon="brain"
-              iconSubtleColor={props.iconColor}
-              label={props.label}
-              showIcon={false}
-            />
-          ) : (
-            <Text
-              className={
-                props.failed
-                  ? "shrink font-t3-medium text-xs text-danger-foreground"
-                  : "shrink font-t3-medium text-xs text-foreground-muted"
-              }
-            >
-              {props.label}
-            </Text>
-          )}
+          <Text
+            className={
+              props.failed
+                ? "shrink font-t3-medium text-xs text-danger-foreground"
+                : "shrink font-t3-medium text-xs text-foreground-muted"
+            }
+          >
+            {props.label}
+          </Text>
         </View>
         {props.children}
       </View>

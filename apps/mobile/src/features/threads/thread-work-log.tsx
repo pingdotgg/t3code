@@ -1762,6 +1762,51 @@ export function ThreadWorkGroupToggle(props: {
   );
 }
 
+export function ThreadCompactionRow(props: {
+  readonly label: string;
+  readonly active: boolean;
+  readonly failed: boolean;
+  readonly iconSubtleColor: ColorValue;
+  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+}) {
+  const icon = props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left";
+  return (
+    <WorkLogBlock>
+      <View
+        className="flex-row items-center gap-1.5 px-0.5"
+        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+      >
+        {props.active ? (
+          <ShimmeringWorkContent
+            icon={icon}
+            iconSubtleColor={props.iconSubtleColor}
+            label={props.label}
+            showIcon
+          />
+        ) : (
+          <>
+            <WorkLogIconSlot>
+              <WorkLogIcon
+                icon={icon}
+                color={props.iconSubtleColor}
+                colorClassName={props.failed ? "accent-danger-foreground" : undefined}
+              />
+            </WorkLogIconSlot>
+            <Text
+              className={cn(
+                "min-w-0 flex-1 text-sm text-foreground-muted",
+                props.failed && "text-danger-foreground",
+              )}
+            >
+              {props.label}
+            </Text>
+          </>
+        )}
+      </View>
+    </WorkLogBlock>
+  );
+}
+
 export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;

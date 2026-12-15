@@ -48,7 +48,7 @@ import {
   ThreadHandoffDivider,
   ThreadMovedDivider,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  ThreadModelSwitchNote,
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
@@ -72,7 +72,6 @@ import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
-  IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
@@ -83,8 +82,6 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   AuthFilesystemReadScope,
-  idleCompactionOf,
-  isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
   type ReviewCommentContextRecord,
   ThreadId,
@@ -132,7 +129,6 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
-  contextCompactionTokenCounts,
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -277,6 +273,7 @@ import {
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
   feedEntryHistoryEndOrdinal,
+  threadFeedCompaction,
   threadFeedCompactionLabels,
   failedFeedRunIds,
   deriveThreadFeedPresentation,
@@ -317,6 +314,7 @@ import {
   ThreadDisclosureChevron,
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
+  ThreadCompactionRow,
   ThreadThinkingRow,
   ThreadWorkLog,
   type RenderReasoning,
@@ -1867,6 +1865,7 @@ function OpenSenderThreadButton(props: {
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
+  readonly note: ReactNode;
   readonly environmentId: EnvironmentId;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
@@ -1957,6 +1956,7 @@ function ThreadAutomationMessageRow(props: {
           </View>
         ) : null}
       </View>
+      {props.note}
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
           {props.scheduledTaskId ? (
@@ -1983,31 +1983,6 @@ function ThreadAutomationMessageRow(props: {
       ) : null}
     </View>
   );
-}
-
-/** Leads with why T3 Code compacted, when it did so without being asked. */
-function compactionLabel(
-  label: string,
-  title: string | undefined,
-  item: OrchestrationV2ProjectedTurnItem["item"],
-  m: ReturnType<typeof useMessages>,
-  locale: string,
-) {
-  const compacted =
-    item.type === "compaction" &&
-    item.status !== "failed" &&
-    item.status !== "cancelled" &&
-    item.status !== "interrupted" &&
-    !isOrchestrationV2WorkActive(item.status);
-  const tokens = compacted ? contextCompactionTokenCounts(item, locale) : null;
-  const text =
-    title === undefined || !compacted
-      ? label
-      : tokens
-        ? m(msg`${{ title }} ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`)
-        : title;
-  // Non-breaking spaces keep "549K → 16.8K tokens" on one line when the label wraps.
-  return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
 }
 
 function RunFoldWorking(props: {
@@ -2451,31 +2426,22 @@ function renderFeedEntry(
     );
   }
 
-  if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
-    const label = entry.activities[0]!.summary;
-    const item = entry.activities[0]!.projectedItem.item;
-    const active =
-      props.unsettledTurnId !== null &&
-      entry.runId === props.unsettledTurnId &&
-      item.status === "running";
-    const labels = props.compactionLabelsByEntryId.get(entry.id);
-    const failure =
-      item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
+  const compaction =
+    entry.pendingMessage === undefined
+      ? threadFeedCompaction(
+          entry,
+          props.unsettledTurnId,
+          props.compactionLabelsByEntryId,
+          m,
+          props.locale,
+        )
+      : null;
+  if (compaction) {
     return (
-      <ThreadContextDivider
-        label={
-          failure
-            ? `${label} · ${failure}`
-            : active && labels
-              ? labels.compacting
-              : compactionLabel(label, labels?.title, item, m, props.locale)
-        }
-        icon={
-          item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
-        }
-        iconColor={iconSubtleColor}
-        active={active}
-        failed={item.status === "failed"}
+      <ThreadCompactionRow
+        {...compaction}
+        iconSubtleColor={iconSubtleColor}
+        rowSizing={props.workRowSizing}
       />
     );
   }
@@ -2507,47 +2473,40 @@ function renderFeedEntry(
       !assistantTurnStillInProgress &&
       !message.streaming;
 
+    const item = message.projectedItem?.item;
+    const note =
+      item?.type === "user_message" && item.modelSwitch ? (
+        <ThreadModelSwitchNote environmentId={props.environmentId} modelSwitch={item.modelSwitch} />
+      ) : null;
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
-        <ThreadWorkflowOpening
-          environmentId={props.environmentId}
-          threadId={props.threadId}
-          opening={props.workflowOpening}
-        />
+        <>
+          <ThreadWorkflowOpening
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            opening={props.workflowOpening}
+          />
+          {note}
+        </>
       );
     }
     if (isUser && isThreadMoveMessage(message)) {
       return (
-        <ThreadMovedDivider
-          fromEnvironmentId={message.linkedSender?.environmentId}
-          toEnvironmentId={props.environmentId}
-          iconColor={iconSubtleColor}
-        />
-      );
-    }
-    if (isCompactionCommandFeedEntry(entry)) {
-      // Stands in for the compaction item until the provider reports it.
-      const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
-      const reason = idleCompactionOf(message);
-      return (
-        <ThreadContextDivider
-          label={
-            !active
-              ? m(msg("Context compaction"))
-              : reason === undefined
-                ? m(msg("Compacting context"))
-                : props.m(IDLE_COMPACTING_LABELS[reason])
-          }
-          icon="arrow.down.right.and.arrow.up.left"
-          iconColor={iconSubtleColor}
-          active={active}
-        />
+        <>
+          <ThreadMovedDivider
+            fromEnvironmentId={message.linkedSender?.environmentId}
+            toEnvironmentId={props.environmentId}
+            iconColor={iconSubtleColor}
+          />
+          {note}
+        </>
       );
     }
     if (isUser && presentation.attribution === "automation") {
       const rowId = `automation:${message.id}`;
       return (
         <ThreadAutomationMessageRow
+          note={note}
           environmentId={props.environmentId}
           text={presentation.text}
           context={message.context}
@@ -2833,81 +2792,86 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
-              {foldRowId !== null && senderRef ? (
-                <OpenSenderThreadButton
-                  environmentId={senderRef.environmentId}
-                  senderThreadId={senderRef.threadId}
-                  linked={message.linkedSender !== undefined}
-                />
-              ) : null}
-              {intentBadge ? (
-                <View
-                  accessible
-                  accessibilityLabel={intentBadge.accessibilityLabel}
-                  className="flex-row items-center gap-1"
-                >
-                  <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
-                  <Text className="font-t3-medium text-xs text-foreground-secondary">
-                    {intentBadge.label}
+            <View className="mt-1 max-w-full flex-row flex-wrap-reverse items-center justify-end gap-x-2 pr-1">
+              <View className="flex-row items-center gap-1">
+                {foldRowId !== null && senderRef ? (
+                  <OpenSenderThreadButton
+                    environmentId={senderRef.environmentId}
+                    senderThreadId={senderRef.threadId}
+                    linked={message.linkedSender !== undefined}
+                  />
+                ) : null}
+                {intentBadge ? (
+                  <View
+                    accessible
+                    accessibilityLabel={intentBadge.accessibilityLabel}
+                    className="flex-row items-center gap-1"
+                  >
+                    <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
+                    <Text className="font-t3-medium text-xs text-foreground-secondary">
+                      {intentBadge.label}
+                    </Text>
+                  </View>
+                ) : null}
+                {intentBadge ? (
+                  <Text
+                    accessible={false}
+                    accessibilityElementsHidden
+                    importantForAccessibility="no"
+                    className="font-t3-medium text-xs text-foreground-secondary"
+                  >
+                    ·
                   </Text>
-                </View>
-              ) : null}
-              {intentBadge ? (
-                <Text
-                  accessible={false}
-                  accessibilityElementsHidden
-                  importantForAccessibility="no"
-                  className="font-t3-medium text-xs text-foreground-secondary"
-                >
-                  ·
+                ) : null}
+                <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+                  {entry.pendingMessage &&
+                  !entry.acknowledged &&
+                  entry.id !== props.pendingFoldMessageId
+                    ? m(msg({ context: "message not yet sent" })`Pending`)
+                    : props.formatMessageTime(message.createdAt)}
                 </Text>
-              ) : null}
-              <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                {entry.pendingMessage &&
+                {props.onEditPendingMessage !== null &&
+                entry.pendingMessage &&
                 !entry.acknowledged &&
-                entry.id !== props.pendingFoldMessageId
-                  ? m(msg({ context: "message not yet sent" })`Pending`)
-                  : props.formatMessageTime(message.createdAt)}
-              </Text>
-              {props.onEditPendingMessage !== null &&
-              entry.pendingMessage &&
-              !entry.acknowledged &&
-              !entry.pendingMessage.creation &&
-              entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={m(msg("Edit pending message"))}
-                  hitSlop={8}
-                  className="size-7 items-center justify-center"
-                  onPress={() => {
-                    if (entry.pendingMessage && props.onEditPendingMessage) {
-                      props.onEditPendingMessage(entry.pendingMessage);
+                !entry.pendingMessage.creation &&
+                entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={m(msg("Edit pending message"))}
+                    hitSlop={8}
+                    className="size-7 items-center justify-center"
+                    onPress={() => {
+                      if (entry.pendingMessage && props.onEditPendingMessage) {
+                        props.onEditPendingMessage(entry.pendingMessage);
+                      }
+                    }}
+                  >
+                    <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
+                  </Pressable>
+                ) : null}
+                {renderedText.trim().length > 0 ? (
+                  <UserMessageCopyButton
+                    text={renderedText}
+                    onBeforeCopy={props.onCancelPendingWorkRowCopy}
+                    onCopy={
+                      message.context && presentation.attribution !== "guest"
+                        ? () =>
+                            writeComposerContextClipboard(message.text, {
+                              version: 1,
+                              source: { environmentId: props.environmentId, messageId: message.id },
+                              records: message.context!.records,
+                            })
+                        : undefined
                     }
-                  }}
-                >
-                  <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
-                </Pressable>
-              ) : null}
-              {renderedText.trim().length > 0 ? (
-                <UserMessageCopyButton
-                  text={renderedText}
-                  onBeforeCopy={props.onCancelPendingWorkRowCopy}
-                  onCopy={
-                    message.context && presentation.attribution !== "guest"
-                      ? () =>
-                          writeComposerContextClipboard(message.text, {
-                            version: 1,
-                            source: { environmentId: props.environmentId, messageId: message.id },
-                            records: message.context!.records,
-                          })
-                      : undefined
-                  }
-                  tintColor={iconSubtleColor}
-                />
-              ) : null}
+                    tintColor={iconSubtleColor}
+                  />
+                ) : null}
+              </View>
+              {note}
             </View>
-          ) : null}
+          ) : (
+            note
+          )}
         </Animated.View>
       );
     }
@@ -5079,16 +5043,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <ThreadContextDivider
               label={gt`New session`}
               icon="arrow.clockwise"
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
               iconColor={iconSubtleColor}
             />
           ) : null}

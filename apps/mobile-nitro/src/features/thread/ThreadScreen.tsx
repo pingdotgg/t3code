@@ -42,7 +42,8 @@ import {
   createWorkRowCopyCoordinator,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
-  isContextCompactionActivityGroup,
+  threadFeedCompaction,
+  threadFeedCompactionLabels,
   type ThreadFeedEntry,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
@@ -249,7 +250,9 @@ const sameEntryRow = (
 ) =>
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
-  left.data.compactionActive === right.data.compactionActive &&
+  left.data.compaction?.label === right.data.compaction?.label &&
+  left.data.compaction?.active === right.data.compaction?.active &&
+  left.data.compaction?.failed === right.data.compaction?.failed &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
@@ -1276,6 +1279,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       resolve: m,
       locale,
     });
+    const compactionLabels = threadFeedCompactionLabels(feed, m);
     const presented = deriveThreadFeedPresentation(
       feed,
       latestRun,
@@ -1327,12 +1331,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         !message.streaming &&
         !(unsettledRunId !== null && message.runId === unsettledRunId) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
-      const compactionActive =
-        entry.type === "activity-group" &&
-        isContextCompactionActivityGroup(entry) &&
-        unsettledRunId !== null &&
-        entry.runId === unsettledRunId &&
-        entry.activities[0]?.projectedItem.item.status === "running";
       return {
         type: entryCellType(entry),
         key: entry.id,
@@ -1340,7 +1338,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           entry,
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
-          compactionActive,
+          compaction: threadFeedCompaction(entry, unsettledRunId, compactionLabels, m, locale),
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
@@ -1374,7 +1372,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           entry: pendingEntry,
           expandedRowIds: NO_EXPANDED_ROWS,
           showAssistantMeta: false,
-          compactionActive: false,
+          compaction: null,
         },
       });
     }

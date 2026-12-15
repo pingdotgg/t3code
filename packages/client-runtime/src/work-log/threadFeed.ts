@@ -27,6 +27,7 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
+  contextCompactionTokenCounts,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -68,7 +69,13 @@ import type {
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  isOrchestrationV2WorkActive,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -454,6 +461,60 @@ export function threadFeedCompactionLabels(
     }
   }
   return labelsByEntryId;
+}
+
+/** A bare /compact stands in for the provider activity until it arrives. */
+export function threadFeedCompaction(
+  entry: ThreadFeedEntry,
+  unsettledRunId: RunId | null,
+  labelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>,
+  resolve: M = mSource,
+  locale?: string,
+) {
+  if (entry.type === "message" && isCompactionCommandMessage(entry.message)) {
+    const active = unsettledRunId !== null && entry.message.runId === unsettledRunId;
+    const reason = idleCompactionOf(entry.message);
+    const label = !active
+      ? resolve(msg("Context compaction"))
+      : reason === undefined
+        ? resolve(msg("Compacting context"))
+        : resolve(IDLE_COMPACTING_LABELS[reason]);
+    return { label, active, failed: false };
+  }
+  if (entry.type !== "activity-group" || !isContextCompactionActivityGroup(entry)) return null;
+  const activity = entry.activities[0]!;
+  const item = activity.projectedItem.item;
+  if (item.type !== "compaction") return null;
+  const active =
+    unsettledRunId !== null && entry.runId === unsettledRunId && item.status === "running";
+  const failed = item.status === "failed";
+  const failure = failed ? item.summary?.trim() : undefined;
+  const labels = labelsByEntryId.get(entry.id);
+  let label = activity.summary;
+  if (failure) {
+    label = `${label} · ${failure}`;
+  } else if (active && labels) {
+    label = labels.compacting;
+  } else if (
+    labels &&
+    !failed &&
+    item.status !== "cancelled" &&
+    item.status !== "interrupted" &&
+    !isOrchestrationV2WorkActive(item.status)
+  ) {
+    const tokens = contextCompactionTokenCounts(item, locale);
+    label = tokens
+      ? resolve(
+          msg`${{ title: labels.title }} ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
+        )
+      : labels.title;
+  }
+  // Keep the token reduction together when the label wraps.
+  return {
+    label: label.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0"),
+    active,
+    failed,
+  };
 }
 
 function isResumeCompactionAnswerGroup(entry: ThreadFeedActivityGroup): boolean {

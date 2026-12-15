@@ -27,7 +27,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
-  isContextCompactionActivityGroup,
+  type threadFeedCompaction,
   isContextHandoffActivityGroup,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
@@ -110,9 +110,8 @@ import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
-  ContextDividerLabel,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
@@ -164,7 +163,7 @@ export interface TimelineRow {
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
-  readonly compactionActive: boolean;
+  readonly compaction: ReturnType<typeof threadFeedCompaction>;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
@@ -325,12 +324,15 @@ const AUTOMATION_LINK_LAYOUT = {
   justifyContent: "center",
 } as const;
 const USER_META_LAYOUT = {
+  maxWidth: "100%",
+  flexWrap: "wrap-reverse",
+  justifyContent: "flex-end",
   flexDirection: "row",
   alignItems: "center",
-  gap: 4,
-  marginRight: 2,
+  columnGap: 8,
+  paddingRight: 4,
 } as const;
-const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const MESSAGE_ACTIONS_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
   paddingRight: 16,
@@ -610,12 +612,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         <View
           layout={
@@ -667,6 +663,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             </View>
           ) : null}
         </View>
+        {modelSwitch ? (
+          <ThreadModelSwitchNote
+            environmentId={threadRef.environmentId}
+            modelSwitch={modelSwitch}
+          />
+        ) : null}
         {props.expanded ? (
           <View layout={AUTOMATION_META_LAYOUT}>
             {scheduledTaskId !== undefined ? (
@@ -758,12 +760,6 @@ const UserMessage = memo(function UserMessage(props: {
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         {presentation.attribution === "t3code" ? (
           <Text
@@ -846,10 +842,18 @@ const UserMessage = memo(function UserMessage(props: {
           </View>
         ) : null}
         <View layout={USER_META_LAYOUT}>
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
+          <View layout={MESSAGE_ACTIONS_LAYOUT}>
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.createdAt)}
+            </Text>
+            {text.length > 0 ? <CopyButton text={shown} /> : null}
+          </View>
+          {modelSwitch ? (
+            <ThreadModelSwitchNote
+              environmentId={threadRef.environmentId}
+              modelSwitch={modelSwitch}
+            />
+          ) : null}
         </View>
       </View>
     </View>
@@ -909,7 +913,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         ),
       )}
       {props.showMeta ? (
-        <View layout={ASSISTANT_META_LAYOUT}>
+        <View layout={MESSAGE_ACTIONS_LAYOUT}>
           <CopyButton text={message.text} size={30} />
           {canQuote && hasText ? (
             <Pressable
@@ -1798,33 +1802,30 @@ function Subagents({
   );
 }
 
-function ContextDivider(props: {
-  readonly label: string;
-  readonly failed: boolean;
-  readonly active: boolean;
-}) {
+function CompactionRow(props: NonNullable<TimelineRow["compaction"]>) {
   const theme = useTheme();
-  const color = props.failed ? theme.danger : theme.muted;
+  const icon = props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left";
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-    >
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
-      <Icon
-        name={props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
-        size={12}
-        color={theme.iconSubtle}
-      />
-      <ContextDividerLabel label={props.label} color={color} active={props.active} />
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
+    <View layout={ACTIVITY_GROUP_END}>
+      <View layout={WORK_TOGGLE_ROW}>
+        {props.active ? (
+          <ShimmerWorkContent active label={props.label} icon={icon} iconSlot />
+        ) : (
+          <>
+            <View layout={ICON_SLOT}>
+              <Icon name={icon} size={14} color={props.failed ? theme.danger : theme.iconSubtle} />
+            </View>
+            <Text
+              fontSize={14}
+              color={props.failed ? theme.danger : theme.muted}
+              numberOfLines={0}
+              layout={FLEX_ONE}
+            >
+              {props.label}
+            </Text>
+          </>
+        )}
+      </View>
     </View>
   );
 }
@@ -1834,7 +1835,6 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
 }) {
   const { entry } = props;
-  const m = useMessages();
   const { threadRef } = useActions();
   const first = entry.activities[0];
   if (first === undefined) return null;
@@ -1861,23 +1861,6 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   if (item.type === "subagent") {
     return <Subagents entry={entry} />;
   }
-  if (isContextCompactionActivityGroup(entry)) {
-    const failure =
-      item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
-    return (
-      <ContextDivider
-        label={
-          failure
-            ? `${first.summary} · ${failure}`
-            : props.row.compactionActive
-              ? m(msg("Compacting context"))
-              : first.summary
-        }
-        failed={item.status === "failed"}
-        active={props.row.compactionActive}
-      />
-    );
-  }
   return (
     <View layout={entry.continuesWorkLog ? ACTIVITY_GROUP_CONT : ACTIVITY_GROUP_END}>
       {entry.activities.map((activity) => (
@@ -1901,7 +1884,8 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
 });
 
 function TimelineEntryContent(props: { readonly row: TimelineRow }) {
-  const { entry } = props.row;
+  const { entry, compaction } = props.row;
+  if (compaction) return <CompactionRow {...compaction} />;
   switch (entry.type) {
     case "message":
       if (entry.message.role !== "user") {
