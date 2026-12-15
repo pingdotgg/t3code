@@ -19,6 +19,7 @@ import {
   dedupeSnapshotBodies,
   restoreSnapshotBodies,
   restoreSubagentBodies,
+  restoreTurnItemBodies,
 } from "./orchestrationV2DedupedBodies.ts";
 
 const THREAD = ThreadId.make("thread:bodies");
@@ -177,20 +178,85 @@ describe("deduped snapshot bodies", () => {
       boundedSnapshotProjection({ projection: compact!, turnItemsOmitLocalVisible: true }),
     ).toEqual(projection);
   });
-
-  it("does not restore a field from a subagent record whose field is itself still marked", () => {
-    const marked = {
+  it("restores a compacted preview from a marked record while preserving omission markers", () => {
+    const dedupedItem = {
       prompt: "",
       result: null,
       promptOmitted: true as const,
       resultOmitted: true as const,
     };
-    const previous = { prompt: "", result: "done", promptOmitted: true as const };
+    const compactedRecord = {
+      prompt: "preview prompt…",
+      result: "preview result…",
+      promptOmitted: true as const,
+      resultOmitted: true as const,
+    };
 
-    expect(restoreSubagentBodies(marked, previous)).toEqual({
-      prompt: "",
-      result: "done",
+    expect(restoreSubagentBodies(dedupedItem, compactedRecord)).toEqual({
+      prompt: "preview prompt…",
+      result: "preview result…",
       promptOmitted: true,
+      resultOmitted: true,
+    });
+  });
+
+  it("does not clobber a compacted non-null result preview when previous result was null", () => {
+    const settledCompacted = {
+      prompt: "",
+      result: "settled result preview…",
+      promptOmitted: true as const,
+      resultOmitted: true as const,
+    };
+    const previousRunning = {
+      prompt: "full running prompt",
+      result: null,
+    };
+
+    expect(restoreSubagentBodies(settledCompacted, previousRunning)).toEqual({
+      prompt: "full running prompt",
+      result: "settled result preview…",
+      resultOmitted: true,
+    });
+  });
+
+  it("preserves filesOmitted on empty or partial checkpoint restores and strips markers only when complete", () => {
+    const emptySource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [],
+      subagent: () => undefined,
+    };
+    const compacted = {
+      ...checkpoint("cp-empty-record", "c-missing-files", []),
+      filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true as const,
+    };
+    expect(restoreTurnItemBodies(compacted, emptySource)).toBe(compacted);
+
+    const completeSource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [
+        { path: "src/a.ts", kind: "modified", additions: 6, deletions: 2 },
+        { path: "src/b.ts", kind: "modified", additions: 4, deletions: 1 },
+      ],
+      subagent: () => undefined,
+    };
+    const completeRestored = restoreTurnItemBodies(compacted, completeSource);
+    expect(completeRestored).toMatchObject({
+      files: completeSource.checkpointFiles(),
+    });
+    expect("filesOmitted" in completeRestored).toBe(false);
+    expect("filesTotal" in completeRestored).toBe(false);
+
+    const cappedSource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [{ path: "src/a.ts", kind: "modified", additions: 6, deletions: 2 }],
+      subagent: () => undefined,
+    };
+    const cappedRestored = restoreTurnItemBodies(compacted, cappedSource);
+    expect(cappedRestored).toMatchObject({
+      files: cappedSource.checkpointFiles(),
+      filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true,
     });
   });
 });

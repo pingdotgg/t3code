@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+
 export type WizardNavigation =
   | { readonly kind: "navigate"; readonly step: number }
   | { readonly kind: "blocked"; readonly step: number; readonly error: string };
@@ -5,9 +7,20 @@ export type WizardNavigation =
 const IDENTITY_STEP = 1;
 const ACP_REGISTRY_IDENTITY_STEP = 1;
 
-export const ADD_PROVIDER_WIZARD_STEPS = ["Provider", "Identity", "Config"] as const;
-export const ACP_REGISTRY_WIZARD_STEPS = ["Provider", "Identity", "Sign in"] as const;
-export const LOCAL_ACP_WIZARD_STEPS = ["Provider", "Identity"] as const;
+const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
+const IDENTITY_STEP_LABEL = msg({ context: "wizard step" })`Identity`;
+
+export const ADD_PROVIDER_WIZARD_STEPS = [
+  PROVIDER_STEP,
+  IDENTITY_STEP_LABEL,
+  msg({ context: "wizard step" })`Config`,
+] as const;
+export const ACP_REGISTRY_WIZARD_STEPS = [
+  PROVIDER_STEP,
+  IDENTITY_STEP_LABEL,
+  msg({ context: "wizard step" })`Sign in`,
+] as const;
+export const LOCAL_ACP_WIZARD_STEPS = [PROVIDER_STEP, IDENTITY_STEP_LABEL] as const;
 
 export interface ProviderIdentityDraft {
   readonly label: string;
@@ -21,7 +34,7 @@ const EMPTY_PROVIDER_IDENTITY_DRAFT: ProviderIdentityDraft = {
   instanceIdOverride: null,
 };
 
-export function getProviderIdentityDraft(
+function getProviderIdentityDraft(
   drafts: Readonly<Record<string, ProviderIdentityDraft>>,
   driver: string,
 ): ProviderIdentityDraft {

@@ -7,12 +7,13 @@ import {
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
-  isUnconfiguredDefaultInstanceEnabled,
+  isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
-  resolveProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type McpServerName,
+  type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -49,63 +50,58 @@ export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  const generator = textGeneratorForSelection(settings, selection.instanceId);
-  if (generator !== undefined) return generator.enabled;
-  const instanceConfig = settings.providerInstances[selection.instanceId];
-  if (instanceConfig !== undefined) {
-    return resolveProviderInstanceEnabled(instanceConfig);
-  }
-
-  return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
+  return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "muse",
   "pi",
   "opencode",
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
-/** Only project-scoped callers may include configured instances when falling back; machine-level callers leave it unset. */
+/** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
-  isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => boolean,
-  options?: {
-    readonly includeConfiguredInstances?: boolean;
-    readonly defaultModelSelection?: ModelSelection | null;
-  },
+  isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
+  options?: { readonly defaultModelSelection?: ModelSelection | null },
 ): ModelSelection | null {
+  const threadDefault = options?.defaultModelSelection;
+  // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
+  const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
+    const instance = providerInstances[instanceId];
+    if (instance && instance.driver !== driver) return [];
+    const config = instance?.config as { customModels?: unknown } | undefined;
+    const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
+    return threadDefault?.instanceId === instanceId &&
+      readCustomModelEntries(config?.customModels).some(
+        (entry) => entry.slug === threadDefault.model,
+      )
+      ? [threadDefault, driverDefault]
+      : [driverDefault];
+  };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
       (driver) => [defaultInstanceIdForDriver(driver), driver] as const,
     ),
-    ...(options?.includeConfiguredInstances === true
-      ? Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
-          TEXT_GENERATION_FALLBACK_DRIVERS.includes(instance.driver)
-            ? [[ProviderInstanceId.make(instanceId), instance.driver] as const]
-            : [],
-        )
-      : []),
+    ...Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
+      TEXT_GENERATION_FALLBACK_DRIVERS.includes(instance.driver)
+        ? [[ProviderInstanceId.make(instanceId), instance.driver] as const]
+        : [],
+    ),
   ];
-  const match = candidates.find(([instanceId, driver]) => isEnabled(instanceId, driver));
-  if (match === undefined) return null;
-  const [instanceId, driver] = match;
-  const threadDefault = options?.defaultModelSelection;
-  const config = providerInstances[instanceId]?.config as { customModels?: unknown } | undefined;
-  if (
-    threadDefault?.instanceId === instanceId &&
-    readCustomModelEntries(config?.customModels).some((entry) => entry.slug === threadDefault.model)
-  ) {
-    return threadDefault;
+  for (const [instanceId, driver] of candidates) {
+    for (const selection of selectionsFor(instanceId, driver)) {
+      if (isEnabled(instanceId, driver, selection.model)) return selection;
+    }
   }
-  return { instanceId, model: defaultTextGenerationModel(driver) };
+  return null;
 }
 
-export function defaultTextGenerationModel(driver: ProviderDriverKind): string {
+function defaultTextGenerationModel(driver: ProviderDriverKind): string {
   return (
     DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver] ??
     DEFAULT_MODEL_BY_PROVIDER[driver] ??
@@ -143,17 +139,29 @@ export function resolveSourceControlWriterModelSelection(
     : settings.textGenerationModelSelection;
 }
 
+function isReviewGuideTargetUsable(
+  settings: ServerSettings,
+  providers: ReadonlyArray<ServerProvider> | undefined,
+  instanceId: ProviderInstanceId,
+): boolean {
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+  return (
+    isTextGenerationTargetUsable(settings, providers, instanceId) &&
+    (provider === undefined || isProviderCheckoutInvestigationCapable(provider))
+  );
+}
+
 export function resolveReviewGuideModelSelection(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   projectId: ProjectId | null,
 ): ModelSelection {
   const selection = settings.reviewGuideModelSelection;
-  // Text generators cannot investigate a checkout, so they never write review guides.
+  // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
     textGeneratorForSelection(settings, selection.instanceId) === undefined &&
     resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -380,6 +388,28 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
+export function setProjectMcpServer(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  name: McpServerName,
+  server: McpServerProjectOverride | null,
+): ServerSettings {
+  const entry = settings.projectSettingsOverrides[projectId];
+  if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
+  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: {
+        ...entry,
+        mcpServers: server === null ? others : { ...others, [name]: server },
+      },
+    },
+  };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -404,6 +434,9 @@ export function applyServerSettingsPatch(
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    mcpServers: mcpServersPatch,
+    removeProjectMcpServer,
+    setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -499,8 +532,16 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
+    disabledAgentMcpServers:
+      !setAgentMcpServerOff ||
+      disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
+        ? disabled
+        : setAgentMcpServerOff.off
+          ? [...disabled, setAgentMcpServerOff.name]
+          : disabled.filter((name) => name !== setAgentMcpServerOff.name),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
@@ -540,6 +581,10 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
+      : {}),
+    // A set layout replaces the old one whole, so `{}` restores the stock layout.
+    ...(patch.defaultSidebarRowLayout !== undefined
+      ? { defaultSidebarRowLayout: patch.defaultSidebarRowLayout }
       : {}),
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory
@@ -618,7 +663,20 @@ export function applyServerSettingsPatch(
         }
       : {}),
     ...(textGeneratorsPatch !== undefined
-      ? { textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch) }
+      ? {
+          textGenerators: mergeSettingsEntries(
+            current.textGenerators,
+            Object.fromEntries(
+              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) =>
+                entry === null || !("update" in entry)
+                  ? [[id, entry]]
+                  : Object.hasOwn(current.textGenerators, id)
+                    ? [[id, entry.update]]
+                    : [],
+              ),
+            ),
+          ),
+        }
       : {}),
     ...(secretProvidersPatch !== undefined
       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
@@ -639,6 +697,12 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
+    // Each server is replaced whole: deepMerge would mix a stdio and an http
+    // transport, or keep a variable the client removed.
+    ...(mcpServersPatch !== undefined
+      ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
+      : {}),
+    ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),
@@ -654,7 +718,7 @@ export function applyServerSettingsPatch(
   const resolvedBackgroundActivity = resolveBackgroundActivitySettings(
     normalizedBackgroundActivity,
   );
-  const nextWithReplacements = {
+  const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
@@ -662,6 +726,14 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
+  const nextWithReplacements = removeProjectMcpServer
+    ? setProjectMcpServer(
+        updated,
+        removeProjectMcpServer.projectId,
+        removeProjectMcpServer.name,
+        null,
+      )
+    : updated;
   if (!selectionPatch) {
     return nextWithReplacements;
   }
@@ -690,6 +762,64 @@ export function resolveModelPreferences(
     providerModelPreferences:
       settings.providerModelPreferences ?? legacy.providerModelPreferences ?? {},
   };
+}
+
+type ModelFavorite = ModelPreferences["favorites"][number];
+type FavoriteCatalog = ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>;
+
+// A provider's model list is replaced, never changed, so each list is indexed once.
+const slugsByModelName = new WeakMap<ServerProvider["models"], Map<string, string>>();
+
+/**
+ * The catalog slug of the row a saved favorite sits on. Older mobile builds saved a favorite
+ * under an alias of its model, such as Antigravity's default. An exact slug wins over an alias,
+ * and a model the instance does not list keeps its saved name.
+ */
+export function resolveModelFavoriteSlug(
+  providers: FavoriteCatalog,
+  favorite: ModelFavorite,
+): string {
+  const models = providers.find((provider) => provider.instanceId === favorite.provider)?.models;
+  if (!models) return favorite.model;
+  let slugs = slugsByModelName.get(models);
+  if (!slugs) {
+    slugs = new Map();
+    for (const model of models) {
+      for (const alias of model.aliases ?? []) {
+        if (!slugs.has(alias)) slugs.set(alias, model.slug);
+      }
+    }
+    for (const model of models) slugs.set(model.slug, model.slug);
+    slugsByModelName.set(models, slugs);
+  }
+  return slugs.get(favorite.model) ?? favorite.model;
+}
+
+/**
+ * The `setModelFavorites` changes that star or unstar the catalog row `row.model`. A star saves
+ * the slug. An unstar also names each saved alias of the row, because the server removes by exact
+ * model.
+ */
+export function modelFavoriteChanges(
+  providers: FavoriteCatalog,
+  favorites: ReadonlyArray<ModelFavorite>,
+  row: ModelFavorite,
+  favorite: boolean,
+): NonNullable<ServerSettingsPatch["setModelFavorites"]> {
+  const saved = favorite
+    ? []
+    : favorites
+        .filter(
+          (candidate) =>
+            candidate.provider === row.provider &&
+            resolveModelFavoriteSlug(providers, candidate) === row.model,
+        )
+        .map((candidate) => candidate.model);
+  return [...new Set([row.model, ...saved])].map((model) => ({
+    provider: row.provider,
+    model,
+    favorite,
+  }));
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */

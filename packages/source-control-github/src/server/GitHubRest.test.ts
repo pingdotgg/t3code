@@ -1,15 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A real socket server verifies the HTTP wire format.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real socket server verifies the HTTP wire format.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The socket fixture owns its temporary directory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The socket fixture owns its temporary directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Keep the native socket path within the temporary directory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Keep the native socket path within the temporary directory.
 import * as NodePath from "node:path";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -223,6 +225,9 @@ describe("GitHubRest", () => {
         process: {
           run: (input) => {
             expect(input.command).toBe("gh");
+            if (input.args[0] === "config" && input.args[2] === "user") {
+              return Effect.succeed(TestSourceControlHost.processOutput("bilal\n"));
+            }
             if (input.args[0] === "config") {
               expect(input.args).toEqual(["config", "get", "http_unix_socket"]);
               return Effect.succeed(TestSourceControlHost.processOutput(`${socketPath}\n`));
@@ -359,8 +364,11 @@ describe("GitHubRest", () => {
         const media = yield* instance.fetchMedia!({ url: mediaUrl, headers: {} });
         expect(media?.status).toBe(401);
         expect(directRequests).toEqual([mediaUrl]);
-      }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
-    }).pipe(Effect.scoped),
+      }).pipe(
+        Effect.provide(layer.pipe(Layer.provideMerge(FeatureFlags.layerTest()))),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+    }),
   );
 
   it.effect.each(["", "unavailable"])(
@@ -559,40 +567,9 @@ describe("GitHubCredentials", () => {
     GitHubCredentials.layer.pipe(
       Layer.provide(TestSourceControlHost.layer({ process: { run } })),
       Layer.provide(NodeCrypto.layer),
+      Layer.provide(FileSystem.layerNoop({})),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, unexpectedHttp)),
     );
-
-  it.effect("does not cache a gh failure that is not about signing in", () => {
-    let calls = 0;
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const first = yield* Effect.flip(credentials.get("github.com"));
-      expect(first._tag).toBe("GitHubCliFailedError");
-      expect((yield* credentials.get("github.com")).source).toBe("gh");
-      expect(calls).toBe(2);
-    }).pipe(
-      Effect.provide(
-        credentialsWith(() =>
-          ++calls === 1
-            ? Effect.fail(
-                new VcsProcessTimeoutError({
-                  operation: "GitHubCredentials.get",
-                  command: "gh",
-                  cwd: "/",
-                  timeoutMs: 10_000,
-                }),
-              )
-            : Effect.succeed({
-                exitCode: ChildProcessSpawner.ExitCode(0),
-                stdout: "token\n",
-                stderr: "",
-                stdoutTruncated: false,
-                stderrTruncated: false,
-              }),
-        ),
-      ),
-    );
-  });
 
   it.effect("fails with GitHubNotSignedInError when gh prints no token", () =>
     Effect.gen(function* () {

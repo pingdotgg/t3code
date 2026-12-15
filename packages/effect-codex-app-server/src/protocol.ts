@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 
+import * as CodexRpc from "./_generated/meta.gen.ts";
 import * as CodexError from "./errors.ts";
 import { JsonRpcId, JsonRpcResponseEnvelope } from "./_internal/shared.ts";
 const isJsonRpcId = Schema.is(JsonRpcId);
@@ -19,6 +20,7 @@ const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
 const MAX_BUFFERED_RAW_MESSAGES = 32;
 // Bound JSONL lines before joining and parsing; the LF delimiter is excluded.
 const MAX_INCOMING_MESSAGE_BYTES = 128 * 1024 * 1024;
+export const MAX_CONSECUTIVE_STRAY_LINES = 100;
 const EXIT_STATUS_GRACE = "250 millis";
 
 export interface CodexAppServerProtocolLogEvent {
@@ -173,6 +175,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     const maxIncomingMessageBytes = options.maxIncomingMessageBytes ?? MAX_INCOMING_MESSAGE_BYTES;
     const remainder: Array<string> = [];
     let remainderBytes = 0;
+    let consecutiveStrayLines = 0;
     const terminationHandled = yield* Ref.make(false);
     const terminationFailure = yield* Ref.make(Option.none<CodexError.CodexAppServerError>());
     const terminationSignal = yield* Deferred.make<void>();
@@ -227,6 +230,26 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           true,
         ] as const;
       }).pipe(Effect.flatten);
+
+    // Node ends stdout before it reports the exit of a crashed process, so wait briefly
+    // for the exit status. Pipes can also close while the process keeps running, so the
+    // wait must not hang pending requests.
+    const exitStatusOr = (
+      fallback: CodexError.CodexAppServerError,
+      operation: "read-input-stream" | "write-output-stream",
+    ) =>
+      options.terminationError === undefined
+        ? Effect.succeed(fallback)
+        : options.terminationError.pipe(
+            Effect.timeoutOrElse({
+              duration: EXIT_STATUS_GRACE,
+              orElse: () => Effect.succeed(fallback),
+            }),
+            // A defect here would leave termination marked handled but unfinished.
+            Effect.catchDefect((cause) =>
+              Effect.succeed(new CodexError.CodexAppServerTransportError({ operation, cause })),
+            ),
+          );
 
     const offerOutgoing =
       /* Every protocol write reaches this helper; request spans cover the operation. */
@@ -326,7 +349,21 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
                 );
               }
 
-              return handler(request).pipe(
+              return Effect.suspend(() => handler(request)).pipe(
+                // Adapter handlers end in Effect.orDie; Codex waits for an answer regardless.
+                Effect.catchDefect(() =>
+                  Effect.logError("Codex request handler failed").pipe(
+                    Effect.annotateLogs({
+                      method:
+                        request.method in CodexRpc.SERVER_REQUEST_PARAMS
+                          ? request.method
+                          : "unknown",
+                    }),
+                    Effect.andThen(
+                      Effect.fail(CodexError.CodexAppServerRequestError.internalError()),
+                    ),
+                  ),
+                ),
                 Effect.matchEffect({
                   onFailure: (error) =>
                     respondError(
@@ -371,12 +408,35 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         Effect.asVoid,
       );
 
+    // The transport is shared by every thread; a stray stdout line (a wrapper's
+    // warning, say) costs only that line. A stdout that is only noise still ends it.
+    const skipStrayLine = (error: CodexError.CodexAppServerProtocolParseError) => {
+      consecutiveStrayLines += 1;
+      if (consecutiveStrayLines > MAX_CONSECUTIVE_STRAY_LINES) return Effect.fail(error);
+      return Effect.logWarning("Skipped a Codex App Server stdout line that is not JSON-RPC").pipe(
+        Effect.annotateLogs({
+          operation: error.operation,
+          ...(error.payloadKind === undefined ? {} : { payloadKind: error.payloadKind }),
+          ...(error.presentFields === undefined ? {} : { presentFields: error.presentFields }),
+        }),
+      );
+    };
+
     const routeMessage = Effect.fnUntraced(function* (message: unknown) {
       if (Option.isSome(yield* Ref.get(terminationFailure))) return;
+      if (
+        !isIncomingRequest(message) &&
+        !isIncomingNotification(message) &&
+        !isIncomingResponse(message)
+      ) {
+        return yield* skipStrayLine(
+          CodexError.CodexAppServerProtocolParseError.fromUnroutableMessage(message),
+        );
+      }
+      consecutiveStrayLines = 0;
       if (isIncomingRequest(message)) return yield* handleRequest(message);
       if (isIncomingNotification(message)) return yield* handleNotification(message);
-      if (isIncomingResponse(message)) return yield* handleResponse(message);
-      return yield* CodexError.CodexAppServerProtocolParseError.fromUnroutableMessage(message);
+      return yield* handleResponse(message);
     });
 
     const handleLine = (line: string): Effect.Effect<void, CodexError.CodexAppServerError> => {
@@ -412,7 +472,10 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
             },
           }),
         ),
-        Effect.flatMap(routeMessage),
+        Effect.matchEffect({
+          onFailure: skipStrayLine,
+          onSuccess: routeMessage,
+        }),
       );
     };
 
@@ -459,35 +522,39 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
             Effect.matchEffect({
               onFailure: (error) => handleTermination(() => Effect.succeed(error)),
               onSuccess: () =>
-                handleTermination(() => {
-                  const ended = new CodexError.CodexAppServerInputStreamEndedError({});
-                  // Node ends stdout before it reports the exit of a crashed process, so
-                  // wait briefly for the exit status. stdout can also close while the
-                  // process keeps running, so the wait must not hang pending requests.
-                  return options.terminationError === undefined
-                    ? Effect.succeed(ended)
-                    : options.terminationError.pipe(
-                        Effect.timeoutOrElse({
-                          duration: EXIT_STATUS_GRACE,
-                          orElse: () => Effect.succeed(ended),
-                        }),
-                      );
-                }),
+                handleTermination(() =>
+                  exitStatusOr(
+                    new CodexError.CodexAppServerInputStreamEndedError({}),
+                    "read-input-stream",
+                  ),
+                ),
             }),
           ),
       }),
+      Effect.catchCause((cause) =>
+        handleTermination(() =>
+          Effect.succeed(
+            new CodexError.CodexAppServerTransportError({
+              operation: "read-input-stream",
+              cause: Cause.squash(cause),
+            }),
+          ),
+        ),
+      ),
       Effect.forkScoped,
     );
 
     yield* Stream.fromQueue(outgoing).pipe(
       Stream.run(options.stdio.stdout()),
-      Effect.catch((cause) =>
+      Effect.catchCause((cause) =>
         handleTermination(() =>
-          Effect.succeed(
+          // Writing to a process that already exited fails with EPIPE; report the exit.
+          exitStatusOr(
             new CodexError.CodexAppServerTransportError({
               operation: "write-output-stream",
-              cause,
+              cause: Cause.squash(cause),
             }),
+            "write-output-stream",
           ),
         ),
       ),

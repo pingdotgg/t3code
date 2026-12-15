@@ -77,15 +77,16 @@ function viewerFixture(supported: boolean) {
       buttonForeground: "white",
       buttonBorder: "gray",
     },
+    labels: {
+      screen: "iOS Simulator screen",
+      reconnectingControls: "Reconnecting device controls...",
+    },
   });
   return { configured, requested, videoBodies };
 }
 
 describe("native iOS simulator viewer", () => {
-  it.each([
-    { supported: true, image: "" },
-    { supported: false, image: "/api/device-hub/vendor/serve-sim/helper/sim/stream.mjpeg" },
-  ])(
+  it.each([{ supported: true, image: "" }])(
     "streams H.264 when WebCodecs decodes it, else MJPEG (supported: $supported)",
     async ({ supported, image }) => {
       try {

@@ -1,4 +1,4 @@
-import type { EnvironmentShellSummary } from "@t3tools/client-runtime/state/shell";
+import { type EnvironmentShellSummary } from "@t3tools/client-runtime/state/shell";
 import {
   BearerConnectionProfile,
   BearerConnectionTarget,
@@ -22,6 +22,7 @@ function environment(
     label: "Julius's MacBook Pro",
     displayUrl: "https://environment.example.test",
     relayManaged: false,
+    pinned: false,
     entry: {
       target: new BearerConnectionTarget({
         environmentId: ENVIRONMENT_ID,
@@ -45,6 +46,7 @@ function environment(
       traceId: phase === "error" ? "trace-1" : null,
     },
     serverConfig: null,
+    refusedRouteIds: [],
   };
 }
 

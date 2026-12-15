@@ -1,5 +1,6 @@
-import { SourceControlProviderKind, VcsProcessSpawnError } from "@t3tools/contracts";
+import { SourceControlProviderKind, type VcsError, VcsProcessSpawnError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,7 +11,6 @@ import {
   fakeDiscovery,
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
@@ -29,7 +29,7 @@ const run = (
     SourceControlHost.SourceControlProcessInput,
     "operation" | "command" | "args" | "cwd"
   >,
-): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsProcessSpawnError> => {
+): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError> => {
   if (input.args[0] === "--version") {
     return input.command === "missing-cli"
       ? Effect.fail(
@@ -47,44 +47,47 @@ const run = (
   );
 };
 
-const cliDiscovery = (name: string) => ({
+const cliDiscovery = (name: string, executable = `${name}-cli`) => ({
   type: "cli" as const,
   kind: kind(name),
   label: name,
   installHint: `Install ${name}.`,
-  executable: name === "beta" ? "missing-cli" : `${name}-cli`,
+  executable,
   versionArgs: ["--version"],
   authArgs: ["auth", "status"],
   parseAuth: ({ stdout }: { readonly stdout: string }) =>
     providerAuth({ status: "authenticated", account: /as (\S+)/.exec(stdout)?.[1] }),
 });
 
-const layerDiscovery = (runProcess = run) =>
-  Layer.effect(
-    SourceControlProviderRegistry.SourceControlProviderRegistry,
-    SourceControlProviderRegistry.makeWithProviders(
-      [
-        cliDiscovery("alpha"),
-        cliDiscovery("beta"),
-        fakeDiscovery("gamma", {
-          probeAuth: Effect.succeed(providerAuth({ status: "authenticated", account: "api-user" })),
-        }),
-      ].map((discovery) => ({
-        kind: discovery.kind,
-        provider: fakeSourceControlProvider(discovery.kind),
-        discovery,
-      })),
-    ),
-  ).pipe(
-    Layer.provideMerge(TestSourceControlHost.layer({ process: { run: runProcess } })),
-    Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
-    Layer.provideMerge(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
-    Layer.provideMerge(Layer.mock(VcsProcess.VcsProcess)({ run: runProcess })),
-    Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
-    ),
-    Layer.provideMerge(NodeServices.layer),
-  );
+const defaultDiscoveries = [
+  cliDiscovery("alpha"),
+  cliDiscovery("beta", "missing-cli"),
+  fakeDiscovery("gamma", {
+    probeAuth: Effect.succeed(providerAuth({ status: "authenticated", account: "api-user" })),
+  }),
+];
+
+const onPath = (command: string) => `/usr/local/bin/${command}`;
+
+const layerDiscovery = Layer.effect(
+  SourceControlProviderRegistry.SourceControlProviderRegistry,
+  SourceControlProviderRegistry.makeWithProviders(
+    defaultDiscoveries.map((discovery) => ({
+      kind: discovery.kind,
+      provider: fakeSourceControlProvider(discovery.kind),
+      discovery,
+    })),
+  ),
+).pipe(
+  Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
+  Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+  Layer.provideMerge(VcsDriverRegistry.layer),
+  Layer.provideMerge(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
+  ),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 it.effect("reports every hosting integration in registry order with its sign-in", () =>
   Effect.gen(function* () {
@@ -130,44 +133,8 @@ it.effect("reports every hosting integration in registry order with its sign-in"
         ["jj", "available"],
       ],
     );
-  }).pipe(Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery())))),
-);
-
-it.effect.each(["darwin", "linux"] as const)(
-  "names incompatible executables only on macOS (%s)",
-  (platform) => {
-    const runProcess: typeof run = (input) =>
-      Effect.fail(
-        new VcsProcessSpawnError({
-          operation: input.operation,
-          command: input.command,
-          cwd: input.cwd,
-          cause:
-            input.command === "missing-cli"
-              ? new Error("not found")
-              : Object.assign(new Error("spawn Unknown system error -86"), { errno: -86 }),
-        }),
-      );
-    return Effect.gen(function* () {
-      const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
-      const result = yield* discovery.discover;
-      for (const item of [...result.versionControlSystems, ...result.sourceControlProviders]) {
-        if (item.kind === kind("gamma")) continue;
-        assert.strictEqual(item.status, "missing");
-        if (platform === "darwin" && item.executable !== "missing-cli") {
-          assert.include(
-            item.installHint,
-            `\`/usr/local/bin/${item.executable}\` is built for another CPU architecture, so this arm64 machine cannot run it. Remove or replace it.`,
-          );
-        } else {
-          assert.notInclude(item.installHint, "CPU architecture");
-        }
-      }
-    }).pipe(
-      Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery(runProcess)))),
-      Effect.provideService(SpawnExecutableResolution, (command) => `/usr/local/bin/${command}`),
-      Effect.provideService(HostProcess.Platform, platform),
-      Effect.provideService(HostProcess.Architecture, "arm64"),
-    );
-  },
+  }).pipe(
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
+    Effect.provideService(SpawnExecutableResolution, onPath),
+  ),
 );

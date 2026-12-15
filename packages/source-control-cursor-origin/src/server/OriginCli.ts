@@ -14,7 +14,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import { Agent } from "@effect/platform-node/Undici";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
@@ -37,6 +36,7 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
   operation: Schema.String,
   cwd: Schema.String,
   detail: Schema.String,
+  userFacingDetail: Schema.optional(Schema.String),
   reason: Schema.Literals([
     "missing-tool",
     "unauthenticated",
@@ -89,6 +89,53 @@ const OriginNamespaceListSchema = Schema.Struct({
 /** `owner/repo` for a REST path, each segment escaped. */
 export function originRepositoryPath(repository: string): string {
   return `/v1/origin/repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+const ORIGIN_WEB_REPOSITORY_PATH = /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob)\/.+)?\/?$/u;
+
+const INVALID_REPOSITORY_SEGMENT = /[\s:@?#\\]/u;
+
+function normalizeOriginRepositoryPath(path: string): string | null {
+  const segments = path
+    .replace(/\/+$/u, "")
+    .replace(/\.git$/iu, "")
+    .split("/");
+  if (
+    segments.length !== 2 ||
+    segments.some(
+      (segment) =>
+        segment === "" ||
+        segment === "." ||
+        segment === ".." ||
+        INVALID_REPOSITORY_SEGMENT.test(segment),
+    )
+  ) {
+    return null;
+  }
+  return segments.join("/");
+}
+
+/** Parses `owner/name` or a Cursor Origin git/web URL into `owner/name`. */
+export function parseOriginRepository(input: string): string | null {
+  const trimmed = input.trim();
+  if (trimmed.length === 0) return null;
+  if (parseGitRemoteHost(trimmed)?.hostname === CURSOR_ORIGIN_GIT_HOST) {
+    const remotePath = repositoryPathFromRemoteUrl(trimmed);
+    return remotePath === null ? null : normalizeOriginRepositoryPath(remotePath);
+  }
+  const url = URL.parse(trimmed);
+  if (url !== null) {
+    const hostname = url.hostname.toLowerCase();
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      (hostname !== "cursor.com" && hostname !== "www.cursor.com")
+    ) {
+      return null;
+    }
+    const webPath = ORIGIN_WEB_REPOSITORY_PATH.exec(url.pathname)?.[1];
+    return webPath === undefined ? null : normalizeOriginRepositoryPath(webPath);
+  }
+  return normalizeOriginRepositoryPath(trimmed);
 }
 
 /** The message an Origin error body carries, Connect-style or REST-style. */
@@ -489,22 +536,9 @@ const make = Effect.gen(function* () {
 
 /**
  * Origin answers from a few hundred milliseconds away, so a new TLS connection doubles a request.
- * Undici's default drops an idle connection after four seconds, which a person reading a pull
- * request always outlasts; Origin keeps one open for minutes, and HTTP/2 carries a detail's
- * parallel reads on it at once.
+ * A keep-alive agent holds idle connections until Origin closes them. Undici would add HTTP/2, but
+ * the single-executable CLI cannot resolve its static import.
  */
-const httpClientLayer = NodeHttpClient.layerUndiciNoDispatcher.pipe(
-  Layer.provide(
-    Layer.effect(NodeHttpClient.Dispatcher)(
-      Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new Agent({ allowH2: true, keepAliveTimeout: 300_000, keepAliveMaxTimeout: 300_000 }),
-        ),
-        (agent) => Effect.promise(() => agent.destroy()),
-      ),
-    ),
-  ),
-);
+const httpClientLayer = NodeHttpClient.layerNodeHttpOptions({ keepAlive: true });
 
 export const layer = Layer.effect(OriginCli, make).pipe(Layer.provide(httpClientLayer));

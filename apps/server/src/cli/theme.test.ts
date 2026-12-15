@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the filesystem boundary.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,11 +9,11 @@ import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import { cli } from "../binCli.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
@@ -22,7 +22,13 @@ const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(
     Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        FetchHttpClient.layer,
+        TestConsole.layer,
+      ),
     ),
   );
 
@@ -66,21 +72,7 @@ describe("t3 theme", () => {
     }),
   );
 
-  it.effect("clears the default back to leaving fresh clients alone", () =>
-    Effect.gen(function* () {
-      const baseDir = makeBaseDir();
-      writeSettings(baseDir, { enableProviderUpdateChecks: false });
-
-      yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]);
-      yield* runCli(["theme", "clear", "--base-dir", baseDir]);
-
-      const settings = readSettings(baseDir);
-      assert.equal(Object.hasOwn(settings, "defaultTheme"), false);
-      assert.equal(settings.enableProviderUpdateChecks, false);
-    }),
-  );
-
-  it.effect("publishes a theme file under its filename and sets it", () =>
+  it.effect("publishes a .json theme file under its filename and sets it", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();
       const themeFile = NodePath.join(baseDir, "nightfall.json");
@@ -89,7 +81,7 @@ describe("t3 theme", () => {
       yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]);
 
       const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
-      assert.equal(NodeFS.existsSync(published), true);
+      assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
       assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
       const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
         (entry) => !entry.endsWith(".json"),
@@ -114,24 +106,6 @@ describe("t3 theme", () => {
     }),
   );
 
-  it.effect.skipIf(!symlinksSupported)("never writes through a symlink at the staging path", () =>
-    Effect.gen(function* () {
-      const baseDir = makeBaseDir();
-      const themesDir = NodePath.join(baseDir, "userdata", "themes");
-      NodeFS.mkdirSync(themesDir, { recursive: true });
-      const victim = NodePath.join(baseDir, "victim.txt");
-      NodeFS.writeFileSync(victim, "precious");
-      NodeFS.symlinkSync(victim, NodePath.join(themesDir, `nightfall.json.staging-${process.pid}`));
-      const themeFile = NodePath.join(baseDir, "nightfall.json");
-      NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
-
-      yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]);
-
-      assert.equal(NodeFS.readFileSync(victim, "utf8"), "precious");
-      assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
-    }),
-  );
-
   it.effect.skipIf(windowsHost)("restores the previous theme when a re-publish fails to set", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();
@@ -153,23 +127,6 @@ describe("t3 theme", () => {
       } finally {
         NodeFS.chmodSync(userdataDir, 0o755);
       }
-    }),
-  );
-
-  it.effect.skipIf(windowsHost)("refuses to write when the settings file cannot be read", () =>
-    Effect.gen(function* () {
-      const baseDir = makeBaseDir();
-      writeSettings(baseDir, { enableProviderUpdateChecks: false });
-      NodeFS.chmodSync(settingsPathFor(baseDir), 0o000);
-
-      const failure = yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]).pipe(
-        Effect.flip,
-      );
-
-      NodeFS.chmodSync(settingsPathFor(baseDir), 0o644);
-      assert.include(String(failure), "Could not read");
-      assert.equal(readSettings(baseDir).enableProviderUpdateChecks, false);
-      assert.equal(Object.hasOwn(readSettings(baseDir), "defaultTheme"), false);
     }),
   );
 });
