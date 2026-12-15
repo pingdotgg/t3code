@@ -729,14 +729,6 @@ export const layerWithOptions = (
         const key = archivedNativeThreadKey(providerInstanceId, providerThread);
         return key !== undefined && archivedNativeThreads.has(key);
       };
-      const invalidateInFlightArchive = (
-        providerInstanceId: ProviderInstanceId,
-        providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
-      ) =>
-        Effect.sync(() => {
-          const key = archivedNativeThreadKey(providerInstanceId, providerThread);
-          if (key !== undefined) inFlightArchiveTokens.delete(key);
-        });
       const clearProviderThreadArchived = (
         providerInstanceId: ProviderInstanceId,
         providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
@@ -2987,11 +2979,8 @@ export const layerWithOptions = (
                   ),
                 ),
                 () =>
-                  invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+                  clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
                     Effect.andThen(run()),
-                    Effect.tap(() =>
-                      clearProviderThreadArchived(runtime.instanceId, input.providerThread),
-                    ),
                   ),
                 (_, exit) =>
                   Exit.isFailure(exit)
@@ -3053,12 +3042,10 @@ export const layerWithOptions = (
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+              return clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
                 Effect.andThen(runtime.resumeThread(input)),
                 Effect.tap((providerThread) =>
-                  clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
-                    Effect.andThen(clearProviderThreadArchived(runtime.instanceId, providerThread)),
-                  ),
+                  clearProviderThreadArchived(runtime.instanceId, providerThread),
                 ),
               );
             }
@@ -3091,13 +3078,12 @@ export const layerWithOptions = (
               Effect.flatMap((loaded) =>
                 loaded
                   ? Effect.succeed(input.providerThread)
-                  : invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+                  : clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
                       Effect.andThen(runtime.resumeThread(input)),
                     ),
               ),
               Effect.tap((providerThread) =>
-                clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
-                  Effect.andThen(clearProviderThreadArchived(runtime.instanceId, providerThread)),
+                clearProviderThreadArchived(runtime.instanceId, providerThread).pipe(
                   Effect.andThen(
                     markProviderThreadLoaded({
                       providerSessionId,
@@ -3128,12 +3114,11 @@ export const layerWithOptions = (
               }),
             ).pipe(
               Effect.andThen(
-                invalidateInFlightArchive(runtime.instanceId, input.sourceProviderThread),
+                clearProviderThreadArchived(runtime.instanceId, input.sourceProviderThread),
               ),
               Effect.andThen(runtime.forkThread(input)),
               Effect.tap((providerThread) =>
-                clearProviderThreadArchived(runtime.instanceId, input.sourceProviderThread).pipe(
-                  Effect.andThen(clearProviderThreadArchived(runtime.instanceId, providerThread)),
+                clearProviderThreadArchived(runtime.instanceId, providerThread).pipe(
                   Effect.andThen(
                     markProviderThreadLoaded({
                       providerSessionId,
@@ -3154,14 +3139,10 @@ export const layerWithOptions = (
               ),
             ),
           rollbackThread: (input) =>
-            invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+            clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
               Effect.andThen(runtime.rollbackThread(input)),
               Effect.tap((snapshot) =>
-                clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
-                  Effect.andThen(
-                    clearProviderThreadArchived(runtime.instanceId, snapshot.providerThread),
-                  ),
-                ),
+                clearProviderThreadArchived(runtime.instanceId, snapshot.providerThread),
               ),
             ),
           startTurn: (input) =>
