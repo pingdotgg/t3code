@@ -3,6 +3,7 @@ import type {
   AssetResource,
   EnvironmentId,
   OrchestrationV2MessageMediaSizes,
+  OrchestrationV2ProjectedTurnItem,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
@@ -10,6 +11,13 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  agentDelegateWorktrees,
+  agentWorkingDirectories,
+  findAgentReplyFile,
+  WORKSPACE_BASENAME_LOOKUP_LIMIT,
+  workspaceLinkLookupQuery,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
@@ -39,6 +47,7 @@ import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
@@ -47,6 +56,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadFamilies,
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -128,6 +138,71 @@ function threadFilePaths(
   const shareable =
     fullPath !== null && dot >= 0 && hostPreviewMimeTypeFromExtension(name.slice(dot)) !== null;
   return { open: relativePath ?? resolved, fullPath, relativePath, shareable };
+}
+
+type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
+
+/**
+ * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the folders
+ * the agent worked in, then its delegates' worktrees. `null` when the workspace has it or none do.
+ */
+async function findReplyFile(
+  threadRef: ScopedThreadRef,
+  reply: MessageReply,
+  relativePath: string,
+  workspaceRoot: string,
+): Promise<string | null> {
+  const { environmentId } = threadRef;
+  const options = { reportFailure: false, reportDefect: false };
+  const metadataOf = (path: string) =>
+    executeAtomQuery(
+      appAtomRegistry,
+      projectEnvironment.fileMetadata({ environmentId, input: { path } }),
+      options,
+    );
+  const original = await metadataOf(resolveWorkspaceFilePath(relativePath, workspaceRoot));
+  if (original._tag !== "Success" || original.value !== null) return null;
+  const items =
+    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
+      .visibleTurnItems ?? [];
+  const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
+    (root) => root !== workspaceRoot,
+  );
+  const delegates = async () =>
+    agentDelegateWorktrees(
+      items,
+      reply,
+      [workspaceRoot, ...visited],
+      await threadFamilies.readWithFamily(
+        appAtomRegistry,
+        environmentId,
+        reply.sourceThreadId,
+        () => appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+      ),
+    );
+  const literalFile = async (roots: ReadonlyArray<string>) => {
+    const paths = roots.map((root) => resolveWorkspaceFilePath(relativePath, root));
+    const found = await Promise.all(paths.map(metadataOf));
+    const index = found.findIndex(
+      (result) => result._tag === "Success" && result.value?.kind === "file",
+    );
+    return paths[index] ?? null;
+  };
+  const searchRoot = (root: string) =>
+    executeAtomQuery(
+      appAtomRegistry,
+      projectEnvironment.searchEntries({
+        environmentId,
+        input: {
+          cwd: root,
+          query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
+          kind: "file",
+          limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
+        },
+      }),
+      options,
+    ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
+  return findAgentReplyFile(relativePath, [() => visited, delegates], literalFile, searchRoot);
 }
 
 function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
@@ -289,6 +364,7 @@ function openMessageLink(
   href: string,
   directory: string | null,
   openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
+  reply: MessageReply | undefined,
 ) {
   const target = messageLinkTarget(
     href,
@@ -334,18 +410,33 @@ function openMessageLink(
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
       const path =
         directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
+      const workspaceRoot = threadWorkspaceRoot(threadRef);
       const paths = threadFilePaths(
         path,
-        threadWorkspaceRoot(threadRef),
+        workspaceRoot,
         environmentHomeDirectory(threadRef.environmentId),
       );
-      if (paths !== null) {
+      if (paths === null) return;
+      const open = (filePath: string) =>
         navigation.push("ThreadFile", {
           ...threadRef,
-          path: paths.open,
+          path: filePath,
           ...(target.line === undefined ? {} : { line: target.line }),
         });
+      if (
+        reply === undefined ||
+        directory !== null ||
+        workspaceRoot === null ||
+        isAbsolutePath(path) ||
+        HOME_PATH.test(path)
+      ) {
+        open(paths.open);
+        return;
       }
+      void findReplyFile(threadRef, reply, path, workspaceRoot).then(
+        (found) => open(found ?? paths.open),
+        () => open(paths.open),
+      );
       return;
     }
     case "none":
@@ -357,13 +448,17 @@ function openMessageLink(
  * Opens a link in a thread's markdown as its messages do: files in the viewer, PRs in the app.
  * `directory` is where relative file links start, for a markdown file's own links.
  */
-export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string | null = null) {
+export function useThreadLinkPress(
+  threadRef: ScopedThreadRef,
+  directory: string | null = null,
+  reply?: MessageReply,
+) {
   const navigation = useNavigation<Navigation>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   return useMemo(
     () => (url: string) =>
-      openMessageLink(navigation, threadRef, url, directory, openInspectorPreview),
-    [navigation, threadRef, directory, openInspectorPreview],
+      openMessageLink(navigation, threadRef, url, directory, openInspectorPreview, reply),
+    [navigation, threadRef, directory, openInspectorPreview, reply],
   );
 }
 
@@ -685,6 +780,8 @@ interface MessageMarkdownProps {
   readonly text: string;
   readonly streaming?: boolean;
   readonly directory?: string | null;
+  /** The assistant reply the text is, whose agent's folders a relative file link can fall back to. */
+  readonly reply?: MessageReply | undefined;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
   /** Sizes the server read for the message's local images; placeholders take them before loading. */
@@ -731,7 +828,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     serverEnvironment.configValueAtom(threadRef.environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
-  const openLink = useThreadLinkPress(threadRef, directory);
+  const openLink = useThreadLinkPress(threadRef, directory, props.reply);
   // apps/mobile: a model mention says what it is, a skill mention opens its instructions.
   const onLinkPress = useCallback(
     (url: string) => {
