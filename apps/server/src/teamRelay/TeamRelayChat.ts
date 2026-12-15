@@ -76,6 +76,7 @@ import {
   TYPING_THROTTLE_SECONDS,
   typingDraft,
 } from "./presence.ts";
+import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
@@ -213,6 +214,8 @@ interface Session {
   confidentialLoaded: boolean;
   /** Each other key of a person with several, to the one key that stands for them (`me` for mine). */
   sameAs: ReadonlyMap<string, string>;
+  /** The org's people with their keys, as the last overview read them. */
+  directory: ReadonlyArray<DirectoryPerson>;
   /** Live statuses by key, until each one's `expiresAt` (this server's clock, seconds). */
   readonly presence: Map<string, Presence>;
   /** Kinds the relay refused as unknown: sent no more this session. */
@@ -381,6 +384,7 @@ const make = Effect.gen(function* () {
           confidential: new Map(),
           confidentialLoaded: false,
           sameAs: new Map(),
+          directory: [],
           presence: new Map(),
           unsupported: new Set(),
           receiptsSent: new Map(),
@@ -468,7 +472,11 @@ const make = Effect.gen(function* () {
 
   const loadSameAs = Effect.fn("TeamRelayChat.loadSameAs")(function* (s: Session) {
     const members = yield* s.connection.query([{ kinds: [KIND.groupMembers] }]);
-    s.sameAs = sameAsFrom(newestByD(members).values(), s.me);
+    s.sameAs = withDirectorySameAs(
+      sameAsFrom(newestByD(members).values(), s.me),
+      s.directory,
+      s.me,
+    );
   });
 
   const countUnread = Effect.fn("TeamRelayChat.countUnread")(function* (
@@ -527,26 +535,29 @@ const make = Effect.gen(function* () {
   const overview = Effect.gen(function* () {
     const s = yield* session;
     const revision = s.revision;
-    const [metadata, members, grants, profiles, recent, permissions, directory] = yield* Effect.all(
-      [
-        s.connection.query([{ kinds: [KIND.groupMetadata] }]),
-        s.connection.query([{ kinds: [KIND.groupMembers] }]),
-        s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
-        s.connection.query([{ kinds: [KIND.profile] }]),
-        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
-        relay.myPermissions,
-        relay.bots.pipe(Effect.orElseSucceed(() => [])),
-        loadConfidential(s),
-      ],
-      { concurrency: "unbounded" },
-    );
+    const [metadata, members, grants, profiles, recent, permissions, botDirectory, directory] =
+      yield* Effect.all(
+        [
+          s.connection.query([{ kinds: [KIND.groupMetadata] }]),
+          s.connection.query([{ kinds: [KIND.groupMembers] }]),
+          s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
+          s.connection.query([{ kinds: [KIND.profile] }]),
+          s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
+          relay.myPermissions,
+          relay.bots.pipe(Effect.orElseSucceed(() => [])),
+          loadDirectory(relay),
+          loadConfidential(s),
+        ],
+        { concurrency: "unbounded" },
+      );
     const lastActivity = new Map<string, number>();
     for (const event of recent) {
       const h = tagValue(event, "h");
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
     const membersByGroup = newestByD(members);
-    s.sameAs = sameAsFrom(membersByGroup.values(), s.me);
+    s.directory = directory;
+    s.sameAs = withDirectorySameAs(sameAsFrom(membersByGroup.values(), s.me), directory, s.me);
     const sameAs = s.sameAs;
     const grantsByGroup = new Map<string, NostrEvent>();
     for (const grant of grants) {
@@ -612,12 +623,16 @@ const make = Effect.gen(function* () {
     // Approval can precede the first profile. The directory also includes pending, disabled
     // and personal bots visible to the owner or an admin, never channel invite targets.
     const teamBots = new Set<string>();
-    for (const bot of directory) {
+    for (const bot of botDirectory) {
       bots.add(bot.pubkey);
       if (bot.kind !== "team" || teamRelayBotState(bot) !== "live") continue;
       teamBots.add(bot.pubkey);
       if (!people.has(bot.pubkey)) people.set(bot.pubkey, bot.name);
     }
+    // Everyone in the org, including people who never opened Messaging; a profile's name wins.
+    for (const person of directory)
+      for (const pubkey of person.pubkeys)
+        if (!people.has(pubkey)) people.set(pubkey, person.displayName);
     return {
       me: s.me,
       confidentialMode: permissions.confidentialMode,
