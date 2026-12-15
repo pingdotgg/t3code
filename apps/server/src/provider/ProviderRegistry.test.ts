@@ -2036,26 +2036,6 @@ it.layer(
         ProviderRegistry.mergeProviderSnapshot(previousProvider, clearedProvider).models,
         [...clearedProvider.models],
       );
-      // A failed probe lists nothing itself, so its empty options are not a report.
-      assert.deepStrictEqual(
-        ProviderRegistry.mergeProviderSnapshot(previousProvider, {
-          ...clearedProvider,
-          status: "error",
-        }).models,
-        [...previousProvider.models],
-      );
-      // A model the user typed in is never listed by the provider.
-      const asCustom = (provider: ServerProvider): ServerProvider => ({
-        ...provider,
-        models: provider.models.map((model) => ({ ...model, isCustom: true })),
-      });
-      assert.deepStrictEqual(
-        ProviderRegistry.mergeProviderSnapshot(
-          asCustom(previousProvider),
-          asCustom(clearedProvider),
-        ).models,
-        asCustom(previousProvider).models,
-      );
     });
 
     it.effect("invalidates model caches only for an explicit model refresh", () =>

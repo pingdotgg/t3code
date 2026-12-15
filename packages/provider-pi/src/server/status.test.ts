@@ -201,15 +201,20 @@ describe("PiProvider", () => {
 
   it.effect("keeps compatible Pi selectable when optional discovery fails", () =>
     Effect.gen(function* () {
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus({
+        ...settings,
+        customModels: ["anthropic/claude-sonnet"],
+      }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, piProbeSpawner("0.84.3")),
       );
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "unknown");
       assert.deepEqual(
         snapshot.models.map((model) => model.slug),
-        ["default"],
+        ["default", "anthropic/claude-sonnet"],
       );
+      // Unprobed, so the registry keeps what an earlier discovery reported for this slug.
+      assert.isNull(snapshot.models[1]?.capabilities);
       assert.include(snapshot.message ?? "", "could not refresh its models and commands");
     }).pipe(Effect.provide(NodeServices.layer)),
   );

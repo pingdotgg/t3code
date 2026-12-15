@@ -89,12 +89,13 @@ interface PiDiscovery extends PiDiscoveredCommands {
 
 function piModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
-  discovered: ReadonlyArray<ServerProviderModel> = [],
+  discovered?: ReadonlyArray<ServerProviderModel>,
 ): ReadonlyArray<ServerProviderModel> {
+  // Without discovery a custom entry's options are unknown, so the cached ones stay.
   return providerModelsFromSettings(
-    [PI_DEFAULT_MODEL, ...discovered],
+    [PI_DEFAULT_MODEL, ...(discovered ?? [])],
     customModels ?? [],
-    EMPTY_PI_MODEL_CAPABILITIES,
+    discovered === undefined ? null : EMPTY_PI_MODEL_CAPABILITIES,
   );
 }
 

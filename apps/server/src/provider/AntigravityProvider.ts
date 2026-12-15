@@ -162,8 +162,9 @@ export function buildAntigravityModelsFromSession(
     const baseName = entry.name.trim() ? entry.name : entry.value;
     const name = names.has(baseName) ? `${baseName} (${entry.value})` : baseName;
     names.add(baseName);
+    // Only a report that carries the model select lists every option of the current model.
     const observed =
-      authoritative && entry.value === currentValue
+      authoritative && config !== undefined && entry.value === currentValue
         ? (currentThinking ?? null)
         : thinkingLevels.get(entry.value);
     return [

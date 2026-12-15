@@ -168,17 +168,18 @@ function modelsFromDiscovery(
   discovery:
     | Pick<
         AcpRegistryLiveConfiguration,
-        "models" | "currentModelId" | "configOptions" | "modelOptionIds"
+        "models" | "currentModelId" | "configOptions" | "modelOptionIds" | "modelsFromModelSelect"
       >
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
-  // Setup may omit `configOptions`, so a report without options is not a statement that the
-  // model has none: it is `null`, and the registry keeps the cached ones.
+  // Setup may omit `configOptions`, so a report without them says nothing (`null`, and the
+  // registry keeps the cached options). One with only a model select says the model has none.
   const capabilities =
-    discovery === undefined || discovery.configOptions.length === 0
+    discovery === undefined ||
+    (discovery.configOptions.length === 0 && discovery.modelsFromModelSelect !== true)
       ? null
       : createModelCapabilities({ optionDescriptors: discovery.configOptions });
   // Model-specific options describe only the session's current model; other
@@ -343,7 +344,13 @@ function baseSnapshot(
     },
     ...(input.message ? { message: input.message } : {}),
     models: withAudioInput(
-      modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+      modelsFromDiscovery(
+        input.probe && {
+          ...input.probe.probe,
+          modelsFromModelSelect: input.probe.modelsFromModelSelect === true,
+        },
+        input.settings.customModels,
+      ),
       input.probe?.supportsAudioInput === true,
     ),
     ...(input.probe === undefined
@@ -408,12 +415,18 @@ export function applyAcpRegistryLiveConfiguration(
           description: null,
         })),
         currentModelId: selectedProbedModelId,
+        // The report describes the session's own model, which the kept catalog may not list.
+        modelsFromModelSelect:
+          configuration.modelsFromModelSelect === true &&
+          configuration.currentModelId === selectedProbedModelId,
       };
   return {
     ...snapshot,
     status: provider.enabled ? "ready" : provider.status,
     models: withAudioInput(
-      !useLiveCatalog && configuration.configOptions.length === 0
+      !useLiveCatalog &&
+        configuration.configOptions.length === 0 &&
+        discovery.modelsFromModelSelect !== true
         ? withAcpRegistryDefaultModel(provider.models, selectedProbedModelId)
         : modelsFromDiscovery(
             discovery,

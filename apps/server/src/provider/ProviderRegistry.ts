@@ -181,9 +181,6 @@ const makeManualProviderMaintenanceCapabilities = (provider: ProviderDriverKind)
     packageName: null,
   });
 
-const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
-  (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
-
 /** A select that arrives without a default keeps the cached one while it is still offered. */
 const retainSelectDefaults = (
   capabilities: ServerProvider["models"][number]["capabilities"],
@@ -346,14 +343,10 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    // `null` says the options were not observed, and so does an empty list from a model the
-    // user typed in or from a snapshot that does not speak for its models. Cached options stay
-    // then; an empty list from a completed listing clears them.
-    const optionsUnobserved =
-      model.capabilities === null ||
-      ((shouldRetainMissingModels || model.isCustom) && !hasModelCapabilities(model));
+    // `null` says the driver did not observe the options, so cached ones stay. An empty list
+    // says the model has none and clears them.
     const capabilities =
-      optionsUnobserved && previousModel.capabilities !== null
+      model.capabilities === null && previousModel.capabilities !== null
         ? previousModel.capabilities
         : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;

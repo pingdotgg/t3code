@@ -243,6 +243,16 @@ describe("Antigravity model catalog", () => {
     );
   });
 
+  it("reports unknown options for a session that lists models without config options", () => {
+    const models = buildAntigravityModelsFromSession({
+      models: {
+        currentModelId: "gemini",
+        availableModels: [{ modelId: "gemini", name: "Gemini" }],
+      },
+    });
+    expect(models).toMatchObject([{ slug: "gemini", isDefault: true, capabilities: null }]);
+  });
+
   it("offers each model only the thinking levels it reported when selected", () => {
     const thinking = (currentValue: string) =>
       ({

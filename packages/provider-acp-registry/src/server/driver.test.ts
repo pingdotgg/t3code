@@ -282,6 +282,38 @@ describe("acpRegistrySnapshotReadiness", () => {
       capabilities: { optionDescriptors: [{ id: "thinking" }, { id: "mode" }] },
     });
 
+    // A report with only the model select removes the current model's options, also when
+    // the adapter dropped its unchanged catalog. One without a select says nothing.
+    const modelSelectOnly = {
+      ...normalizeAcpRegistryLiveConfiguration([
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select" as const,
+          currentValue: "glm",
+          options: [
+            { value: "glm", name: "GLM" },
+            { value: "opus", name: "Opus" },
+          ],
+        },
+      ]),
+      models: [],
+    };
+    expect(modelSelectOnly).toMatchObject({ currentModelId: "glm", modelsFromModelSelect: true });
+    expect(
+      applyAcpRegistryLiveConfiguration(afterGlm, modelSelectOnly, []).models.map(
+        (model) => model.capabilities,
+      ),
+    ).toEqual([{ optionDescriptors: [] }, afterGlm.models[1]?.capabilities]);
+    expect(
+      applyAcpRegistryLiveConfiguration(
+        afterGlm,
+        { ...modelSelectOnly, modelsFromModelSelect: false },
+        [],
+      ).models,
+    ).toEqual(afterGlm.models);
+
     // Other models take the levels they advertise in `_meta`.
     const effort = {
       id: "effort",
