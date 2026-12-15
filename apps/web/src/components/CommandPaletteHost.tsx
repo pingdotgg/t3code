@@ -11,12 +11,14 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import { trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import { cn } from "../lib/utils";
 import { restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
+import { useEnvironments } from "../state/environments";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import type {
-  CommandPaletteOpenIntent,
-  CommandPaletteReturnContext,
-  SearchOverlayMode,
+import {
+  workspaceFolderInitialQuery,
+  type CommandPaletteOpenIntent,
+  type CommandPaletteReturnContext,
+  type SearchOverlayMode,
 } from "./CommandPalette.logic";
 import { CommandPaletteContent } from "./CommandPaletteContent";
 import { CommandDialog, CommandDialogPopup } from "./ui/command";
@@ -42,12 +44,29 @@ function PaletteSession(props: CommandPaletteDialogProps) {
   const gt = useGT();
   const [typed, setTyped] = useState<string>();
   const [composition, setComposition] = useState<PromiseWithResolvers<void>>();
+  const { environments } = useEnvironments();
+  const intent = props.openIntent;
   const initial =
     props.initialContext?.query ??
-    (props.openIntent?.kind === "search" ? props.openIntent.query : "");
+    (intent?.kind === "search"
+      ? intent.query
+      : intent?.kind === "change-workspace-folder"
+        ? workspaceFolderInitialQuery(
+            environments.find(
+              (environment) => environment.environmentId === intent.target.thread.environmentId,
+            )?.serverConfig?.settings.addProjectBaseDirectory,
+          )
+        : "");
   const pending = (
     <CommandPaletteContent
-      aria-label={gt`Command palette`}
+      aria-label={
+        props.mode === "files"
+          ? gt`File picker`
+          : props.mode === "content"
+            ? gt`Search project contents`
+            : gt`Command palette`
+      }
+      escapeLabel={props.mode === "command" ? undefined : gt`Back`}
       mode="none"
       value={typed ?? initial}
       onValueChange={setTyped}
