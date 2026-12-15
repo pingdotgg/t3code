@@ -164,7 +164,6 @@ describe("document preview contents", () => {
   });
 
   it("shows Word's Symbol and Wingdings bullets in LibreOffice RTF as bullets", () => {
-    // LibreOffice saves a Word list's bullets as private-use characters, which no system font draws.
     const result = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\fonttbl{\f10\fnil\fcharset0 Symbol;}{\f12\fnil\fcharset0 Wingdings;}}{\listtext\pard\plain \f10 \u-3913\'3f\tab}One\par{\listtext\pard\plain \f12 \u-3929\'3f\tab}Three\par}`,
