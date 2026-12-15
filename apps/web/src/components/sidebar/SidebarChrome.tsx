@@ -23,7 +23,6 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { usePrefetchWrapped } from "~/state/wrapped";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -282,8 +281,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
-  const prefetchWrapped = usePrefetchWrapped();
-
   const handleWrappedClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
@@ -348,7 +345,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<GiftIcon />}
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
-            onIntent={prefetchWrapped}
           />
         </>
       )}

@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, WrappedSummary, WrappedSummaryInput } from "@t3tools/contracts";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import {
@@ -8,7 +8,6 @@ import {
 } from "@t3tools/shared/wrappedMerge";
 import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext } from "react";
 
 import { mSource } from "gt-react";
 import { environmentPresentations } from "./presentation";
@@ -109,15 +108,4 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
 export function useWrapped(year: number, timeZone: string): WrappedView {
   const key = JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput);
   return useAtomValue(wrappedViewByKeyAtom(key));
-}
-
-export function usePrefetchWrapped(
-  year: number = WRAPPED_YEAR,
-  timeZone: string = resolveWrappedTimeZone(),
-): () => void {
-  const registry = useContext(RegistryContext);
-  return () => {
-    const key = JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput);
-    registry.get(wrappedViewByKeyAtom(key));
-  };
 }

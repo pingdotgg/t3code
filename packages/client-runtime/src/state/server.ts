@@ -2522,14 +2522,14 @@ export function createServerEnvironmentAtoms<R, E>(
     wrappedSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-summary",
       tag: WS_METHODS.serverGetWrappedSummary,
-      staleTimeMs: USAGE_STALE_TIME_MS,
-      idleTtlMs: USAGE_IDLE_TTL_MS,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
         emit: (value: WrappedSummary) => Effect.Effect<void>,
         _previous: Option.Option<WrappedSummary>,
       ) {
-        const maxStaleMs = input.maxStaleMs ?? USAGE_MAX_STALE_MS;
+        const maxStaleMs = input.maxStaleMs ?? 0;
         if (input.includeUsage === false) {
           return yield* request(WS_METHODS.serverGetWrappedSummary, {
             ...input,

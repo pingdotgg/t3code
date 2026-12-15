@@ -17,7 +17,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -27,7 +26,6 @@ import * as UsageService from "../usage/UsageService.ts";
 const MAX_ACTIVE_TURN_SECONDS = 12 * 60 * 60;
 const MAX_TOP_PROJECTS = 8;
 const MAX_TOP_MODELS = 12;
-const DEFAULT_USAGE_CACHE_MS = 60_000;
 const MS_PER_DAY = 86_400_000;
 const MS_PER_MINUTE = 60_000;
 
@@ -456,24 +454,6 @@ interface ProjectRow {
   readonly title: string;
 }
 
-interface WatermarkRow {
-  readonly eventSeq: number;
-  readonly threadRowId: number;
-  readonly runRowId: number;
-  readonly workflowRowId: number;
-  readonly scheduledCount: number;
-}
-
-interface CachedSqliteEntry {
-  readonly watermark: string;
-  readonly stats: WrappedOrchestrationStats;
-}
-
-interface CachedUsageEntry {
-  readonly stats: WrappedUsageStats;
-  readonly fetchedAtMs: number;
-}
-
 export class WrappedService extends Context.Service<
   WrappedService,
   {
@@ -486,25 +466,6 @@ export class WrappedService extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const usageService = yield* UsageService.UsageService;
-
-  const sqliteCache = new Map<string, CachedSqliteEntry>();
-  const sqliteInFlight = new Map<string, Deferred.Deferred<CachedSqliteEntry, WrappedReadError>>();
-  const usageCache = new Map<string, CachedUsageEntry>();
-  const usageInFlight = new Map<string, Deferred.Deferred<CachedUsageEntry, never>>();
-
-  const readSqliteWatermark = Effect.fn("WrappedService.readSqliteWatermark")(function* () {
-    const rows = yield* sql<WatermarkRow>`
-      SELECT
-        (SELECT COALESCE(MAX(sequence), 0) FROM orchestration_v2_events) AS "eventSeq",
-        (SELECT COALESCE(MAX(rowid), 0) FROM orchestration_v2_projection_threads) AS "threadRowId",
-        (SELECT COALESCE(MAX(rowid), 0) FROM orchestration_v2_projection_runs) AS "runRowId",
-        (SELECT COALESCE(MAX(rowid), 0) FROM workflow_runs) AS "workflowRowId",
-        (SELECT COALESCE(SUM(run_count), 0) FROM scheduled_tasks) AS "scheduledCount"
-    `.pipe(Effect.mapError((cause) => new WrappedReadError({ stage: "sqlite", cause })));
-    const r = rows[0];
-    if (!r) return "0:0:0:0:0";
-    return `${r.eventSeq}:${r.threadRowId}:${r.runRowId}:${r.workflowRowId}:${r.scheduledCount}`;
-  });
 
   const computeSqliteStats = Effect.fn("WrappedService.computeSqliteStats")(function* (
     calendar: FastYearCalendar,
@@ -975,105 +936,6 @@ const make = Effect.gen(function* () {
     return stats;
   });
 
-  const readSqliteStatsCached = Effect.fn("WrappedService.readSqliteStatsCached")(function* (
-    calendar: FastYearCalendar,
-  ) {
-    const startMs = yield* Clock.currentTimeMillis;
-    const key = `${calendar.year}\0${calendar.timeZone}`;
-    const watermark = yield* readSqliteWatermark();
-    const cached = sqliteCache.get(key);
-    if (cached !== undefined && cached.watermark === watermark) {
-      return {
-        stats: cached.stats,
-        sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
-      };
-    }
-
-    const existing = sqliteInFlight.get(key);
-    if (existing !== undefined) {
-      const entry = yield* Deferred.await(existing);
-      return {
-        stats: entry.stats,
-        sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
-      };
-    }
-
-    const deferred = yield* Deferred.make<CachedSqliteEntry, WrappedReadError>();
-    sqliteInFlight.set(key, deferred);
-    const entry = yield* computeSqliteStats(calendar).pipe(
-      Effect.map((stats): CachedSqliteEntry => ({ watermark, stats })),
-      Effect.tap((computed) =>
-        Effect.sync(() => {
-          if (sqliteCache.size > 32) sqliteCache.clear();
-          sqliteCache.set(key, computed);
-        }),
-      ),
-      Effect.tap((computed) => Deferred.succeed(deferred, computed)),
-      Effect.tapError((error) => Deferred.fail(deferred, error)),
-      Effect.ensuring(
-        Effect.sync(() => {
-          sqliteInFlight.delete(key);
-        }),
-      ),
-    );
-
-    return {
-      stats: entry.stats,
-      sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
-    };
-  });
-
-  const fetchUsageStatsSingleFlight = Effect.fn("WrappedService.fetchUsageStatsSingleFlight")(
-    function* (input: WrappedSummaryInput, key: string) {
-      const existing = usageInFlight.get(key);
-      if (existing !== undefined) {
-        return yield* Deferred.await(existing);
-      }
-
-      const deferred = yield* Deferred.make<CachedUsageEntry, never>();
-      usageInFlight.set(key, deferred);
-
-      const entry = yield* usageService
-        .readSummary({
-          sinceDay: UsageDay.make(`${input.year}-01-01`),
-          untilDay: UsageDay.make(`${input.year}-12-31`),
-          timeZone: input.timeZone,
-          resolution: "day",
-          ...(input.provisional !== undefined ? { provisional: input.provisional } : {}),
-          ...(input.awaitRefresh !== undefined ? { awaitRefresh: input.awaitRefresh } : {}),
-          ...(input.maxStaleMs !== undefined ? { maxStaleMs: input.maxStaleMs } : {}),
-        })
-        .pipe(
-          Effect.catchTags({
-            UsageReadError: () => Effect.succeed(null),
-          }),
-          Effect.zipWith(Clock.currentTimeMillis, (summary, now): CachedUsageEntry => ({
-            stats:
-              summary === null
-                ? emptyUsageStats("unavailable")
-                : aggregateUsageSummaryForWrapped(summary),
-            fetchedAtMs: now,
-          })),
-          Effect.tap((computed) =>
-            Effect.sync(() => {
-              if (computed.stats.status === "ok" || computed.stats.status === "provisional") {
-                if (usageCache.size > 32) usageCache.clear();
-                usageCache.set(key, computed);
-              }
-            }),
-          ),
-          Effect.tap((computed) => Deferred.succeed(deferred, computed)),
-          Effect.ensuring(
-            Effect.sync(() => {
-              usageInFlight.delete(key);
-            }),
-          ),
-        );
-
-      return entry;
-    },
-  );
-
   const readUsageStats = Effect.fn("WrappedService.readUsageStats")(function* (
     input: WrappedSummaryInput,
   ) {
@@ -1085,33 +947,27 @@ const make = Effect.gen(function* () {
     }
 
     const startMs = yield* Clock.currentTimeMillis;
-    const key = `${input.year}\0${input.timeZone}`;
-    const maxStaleMs = input.maxStaleMs ?? DEFAULT_USAGE_CACHE_MS;
-    const cached = usageCache.get(key);
+    const summary = yield* usageService
+      .readSummary({
+        sinceDay: UsageDay.make(`${input.year}-01-01`),
+        untilDay: UsageDay.make(`${input.year}-12-31`),
+        timeZone: input.timeZone,
+        resolution: "day",
+        ...(input.provisional !== undefined ? { provisional: input.provisional } : {}),
+        ...(input.awaitRefresh !== undefined ? { awaitRefresh: input.awaitRefresh } : {}),
+        ...(input.maxStaleMs !== undefined ? { maxStaleMs: input.maxStaleMs } : {}),
+      })
+      .pipe(
+        Effect.catchTags({
+          UsageReadError: () => Effect.succeed(null),
+        }),
+      );
 
-    if (cached !== undefined && input.awaitRefresh !== true) {
-      const ageMs = startMs - cached.fetchedAtMs;
-      if (ageMs <= maxStaleMs && cached.stats.status === "ok") {
-        return {
-          stats: cached.stats,
-          usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
-        };
-      }
-      if (input.provisional === true) {
-        // Return warm usage instantly while refreshing in the background.
-        yield* Effect.forkDetach(
-          fetchUsageStatsSingleFlight({ ...input, provisional: false, awaitRefresh: true }, key),
-        );
-        return {
-          stats: { ...cached.stats, status: "provisional" as const },
-          usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
-        };
-      }
-    }
-
-    const entry = yield* fetchUsageStatsSingleFlight(input, key);
     return {
-      stats: entry.stats,
+      stats:
+        summary === null
+          ? emptyUsageStats("unavailable")
+          : aggregateUsageSummaryForWrapped(summary),
       usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
     };
   });
@@ -1126,7 +982,17 @@ const make = Effect.gen(function* () {
     });
 
     const [sqliteResult, usageResult] = yield* Effect.all(
-      [readSqliteStatsCached(calendar), readUsageStats(input)],
+      [
+        Effect.gen(function* () {
+          const sqliteStartMs = yield* Clock.currentTimeMillis;
+          const stats = yield* computeSqliteStats(calendar);
+          return {
+            stats,
+            sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - sqliteStartMs),
+          };
+        }),
+        readUsageStats(input),
+      ],
       { concurrency: 2 },
     );
 

@@ -1,7 +1,6 @@
-/* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell uses bespoke obsidian cinema palette and fluid clamp() display sizes */
+/* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell matches the Graphic Wrapped nightly obsidian + indigo/violet horizon system */
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
-import { Loader2Icon, XIcon } from "lucide-react";
+import { T, Var } from "gt-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -12,65 +11,65 @@ import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
 import { HorizonGabrielWrapped } from "./HorizonGabrielWrapped";
 
+const NIGHT_HORIZON_RULE =
+  "linear-gradient(90deg, rgba(49,46,129,0.5) 0%, #6366F1 28%, #8B5CF6 62%, rgba(30,41,59,0.4) 100%)";
+const NIGHT_REFLECTION_BG =
+  "radial-gradient(90% 75% at 36% 0%, rgba(129,140,248,0.28) 0%, rgba(109,40,217,0.16) 38%, rgba(15,23,42,0.08) 72%, rgba(11,13,18,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.34) 0%, rgba(67,56,202,0.2) 22%, rgba(30,27,75,0.26) 56%, rgba(11,13,18,0.96) 100%)";
+
 function T3HeaderMark() {
   return (
     <svg
       viewBox={`${T3_WORDMARK_VIEWBOX.x} ${T3_WORDMARK_VIEWBOX.y} ${T3_WORDMARK_VIEWBOX.width} ${T3_WORDMARK_VIEWBOX.height}`}
       fill="currentColor"
       aria-hidden="true"
-      className="h-[1em] w-auto"
+      className="h-[0.84em] w-auto"
     >
       <path d={T3_WORDMARK_PATH} />
     </svg>
   );
 }
 
-function HorizonShell({
-  onClose,
-  children,
-}: {
-  readonly onClose: () => void;
-  readonly children: React.ReactNode;
-}) {
-  const gt = useGT();
+function GraphicWrappedShell({ children }: { readonly children: React.ReactNode }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#07080B] text-[#F5F6FA]"
+      className="fixed inset-0 z-50 flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#0B0D12] text-[#F4EFE6]"
       style={{
         fontFamily: '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,sans-serif',
-        backgroundImage:
-          "radial-gradient(60% 55% at 24% 78%, rgba(255,138,61,0.26) 0%, rgba(7,8,11,0) 70%)",
       }}
     >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0"
+        style={{ top: "66.5%", background: NIGHT_REFLECTION_BG }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 h-[2px]"
+        style={{ top: "66.5%", background: NIGHT_HORIZON_RULE }}
+      />
+
       <header
         className={cn(
-          "flex items-center justify-between px-5 sm:px-10 lg:px-14",
-          isElectron ? "pt-10 pb-2 sm:pt-11" : "pt-5 pb-2 sm:pt-7",
+          "relative z-10 flex items-center justify-between px-[clamp(24px,4.4vw,88px)] text-[clamp(19px,1.85vw,26px)] leading-none font-semibold tracking-[-0.02em]",
+          isElectron ? "pt-[clamp(38px,4.4vh,46px)]" : "pt-[clamp(16px,3.2vh,34px)]",
         )}
       >
-        <div className="flex items-center gap-2 text-[15px] font-medium tracking-[-0.015em] sm:text-[17px]">
+        <div className="flex items-baseline gap-[0.32em]">
           <T3HeaderMark />
           <span>
             <T>Code</T>
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-[15px] font-medium tracking-[-0.015em] sm:text-[17px]">
-            <T>
-              Wrapped <Var>{WRAPPED_YEAR}</Var>
-            </T>
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={gt`Close Wrapped`}
-            className="grid size-8 place-items-center rounded-full border border-white/15 bg-white/8 text-white transition-colors hover:bg-white/15"
-          >
-            <XIcon className="size-4" />
-          </button>
+        <div>
+          <T>
+            Wrapped <Var>{WRAPPED_YEAR}</Var>
+          </T>
         </div>
       </header>
-      <div className="flex flex-1 flex-col justify-center px-5 sm:px-10 lg:px-14">{children}</div>
+
+      <div className="relative z-10 flex flex-1 flex-col justify-start px-[clamp(24px,4.4vw,88px)] pt-[clamp(48px,10vh,120px)]">
+        {children}
+      </div>
       <div className="h-8" />
     </div>
   );
@@ -78,7 +77,6 @@ function HorizonShell({
 
 function ScanningScreen({
   environments,
-  onClose,
 }: {
   readonly environments: readonly {
     readonly environmentId: string;
@@ -86,34 +84,34 @@ function ScanningScreen({
     readonly isConnected: boolean;
     readonly isPending: boolean;
   }[];
-  readonly onClose: () => void;
 }) {
   return (
-    <HorizonShell onClose={onClose}>
-      <div className="max-w-2xl">
-        <div className="flex items-center gap-2.5 font-mono text-xs tracking-[0.14em] text-[#FF8A3D] uppercase">
-          <Loader2Icon className="size-3.5 animate-spin" />
-          <span>
-            <T>Gathering your year</T>
+    <GraphicWrappedShell>
+      <div className="max-w-4xl">
+        <h1 className="-ml-[0.03em] text-[clamp(3rem,8.8vw,7.5rem)] leading-[0.94] font-bold tracking-[-0.056em] text-[#F4EFE6]">
+          <span className="block">
+            <T>Scanning your</T>
           </span>
-        </div>
-        <h1 className="mt-4 text-[clamp(2.4rem,7vw,5.5rem)] leading-[0.95] font-semibold tracking-[-0.048em]">
-          <T>Scanning threads &amp; usage…</T>
+          <span className="block text-[#818CF8]">
+            <T>
+              <Var>{WRAPPED_YEAR}</Var>.
+            </T>
+          </span>
         </h1>
-        <p className="mt-4 text-base text-white/60 sm:text-xl">
+        <p className="mt-[clamp(12px,2vh,22px)] text-[clamp(18px,2.4vw,34px)] leading-[1.18] font-semibold tracking-[-0.026em] text-[#F4EFE6]/65">
           <T>Reading local orchestration history and provider token logs.</T>
         </p>
         {environments.length > 0 ? (
-          <div className="mt-6 flex flex-wrap gap-2">
+          <div className="mt-7 flex flex-wrap gap-2.5">
             {environments.map((env) => (
               <span
                 key={env.environmentId}
-                className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/6 px-3 py-1 font-mono text-xs text-white/80"
+                className="inline-flex items-center gap-2 rounded-[10px] bg-[#F4EFE6]/10 px-3 py-1.5 font-mono text-xs font-semibold tracking-[0.08em] text-[#F4EFE6]/85 uppercase"
               >
                 <span
                   className="size-2 rounded-full"
                   style={{
-                    backgroundColor: env.isConnected ? "#34D399" : "rgba(255,255,255,0.3)",
+                    backgroundColor: env.isConnected ? "#6EE7B7" : "rgba(244,239,230,0.3)",
                   }}
                 />
                 {env.label}
@@ -122,7 +120,7 @@ function ScanningScreen({
           </div>
         ) : null}
       </div>
-    </HorizonShell>
+    </GraphicWrappedShell>
   );
 }
 
@@ -131,19 +129,17 @@ function OfflineMachinesScreen({
   totalCount,
   onContinue,
   onRetry,
-  onClose,
 }: {
   readonly readyCount: number;
   readonly totalCount: number;
   readonly onContinue: () => void;
   readonly onRetry: () => void;
-  readonly onClose: () => void;
 }) {
   const offlineCount = Math.max(1, totalCount - readyCount);
   return (
-    <HorizonShell onClose={onClose}>
-      <div className="max-w-2xl">
-        <h1 className="text-[clamp(2.8rem,8vw,6rem)] leading-[0.94] font-semibold tracking-[-0.048em]">
+    <GraphicWrappedShell>
+      <div className="max-w-3xl">
+        <h1 className="-ml-[0.03em] text-[clamp(3rem,8.5vw,7rem)] leading-[0.94] font-bold tracking-[-0.056em]">
           <span className="block">
             {offlineCount === 1 ? (
               <T>One machine</T>
@@ -153,11 +149,11 @@ function OfflineMachinesScreen({
               </T>
             )}
           </span>
-          <span className="block text-[#FF8A3D]">
+          <span className="block text-[#818CF8]">
             <T>offline.</T>
           </span>
         </h1>
-        <p className="mt-4 text-lg text-white/65 sm:text-2xl">
+        <p className="mt-[clamp(12px,2vh,22px)] text-[clamp(18px,2.4vw,32px)] font-semibold tracking-[-0.026em] text-[#F4EFE6]/65">
           <T>
             <Var>{readyCount}</Var> of <Var>{totalCount}</Var> machines ready.
           </T>
@@ -173,29 +169,23 @@ function OfflineMachinesScreen({
           </Button>
         </div>
       </div>
-    </HorizonShell>
+    </GraphicWrappedShell>
   );
 }
 
-function NoPromptsScreen({
-  onNewThread,
-  onClose,
-}: {
-  readonly onNewThread: () => void;
-  readonly onClose: () => void;
-}) {
+function NoPromptsScreen({ onNewThread }: { readonly onNewThread: () => void }) {
   return (
-    <HorizonShell onClose={onClose}>
-      <div className="max-w-2xl">
-        <h1 className="text-[clamp(2.8rem,8vw,6rem)] leading-[0.94] font-semibold tracking-[-0.048em]">
+    <GraphicWrappedShell>
+      <div className="max-w-3xl">
+        <h1 className="-ml-[0.03em] text-[clamp(3rem,8.5vw,7rem)] leading-[0.94] font-bold tracking-[-0.056em]">
           <span className="block">
             <T>No prompts</T>
           </span>
-          <span className="block text-[#FF8A3D]">
+          <span className="block text-[#818CF8]">
             <T>yet.</T>
           </span>
         </h1>
-        <p className="mt-4 text-lg text-white/65 sm:text-2xl">
+        <p className="mt-[clamp(12px,2vh,22px)] text-[clamp(18px,2.4vw,32px)] font-semibold tracking-[-0.026em] text-[#F4EFE6]/65">
           <T>Start a thread to get going.</T>
         </p>
         <div className="mt-8">
@@ -204,7 +194,7 @@ function NoPromptsScreen({
           </Button>
         </div>
       </div>
-    </HorizonShell>
+    </GraphicWrappedShell>
   );
 }
 
@@ -233,18 +223,17 @@ export function WrappedPage() {
         totalCount={totalCount}
         onContinue={() => setIgnoredOffline(true)}
         onRetry={() => setIgnoredOffline(false)}
-        onClose={handleClose}
       />
     );
   }
 
   if (live.storyModel === null) {
-    return <ScanningScreen environments={live.environments} onClose={handleClose} />;
+    return <ScanningScreen environments={live.environments} />;
   }
 
   const model = live.storyModel;
   if (model.isEmpty) {
-    return <NoPromptsScreen onNewThread={handleClose} onClose={handleClose} />;
+    return <NoPromptsScreen onNewThread={handleClose} />;
   }
 
   return (
