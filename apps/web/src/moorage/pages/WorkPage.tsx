@@ -81,10 +81,13 @@ export function WorkMain({
   selected,
   onOpen,
   loading,
+  error,
   ...choices
 }: ListChoices & {
   /** The server's Work is not read yet: nothing is said about an empty list. */
   readonly loading: boolean;
+  /** Why the Work could not be read. */
+  readonly error: string | null;
   readonly shown: ReadonlyArray<WorkRowView>;
   /** The open item, as `project:number`: two Projects can use the same number. */
   readonly selected: string | null;
@@ -111,11 +114,13 @@ export function WorkMain({
         </div>
         {shown.length === 0 && !loading ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-            {rows.length === 0
-              ? "No work yet."
-              : query.trim()
-                ? "Nothing matches this search."
-                : "Nothing here now."}
+            {error && rows.length === 0
+              ? error
+              : rows.length === 0
+                ? "No work yet."
+                : query.trim()
+                  ? "Nothing matches this search."
+                  : "Nothing here now."}
           </p>
         ) : null}
       </ScrollArea>

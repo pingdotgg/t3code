@@ -127,6 +127,8 @@ export interface ProductsState {
   readonly loading: boolean;
   /** The Work is not read yet, so a page waits instead of saying there is none. */
   readonly workLoading: boolean;
+  /** Why the Work could not be read, when nothing was kept from before. */
+  readonly workError: string | null;
   /** The server answered this session, rather than the copy kept from before. */
   readonly fresh: boolean;
   readonly error: string | null;
@@ -166,6 +168,7 @@ const productsStateAtom = Atom.make((get): ProductsState => {
       home,
       loading: home.state === "starting",
       workLoading: home.state === "starting",
+      workError: null,
       fresh: false,
       error: null,
     };
@@ -174,18 +177,23 @@ const productsStateAtom = Atom.make((get): ProductsState => {
   const error = result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null;
   // A server from before Work was kept answers without it: its pages show no Work.
   const keepsWork = get(keepsWorkAtom(home.server.id));
-  const work = keepsWork
-    ? Option.getOrNull(
-        AsyncResult.value(get(workEnvironment.list({ environmentId: home.server.id, input: {} }))),
-      )
+  const workResult = keepsWork
+    ? get(workEnvironment.list({ environmentId: home.server.id, input: {} }))
     : null;
+  const work = workResult === null ? null : Option.getOrNull(AsyncResult.value(workResult));
+  // A read that failed with nothing kept from before says why, instead of waiting for ever.
+  const workError =
+    work === null && workResult?._tag === "Failure"
+      ? formatEnvironmentQueryError(workResult.cause)
+      : null;
   const products = list === null ? NONE : entriesOf(list, work);
   const next: ProductsState = {
     products,
     home,
     // A failed first read is no answer either: nothing is gone because the server did not answer.
     loading: list === null,
-    workLoading: keepsWork && work === null,
+    workLoading: keepsWork && work === null && workError === null,
+    workError,
     fresh: list !== null && !result.waiting && home.connected,
     error,
   };
@@ -194,6 +202,7 @@ const productsStateAtom = Atom.make((get): ProductsState => {
     before.products === next.products &&
     before.loading === next.loading &&
     before.workLoading === next.workLoading &&
+    before.workError === next.workError &&
     before.fresh === next.fresh &&
     before.error === next.error &&
     before.home.state === home.state &&

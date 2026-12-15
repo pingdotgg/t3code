@@ -222,15 +222,42 @@ const textLines = (text: string) =>
     .map((line) => line.trim())
     .filter((line) => line !== "");
 
-/** One line each; a line keeps the id of the one in its place, so rewording keeps its landings' history. */
+/**
+ * Which old line each new one is: the same text keeps its id, so removing or adding a line changes
+ * nothing else; a changed line takes the id of an unmatched one in its place, as a rewording.
+ */
+function matchLines<Line extends { readonly id: number; readonly text: string }>(
+  before: ReadonlyArray<Line>,
+  texts: ReadonlyArray<string>,
+): ReadonlyArray<Line | undefined> {
+  const free = new Set(before);
+  const same = texts.map((text) => {
+    const line = before.find((entry) => free.has(entry) && entry.text === text);
+    if (line) free.delete(line);
+    return line;
+  });
+  return same.map((line, index) => {
+    if (line) return line;
+    const placed = before[index];
+    if (placed === undefined || !free.has(placed)) return undefined;
+    free.delete(placed);
+    return placed;
+  });
+}
+
+/** One line each. */
 function changeOf(item: MoorageWorkItem, draft: Draft) {
-  const requirements = textLines(draft.requirements).map((text, index) => {
-    const before = item.requirements[index];
+  const requirementTexts = textLines(draft.requirements);
+  const requirementLines = matchLines(item.requirements, requirementTexts);
+  const requirements = requirementTexts.map((text, index) => {
+    const before = requirementLines[index];
     return before ? { id: before.id, text, deferred: before.deferred } : { text, deferred: false };
   });
   const kept = new Set(requirements.flatMap((entry) => ("id" in entry ? [entry.id] : [])));
-  const acceptance = textLines(draft.acceptance).map((text, index) => {
-    const before = item.acceptance[index];
+  const acceptanceTexts = textLines(draft.acceptance);
+  const acceptanceLines = matchLines(item.acceptance, acceptanceTexts);
+  const acceptance = acceptanceTexts.map((text, index) => {
+    const before = acceptanceLines[index];
     return before
       ? { id: before.id, text, covers: before.covers.filter((id) => kept.has(id)) }
       : { text, covers: [] };

@@ -126,7 +126,7 @@ function ProjectPageFor({
   const [pending, setPending] = useState<Pending | null>(null);
   const [adding, setAdding] = useState(false);
   const mayChange = useMayChangeWork();
-  const { workLoading } = useProductsState();
+  const { workLoading, workError } = useProductsState();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const folders = useProjects();
   const checkouts = checkoutsOf(projects, folders);
@@ -258,11 +258,12 @@ function ProjectPageFor({
             <WorkMain
               {...choices}
               loading={workLoading}
+              error={workError}
               shown={shown}
               selected={openKey}
               onOpen={item.choose}
             />
-          ) : view === "goals" &&
+          ) : workLoading ? null : view === "goals" &&
             goal === null &&
             address.goal !== undefined &&
             goals.length > 0 ? (
