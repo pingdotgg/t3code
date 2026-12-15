@@ -306,6 +306,17 @@ const machine = Effect.gen(function* () {
 });
 
 const SETTINGS_KEYS = new Set(Object.keys(ServerSettings.fields));
+// These choices grant agent capabilities or require checks specific to the Settings UI.
+const USER_MANAGED_KEYS = new Set([
+  "deviceHosts",
+  "agentFeedback",
+  "workflowsEnabled",
+  "threadGroupsEnabled",
+  "disabledSkills",
+  "disabledAgentMcpServers",
+  "setAgentMcpServerOff",
+  "mcpGatewayEnabled",
+]);
 const PATCH_KEYS = new Set(Object.keys(ClientServerSettingsPatch.fields));
 // The theme, appearance and sidebar row layout defaults `t3_theme_set` writes.
 const THEME_KEYS = new Set(
@@ -329,19 +340,20 @@ const settingsView = (settings: ServerSettings, keys: ReadonlyArray<string> | un
     ),
   );
 
-/** Whether `next` lets agents use the browser or a device anywhere `current` did not. */
+/** Whether `next` lets agents use a skill, the browser or a device anywhere `current` did not. */
 function grantsAgentAccess(current: ServerSettings, next: ServerSettings): boolean {
-  const access = (settings: ServerSettings, projectId: ProjectId | null) => {
-    const resolved = resolveProjectSettings(settings, projectId).settings;
-    return [resolved.enableAgentBrowserAccess, resolved.enableAgentDeviceAccess];
-  };
   const projectIds = new Set([
     ...Object.keys(current.projectSettingsOverrides),
     ...Object.keys(next.projectSettingsOverrides),
   ]);
   return [null, ...[...projectIds].map((id) => ProjectId.make(id))].some((projectId) => {
-    const before = access(current, projectId);
-    return access(next, projectId).some((granted, index) => granted && !before[index]);
+    const before = resolveProjectSettings(current, projectId).settings;
+    const after = resolveProjectSettings(next, projectId).settings;
+    return (
+      (after.enableAgentBrowserAccess && !before.enableAgentBrowserAccess) ||
+      (after.enableAgentDeviceAccess && !before.enableAgentDeviceAccess) ||
+      before.disabledSkills.some((name) => !after.disabledSkills.includes(name))
+    );
   });
 }
 
@@ -485,11 +497,11 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               ? " Use `t3_theme_set` for theme, appearance, and sidebar layout defaults."
               : ""),
         );
-      // Device hosts need the local-host filtering only the RPC path applies.
-      if (keys.includes("deviceHosts"))
+      const userManaged = keys.find((key) => USER_MANAGED_KEYS.has(key));
+      if (userManaged !== undefined)
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "Only the user can change deviceHosts, in Settings.",
+          message: `Only the user can change ${userManaged}, in Settings.`,
         });
       const decoded = yield* decodePatch(patch).pipe(
         Effect.mapError((error) => invalid(`Invalid settings: ${error.message}`)),
@@ -507,7 +519,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                     new OrchestratorMcpFailure({
                       code: "capability_denied",
                       message:
-                        "Only the user can grant agents browser or device access, in Settings.",
+                        "Only the user can grant agents access to skills, browsers or devices in Settings.",
                     }),
                   );
                 if (opensConnections(current, patched))

@@ -473,6 +473,19 @@ it.effect("refuses settings and shortcuts agents may not or cannot write", () =>
         "capability_denied",
       ],
       [call("t3_environment_settings_update", { patch: { deviceHosts: [] } }), "capability_denied"],
+      ...[
+        { agentFeedback: { mode: "auto" } },
+        { workflowsEnabled: true },
+        { threadGroupsEnabled: true },
+        { disabledSkills: [] },
+        { disabledAgentMcpServers: [] },
+        { setAgentMcpServerOff: { name: "private", off: false } },
+        { mcpGatewayEnabled: true },
+        { projectSettingsOverrides: { [projectId]: { disabledSkills: { private: false } } } },
+      ].map(
+        (patch) =>
+          [call("t3_environment_settings_update", { patch }), "capability_denied"] as const,
+      ),
       [call("t3_environment_settings_update", { patch: { notASetting: true } }), "invalid_request"],
       [
         call("t3_environment_settings_update", { patch: { defaultTheme: "no-such-theme" } }),
@@ -506,7 +519,11 @@ it.effect("refuses settings and shortcuts agents may not or cannot write", () =>
       Effect.provide(
         layerEnvironment({
           writes,
-          settings: { requireConnectDeviceApproval: true, enablePreviewTunnel: false },
+          settings: {
+            requireConnectDeviceApproval: true,
+            enablePreviewTunnel: false,
+            disabledSkills: ["private"],
+          },
         }),
       ),
     );
