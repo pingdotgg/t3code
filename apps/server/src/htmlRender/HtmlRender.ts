@@ -475,7 +475,8 @@ const parseStylesheet = (
       if (seg.trim()) top.decls.push(seg);
       return undefined;
     }
-    if (/^@import(?![\w-])/i.test(stripCssComments(seg).trim())) {
+    const cleanedTop = stripCssComments(seg).replace(/^(?:<!--|-->|\s)+/, "");
+    if (/^@(?:import(?![\w-])|[^\s;{(]*\\)/i.test(cleanedTop)) {
       state.hasExternalStylesheet = true;
     }
     return findInCss(seg);

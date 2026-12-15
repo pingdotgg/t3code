@@ -195,6 +195,7 @@ describe("HtmlRender", () => {
         `<div \u00a0hidden style="position:absolute;max-height:55vh;overflow:auto"></div>`,
         `<style>.menu{position:absolute;max-height:55vh;overflow:auto}</style><div class="menu" style style="display:none"></div>`,
         `<link rel="stylesheet" href="https://example.com/override.css"><style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}</style><div class="menu"></div>`,
+        `<style>@\\69mport "https://example.com/override.css";.menu{display:none;position:absolute;max-height:55vh;overflow:auto}</style><div class="menu"></div>`,
         "<style>.menu{display:none;d\\69splay:block;position:absolute;max-height:55vh;overflow:auto}</style><div class='menu'></div>",
         "<style>details{display:none;position:absolute;max-height:55vh;overflow:auto}details:open{display:block}</style><details open></details>",
         `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}[data-state="a  b"]{display:block}</style><div class="menu" data-state="a  b"></div>`,
