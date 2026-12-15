@@ -1224,7 +1224,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   // Items or table rows copied within one container clone without their enclosing wrapper tags.
   for (const wrapper of wrappers) {
     const copy = wrapper.cloneNode(false) as Element;
-    copy.append(...container.childNodes);
+    while (container.firstChild) copy.append(container.firstChild);
     container.replaceChildren(copy);
   }
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
