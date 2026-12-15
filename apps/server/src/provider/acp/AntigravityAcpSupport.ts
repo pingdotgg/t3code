@@ -102,10 +102,10 @@ export const antigravityServesT3Code = (version: string) => {
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
 
-/** Whether skills.json `~/` paths mean the home folder; an unknown version counts as current. */
+/** Whether skills.json `~/` paths mean the home folder; unknown (a custom binaryPath before its first session) keeps the older reading. */
 export const antigravityExpandsConfigHome = (version: string | null | undefined) => {
   const parsed = parseAntigravityVersion(version);
-  return parsed === undefined || compareVersions(parsed, CONFIG_HOME_EXPANSION_RELEASE) >= 0;
+  return parsed !== undefined && compareVersions(parsed, CONFIG_HOME_EXPANSION_RELEASE) >= 0;
 };
 
 export const antigravityAppendsSystemPrompt = (

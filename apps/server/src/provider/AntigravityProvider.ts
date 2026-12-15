@@ -49,7 +49,10 @@ import {
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
 
-import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import {
+  antigravityExpandsConfigHome,
+  antigravityThinkingConfig,
+} from "./acp/AntigravityAcpSupport.ts";
 import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
@@ -618,6 +621,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
+    const sessionVersion = started.initializeResult.agentInfo?.version;
+    // The skill scan read `~/` paths for the version known before this handshake; rescan if that flips.
+    if (
+      sessionVersion &&
+      antigravityExpandsConfigHome(sessionVersion) !==
+        antigravityExpandsConfigHome(before.draft.version)
+    ) {
+      discoveredSkills.clear();
+    }
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);

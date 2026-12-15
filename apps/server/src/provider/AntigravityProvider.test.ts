@@ -789,6 +789,30 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("rescans workspace skills when a session's agy version changes how ~/ resolves", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      const skills = [{ name: "deploy", path: "/workspace/~/skills/deploy", enabled: true }];
+      yield* harness.provider.snapshotForCwd("/workspace", skills);
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          initializeResult: {
+            ...initializeResult,
+            agentInfo: { ...initializeResult.agentInfo, version: "1.5.30" },
+          },
+        },
+        "/workspace",
+      );
+      const workspace = (yield* harness.provider.snapshot.getSnapshot).workspaceSnapshots?.find(
+        (entry) => entry.cwd === "/workspace",
+      );
+      expect(workspace?.slashCommandsPending).toBe(true);
+      expect(workspace?.skills).not.toEqual(skills);
+    }),
+  );
+
   it.effect("offers only the bundled skills agy lists as commands", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

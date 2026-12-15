@@ -75,7 +75,7 @@ describe("antigravityExpandsConfigHome", () => {
   it.each([
     ["1.5.29", false],
     ["1.5.30", true],
-    [null, true],
+    [null, false],
   ] as const)("%s → %s", (version, expands) => {
     expect(antigravityExpandsConfigHome(version)).toBe(expands);
   });
