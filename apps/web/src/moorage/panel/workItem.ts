@@ -2,7 +2,7 @@
 import type { ProductEntry, ProjectEntry } from "../products/data";
 import type { WorkRowView } from "../products/model";
 
-export const KIND_LABEL = { story: "Story", bug: "Bug", feature: "Feature" } as const;
+export const KIND_LABEL = { story: "Story", bug: "Bug", feature: "Feature", task: "Task" } as const;
 
 export const itemName = (row: Pick<WorkRowView, "kind" | "number">) =>
   `${KIND_LABEL[row.kind]} ${row.number}`;

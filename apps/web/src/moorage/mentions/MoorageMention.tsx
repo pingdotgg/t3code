@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { MoorageWorkSummary, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import type { ReactElement, ReactNode } from "react";
 
@@ -11,12 +11,11 @@ import { lookOf, type Artifact } from "../artifacts/kinds";
 import { serverInAddress } from "../artifacts/server";
 import { openThreadArtifact } from "../artifacts/thread/openArtifact";
 import { openWorkItemBeside } from "../panel/MoorageSurfaceContent";
-import { findItem, itemName, keyOfNumber } from "../panel/workItem";
+import { KIND_LABEL, findItem, itemName, keyOfNumber } from "../panel/workItem";
 import { findWorkScope, type ProductEntry } from "../products/data";
-import type { WorkRowView } from "../products/model";
 import { readProjectSearch } from "../products/projectSearch";
-import { productsAtom } from "../products/store";
-import { KIND_ICON, STATUS_LOOK, itemStatus } from "../shared/look";
+import { productsAtom, workItemsAtom } from "../products/store";
+import { KIND_ICON, STATUS_LOOK, itemStatus, taskStatus, type ItemStatus } from "../shared/look";
 import { readWorkMarker, workMentionInLabel, type WorkMention } from "./workMention";
 
 type Mention =
@@ -98,6 +97,20 @@ function workRow(products: ReadonlyArray<ProductEntry>, mention: Mention) {
     : row;
 }
 
+/** A Task has no row: it shows in its Story or Bug, which its chip opens. */
+function taskOf(
+  items: ReadonlyArray<MoorageWorkSummary>,
+  products: ReadonlyArray<ProductEntry>,
+  mention: Mention | null,
+) {
+  if (mention?.type !== "work" || (mention.work.kind ?? "task") !== "task") return null;
+  const { number } = mention.work;
+  const task = items.find((item) => item.number === number);
+  if (task?.kind !== "task" || task.archived || task.parent === null) return null;
+  const parent = findItem(products, keyOfNumber(products, task.parent));
+  return parent === undefined ? null : { task, parent };
+}
+
 /** An artifact address names the server that keeps it; the thread opens only its own server's. */
 const artifactHere = (
   products: ReadonlyArray<ProductEntry>,
@@ -114,6 +127,7 @@ const artifactHere = (
     : null;
 
 const NO_PRODUCTS = Atom.make((): ReadonlyArray<ProductEntry> => []);
+const NO_ITEMS = Atom.make((): ReadonlyArray<MoorageWorkSummary> => []);
 
 /**
  * A Work Item or artifact a message names, as its chip, which opens it beside the thread. Null
@@ -131,6 +145,9 @@ export function useMoorageMention(
   const products = useAtomValue(
     mention === null || mention.type === "titled" ? NO_PRODUCTS : productsAtom,
   );
+  const items = useAtomValue(
+    mention?.type === "work" && (mention.work.kind ?? "task") === "task" ? workItemsAtom : NO_ITEMS,
+  );
   const wanted =
     mention?.type === "titled" ? mention.title : artifactHere(products, mention, threadRef);
   const artifact = useNamedArtifact(threadRef, wanted);
@@ -144,33 +161,62 @@ export function useMoorageMention(
   if (wanted !== null)
     return artifact ? <ArtifactChip artifact={artifact} threadRef={threadRef} copy={copy} /> : null;
   const row = workRow(products, mention);
-  return row ? <WorkItemChip row={row} threadRef={threadRef} copy={copy} /> : asText;
+  if (row)
+    return (
+      <WorkItemChip
+        item={{ ...row, name: itemName(row), status: itemStatus(row) }}
+        onOpen={() => openWorkItemBeside(threadRef, row)}
+        copy={copy}
+      />
+    );
+  const found = taskOf(items, products, mention);
+  if (found === null) return asText;
+  const { task, parent } = found;
+  return (
+    <WorkItemChip
+      item={{
+        kind: "task",
+        number: task.number,
+        title: task.title,
+        name: `${KIND_LABEL.task} ${task.number}`,
+        status: taskStatus(task.state),
+      }}
+      onOpen={() => openWorkItemBeside(threadRef, parent)}
+      copy={copy}
+    />
+  );
 }
 
 /** As the thread's Linked items show it: its kind's icon in its status's colour, number and title. */
 function WorkItemChip({
-  row,
-  threadRef,
+  item,
+  onOpen,
   copy,
 }: {
-  readonly row: WorkRowView;
-  readonly threadRef: ScopedThreadRef;
+  readonly item: {
+    readonly kind: keyof typeof KIND_ICON;
+    readonly number: number;
+    readonly title: string;
+    readonly name: string;
+    readonly status: ItemStatus;
+  };
+  readonly onOpen: () => void;
   readonly copy: string;
 }) {
-  const Icon = KIND_ICON[row.kind];
-  const status = itemStatus(row);
+  const Icon = KIND_ICON[item.kind];
+  const { status } = item;
   return (
     <SharedTooltipTrigger
-      label={`${itemName(row)} · ${status.label}`}
+      label={`${item.name} · ${status.label}`}
       render={
         <ContextChip
-          render={<button type="button" onClick={() => openWorkItemBeside(threadRef, row)} />}
-          aria-label={`${itemName(row)}, ${status.label}: ${row.title}`}
+          render={<button type="button" onClick={onOpen} />}
+          aria-label={`${item.name}, ${status.label}: ${item.title}`}
           data-markdown-copy={copy}
         >
           <Icon aria-hidden className={STATUS_LOOK[status.key].text} />
-          <span className="tabular-nums opacity-70">{row.number}</span>
-          <ContextChipLabel>{row.title}</ContextChipLabel>
+          <span className="tabular-nums opacity-70">{item.number}</span>
+          <ContextChipLabel>{item.title}</ContextChipLabel>
         </ContextChip>
       }
     />

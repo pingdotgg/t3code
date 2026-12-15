@@ -15,6 +15,7 @@ import {
   EnvironmentId,
   type MoorageProductsList,
   type MoorageWorkList,
+  type MoorageWorkSummary,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -221,6 +222,16 @@ const productsStateAtom = Atom.make((get): ProductsState => {
 }).pipe(Atom.withLabel("moorage-products"));
 
 export const productsAtom = Atom.make((get) => get(productsStateAtom).products);
+
+const NO_ITEMS: ReadonlyArray<MoorageWorkSummary> = [];
+
+/** Every item Work keeps, Tasks too, which the Projects' rows leave out. */
+export const workItemsAtom = Atom.make((get) => {
+  const { server } = get(homeAtom);
+  if (server === null || !get(keepsWorkAtom(server.id))) return NO_ITEMS;
+  const result = get(workEnvironment.list({ environmentId: server.id, input: {} }));
+  return Option.getOrNull(AsyncResult.value(result))?.items ?? NO_ITEMS;
+});
 
 /** How many Work Items a thread holds, by `environmentId\nthreadId`: what reads it redraws only when that changes. */
 export const threadWorkCountAtom = Atom.family((threadKey: string) =>
