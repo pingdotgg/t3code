@@ -42,6 +42,7 @@ import { SourceControlRateLimitPausedError } from "../../packages/source-control
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
+import { validateThreadWaitTimeoutMs } from "../../apps/server/src/mcp/threadAccess.ts";
 import * as Contracts from "@t3tools/contracts";
 import {
   EnvironmentId,
@@ -2528,6 +2529,19 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     (input.theme !== undefined || input.appearance === undefined)
   ) {
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
+  }
+  // T3 refuses a wait timeout outside its bounds before any mocked result.
+  if (name === "t3_thread_wait") {
+    const timeoutMs =
+      typeof input.timeoutMs === "number"
+        ? input.timeoutMs
+        : input.timeoutMs === undefined
+          ? undefined
+          : Number.NaN;
+    const timeoutError = yield* validateThreadWaitTimeoutMs(timeoutMs).pipe(
+      Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined }),
+    );
+    if (timeoutError !== undefined) return failed(timeoutError);
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
