@@ -14488,16 +14488,6 @@
   "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " des prompts"],
   "aafb22f396fedb07": ["Premier fil enregistré · ", ["firstDay"]],
-  "7212e2c477cdd40f": [
-    [
-      "days",
-      "plural",
-      {
-        "one": "Jour record",
-        "other": "Jours records"
-      }
-    ]
-  ],
   "0cc00ae3b59eb857": [
     "Historique partiel · ",
     ["ready"],
@@ -14579,6 +14569,16 @@
       {
         "one": [["value"], " prompt mobile"],
         "other": [["value"], " prompts mobiles"]
+      }
+    ]
+  ],
+  "bb7a093256e7a5e1": [
+    [
+      "days",
+      "plural",
+      {
+        "=1": "Jour record",
+        "other": "Jours records"
       }
     ]
   ],

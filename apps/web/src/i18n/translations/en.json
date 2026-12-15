@@ -23384,16 +23384,6 @@
   "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " of all prompts"],
   "aafb22f396fedb07": ["First saved thread · ", ["firstDay"]],
-  "7212e2c477cdd40f": [
-    [
-      "days",
-      "plural",
-      {
-        "one": "Busiest day",
-        "other": "Busiest days"
-      }
-    ]
-  ],
   "0cc00ae3b59eb857": [
     "Partial history · ",
     ["ready"],
@@ -23475,6 +23465,16 @@
       {
         "one": [["value"], " mobile prompt"],
         "other": [["value"], " mobile prompts"]
+      }
+    ]
+  ],
+  "bb7a093256e7a5e1": [
+    [
+      "days",
+      "plural",
+      {
+        "=1": "Busiest day",
+        "other": "Busiest days"
       }
     ]
   ],

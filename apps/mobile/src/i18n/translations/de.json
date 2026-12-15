@@ -14480,16 +14480,6 @@
   "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " aller Prompts"],
   "aafb22f396fedb07": ["Erster Thread · ", ["firstDay"]],
-  "7212e2c477cdd40f": [
-    [
-      "days",
-      "plural",
-      {
-        "one": "Rekordtag",
-        "other": "Rekordtage"
-      }
-    ]
-  ],
   "0cc00ae3b59eb857": [
     "Teilübersicht · ",
     ["ready"],
@@ -14571,6 +14561,16 @@
       {
         "one": [["value"], " mobiler Prompt"],
         "other": [["value"], " mobile Prompts"]
+      }
+    ]
+  ],
+  "bb7a093256e7a5e1": [
+    [
+      "days",
+      "plural",
+      {
+        "=1": "Rekordtag",
+        "other": "Rekordtage"
       }
     ]
   ],

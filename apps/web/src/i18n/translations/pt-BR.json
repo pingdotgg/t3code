@@ -23697,16 +23697,6 @@
   "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " dos prompts"],
   "aafb22f396fedb07": ["Primeira conversa salva · ", ["firstDay"]],
-  "7212e2c477cdd40f": [
-    [
-      "days",
-      "plural",
-      {
-        "one": "Dia recordista",
-        "other": "Dias recordistas"
-      }
-    ]
-  ],
   "0cc00ae3b59eb857": [
     "Histórico parcial · ",
     ["ready"],
@@ -23788,6 +23778,16 @@
       {
         "one": [["value"], " prompt móvel"],
         "other": [["value"], " prompts móveis"]
+      }
+    ]
+  ],
+  "bb7a093256e7a5e1": [
+    [
+      "days",
+      "plural",
+      {
+        "=1": "Dia recordista",
+        "other": "Dias recordistas"
       }
     ]
   ],

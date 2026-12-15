@@ -23525,16 +23525,6 @@
   "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " av alla promptar"],
   "aafb22f396fedb07": ["Första sparade tråd · ", ["firstDay"]],
-  "7212e2c477cdd40f": [
-    [
-      "days",
-      "plural",
-      {
-        "one": "Toppdag",
-        "other": "Toppdagar"
-      }
-    ]
-  ],
   "0cc00ae3b59eb857": [
     "Delvis historik · ",
     ["ready"],
@@ -23616,6 +23606,16 @@
       {
         "one": [["value"], " mobilprompt"],
         "other": [["value"], " mobilpromptar"]
+      }
+    ]
+  ],
+  "bb7a093256e7a5e1": [
+    [
+      "days",
+      "plural",
+      {
+        "=1": "Toppdag",
+        "other": "Toppdagar"
       }
     ]
   ],

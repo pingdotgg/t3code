@@ -15566,18 +15566,6 @@
   "e13a1f77a8f91df5": [["range"], "   /   ", ["machines"]],
   "b01c1b824d3c5901": [["percent"], " wszystkich promptów"],
   "aafb22f396fedb07": ["Pierwszy zapisany wątek · ", ["firstDay"]],
-  "7212e2c477cdd40f": [
-    [
-      "days",
-      "plural",
-      {
-        "one": "Rekordowy dzień",
-        "other": "Rekordowe dni",
-        "few": "Rekordowe dni",
-        "many": "Rekordowe dni"
-      }
-    ]
-  ],
   "0cc00ae3b59eb857": [
     "Część historii · ",
     ["ready"],
@@ -15673,6 +15661,16 @@
         "other": [["value"], " prompty mobilne"],
         "few": [["value"], " prompty mobilne"],
         "many": [["value"], " promptów mobilnych"]
+      }
+    ]
+  ],
+  "bb7a093256e7a5e1": [
+    [
+      "days",
+      "plural",
+      {
+        "=1": "Rekordowy dzień",
+        "other": "Rekordowe dni"
       }
     ]
   ],

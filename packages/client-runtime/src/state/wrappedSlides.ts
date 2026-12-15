@@ -275,7 +275,7 @@ export function wrappedSlides(
   );
   const mobilePrompts = countLines(mobileText, num(mobile));
   const busiest = m(
-    msg`${plural({ days: peaks.length }, { one: part`Busiest day`, other: part`Busiest days` })}`,
+    msg`${plural({ days: peaks.length }, { "=1": "Busiest day", other: "Busiest days" })}`,
   );
   const peakCaption = multi
     ? m(
