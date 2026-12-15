@@ -1,9 +1,9 @@
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import type { DarkStyle } from "@t3tools/contracts/settings";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { MonitorIcon, MoonIcon, MoonStarIcon, PaletteIcon, SunIcon } from "lucide-react";
 
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
@@ -41,11 +41,15 @@ export function isAppearanceOptionActive(
   );
 }
 
-export function appearanceLabel(mode: AppearanceOption["mode"], darkStyle: DarkStyle): string {
+export function appearanceLabel(
+  mode: AppearanceOption["mode"],
+  darkStyle: DarkStyle,
+  resolve: MessageResolver = mSource,
+): string {
   const option = APPEARANCE_OPTIONS.find((candidate) =>
     isAppearanceOptionActive(candidate, mode, darkStyle),
   );
-  return option ? m(option.label) : mode;
+  return option ? resolve(option.label) : mode;
 }
 
 /** Picks the mode, and for Dark or OLED the standard theme's dark style on this device. */
@@ -57,7 +61,7 @@ export function applyAppearanceOption(
   return setAppearanceMode(option.mode);
 }
 
-export function notifyThemeSaveFailure(): void {
+export function notifyThemeSaveFailure(m: MessageResolver): void {
   toastManager.add(
     stackedThreadToast({
       type: "error",
@@ -148,7 +152,7 @@ export function useCommandPaletteThemeItems() {
               previews.length === 1 && id !== null
                 ? setThemeHalf(previews[0]!.mode, id)
                 : setTheme(id ?? appearanceMode);
-            if (!saved) notifyThemeSaveFailure();
+            if (!saved) notifyThemeSaveFailure(messages);
           },
         })),
       },
@@ -179,7 +183,7 @@ export function useCommandPaletteThemeItems() {
             </span>
           ) : undefined,
           run: async () => {
-            if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure();
+            if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure(messages);
           },
         })),
       },

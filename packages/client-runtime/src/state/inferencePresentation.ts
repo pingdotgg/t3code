@@ -11,7 +11,7 @@ import type {
   UnifiedSettings,
 } from "@t3tools/contracts";
 import { formatPercent, formatTokens as formatUsageTokens } from "@t3tools/shared/usageFormat";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 export type InferenceServers = UnifiedSettings["inferenceServers"];
 
@@ -107,7 +107,7 @@ export function inferenceServerOutage(input: LinkedModelInput): InferenceServerO
     id: input.serverId as InferenceServerId,
     name: inferenceServerDisplayName(input.serverId, config),
     baseUrl: config.baseUrl,
-    message: snapshot.message ?? mFallback(msg("It did not answer its last check.")),
+    message: snapshot.message ?? mSource(msg("It did not answer its last check.")),
     ...(fallback === undefined ? {} : { fallback }),
   };
 }
@@ -254,7 +254,7 @@ export function describeInferencePromptCache(
   const tensorFold = snapshot.engine === "TensorFold";
   if (cache.status === "none") {
     return {
-      summary: mFallback(msg("No prompt cache: every request reads its whole prompt")),
+      summary: mSource(msg("No prompt cache: every request reads its whole prompt")),
       warning: null,
       advice: tensorFold
         ? "Start TensorFold with --prompt-cache-gib to keep threads warm, if memory allows."
@@ -329,7 +329,7 @@ export function describeInferenceServerProbeFreshness(
   const staleAtMs = probeIntervalMs > 0 ? checkedMs + 2 * probeIntervalMs : Infinity;
   const stale = nowMs >= staleAtMs;
   return {
-    label: mFallback(msg`Checked ${{ ago: relativeAgoLabel(elapsedMs) }}`),
+    label: mSource(msg`Checked ${{ ago: relativeAgoLabel(elapsedMs) }}`),
     stale,
     msUntilChange: stale ? labelChangeMs : Math.min(labelChangeMs, staleAtMs - nowMs),
   };
@@ -396,7 +396,7 @@ export function formatCachedShare(share: number | null): string {
 
 /** "Last request: 12.3K prompt tokens (80% cached) · TTFT 1.2 s · 35 tok/s · waited 0.4 s" */
 export function formatLastInferenceRequest(last: InferenceThreadLastRequest): string {
-  return mFallback(msg`Last request: ${{ measures: formatLastInferenceRequestMeasures(last) }}`);
+  return mSource(msg`Last request: ${{ measures: formatLastInferenceRequestMeasures(last) }}`);
 }
 
 /** "12.3K prompt tokens (80% cached) · TTFT 1.2 s · 35 tok/s · waited 0.4 s" */

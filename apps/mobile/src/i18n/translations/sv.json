@@ -83,13 +83,17 @@
   "35325225704f953e": "Försök igen eller ta bort den misslyckade bilagan",
   "3b7e9f240a52a34f": "Servern stöder inte bilduppladdning.",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
+  "f18e7c514079a1a3": "Tryck för att ta ett foto eller håll inne för att spela in video med ljud",
   "56ef974c72b05473": "Ta foto",
+  "140118abcfb24271": "Spelar in video",
+  "551ac50634a4b00e": "Spela in video",
+  "3191668c53a48a74": "Stoppa videoinspelning",
   "a8f24103897e078c": ["Du kan bifoga upp till ", ["max"], " bilagor per meddelande."],
   "3c3a60f7ed588826": "Inspelningen kunde inte läsas. Försök spela in igen.",
   "b25c8e5689b78802": "Ljud",
   "646d46d0975c2a7b": "Kunde inte klistra in bilder",
-  "988da29897defaed": "Försök igen.",
   "29a31520331dd309": "Vissa bilder kunde inte läsas.",
+  "988da29897defaed": "Försök igen.",
   "97275f1e88685cc7": "Kunde inte bifoga inklistrad text",
   "150c59747cd2f473": "Kunde inte bifoga filen",
   "6c268814a463830b": "Kunde inte bifoga foto eller video",
@@ -145,10 +149,23 @@
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
   "6c30ee28abafe4b9": "Tillåt mncode att lägga till bilder i Inställningar.",
   "2d73953823ca7484": [["position"], " av ", ["total"]],
+  "52b49895273b823e": "Mikrofonåtkomst",
   "8250168b4848d840": "Kameraåtkomst krävs",
+  "48a6fa34da982072": "Tillåt åtkomst till mikrofonen i inställningarna för att spela in video med ljud.",
   "9d66c6d090b00f0d": "Kameraåtkomst nekades för den här appen. Öppna Inställningar för att aktivera den.",
   "82d9625338708d43": "Öppna Inställningar",
   "b3e9819921187846": "Det gick inte att öppna kameran.",
+  "6759f4c70136add9": "Lägg till på hemskärmen",
+  "dcebf43bf679ff14": [
+    "Håll fingret på en tom plats på hemskärmen, tryck på Widgetar och lägg till Custom Widget från mncode. Välj sedan ”",
+    ["title"],
+    "”."
+  ],
+  "58b55592d6c65328": [
+    "Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter mncode och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”",
+    ["title"],
+    "”."
+  ],
   "222febaf80bd2401": "Inaktuell",
   "8f29268b15b0a3c9": "Misslyckades",
   "23690dc2752c51ab": "Klar",
@@ -201,6 +218,10 @@
   "f5d52ecc6e4e824d": ["Logga in på ", ["product"], " för att se agenter"],
   "48e19f09d546191b": ["Kunde inte nå ", ["product"]],
   "46031a631d8ffd36": "Läser in agenter…",
+  "6e4b53ffb8d6c2c7": "Be en agent i mncode att skapa en widget",
+  "16c8e9fab922a117": "Den här widgeten har tagits bort",
+  "78ec8705c8d14b46": "Uppdaterad {time}",
+  "c2b9464a71145c2c": "Välj en widget",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": ["Öppna ", ["app"], " för att uppdatera"],
   "b41df0905d0e909e": "Ingen sessionsgräns rapporterades",
@@ -437,9 +458,11 @@
   "0fa184e38ea1281b": "Enhetsströmmen misslyckades.",
   "d07e2b7e8fb4477a": "Filen kunde inte läsas in. Återanslut och försök igen.",
   "083d5ea0ddfdc86c": "Kunde inte läsa den här filen.",
+  "4ed77e52e0fef492": "Den här tråden har tagits bort.",
+  "c93152b30d9da0fb": "Filen är inte tillgänglig",
+  "5c8bb123352e3c35": "Läser in filen...",
   "bcc89d4ec2759476": ["Bilaga · ", ["size"]],
   "516b62bc2668a2d5": "Bilaga",
-  "5c8bb123352e3c35": "Läser in filen...",
   "291a1b5125111d07": "Filåtgärder",
   "87b847f038d7fdd3": "Förhandsvisning är inte tillgänglig här",
   "b2a7d77844630500": "Öppna den i Safari eller dela den till en annan app.",
@@ -476,7 +499,6 @@
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Filer",
   "faf75f6f50358378": "Kontrollerar filåtkomst...",
-  "c93152b30d9da0fb": "Filen är inte tillgänglig",
   "d78cfeb7477ba03b": "Den här anslutningen kan inte läsa värdens filer.",
   "774325636ca6ed11": "Tråden har ingen aktiv arbetsytesökväg.",
   "2bf8727fc8b84460": "Öppnar filen...",
@@ -621,8 +643,6 @@
     ]
   ],
   "1c4e9b198e796a3b": "Lista",
-  "ec7b0cdfbad3781b": "Senaste sökningar",
-  "864ca44018ff0359": "Rensa sökhistorik",
   "9b5fb6b0463a9e37": "Miljö",
   "51bac5d7ec223674": "Alla miljöer",
   "e5680bbaf9f83c44": "Projekt",
@@ -696,6 +716,8 @@
   "e708e26a76b0d6d4": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
   "d01cbbcbbb3545c6": "Flytta upp",
   "020d18c320e5dd3f": "Flytta ned",
+  "7f26d39b2e4645a9": "Läser in",
+  "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "3869625fab56d674": [
     [
       "count",
@@ -800,6 +822,8 @@
   "6f083128b9828423": "Avmarkera alla",
   "9dd213c5175c8eca": "Markera allt",
   "80573729671bc914": "Avbryt markering",
+  "ec7b0cdfbad3781b": "Senaste sökningar",
+  "3ec5fb24a1d31358": "Rensa",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -1044,6 +1068,15 @@
     ]
   ],
   "c9d86f68f5e2e61f": "Ångra",
+  "4aaf8d2978c9d84c": "Det tog för lång tid, så mncode gjorde det inte. Försök igen.",
+  "25bccb6a4e3571f5": "Tråden lästes inte in. Kontrollera att dess miljö är ansluten.",
+  "159da61a487ae4d0": ["Skickat till ", ["title"], "."],
+  "200b4b8a0e780bff": "Projektet lästes inte in. Kontrollera att dess miljö är ansluten.",
+  "be2e82574dfa24c4": "mncode kunde inte läsa projektets brancher. Försök igen.",
+  "bde35a67a94a3e42": ["Chatt sparad i ", ["project"], ". Den startar när miljön ansluter."],
+  "6310de4b0aa9e385": ["Chatt startad i ", ["project"], "."],
+  "af14d98ea14638ce": ["Startade ", ["title"], "."],
+  "58ac3e47d7280b15": "mncode kunde inte göra det.",
   "dd633616606eb095": "Sök etiketter",
   "fc859072a76ba3d6": "Sök personer",
   "07c70cd83e3aa30c": "Kunde inte läsa in etiketter",
@@ -1144,6 +1177,7 @@
   "0e3278a840d97202": "Trådrader",
   "03bc8a7318d5c286": "Hantera miljöer",
   "c1d65ff684515b18": "Schemalagda uppgifter",
+  "90edb9eecfedfd91": "Widgetar på hemskärmen",
   "6c6f3fe0e66aed59": "Användning",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "2ea232f9a98b7594": "Växla inspektör",
@@ -2460,7 +2494,6 @@
   "76a5f9b1743dffc2": "Registrera hackiga bildrutor",
   "28877d57def7066d": "Uppdatera rapport",
   "f7d8ba2f9ab16c15": "Kopiera rapport",
-  "3ec5fb24a1d31358": "Rensa",
   "2175b734b4bd7172": "Rapport",
   "01b45ad6a6f25940": "Ogiltig QR-kod",
   "67fd501fd7aa6a46": "Den skannade QR-koden kändes inte igen.",
@@ -2658,6 +2691,14 @@
   "4b615738deb70c94": "Update all",
   "27c4ea0622dd8d08": "Inga miljöer anslutna än.",
   "20fb17df3ae85930": "Tryck på + för att lägga till en.",
+  "f0b37ed4b3aa52fb": "Be en agent om en widget, till exempel ”en widget med mina öppna PR:er”. Lägg sedan till mncode-widgeten på hemskärmen och välj den.",
+  "c543325e531ea56f": "Anslutningen bröts innan widgetarna lästes in.",
+  "4d7489f5c0d58939": "Servern i den här miljön har inte stöd för widgetar på hemskärmen än.",
+  "1a6d5148c6afc7b2": "Läser in widgetar…",
+  "ddec2a75ea2105f3": "Inga widgetar än.",
+  "872dfeaefa15511e": "Ta bort widgeten?",
+  "d0851f9b44862d3e": "Det gick inte att ta bort widgeten",
+  "8e922e5211799412": ["Åtgärder för ", ["title"]],
   "30744965b7824336": "Av",
   "632c010a508f3ff9": "Agenter skickar ingen återkoppling till T3-teamet.",
   "67b629d0f2dcabdb": "När jag ber om det",
@@ -2885,6 +2926,7 @@
   "19c9f7874920b6af": "Terminalsvar",
   "589f0207741dde84": "Skicka svar",
   "54696ff0d5fe1b8e": "Anslut",
+  "d2a1bf41151c3ed6": "Klistra in koden",
   "5124470f73c12ee5": "Slutlig localhost-URL",
   "d65c9ce2327b587d": ["Avbryt inloggning i ", ["provider"]],
   "64bc23ced3f6e6dc": ["Byt konto: ", ["method"]],
@@ -2913,7 +2955,6 @@
   "a38658ac69f74ec8": "Kunde inte uppdatera uppgiften",
   "6ae5ca29f022cd56": "Kunde inte ta bort uppgiften",
   "b1da843da12c2933": ["Senaste körningen misslyckades: ", ["error"]],
-  "8e922e5211799412": ["Åtgärder för ", ["title"]],
   "201d23b39a70d0df": "Återuppta",
   "ee3624f690dee81b": "Kör nu",
   "fd18f42dccbb6610": "Ta bort uppgiften?",
@@ -3109,6 +3150,8 @@
   "330452831840724c": "Mellan miljöer",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Tillämpa standardvärden för automatisk markering som klar",
+  "c3634a39f8c033a6": "Återkalla",
+  "fffe0c4762768026": "Återställ alla",
   "e2c145d54ad3df58": "Ta bort agentmedförfattare vid merge",
   "a3fb8ed4e97fd182": "Ta bort igenkända agentmedförfattare från merge- och squash-meddelanden hos värdar som stöder det, och behåll mänskliga medförfattare. Gäller även automatisk merge. Gäller inte merge-köer, stack-merges och befintliga commits.",
   "35aeafc51ae40ad1": "Standardgren",
@@ -3245,6 +3288,7 @@
   "d1b6ae22b856c2b1": "schema",
   "2a2660f4ff5ab85f": "återkommande",
   "ce60d0ef054940d7": "webhook",
+  "e4d992a3791defa9": "widget",
   "6eefc4a4a2fea182": "Kod",
   "ecba5df38e97ffdd": "Projekt",
   "820956969bef9b61": "projekt",
@@ -3512,7 +3556,6 @@
   "bc80ec6e30170e5f": "Transkribering på enheten",
   "5d91deb6e6c5cb88": "Redo",
   "b4239818d2052662": "Inte tillgängligt på den här enheten",
-  "52b49895273b823e": "Mikrofonåtkomst",
   "73e8f5b4ef64f915": "Tillåt mikrofonåtkomst för att spela in och se dina mikrofoner.",
   "1af77ca9175754fc": [
     "Slå på mikrofonåtkomst för ",
@@ -3821,6 +3864,7 @@
   "9291d0f6e8eeb956": "Bildbibliotek",
   "bff221736dc3a885": "Välj filer",
   "cfa7bb72203c70a8": "Lägg till bilaga",
+  "d6515e16e908a762": "Ta foto eller spela in video",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "fe3bfcfb45f5b2b3": "Välj hur meddelandet ska skickas",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
@@ -3834,7 +3878,6 @@
   "63fb55da2b0d1aa9": "Redigerar köat meddelande",
   "13f7bdd4cffdd47c": "Modellen är inte tillgänglig. Öppna modellinställningarna.",
   "d718fdf33b5ef28a": "Ditt nästa meddelande startar en ny session. Agenten ser inte tidigare meddelanden i tråden.",
-  "4fd2650e76e97386": "Transkriberar",
   "771962ef67527f6f": "Mellanslag för att använda",
   "59d08d0655f9c685": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",
   "0fd616f271df36e3": "öppen",
@@ -3887,6 +3930,10 @@
   "ecda9fcf706022e0": "Lägg till projekt och flytta",
   "d9923c1b9b9b32f5": "Flytta",
   "5876a5055aedbd50": "Länka och flytta",
+  "f4b11cba3f95acdb": "Hemskärmswidget",
+  "4db0f99622091c2c": "Den här widgeten kunde inte läsas in. Kontrollera att dess miljö är ansluten.",
+  "3de27c47288a73e8": "Läser in widget…",
+  "79660b93d914e497": "Den här widgeten har tagits bort.",
   "2fe2e8bfed08e676": "Sidan är inte tillgänglig",
   "cbb0ab0547a749c5": "Endast läsning",
   "9240bd2df689ab30": "Läs projekt och trådar. Kan inte starta, skicka meddelanden eller ändra något.",
@@ -3913,7 +3960,6 @@
     ["targetName"],
     ". Agenten kan använda den länken som den är; ändra dess åtkomst i Inställningar → Miljöer."
   ],
-  "d2a1bf41151c3ed6": "Klistra in koden",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "3fe4e2693d596ef8": "Skapa en länk på en dator: Inställningar → Delning och åtkomst → Auktoriserade klienter → Skapa länk, och klistra sedan in koden här.",
   "5ae70b7170d030dc": [
@@ -4089,7 +4135,6 @@
   "8d28dd7db37deb81": "Kunde inte skapa en gästlänk.",
   "28c84c847635a0eb": "Skicka den till en person. Länken kan användas en gång och går ut om 24 timmar.",
   "f44720e2f763e775": "Gästen ser tråden på samma sätt som du, inklusive kommandoutdata och agentens resonemang. Varje meddelande som gästen skickar väntar på att du hanterar det.",
-  "4ed77e52e0fef492": "Den här tråden har tagits bort.",
   "1074b03709914a69": "Söker efter en aktiv länk…",
   "900d7be28ea35e56": [["name"], " är gäst. En ny länk avslutar gästens åtkomst."],
   "7f75c7b4869e90d2": "En gästlänk är aktiv. En ny länk inaktiverar den nuvarande.",
@@ -4874,10 +4919,12 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "7f077a6f7a5a8548": [
+  "7e40a29982b36138": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
-    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+    ". För ",
+    ["openCode"],
+    " börjar ändringarna gälla nästa gång mncode startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -6180,6 +6227,46 @@
       }
     ]
   ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skrev ", ["count"], " T3-feedbackrapport"],
+        "other": ["Skrev ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skriva ", ["count"], " T3-feedbackrapport"],
+        "other": ["Försökte skriva ", ["count"], " T3-feedbackrapporter"]
+      }
+    ]
+  ],
+  "ea933cd95c560525": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2001aa01f0cf63d8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"],
+        "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -6517,6 +6604,66 @@
       {
         "one": ["Försökte kontrollera teman ", ["count"], " gång"],
         "other": ["Försökte kontrollera teman ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ställde in en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Ställde in hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ställa in en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Försökte ställa in hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade hemskärmswidgetar ", ["count"], " gång"],
+        "other": ["Listade hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista hemskärmswidgetar ", ["count"], " gång"],
+        "other": ["Försökte lista hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Tog bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
       }
     ]
   ],
@@ -8376,6 +8523,8 @@
   "7bf50c83a87db019": "Some updates failed",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
+  "151298b7714d825e": "mncode-verktyg",
+  "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -8543,6 +8692,7 @@
     ]
   ],
   "a413c99814db28ad": "Godkännande av push-hooks",
+  "c28f422543af48ca": "Tillåt alltid i det här projektet",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
@@ -10473,6 +10623,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skrev T3-feedback",
+        "declined": "Avböjde att skriva T3-feedback",
+        "failed": "Kunde inte skriva T3-feedback",
+        "inProgress": "Skriver T3-feedback",
+        "other": "Skriver T3-feedback",
+        "stopped": "Slutade skriva T3-feedback"
+      }
+    ]
+  ],
+  "5fc07a4cf5c6f556": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte bland T3-verktyg",
+        "declined": "Avböjde att söka bland T3-verktyg",
+        "failed": "Kunde inte söka bland T3-verktyg",
+        "inProgress": "Söker bland T3-verktyg",
+        "other": "Söker bland T3-verktyg",
+        "stopped": "Slutade söka bland T3-verktyg"
+      }
+    ]
+  ],
   "e9425ec49c42b470": "Tanke",
   "547f96861c267f10": "Läste fil",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " till"],
@@ -11883,6 +12061,7 @@
   "002002033d8524aa": ["”", ["title"], "” tas bort."],
   "1abf6226cbbaa6cb": "Kasta",
   "12a912f709be37d3": "Den väntande uppgiften kunde inte tas bort.",
+  "864ca44018ff0359": "Rensa sökhistorik",
   "6a66deb361123960": "Publicerar kommentar",
   "75a44bdd14d5f8f2": "Kommentera",
   "77a81425efc4d055": "Kommentarens synlighet",
@@ -12809,6 +12988,7 @@
   ],
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
+  "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "5debd2174f396089": "Valda projektutcheckningar använder olika värden",
   "2e07ac73a545eb58": "Valda miljöer använder olika värden",
   "3c65f5fcf5915911": "Blandat",
@@ -13303,10 +13483,11 @@
   "9f8dd2a1ed8088ef": ["Ändra ordning på ", ["title"]],
   "dc00611d101531f3": "Flytta upp och Flytta ned ändrar ordning inom avsnittet. Andra åtgärder flyttar mellan avsnitt.",
   "667bf02685203ecc": "Stäng ordna trådar",
-  "7f26d39b2e4645a9": "Läser in",
-  "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "aa485acaeb072b16": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
-  "f23bdd9e60895d3b": ["Öppna subagenten ", ["label"]],
+  "9a471246c0b75e69": "Underagenter",
+  "a97a2bca7216d622": "Öppna godkännande",
+  "820ab9da43259b4a": "Öppna fråga",
+  "97979066245a093e": ["Visa ", ["count"], " till"],
   "c3ae82e703d6e80b": "Inget körs i bakgrunden.",
   "ece450a743ee54dc": [
     "Väntar på dig · ",
@@ -13399,6 +13580,8 @@
   "0eacc25529bfcee6": "Läser in överhoppad aktivitet…",
   "b305d7ec9afe74c5": "Läs in överhoppad aktivitet",
   "ded43a280aed9f20": "Öppna tråd",
+  "c9dfe145a351c5d0": "Hemskärmswidget",
+  "2c8c9a369371dbc7": "Hemskärmswidgetar stöds inte i den här appen.",
   "5097fdc4275cdf52": "Automatisering",
   "7635dd64bbbe10ec": "Öppna automatisering",
   "2a2fa55f8a6965af": "Målbeskrivning",
@@ -13560,6 +13743,7 @@
   "432b9348e3be0d06": "Servern kunde inte förbereda triage.",
   "d709f5b9ca38b7d9": "Skickar…",
   "55122b5dbc32e6d1": "Identifieringen av leverantörer misslyckades.",
+  "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "346e42415ac6d374": "Tidigare utdata visas inte",
   "fcbb0fb807f28ffe": "Visa leverantörskonto",
   "ee1504893044fff8": "Maximera tråden",
@@ -13616,16 +13800,7 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " tråd med pull request"],
-        "other": [["shown"], " trådar med pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Visar gruppens trådar.",
   "5de57696f3ecc2e5": "Döljer gruppens trådar.",
   "2901319785f41e37": ["Kasta ", ["title"]],
@@ -14407,7 +14582,6 @@
   "649cf2b56d20bc6c": "Repon visas här när den här tråden ändrar dem.",
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "c40dd083ef2241c1": "Visa färre",
-  "97979066245a093e": ["Visa ", ["count"], " till"],
   "969c326dfa29e816": "Andra repon…",
   "81b1680c7d256484": ["Lägger till en worktree av ", ["name"], "…"],
   "391e76391af3a049": "Lägg till ett spårat repo i den här tråden",

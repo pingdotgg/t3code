@@ -19,8 +19,8 @@ import {
   type TrainingMetricTick,
   type TrainingOptimizer,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, type Msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const TRAINING_RECENT_METRICS_CAP = 500;
 
@@ -649,7 +649,7 @@ export function validateTrainingJobLaunch(
     readonly backend: TrainerBackendCapabilities | null;
     readonly availableStorageFreeBytes?: number | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): TrainingJobPreflightResult {
   const { draft, dataset, backend, availableStorageFreeBytes } = input;
   const errors: string[] = [];

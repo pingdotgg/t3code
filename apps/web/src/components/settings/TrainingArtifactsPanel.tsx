@@ -14,7 +14,7 @@ import {
   type TrainingEvalSuite,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { mSource, T, useGT, useMessages, Var } from "gt-react";
 import {
   ExternalLinkIcon,
   FlaskConicalIcon,
@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import {
   trainingFuseArtifact,
   trainingRegisterArtifactInInference,
@@ -52,7 +51,7 @@ function failureDescription(result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }): string {
   const err = squashAtomCommandFailure(result);
-  return err instanceof Error ? (thrownErrorMessage(err, m) ?? err.message) : String(err);
+  return err instanceof Error ? (thrownErrorMessage(err, mSource) ?? err.message) : String(err);
 }
 
 function formatEvalSummary(

@@ -13,7 +13,7 @@ import {
   type TrainingJobSnapshot,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { mSource, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertTriangleIcon,
   FileTextIcon,
@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import {
   trainingCancelJob,
   trainingFuseArtifact,
@@ -68,7 +67,7 @@ function commandFailureText(cause: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }): string {
   const err = squashAtomCommandFailure(cause);
-  return err instanceof Error ? (thrownErrorMessage(err, m) ?? err.message) : String(err);
+  return err instanceof Error ? (thrownErrorMessage(err, mSource) ?? err.message) : String(err);
 }
 
 export function TrainingJobCard({

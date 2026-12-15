@@ -14,10 +14,10 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
@@ -36,24 +36,24 @@ import { type NoNameSettings, noNameServerUrl } from "../settings.ts";
 const NONAME_PROVIDER = ProviderDriverKind.make("noname");
 
 /** NoName keeps its own history, so T3 cannot roll a conversation back inside it. */
-const NoNameProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+const NoNameProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   threads: {
-    ...AcpProviderCapabilitiesV2.threads,
+    ...AcpProviderCapabilities.threads,
     canRollbackThread: false,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-export interface NoNameAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface NoNameAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: NoNameSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
 }
 
 function buildNoNameAcpSpawnInput(
@@ -74,12 +74,12 @@ function buildNoNameAcpSpawnInput(
   };
 }
 
-function makeNoNameAcpAdapterFlavor(options: NoNameAdapterV2Options): AcpAdapterV2Flavor {
+function makeNoNameAcpAdapterFlavor(options: NoNameAdapterOptions): AcpAdapterFlavor {
   return {
     driver: NONAME_PROVIDER,
     runtimeHarness: "NoName",
-    capabilities: NoNameProviderCapabilitiesV2,
-    makeRuntime: (input: AcpAdapterV2RuntimeInput) => {
+    capabilities: NoNameProviderCapabilities,
+    makeRuntime: (input: AcpAdapterRuntimeInput) => {
       const { runtimePolicy: _runtimePolicy, processEnvironment, ...runtimeInput } = input;
       return Effect.gen(function* () {
         const context = yield* Layer.build(
@@ -103,10 +103,8 @@ function makeNoNameAcpAdapterFlavor(options: NoNameAdapterV2Options): AcpAdapter
   };
 }
 
-const makeNoNameAdapterV2 = Effect.fn("makeNoNameAdapterV2")(function* (
-  options: NoNameAdapterV2Options,
-) {
-  return yield* makeAcpAdapterV2({
+const makeNoNameAdapter = Effect.fn("makeNoNameAdapter")(function* (options: NoNameAdapterOptions) {
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeNoNameAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -114,7 +112,7 @@ const makeNoNameAdapterV2 = Effect.fn("makeNoNameAdapterV2")(function* (
   });
 });
 
-export type NoNameAdapterV2DriverEnv =
+export type NoNameAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -124,17 +122,14 @@ export type NoNameAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const NoNameAdapterV2Driver: ProviderAdapterDriver<
-  NoNameSettings,
-  NoNameAdapterV2DriverEnv
-> = {
-  create: Effect.fn("NoNameAdapterV2Driver.create")(
+export const NoNameAdapterDriver: ProviderAdapterDriver<NoNameSettings, NoNameAdapterDriverEnv> = {
+  create: Effect.fn("NoNameAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<NoNameSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeNoNameAdapterV2({
+      return yield* makeNoNameAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

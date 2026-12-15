@@ -339,6 +339,7 @@ function AssistantCitationSheetContent(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={20}
       paddingTop={16}
       paddingBottom={24}
@@ -496,6 +497,7 @@ function QuoteAssistantMessageContent(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={16}
       paddingTop={16}
       paddingBottom={24}

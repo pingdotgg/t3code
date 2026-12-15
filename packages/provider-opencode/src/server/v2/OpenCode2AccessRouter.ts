@@ -15,10 +15,10 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
-type Runtime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
-type OpenInput = ProviderAdapter.ProviderAdapterV2OpenSessionInput;
-type Policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-type AdapterError = ProviderAdapter.ProviderAdapterV2Error;
+type Runtime = ProviderAdapter.ProviderAdapterSessionRuntime;
+type OpenInput = ProviderAdapter.ProviderAdapterOpenSessionInput;
+type Policy = ProviderAdapter.ProviderAdapterRuntimePolicy;
+type AdapterError = ProviderAdapter.ProviderAdapterError;
 
 export type Access = "restricted" | "fullAccess";
 
@@ -81,7 +81,7 @@ export const make = Effect.fn("OpenCode2AccessRouter.make")(function* (options: 
   const owners = new Map<string, Access>();
   const requestOwners = new Map<RuntimeRequestId, Access>();
   const events = yield* Queue.unbounded<
-    ProviderAdapter.ProviderAdapterV2Event,
+    ProviderAdapter.ProviderAdapterEvent,
     AdapterError | Cause.Done
   >();
   const opening = yield* Semaphore.make(1);
@@ -104,7 +104,7 @@ export const make = Effect.fn("OpenCode2AccessRouter.make")(function* (options: 
   };
 
   const forward = (access: Access) =>
-    Effect.fnUntraced(function* (event: ProviderAdapter.ProviderAdapterV2Event) {
+    Effect.fnUntraced(function* (event: ProviderAdapter.ProviderAdapterEvent) {
       switch (event.type) {
         case "provider_session.updated": {
           latest.set(access, event.providerSession);
@@ -221,7 +221,7 @@ export const make = Effect.fn("OpenCode2AccessRouter.make")(function* (options: 
 
   const onTurnServer = (
     turnInput: Pick<
-      ProviderAdapter.ProviderAdapterV2TurnInput,
+      ProviderAdapter.ProviderAdapterTurnInput,
       "providerThread" | "threadId" | "modelSelection" | "runtimePolicy"
     >,
     run: (runtime: AccessRuntime) => Effect.Effect<void, AdapterError>,

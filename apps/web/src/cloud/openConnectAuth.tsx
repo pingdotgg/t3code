@@ -7,7 +7,7 @@ import type {
   OpenConnectUserProfile,
 } from "@t3tools/contracts/openconnect";
 import { isSameOrigin } from "@t3tools/shared/originValidation";
-import { msg } from "gt-react";
+import { mSource, msg, useMessages } from "gt-react";
 import {
   createContext,
   type ReactNode,
@@ -18,7 +18,7 @@ import {
   useState,
 } from "react";
 
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { resolveCloudPublicConfig } from "./publicConfig";
 import {
   createRegistrationCredential,
@@ -137,20 +137,20 @@ const NOOP_AUTH_CONTEXT: OpenConnectAuthContextValue = {
   refreshSession: async () => {},
   signInWithPasskey: async () => ({
     ok: false,
-    message: m(msg("OpenConnect is not configured.")),
+    message: mSource(msg("OpenConnect is not configured.")),
   }),
   signUpWithPasskey: async () => ({
     ok: false,
-    message: m(msg("OpenConnect is not configured.")),
+    message: mSource(msg("OpenConnect is not configured.")),
   }),
   signInWithRecoveryCode: async () => ({
     ok: false,
-    message: m(msg("OpenConnect is not configured.")),
+    message: mSource(msg("OpenConnect is not configured.")),
   }),
   startSocialSignIn: () => {},
   registerPasskey: async () => ({
     ok: false,
-    message: m(msg("OpenConnect is not configured.")),
+    message: mSource(msg("OpenConnect is not configured.")),
   }),
   listPasskeys: async () => [],
   deletePasskey: async () => {},
@@ -189,35 +189,39 @@ async function postPasskeyVerification(input: {
   return res;
 }
 
-function errorMessageForCode(code: string | undefined, fallback: string): string {
+function errorMessageForCode(
+  code: string | undefined,
+  fallback: string,
+  resolveMessage: MessageResolver,
+): string {
   switch (code) {
     case "bootstrap_token_invalid":
-      return m(msg("Invalid bootstrap token."));
+      return resolveMessage(msg("Invalid bootstrap token."));
     case "owner_already_bootstrapped":
-      return m(msg("An owner account is already initialized. Sign in instead."));
+      return resolveMessage(msg("An owner account is already initialized. Sign in instead."));
     case "invite_code_required":
-      return m(msg("An invite code is required to create an account."));
+      return resolveMessage(msg("An invite code is required to create an account."));
     case "invite_code_invalid":
-      return m(msg("Invalid or expired invite code."));
+      return resolveMessage(msg("Invalid or expired invite code."));
     case "unknown_credential":
     case "credential_not_found":
-      return m(
+      return resolveMessage(
         msg(
           "This passkey is not registered for this relay. Try another passkey or sign-in method.",
         ),
       );
     case "invalid_assertion":
-      return m(msg("Passkey verification failed. Try again."));
+      return resolveMessage(msg("Passkey verification failed. Try again."));
     case "invalid_recovery_code":
-      return m(msg("Invalid email or recovery code."));
+      return resolveMessage(msg("Invalid email or recovery code."));
     case "challenge_expired":
-      return m(msg("Verification timed out. Please try again."));
+      return resolveMessage(msg("Verification timed out. Please try again."));
     case "webauthn_verification_failed":
-      return m(
+      return resolveMessage(
         msg("Could not verify the new passkey (supported algorithms: ES256, EdDSA, RS256)."),
       );
     case "credential_already_registered":
-      return m(msg("This passkey is already registered on this relay."));
+      return resolveMessage(msg("This passkey is already registered on this relay."));
     default:
       return fallback;
   }
@@ -227,6 +231,7 @@ function webAuthnErrorMessage(
   error: unknown,
   kind: "signin" | "signup",
   fallback: string,
+  resolveMessage: MessageResolver,
 ): {
   readonly cancelled?: boolean;
   readonly errorCode?: string;
@@ -241,7 +246,7 @@ function webAuthnErrorMessage(
     case "SecurityError":
       return {
         errorCode: "SecurityError",
-        message: m(
+        message: resolveMessage(
           msg(
             "Passkeys cannot be used from this address because it does not match the relay domain. Open the relay sign-in page instead.",
           ),
@@ -250,24 +255,24 @@ function webAuthnErrorMessage(
     case "NotSupportedError":
       return {
         errorCode: "NotSupportedError",
-        message: m(msg("Passkeys are not supported in this browser.")),
+        message: resolveMessage(msg("Passkeys are not supported in this browser.")),
       };
     case "InvalidStateError":
       return {
         errorCode: "InvalidStateError",
-        message: m(msg("A passkey is already registered on this authenticator.")),
+        message: resolveMessage(msg("A passkey is already registered on this authenticator.")),
       };
     case "NotAllowedError":
       return {
         errorCode: "NotAllowedError",
         message:
           kind === "signin"
-            ? m(
+            ? resolveMessage(
                 msg(
                   "No passkey was used. Make sure a passkey is registered for this relay, or create an account.",
                 ),
               )
-            : m(msg("Passkey creation was cancelled or timed out. Please try again.")),
+            : resolveMessage(msg("Passkey creation was cancelled or timed out. Please try again.")),
       };
     default:
       return { message: error.message };
@@ -290,6 +295,7 @@ function desktopStateToUserProfile(
 }
 
 export function OpenConnectAuthProvider({ children }: { readonly children: ReactNode }) {
+  const m = useMessages();
   const relayUrl = resolveCloudPublicConfig().relayUrl?.replace(/\/+$/u, "") ?? null;
   const desktopAuth =
     typeof window !== "undefined" ? window.desktopBridge?.openConnectAuth : undefined;
@@ -553,7 +559,11 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
         return {
           ok: false,
           ...(errBody?.error ? { errorCode: errBody.error } : {}),
-          message: errorMessageForCode(errBody?.error, m(msg("Could not start passkey sign-in."))),
+          message: errorMessageForCode(
+            errBody?.error,
+            m(msg("Could not start passkey sign-in.")),
+            m,
+          ),
         };
       }
       const optsData = await readJsonSafe<{
@@ -599,7 +609,11 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
         return {
           ok: false,
           errorCode: errBody?.error ?? "unknown_credential",
-          message: errorMessageForCode("unknown_credential", m(msg("Passkey was not recognized."))),
+          message: errorMessageForCode(
+            "unknown_credential",
+            m(msg("Passkey was not recognized.")),
+            m,
+          ),
         };
       }
 
@@ -608,7 +622,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
         return {
           ok: false,
           ...(errBody?.error ? { errorCode: errBody.error } : {}),
-          message: errorMessageForCode(errBody?.error, m(msg("Passkey verification failed."))),
+          message: errorMessageForCode(errBody?.error, m(msg("Passkey verification failed.")), m),
         };
       }
 
@@ -629,7 +643,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
       }
       return {
         ok: false,
-        ...webAuthnErrorMessage(error, "signin", m(msg("Passkey sign-in failed."))),
+        ...webAuthnErrorMessage(error, "signin", m(msg("Passkey sign-in failed.")), m),
       };
     }
   };
@@ -664,6 +678,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
           message: errorMessageForCode(
             errBody?.error,
             m(msg("Could not start passkey registration.")),
+            m,
           ),
         };
       }
@@ -702,7 +717,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
         return {
           ok: false,
           ...(errBody?.error ? { errorCode: errBody.error } : {}),
-          message: errorMessageForCode(errBody?.error, m(msg("Passkey registration failed."))),
+          message: errorMessageForCode(errBody?.error, m(msg("Passkey registration failed.")), m),
         };
       }
       const sessionData = await readJsonSafe<OpenConnectSessionTokenResponse>(verifyRes);
@@ -717,7 +732,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
     } catch (error) {
       return {
         ok: false,
-        ...webAuthnErrorMessage(error, "signup", m(msg("Passkey registration failed."))),
+        ...webAuthnErrorMessage(error, "signup", m(msg("Passkey registration failed.")), m),
       };
     }
   };
@@ -748,6 +763,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
           message: errorMessageForCode(
             errBody?.error,
             m(msg("Recovery code verification failed.")),
+            m,
           ),
         };
       }
@@ -868,6 +884,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
           message: errorMessageForCode(
             errBody?.error,
             m(msg("Could not start passkey registration.")),
+            m,
           ),
         };
       }
@@ -905,7 +922,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
         return {
           ok: false,
           ...(errBody?.error ? { errorCode: errBody.error } : {}),
-          message: errorMessageForCode(errBody?.error, m(msg("Passkey registration failed."))),
+          message: errorMessageForCode(errBody?.error, m(msg("Passkey registration failed.")), m),
         };
       }
       await refreshSession();
@@ -913,7 +930,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
     } catch (error) {
       return {
         ok: false,
-        ...webAuthnErrorMessage(error, "signup", m(msg("Passkey registration failed."))),
+        ...webAuthnErrorMessage(error, "signup", m(msg("Passkey registration failed.")), m),
       };
     }
   };

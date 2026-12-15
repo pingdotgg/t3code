@@ -11,7 +11,7 @@ import {
   resolvePullRequestAnchorRange,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { T, useGT, useMessages, Var, plural, part, select } from "gt-react-native";
+import { T, useGT, useMessages, useLocale, Var, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
@@ -155,7 +155,10 @@ import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
@@ -404,7 +407,6 @@ function PullRequestOverview(props: {
         />
       </Animated.View>
       <WorkflowRunsAbout
-        environmentId={EnvironmentId.make(props.params.environmentId)}
         item={{
           subject: pr.url,
           pullRequest: {
@@ -573,6 +575,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pendingFilesJump = useRef(false);
   const detailAtom = composerPullRequests.detail(requestTarget(params));
   const result = useEnvironmentQuery(detailAtom);
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
@@ -978,6 +981,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                         pending={result.isPending && !identity}
                         error={result.error}
                         terminology={terminology}
+                        {...(settingsProvider === undefined
+                          ? {}
+                          : {
+                              onOpenSettings: () =>
+                                navigation.navigate("SettingsSourceControlProvider", {
+                                  environmentId: requestTarget(params).environmentId,
+                                  kind: settingsProvider,
+                                }),
+                            })}
                       />
                       {identity ? (
                         <View
@@ -1117,7 +1129,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     !result.withheldRefetching &&
     !result.error;
   const activity = useEnvironmentQuery(composerPullRequests.activity(requestTarget(route.params)));
-  const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
+  const locale = useLocale();
+  const baseData = useMemo(
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, locale, resolve: messages }),
+    [parsed, locale, messages],
+  );
   const highlightFiles = usePullRequestDiffHighlightFiles(route.params, parsed, baseData.files);
   const data = useMemo(
     () =>

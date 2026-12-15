@@ -47,7 +47,7 @@ import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import {
   canServerConfigSelfUpdate,
   createServerEnvironmentAtoms,
@@ -2381,7 +2381,7 @@ describe("mobile Update all helpers", () => {
           updateStatus: "idle",
         },
       ],
-      resolve: mFallback,
+      resolve: mSource,
       describeOutdated: async () => "0.1.13-pr.16076.43",
       findUpdateForVersion: async () => "0.1.15-pr.16076.50",
       confirm: async (title, message) => {

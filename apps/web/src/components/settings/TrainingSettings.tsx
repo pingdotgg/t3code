@@ -12,7 +12,7 @@ import type {
   TrainingObjective,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, Var } from "gt-react";
+import { mSource, T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,
   CpuIcon,
@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import type { EnvironmentPresentation } from "../../state/environments";
 import {
   curatedThreadIdsAtom,
@@ -81,7 +80,7 @@ function failureDescription(result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }): string {
   const err = squashAtomCommandFailure(result);
-  return err instanceof Error ? (thrownErrorMessage(err, m) ?? err.message) : String(err);
+  return err instanceof Error ? (thrownErrorMessage(err, mSource) ?? err.message) : String(err);
 }
 
 export function TrainingSettingsPanel() {

@@ -18,7 +18,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { NoNameSettings } from "../settings.ts";
-import { NoNameAdapterV2Driver, type NoNameAdapterV2DriverEnv } from "./adapter.ts";
+import { NoNameAdapterDriver, type NoNameAdapterDriverEnv } from "./adapter.ts";
 import { buildInitialNoNameProviderSnapshot, checkNoNameProviderStatus } from "./status.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("noname");
@@ -47,7 +47,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
   };
 })();
 
-export type NoNameDriverEnv = NoNameAdapterV2DriverEnv;
+export type NoNameDriverEnv = NoNameAdapterDriverEnv;
 
 export const NoNameDriver: ProviderDriver<NoNameSettings, NoNameDriverEnv> = {
   driverKind: DRIVER_KIND,
@@ -98,7 +98,7 @@ export const NoNameDriver: ProviderDriver<NoNameSettings, NoNameDriverEnv> = {
       ),
     );
 
-    const orchestrationAdapter = yield* NoNameAdapterV2Driver.create({
+    const orchestrationAdapter = yield* NoNameAdapterDriver.create({
       instanceId,
       displayName,
       accentColor,

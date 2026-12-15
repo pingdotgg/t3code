@@ -79,13 +79,17 @@
   "35325225704f953e": "Retry or remove the failed attachment",
   "3b7e9f240a52a34f": "This server does not support image uploads.",
   "e2255e49d1938b75": "This server does not support file attachments.",
+  "f18e7c514079a1a3": "Tap for a photo or hold to record video with sound",
   "56ef974c72b05473": "Take Photo",
+  "140118abcfb24271": "Recording video",
+  "551ac50634a4b00e": "Record video",
+  "3191668c53a48a74": "Stop recording video",
   "a8f24103897e078c": ["You can attach up to ", ["max"], " attachments per message."],
   "3c3a60f7ed588826": "This recording couldn’t be read. Try recording again.",
   "b25c8e5689b78802": "Audio",
   "646d46d0975c2a7b": "Could not paste images",
-  "988da29897defaed": "Try again.",
   "29a31520331dd309": "Some images could not be read.",
+  "988da29897defaed": "Try again.",
   "97275f1e88685cc7": "Could not attach pasted text",
   "150c59747cd2f473": "Could not attach file",
   "6c268814a463830b": "Could not attach photo or video",
@@ -141,10 +145,23 @@
   "5d9ec13a4496fad2": "Could not save image",
   "6c30ee28abafe4b9": "Allow mncode to add photos in Settings.",
   "2d73953823ca7484": [["position"], " of ", ["total"]],
+  "52b49895273b823e": "Microphone access",
   "8250168b4848d840": "Camera access needed",
+  "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
   "9d66c6d090b00f0d": "Camera access was denied for this app. Open Settings to enable it.",
   "82d9625338708d43": "Open Settings",
   "b3e9819921187846": "Could not open the camera.",
+  "6759f4c70136add9": "Add to Home Screen",
+  "dcebf43bf679ff14": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from mncode. Then choose “",
+    ["title"],
+    "”."
+  ],
+  "58b55592d6c65328": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for mncode and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
   "222febaf80bd2401": "Out of date",
   "8f29268b15b0a3c9": "Failed",
   "23690dc2752c51ab": "Done",
@@ -197,6 +214,10 @@
   "f5d52ecc6e4e824d": ["Sign in to ", ["product"], " to see agents"],
   "48e19f09d546191b": ["Couldn't reach ", ["product"]],
   "46031a631d8ffd36": "Loading agents…",
+  "6e4b53ffb8d6c2c7": "Ask an agent in mncode to make a widget",
+  "16c8e9fab922a117": "This widget was deleted",
+  "78ec8705c8d14b46": "Updated {time}",
+  "c2b9464a71145c2c": "Choose a widget",
   "715f10c75e69c6df": "Account",
   "018f9e5edf0f7b0a": ["Open ", ["app"], " to refresh"],
   "b41df0905d0e909e": "No session limit reported",
@@ -430,9 +451,11 @@
   "0fa184e38ea1281b": "Device stream failed.",
   "d07e2b7e8fb4477a": "The file could not be loaded. Reconnect and try again.",
   "083d5ea0ddfdc86c": "Could not read this file.",
+  "4ed77e52e0fef492": "This thread was deleted.",
+  "c93152b30d9da0fb": "File unavailable",
+  "5c8bb123352e3c35": "Loading file...",
   "bcc89d4ec2759476": ["Attachment · ", ["size"]],
   "516b62bc2668a2d5": "Attachment",
-  "5c8bb123352e3c35": "Loading file...",
   "291a1b5125111d07": "File actions",
   "87b847f038d7fdd3": "Preview not available here",
   "b2a7d77844630500": "Open it in Safari or share it to another app.",
@@ -469,7 +492,6 @@
   "a2abf7c762846f68": "Image",
   "0b303b3ba7026e1f": "Files",
   "faf75f6f50358378": "Checking file access...",
-  "c93152b30d9da0fb": "File unavailable",
   "d78cfeb7477ba03b": "This connection cannot read host files.",
   "774325636ca6ed11": "This thread does not have an active workspace path.",
   "2bf8727fc8b84460": "Opening file...",
@@ -610,8 +632,6 @@
     ]
   ],
   "1c4e9b198e796a3b": "List",
-  "ec7b0cdfbad3781b": "Recent searches",
-  "864ca44018ff0359": "Clear search history",
   "9b5fb6b0463a9e37": "Environment",
   "51bac5d7ec223674": "All environments",
   "e5680bbaf9f83c44": "Project",
@@ -689,6 +709,8 @@
   "e708e26a76b0d6d4": "Drag to reorder, pin, or settle. Changes save when you drop.",
   "d01cbbcbbb3545c6": "Move up",
   "020d18c320e5dd3f": "Move down",
+  "7f26d39b2e4645a9": "Loading",
+  "b655b62eded46c1a": "Could not load older threads. Retry",
   "3869625fab56d674": [
     [
       "count",
@@ -793,6 +815,8 @@
   "6f083128b9828423": "Deselect all",
   "9dd213c5175c8eca": "Select all",
   "80573729671bc914": "Cancel selection",
+  "ec7b0cdfbad3781b": "Recent searches",
+  "3ec5fb24a1d31358": "Clear",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -1049,6 +1073,19 @@
     ]
   ],
   "c9d86f68f5e2e61f": "Undo",
+  "4aaf8d2978c9d84c": "That took too long, so mncode didn't do it. Try again.",
+  "25bccb6a4e3571f5": "That thread didn't load. Check that its environment is connected.",
+  "159da61a487ae4d0": ["Sent to ", ["title"], "."],
+  "200b4b8a0e780bff": "That project didn't load. Check that its environment is connected.",
+  "be2e82574dfa24c4": "mncode couldn't read the project's branches. Try again.",
+  "bde35a67a94a3e42": [
+    "Saved a chat in ",
+    ["project"],
+    ". It starts when the environment connects."
+  ],
+  "6310de4b0aa9e385": ["Started a chat in ", ["project"], "."],
+  "af14d98ea14638ce": ["Started ", ["title"], "."],
+  "58ac3e47d7280b15": "mncode couldn't do that.",
   "dd633616606eb095": "Search labels",
   "fc859072a76ba3d6": "Search people",
   "07c70cd83e3aa30c": "Couldn't load labels",
@@ -1149,6 +1186,7 @@
   "0e3278a840d97202": "Thread rows",
   "03bc8a7318d5c286": "Manage environments",
   "c1d65ff684515b18": "Scheduled tasks",
+  "90edb9eecfedfd91": "Home Screen widgets",
   "6c6f3fe0e66aed59": "Usage",
   "3ef2f40a87c9dfca": "Archived threads",
   "2ea232f9a98b7594": "Toggle inspector",
@@ -2460,7 +2498,6 @@
   "76a5f9b1743dffc2": "Record frame hitches",
   "28877d57def7066d": "Refresh report",
   "f7d8ba2f9ab16c15": "Copy report",
-  "3ec5fb24a1d31358": "Clear",
   "2175b734b4bd7172": "Report",
   "01b45ad6a6f25940": "Invalid QR code",
   "67fd501fd7aa6a46": "Scanned QR code was not recognized.",
@@ -2658,6 +2695,14 @@
   "4b615738deb70c94": "Update all",
   "27c4ea0622dd8d08": "No environments connected yet.",
   "20fb17df3ae85930": "Tap + to add one.",
+  "f0b37ed4b3aa52fb": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the mncode widget to your Home Screen and pick it.",
+  "c543325e531ea56f": "The connection dropped before the widgets loaded.",
+  "4d7489f5c0d58939": "This environment's server does not support Home Screen widgets yet.",
+  "1a6d5148c6afc7b2": "Loading widgets…",
+  "ddec2a75ea2105f3": "No widgets yet.",
+  "872dfeaefa15511e": "Delete widget?",
+  "d0851f9b44862d3e": "Could not delete widget",
+  "8e922e5211799412": ["Actions for ", ["title"]],
   "30744965b7824336": "Off",
   "632c010a508f3ff9": "Agents send no feedback to the mncode team.",
   "67b629d0f2dcabdb": "When I ask",
@@ -2876,6 +2921,7 @@
   "19c9f7874920b6af": "Terminal response",
   "589f0207741dde84": "Send response",
   "54696ff0d5fe1b8e": "Connect",
+  "d2a1bf41151c3ed6": "Paste the code",
   "5124470f73c12ee5": "Final localhost URL",
   "d65c9ce2327b587d": ["Cancel ", ["provider"], " sign-in"],
   "64bc23ced3f6e6dc": ["Change account: ", ["method"]],
@@ -2904,7 +2950,6 @@
   "a38658ac69f74ec8": "Could not update task",
   "6ae5ca29f022cd56": "Could not delete task",
   "b1da843da12c2933": ["Last run failed: ", ["error"]],
-  "8e922e5211799412": ["Actions for ", ["title"]],
   "201d23b39a70d0df": "Resume",
   "ee3624f690dee81b": "Run now",
   "fd18f42dccbb6610": "Delete task?",
@@ -3097,6 +3142,8 @@
   "330452831840724c": "Across environments",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Apply auto-settle defaults",
+  "c3634a39f8c033a6": "Revoke",
+  "fffe0c4762768026": "Reset all",
   "e2c145d54ad3df58": "Remove agent credits when merging",
   "a3fb8ed4e97fd182": "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
   "35aeafc51ae40ad1": "Default branch",
@@ -3233,6 +3280,7 @@
   "d1b6ae22b856c2b1": "schedule",
   "2a2660f4ff5ab85f": "recurring",
   "ce60d0ef054940d7": "webhook",
+  "e4d992a3791defa9": "widget",
   "6eefc4a4a2fea182": "Code",
   "ecba5df38e97ffdd": "Projects",
   "820956969bef9b61": "project",
@@ -3495,7 +3543,6 @@
   "bc80ec6e30170e5f": "On-device transcription",
   "5d91deb6e6c5cb88": "Ready",
   "b4239818d2052662": "Not available on this device",
-  "52b49895273b823e": "Microphone access",
   "73e8f5b4ef64f915": "Allow microphone access to record and to see your microphones.",
   "1af77ca9175754fc": [
     "Turn on microphone access for ",
@@ -3798,6 +3845,7 @@
   "9291d0f6e8eeb956": "Photo Library",
   "bff221736dc3a885": "Choose Files",
   "cfa7bb72203c70a8": "Add attachment",
+  "d6515e16e908a762": "Take Photo or Video",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
   "fe3bfcfb45f5b2b3": "Choose how to send this message",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
@@ -3811,7 +3859,6 @@
   "63fb55da2b0d1aa9": "Editing queued message",
   "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
-  "4fd2650e76e97386": "Transcribing",
   "771962ef67527f6f": "Space to use",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0fd616f271df36e3": "open",
@@ -3864,6 +3911,10 @@
   "ecda9fcf706022e0": "Add project and move",
   "d9923c1b9b9b32f5": "Move",
   "5876a5055aedbd50": "Link and move",
+  "f4b11cba3f95acdb": "Home Screen widget",
+  "4db0f99622091c2c": "This widget couldn't load. Check that its environment is connected.",
+  "3de27c47288a73e8": "Loading widget…",
+  "79660b93d914e497": "This widget was deleted.",
   "2fe2e8bfed08e676": "Page unavailable",
   "cbb0ab0547a749c5": "Read only",
   "9240bd2df689ab30": "Read projects and threads. Cannot start, message or change anything.",
@@ -3890,7 +3941,6 @@
     ["targetName"],
     ". The agent can use that link as it is; change its access in Settings → Environments."
   ],
-  "d2a1bf41151c3ed6": "Paste the code",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "3fe4e2693d596ef8": "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
   "5ae70b7170d030dc": [
@@ -4062,7 +4112,6 @@
   "8d28dd7db37deb81": "Could not create a guest link.",
   "28c84c847635a0eb": "Send it to one person. It works once and expires in 24 hours.",
   "f44720e2f763e775": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
-  "4ed77e52e0fef492": "This thread was deleted.",
   "1074b03709914a69": "Checking for an active link…",
   "900d7be28ea35e56": [["name"], " is a guest. A new link ends their access."],
   "7f75c7b4869e90d2": "A guest link is active. A new link ends the current one.",
@@ -4845,10 +4894,12 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "7f077a6f7a5a8548": [
+  "7e40a29982b36138": [
     "Prepare context while the agent works with ",
     ["providers"],
-    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time mncode starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -6135,6 +6186,46 @@
       }
     ]
   ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wrote ", ["count"], " T3 feedback report"],
+        "other": ["Wrote ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to write ", ["count"], " T3 feedback report"],
+        "other": ["Tried to write ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "ea933cd95c560525": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched mncode tools ", ["count"], " time"],
+        "other": ["Searched mncode tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2001aa01f0cf63d8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search mncode tools ", ["count"], " time"],
+        "other": ["Tried to search mncode tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -6472,6 +6563,66 @@
       {
         "one": ["Tried to check themes ", ["count"], " time"],
         "other": ["Tried to check themes ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
       }
     ]
   ],
@@ -8300,6 +8451,8 @@
   "7bf50c83a87db019": "Some updates failed",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
+  "151298b7714d825e": "mncode tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -8467,6 +8620,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -10383,6 +10537,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote T3 feedback",
+        "declined": "Declined to write T3 feedback",
+        "failed": "Failed to write T3 feedback",
+        "inProgress": "Writing T3 feedback",
+        "other": "Writing T3 feedback",
+        "stopped": "Stopped writing T3 feedback"
+      }
+    ]
+  ],
+  "5fc07a4cf5c6f556": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched mncode tools",
+        "declined": "Declined to search mncode tools",
+        "failed": "Failed to search mncode tools",
+        "inProgress": "Searching mncode tools",
+        "other": "Searching mncode tools",
+        "stopped": "Stopped searching mncode tools"
+      }
+    ]
+  ],
   "e9425ec49c42b470": "Thought",
   "547f96861c267f10": "Read file",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " more"],
@@ -11779,6 +11961,7 @@
   "002002033d8524aa": ["“", ["title"], "” will be removed."],
   "1abf6226cbbaa6cb": "Discard",
   "12a912f709be37d3": "The pending task could not be removed.",
+  "864ca44018ff0359": "Clear search history",
   "6a66deb361123960": "Posting comment",
   "75a44bdd14d5f8f2": "Comment",
   "77a81425efc4d055": "Comment audience",
@@ -12722,6 +12905,7 @@
   ],
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "5debd2174f396089": "Selected project checkouts use different values",
   "2e07ac73a545eb58": "Selected environments use different values",
   "3c65f5fcf5915911": "Mixed",
@@ -13212,10 +13396,11 @@
   "9f8dd2a1ed8088ef": ["Reorder ", ["title"]],
   "dc00611d101531f3": "Move up and Move down reorder within this section. Other actions move between sections.",
   "667bf02685203ecc": "Close arrange threads",
-  "7f26d39b2e4645a9": "Loading",
-  "b655b62eded46c1a": "Could not load older threads. Retry",
   "aa485acaeb072b16": "Drag to reorder, pin, or settle. Changes save when you drop.",
-  "f23bdd9e60895d3b": ["Open subagent ", ["label"]],
+  "9a471246c0b75e69": "Subagents",
+  "a97a2bca7216d622": "Open approval",
+  "820ab9da43259b4a": "Open question",
+  "97979066245a093e": ["Show ", ["count"], " more"],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ece450a743ee54dc": [
     "Waiting on you · ",
@@ -13308,6 +13493,8 @@
   "0eacc25529bfcee6": "Loading skipped activity…",
   "b305d7ec9afe74c5": "Load skipped activity",
   "ded43a280aed9f20": "Open thread",
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
   "5097fdc4275cdf52": "Automation",
   "7635dd64bbbe10ec": "Open automation",
   "2a2fa55f8a6965af": "Goal objective",
@@ -13470,6 +13657,7 @@
   "432b9348e3be0d06": "The server could not prepare triage.",
   "d709f5b9ca38b7d9": "Sending…",
   "55122b5dbc32e6d1": "Provider discovery failed.",
+  "9aea90dd2673afd1": "Resize command output",
   "346e42415ac6d374": "Earlier output not shown",
   "fcbb0fb807f28ffe": "Show provider account",
   "ee1504893044fff8": "Maximize thread",
@@ -13526,16 +13714,7 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread with a pull request"],
-        "other": [["shown"], " threads with a pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",
   "5de57696f3ecc2e5": "Hides the group's threads.",
   "2901319785f41e37": ["Discard ", ["title"]],
@@ -14317,7 +14496,6 @@
   "649cf2b56d20bc6c": "Repositories appear here once this thread changes them.",
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
   "c40dd083ef2241c1": "Show fewer",
-  "97979066245a093e": ["Show ", ["count"], " more"],
   "969c326dfa29e816": "Other repositories…",
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "391e76391af3a049": "Add a tracked repository to this thread",

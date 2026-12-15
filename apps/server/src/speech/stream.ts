@@ -47,7 +47,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
     if (ended) return Effect.void;
     return Effect.gen(function* () {
       if (typeof data === "string") {
-        if (new TextEncoder().encode(data).byteLength > SPEECH_MAX_OPTIONS_BYTES)
+        if (Buffer.byteLength(data, "utf8") > SPEECH_MAX_OPTIONS_BYTES)
           return yield* fail("Invalid speech stream command.");
         const command = yield* decodeCommand(data);
         if (command.type === "start") {

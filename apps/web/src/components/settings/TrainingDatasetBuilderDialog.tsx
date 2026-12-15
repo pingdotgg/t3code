@@ -17,11 +17,10 @@ import {
   type TrainingDatasetSummary,
   type TrainingObjective,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { mSource, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { AlertTriangleIcon, ArrowLeftIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { trainingCreateDataset, trainingPreviewDataset } from "../../state/training";
@@ -71,7 +70,7 @@ function failureDescription(result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }): string {
   const err = squashAtomCommandFailure(result);
-  return err instanceof Error ? (thrownErrorMessage(err, m) ?? err.message) : String(err);
+  return err instanceof Error ? (thrownErrorMessage(err, mSource) ?? err.message) : String(err);
 }
 
 export function TrainingDatasetBuilderDialog({

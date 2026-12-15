@@ -17,15 +17,15 @@ import {
 import {
   ClaudeOrchestratorReplayHarness,
   makeClaudeRestartReplayHarness,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts";
-import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
-import * as CodexAdapterV2Testkit from "../src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
+import * as CodexAdapterTestkit from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import {
   type CursorAgentSdkReplayTranscript,
   CursorOrchestratorReplayHarness,
   makeCursorAgentSdkReplayRunner,
-} from "../src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts";
-import * as CursorAdapterV2Testkit from "../src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
+import * as CursorAdapterTestkit from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -214,7 +214,7 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
   const harness = {
     ...CursorOrchestratorReplayHarness,
     makeProviderAdapterRegistryLayer: () =>
-      CursorAdapterV2Testkit.layer(input.transcript, {
+      CursorAdapterTestkit.layer(input.transcript, {
         runner: input.runner,
         assertCompleteOnFinalize: false,
       }),
@@ -290,7 +290,7 @@ describe("orchestrator replay recovery", () => {
         yield* fs.makeDirectory(tempDir, { recursive: true });
         const dbPath = path.join(tempDir, "state.sqlite");
         const driver = yield* CodexReplay.makeReplayDriver(
-          CodexAdapterV2Testkit.withCodexReplayAgentSafety(transcript),
+          CodexAdapterTestkit.withCodexReplayAgentSafety(transcript),
         );
         const materialized = yield* materializeFixtureInput({
           scenario: "provider_thread_resume",
@@ -308,8 +308,7 @@ describe("orchestrator replay recovery", () => {
 
         const harness = {
           ...CodexOrchestratorReplayHarness,
-          makeProviderAdapterRegistryLayer: () =>
-            CodexAdapterV2Testkit.layer({ transcript, driver }),
+          makeProviderAdapterRegistryLayer: () => CodexAdapterTestkit.layer({ transcript, driver }),
         };
         const options = {
           databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(

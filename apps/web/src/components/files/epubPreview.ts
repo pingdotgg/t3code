@@ -412,7 +412,8 @@ function svgViewport(node: XmlNode) {
   );
 }
 
-function toBase64(bytes: Uint8Array) {
+function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192)
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));

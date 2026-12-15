@@ -21,10 +21,10 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useGT } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { newProjectId } from "../lib/utils";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironments } from "../state/environments";
@@ -58,16 +58,20 @@ export type AddProjectPathResolution =
 
 export function resolveAddProjectPath(
   input: Pick<AddProjectAtPathInput, "rawCwd" | "platform" | "currentProjectCwd">,
+  resolveMessage: MessageResolver = mSource,
 ): AddProjectPathResolution {
   const trimmed = input.rawCwd.trim();
   if (isUnsupportedWindowsProjectPath(trimmed, input.platform)) {
     return {
       kind: "invalid",
-      message: m(msg("Windows-style paths are only supported on Windows.")),
+      message: resolveMessage(msg("Windows-style paths are only supported on Windows.")),
     };
   }
   if (isExplicitRelativeProjectPath(trimmed) && !input.currentProjectCwd) {
-    return { kind: "invalid", message: m(msg("Relative paths require an active project.")) };
+    return {
+      kind: "invalid",
+      message: resolveMessage(msg("Relative paths require an active project.")),
+    };
   }
   const cwd = resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform);
   return cwd.length === 0 ? { kind: "empty" } : { kind: "path", cwd };
@@ -77,8 +81,8 @@ function toastError(title: string, description: string) {
   toastManager.add(stackedThreadToast({ type: "error", title, description }));
 }
 
-function errorDescription(error: unknown) {
-  return error instanceof Error ? error.message : m(msg("An error occurred."));
+function errorDescription(error: unknown, resolveMessage: MessageResolver) {
+  return error instanceof Error ? error.message : resolveMessage(msg("An error occurred."));
 }
 
 /**
@@ -87,6 +91,7 @@ function errorDescription(error: unknown) {
  */
 export function useAddProjectAtPath() {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const projects = useProjects();
@@ -115,7 +120,7 @@ export function useAddProjectAtPath() {
       return false;
     }
 
-    const resolution = resolveAddProjectPath(input);
+    const resolution = resolveAddProjectPath(input, m);
     if (resolution.kind === "invalid") {
       toastError(gt`Failed to add project`, resolution.message);
       return false;
@@ -133,7 +138,7 @@ export function useAddProjectAtPath() {
         void updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) => reportProjectFailure(gt`Failed to unarchive project`, result));
+        }).then((result) => reportProjectFailure(gt`Failed to unarchive project`, result, m));
       }
       if (navigation && (await navigation.openExisting(existing))) return true;
       const latestThread = getLatestThreadForProject(
@@ -156,7 +161,7 @@ export function useAddProjectAtPath() {
       if (navigationResult._tag === "Failure") {
         toastError(
           gt`Failed to open project`,
-          errorDescription(squashAtomCommandFailure(navigationResult)),
+          errorDescription(squashAtomCommandFailure(navigationResult), m),
         );
         return false;
       }
@@ -182,7 +187,7 @@ export function useAddProjectAtPath() {
       if (!isAtomCommandInterrupted(createResult)) {
         toastError(
           gt`Failed to add project`,
-          errorDescription(squashAtomCommandFailure(createResult)),
+          errorDescription(squashAtomCommandFailure(createResult), m),
         );
       }
       return false;
@@ -196,7 +201,7 @@ export function useAddProjectAtPath() {
     if (navigationResult._tag === "Failure") {
       toastError(
         gt`Failed to add project`,
-        errorDescription(squashAtomCommandFailure(navigationResult)),
+        errorDescription(squashAtomCommandFailure(navigationResult), m),
       );
       return false;
     }

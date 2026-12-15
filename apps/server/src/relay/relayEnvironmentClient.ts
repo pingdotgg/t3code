@@ -23,4 +23,4 @@ export const makeRelayEnvironmentClient = (connection: {
         (response) =>
           Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "error" }),
       ),
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  });

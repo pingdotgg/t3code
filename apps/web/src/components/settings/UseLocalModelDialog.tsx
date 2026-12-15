@@ -13,12 +13,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { describeInferenceModelContext } from "@t3tools/client-runtime/state/inference-presentation";
 import * as Result from "effect/Result";
-import { msg, T, useGT, Var } from "gt-react";
+import { mSource, msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CpuIcon, SearchIcon } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
 import { followDefaultModelInOpenDrafts } from "../../lib/seedDraftModelSelection";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -68,7 +67,7 @@ type Selection = { readonly baseUrl: string; readonly modelId: string };
 
 const failureMessage = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
   const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : m(msg("The request failed."));
+  return error instanceof Error ? error.message : mSource(msg("The request failed."));
 };
 
 const searchFromResult = (result: AtomCommandResult<InferenceDiscoveryResult, unknown>): Search =>
