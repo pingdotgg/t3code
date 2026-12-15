@@ -38,7 +38,9 @@ import * as Crypto from "../testkit/story/Crypto.ts";
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);
-const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.parse(text));
+// A domain still being provisioned answers with an HTML page; keep the text so callers can tell.
+const decodeJson = (text: string): unknown =>
+  text.length === 0 ? "" : Option.getOrElse(Option.liftThrowable(JSON.parse)(text), () => text);
 
 class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
   "RelayHealthNotReadyError",
@@ -236,7 +238,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
   // Retry briefly so brand-new preview/staging custom domains finish DNS + TLS propagation.
   const health = yield* sendJson(`${baseUrl}/health`).pipe(
     Effect.filterOrFail(
-      (res) => res.status === 200,
+      (res) => res.status === 200 && typeof res.body === "object",
       (res) => new RelayHealthNotReadyError({ status: res.status, body: res.text }),
     ),
     Effect.retry({
