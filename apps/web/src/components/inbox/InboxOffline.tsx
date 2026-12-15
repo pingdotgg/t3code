@@ -78,6 +78,10 @@ const MAX_COMMENTS = 10;
 const MAX_PATCH = 32_768;
 const MAX_LINES = 400;
 
+function pauseKeyOf(item: InboxItem) {
+  return JSON.stringify([item.environmentId, item.host, item.accountId]);
+}
+
 function keyOf(item: InboxItem) {
   return JSON.stringify([
     item.environmentId,
@@ -315,7 +319,8 @@ function schedule(
         remaining.set(id, available - (cached?.bytes ?? 0));
         continue;
       }
-      if ((pausedUntil.get(item.accountId) ?? 0) > Date.now()) {
+      const pauseKey = pauseKeyOf(item);
+      if ((pausedUntil.get(pauseKey) ?? 0) > Date.now()) {
         deferred.push(item);
         continue;
       }
@@ -330,7 +335,7 @@ function schedule(
       const retry = await readPreview(registry, item, controller.signal, protectedEntries);
       if (controller.signal.aborted) return;
       if (typeof retry === "number") {
-        pausedUntil.set(item.accountId, retry);
+        pausedUntil.set(pauseKey, retry);
         deferred.push(item);
         continue;
       }
@@ -357,7 +362,7 @@ function schedule(
     }
     if (deferred.length && !controller.signal.aborted) {
       let next = Infinity;
-      for (const item of deferred) next = Math.min(next, pausedUntil.get(item.accountId) ?? 0);
+      for (const item of deferred) next = Math.min(next, pausedUntil.get(pauseKeyOf(item)) ?? 0);
       timer = setTimeout(advance, Math.max(3000, Math.min(86_400_000, next - Date.now())));
     }
   };

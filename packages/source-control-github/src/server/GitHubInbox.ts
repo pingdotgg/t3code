@@ -419,10 +419,9 @@ export const make = Effect.gen(function* () {
               const fallback = () => {
                 if (!cached || Date.parse(cached.updatedAt) > Date.parse(item.updatedAt))
                   return item;
-                // An older timeline can still classify this item, but its diff
-                // references must not be used to acknowledge a newer revision.
-                const { headOid: _head, baseOid: _base, ...fields } = cached.fields;
-                return combine(fields);
+                // Old ping timestamps would override the current notification reason.
+                const { author, authorAvatarUrl } = cached.fields;
+                return combine({ author, ...avatar(authorAvatarUrl) });
               };
               if (paused?._tag === "Failure") activityError ??= inboxError(paused.failure);
               if (activityError?.reason === "rate-limited") return Effect.succeed(fallback());

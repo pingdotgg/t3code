@@ -1664,6 +1664,17 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   ...pull,
                   __typename: "PullRequest",
                   author: { __typename: "User", login: "alice", avatarUrl },
+                  bodyText: "@me",
+                  pullActivity: {
+                    pageInfo: firstPage,
+                    nodes: [
+                      {
+                        __typename: "ReviewRequestedEvent",
+                        requestedReviewer: { __typename: "User", login: "me" },
+                        createdAt: description.createdAt,
+                      },
+                    ],
+                  },
                 },
               },
             },
@@ -1671,7 +1682,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ],
         ["user", { id: 42, login: "me" }],
       );
-      expect((yield* inbox.list(input)).entries[0]?.headOid).toBe(pull.headRefOid);
+      expect((yield* inbox.list(input)).entries[0]).toMatchObject({
+        headOid: pull.headRefOid,
+        mentionedAt: description.createdAt,
+        reviewRequestedAt: description.createdAt,
+      });
       yield* TestClock.adjust("60 seconds");
       mockedExecute.mockClear();
       const reset = "2099-08-13T14:00:00Z";
@@ -1694,7 +1709,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
       for (let i = 0; i < 2; i++) {
         const page = yield* inbox.list(input);
         expect(page.entries).toHaveLength(50);
-        expect(page.entries[0]).toMatchObject({ author: "alice", updatedAt: rows[0]?.updated_at });
+        expect(page.entries[0]).toMatchObject({
+          author: "alice",
+          authorAvatarUrl: avatarUrl,
+          reason: "mention",
+          updatedAt: rows[0]?.updated_at,
+        });
+        expect(page.entries[0]).not.toHaveProperty("mentionedAt");
+        expect(page.entries[0]).not.toHaveProperty("reviewRequestedAt");
         expect(page.entries[0]).not.toHaveProperty("headOid");
         expect(page.entries[0]).not.toHaveProperty("baseOid");
         expect(page).toMatchObject({

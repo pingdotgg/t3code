@@ -5,6 +5,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -4105,11 +4106,17 @@ const make = Effect.gen(function* () {
       : lastGoodDetail.serveHeld(key, read);
   };
 
+  class ActivityKey extends Data.Class<{
+    readonly reference: string;
+    readonly interactive: boolean;
+  }> {}
   const makeActivityCache = (mode?: "conversation") =>
-    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
+    Cache.makeWith((key: ActivityKey) => activityUncached(refOfCacheKey(key.reference), mode), {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
+        Exit.isSuccess(exit)
+          ? detailTimeToLive(lastGoodSummary.peek(key.reference)?.state)
+          : Duration.zero,
     });
 
   const activityCache = yield* makeActivityCache();
@@ -4162,11 +4169,21 @@ const make = Effect.gen(function* () {
       ),
     );
   };
-  const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
-    if (typeof mode === "object") return activityUncached(input, mode);
-    const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
-  };
+  const activity: PullRequestService["Service"]["activity"] = Effect.fn(
+    "PullRequestService.activity",
+  )(function* (input, mode) {
+    if (typeof mode === "object") return yield* activityUncached(input, mode);
+    const cache = mode === "conversation" ? conversationCache : activityCache;
+    const reference = refCacheKey(input);
+    // Reuse completed reads, but opening a PR must never wait on a throttled preview.
+    const opened = new ActivityKey({ reference, interactive: true });
+    const background = new ActivityKey({ reference, interactive: false });
+    const held = yield* Cache.getSuccess(cache, opened);
+    if (Option.isSome(held)) return held.value;
+    if (!(yield* SourceControlRateLimit.Interactive)) return yield* Cache.get(cache, background);
+    const preview = yield* Cache.getSuccess(cache, background);
+    return Option.isSome(preview) ? preview.value : yield* Cache.get(cache, opened);
+  });
 
   const diffCache = yield* Cache.makeWith(
     (key: string) => {

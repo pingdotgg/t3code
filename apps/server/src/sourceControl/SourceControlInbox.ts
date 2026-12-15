@@ -55,7 +55,10 @@ class PageKey extends Data.Class<{
   readonly ownIssues: boolean;
   readonly ownPullRequests: boolean;
 }> {}
-class CredentialKey extends Data.Class<Pick<PageKey, "accountId" | "credentialFingerprint">> {}
+class CredentialKey extends Data.Class<{
+  readonly accountId: string;
+  readonly credentialFingerprint: string;
+}> {}
 const encodePage = Schema.encodeEffect(Schema.fromJsonString(InboxListResult));
 const encodeKeys = Schema.encodeEffect(
   Schema.fromJsonString(
