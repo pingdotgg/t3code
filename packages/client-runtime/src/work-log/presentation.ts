@@ -1095,17 +1095,16 @@ function latestThoughtHeading(markdown: string): string | undefined {
 }
 
 const THOUGHT_SOURCE_MAX_LENGTH = 8_192;
-const THOUGHT_HEADING_MAX_LENGTH = 512;
 
 export function liveThoughtLine(markdown: string): string {
   const heading = latestThoughtHeading(markdown);
   // The line shows one heading or sentence, and the cleanup below is slow on long text.
   const source = (heading ?? markdown)
-    .slice(0, heading === undefined ? THOUGHT_SOURCE_MAX_LENGTH : THOUGHT_HEADING_MAX_LENGTH)
+    .slice(0, THOUGHT_SOURCE_MAX_LENGTH)
     .replace(/[\uD800-\uDBFF]$/, "");
   const text = stripBoldMarkers(
     source
-      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      .replace(/!?\[([^[\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
     .replace(/`+|~~/g, "")
