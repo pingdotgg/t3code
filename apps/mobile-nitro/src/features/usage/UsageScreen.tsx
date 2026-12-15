@@ -23,7 +23,15 @@ import {
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
@@ -38,8 +46,8 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ManageUsage,
   selectPresentations,
-  UsageLimitsSection,
   useRefreshLimits,
+  useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
@@ -88,20 +96,29 @@ export function UsageScreen() {
   const theme = useTheme();
   const m = useMessages();
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea(
+    ...(Platform.OS === "android"
+      ? (["left", "right", "bottom"] as const)
+      : (["left", "right"] as const)),
+  );
   const [view, setView] = useState<UsageView>("limits");
-  const [windowSelection, setWindowSelection] = useState(() => ({
-    days: 30,
-    window: makeWindow(30),
-  }));
-  const { days: windowDays, window } = windowSelection;
+  const [windowSelection, setWindowSelection] = useState<{
+    readonly days: number;
+    readonly window: ReturnType<typeof makeWindow>;
+  } | null>(null);
+  const showingLimits = view === "limits";
+  const resolvedWindowSelection =
+    !showingLimits && windowSelection === null
+      ? { days: 30, window: makeWindow(30) }
+      : windowSelection;
+  const windowDays = resolvedWindowSelection?.days ?? 30;
+  const window = resolvedWindowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
-  const showingLimits = view === "limits";
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -110,10 +127,12 @@ export function UsageScreen() {
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
-  );
+  const sourceMessages = showingLimits
+    ? []
+    : usageSourceMessages(
+        selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
+        m,
+      );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -121,21 +140,30 @@ export function UsageScreen() {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const progress = usageProgress(
-    selectedEnvironments,
-    {
-      refreshing: refreshingUsage,
-      providerLabel,
-    },
-    m,
-  );
+  const progress = showingLimits
+    ? { label: null, dimmed: false }
+    : usageProgress(
+        selectedEnvironments,
+        {
+          refreshing: refreshingUsage,
+          providerLabel,
+        },
+        m,
+      );
 
+  const selectView = useCallback((next: UsageView) => {
+    if (next !== "limits") {
+      setWindowSelection((current) => current ?? { days: 30, window: makeWindow(30) });
+    }
+    setView(next);
+  }, []);
   const selectWindow = (days: number) =>
     setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
     if (
+      window === null ||
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
@@ -152,9 +180,11 @@ export function UsageScreen() {
   };
 
   const chartDays =
-    isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
-      ? enumerateHourStarts(window.sinceTime, window.untilTime)
-      : enumerateDays(window.sinceDay, window.untilDay);
+    window === null
+      ? []
+      : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
+        ? enumerateHourStarts(window.sinceTime, window.untilTime)
+        : enumerateDays(window.sinceDay, window.untilDay);
   const chartTotals: readonly DailyTotals[] = isPast24Hours
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
@@ -233,32 +263,28 @@ export function UsageScreen() {
       <SegmentedControl
         options={VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }))}
         selected={view}
-        onSelect={setView}
+        onSelect={selectView}
       />
     ),
-    [m, view],
+    [m, selectView, view],
   );
   const failedLabelsKey = limits.failedLabels.join("\0");
   const stableFailedLabels = useMemo(
     () => (failedLabelsKey === "" ? [] : failedLabelsKey.split("\0")),
     [failedLabelsKey],
   );
-  const limitsBlock = useMemo(
-    () => (
-      <UsageLimitsSection
-        now={limits.now}
-        failedLabels={stableFailedLabels}
-        selectedEnvironmentIds={selectedEnvironmentIds}
-      />
-    ),
-    [limits.now, stableFailedLabels, selectedEnvironmentIds],
-  );
+  const limitBlocks = useUsageLimitBlocks({
+    enabled: showingLimits,
+    now: limits.now,
+    failedLabels: stableFailedLabels,
+    selectedEnvironmentIds,
+  });
 
   add("view", viewBlock);
 
   if (showingLimits) {
-    add("limits", limitsBlock);
-  } else {
+    for (const block of limitBlocks) blocks.push(block);
+  } else if (window !== null) {
     add(
       "window",
       <View layout={{ paddingTop: 10, paddingBottom: 12 }}>
