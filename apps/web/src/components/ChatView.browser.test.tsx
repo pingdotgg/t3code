@@ -1105,6 +1105,9 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   await expect.element(page.getByText("Sending…").first()).toBeVisible();
 
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
-  // The draft store is what survives a reload; it must still hold the unsent prompt.
+  // The composer is empty again; a reload must still bring back the unsent prompt.
+  expect(readComposerDraftPrompt(threadRef)).toBe("");
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
 });
