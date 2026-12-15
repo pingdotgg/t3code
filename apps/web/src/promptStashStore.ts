@@ -98,12 +98,13 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 const unpersistedFinalizedEntryIds = new Set<string>();
 
 // A Web Lock is released when its tab closes or crashes, so other tabs can tell an image that
-// is still being encoded from one whose encoder is gone. Plain-HTTP LAN origins have no locks;
-// there the other tabs ask over a channel and take silence as the encoder being gone.
+// is still being encoded from one whose encoder is gone. The lock is requested asynchronously,
+// so a tab that gets it first, or has no locks (plain-HTTP LAN origins), asks over a channel
+// and takes silence as the encoder being gone.
 const encodingLocks = typeof navigator === "undefined" ? undefined : navigator.locks;
 const encodingLockName = (entryId: string) => `${PROMPT_STASH_STORAGE_KEY}:encoding:${entryId}`;
 const encodingChannel =
-  encodingLocks || typeof BroadcastChannel === "undefined"
+  typeof BroadcastChannel === "undefined"
     ? undefined
     : new BroadcastChannel(PROMPT_STASH_STORAGE_KEY);
 const ENCODING_REPLY_TIMEOUT_MS = 1_000;
@@ -131,25 +132,25 @@ function endOwnEncoding(entryId: string): void {
 function watchOtherTabEncoding(entryId: string): void {
   if (watchedEncodingEntryIds.has(entryId)) return;
   watchedEncodingEntryIds.add(entryId);
-  const settle = () => {
-    if (!watchedEncodingEntryIds.delete(entryId)) return;
-    usePromptStashStore.setState((state) => ({
-      entries: latestEntries(state.entries, entryId),
-    }));
+  const encoderIsSilent = () =>
+    new Promise<boolean>((resolve) => {
+      answeredEncodingEntryIds.delete(entryId);
+      postEncodingMessage({ ask: entryId });
+      setTimeout(() => resolve(!answeredEncodingEntryIds.has(entryId)), ENCODING_REPLY_TIMEOUT_MS);
+    });
+  const check = () => {
+    const silent: Promise<boolean> = encodingLocks
+      ? encodingLocks.request(encodingLockName(entryId), encoderIsSilent).catch(encoderIsSilent)
+      : encoderIsSilent();
+    void silent.then((gone) => {
+      if (!gone) return check();
+      watchedEncodingEntryIds.delete(entryId);
+      usePromptStashStore.setState((state) => ({
+        entries: latestEntries(state.entries, entryId),
+      }));
+    });
   };
-  if (encodingLocks) {
-    encodingLocks.request(encodingLockName(entryId), settle).catch(settle);
-    return;
-  }
-  const ask = () => {
-    answeredEncodingEntryIds.delete(entryId);
-    postEncodingMessage({ ask: entryId });
-    setTimeout(
-      () => (answeredEncodingEntryIds.has(entryId) ? ask() : settle()),
-      ENCODING_REPLY_TIMEOUT_MS,
-    );
-  };
-  ask();
+  check();
 }
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
@@ -253,12 +254,14 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
+    // Before the write: another tab can ask about the entry the moment storage shows it.
+    if (entry.pendingImageCount) beginOwnEncoding(entry.id);
     const { written, durable } = persistEntries(nextEntries);
     // Failed writes must not duplicate the intact composer.
     if (!written) {
+      endOwnEncoding(entry.id);
       return { full: false, written: false, durable: false };
     }
-    if (entry.pendingImageCount) beginOwnEncoding(entry.id);
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
   },
