@@ -421,6 +421,23 @@ describe("VcsProcess.run", () => {
     }),
   );
 
+  it.effect("reports staged changes without calling the repository's fsmonitor", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-fsmonitor-" });
+      const git = (args: readonly string[]) => run({ ...baseInput, cwd, args });
+      yield* git(["init"]);
+      yield* fs.writeFileString(path.join(cwd, "README.md"), "staged\n");
+      yield* git(["add", "README.md"]);
+      yield* git(["config", "core.fsmonitor", "echo ran >> fsmonitor-runs; false"]);
+
+      const status = yield* git(["status", "--porcelain=v1", "-z"]);
+      expect(yield* fs.exists(path.join(cwd, "fsmonitor-runs"))).toBe(false);
+      expect(status.stdout).toBe("A  README.md\0");
+    }).pipe(provideLive, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("keeps git from opening a folder laid out as a bare repository", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

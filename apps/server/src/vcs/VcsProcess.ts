@@ -159,10 +159,12 @@ export const explicitBareRepositoryEnv = (env: NodeJS.ProcessEnv, platform: Node
 
 // A failing `gc --auto` (say, missing objects) reruns after every fetch and strands a full-size
 // `tmp_pack_*` each time, so T3's frequent background Git calls could fill the disk.
+// Reading an index can start a worktree's fsmonitor daemon and block Git until it responds.
 const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["maintenance.auto", "false"],
   ["gc.auto", "0"],
+  ["core.fsmonitor", "false"],
 ] as const;
 
 export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {

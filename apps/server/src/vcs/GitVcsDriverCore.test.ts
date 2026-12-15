@@ -6613,7 +6613,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ["cat-file", "--batch"],
           files.map((file) => `HEAD:${file}\n`).join(""),
         );
+        yield* git(cwd, ["checkout"]);
         const hooks = yield* makeTmpDir();
+        const fsmonitor = NodePath.join(hooks, "fsmonitor");
+        NodeFS.writeFileSync(fsmonitor, '#!/bin/sh\necho ran >> "$0.calls"\nexit 1\n', {
+          mode: 0o755,
+        });
         NodeFS.writeFileSync(NodePath.join(hooks, "pre-auto-gc"), "#!/bin/sh\nexit 1\n", {
           mode: 0o755,
         });
@@ -6623,10 +6628,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const before = yield* packCount;
         assert.isAbove(before, 50);
 
-        yield* Deferred.succeed(releaseRepack, undefined);
         yield* driver.statusDetailsRemote(cwd);
+        yield* git(cwd, ["config", "core.fsmonitor", fsmonitor]);
+        yield* Deferred.succeed(releaseRepack, undefined);
         const exitCode = yield* Queue.take(repackExits);
         assert.isBelow(yield* packCount, before);
+        assert.isFalse(NodeFS.existsSync(`${fsmonitor}.calls`));
         assert.equal(yield* Deferred.await(repackStarted), gitAtLeast(53) ? "geometric" : "gc");
         assert.equal(exitCode, 0);
         yield* git(cwd, ["fsck", "--strict"]);
