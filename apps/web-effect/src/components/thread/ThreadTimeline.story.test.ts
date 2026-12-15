@@ -321,6 +321,58 @@ describe("ThreadTimeline", () => {
           ["broke"],
         );
         assert.deepStrictEqual(folded.subagents.get("d")?.hidden, ["e"]);
+
+        // The fold takes the run's work from its message on, even before a wake moved the
+        // Working row down, and keeps an answered question, as apps/web's final answer.
+        const answered: WorkEntry = {
+          ...command("asked", false),
+          itemType: "user_input_request",
+          qa: [{ question: "Which?", text: "This one", files: [], noneSelected: false }],
+        };
+        const runRows = [
+          ThreadRow.UserMessage({
+            id: "prompt",
+            messageId: "prompt",
+            runId,
+            text: "Go",
+            createdAt: "2026-11-01T12:00:00.000Z",
+            attachments: [],
+            images: [],
+            context: [],
+            guest: null,
+            attribution: null,
+            sender: null,
+            intent: "turn_start",
+            rewind: null,
+            unread: false,
+          }),
+          ThreadRow.WorkGroup({
+            id: "group:early",
+            foldId: null,
+            summary: "Ran a command",
+            hasFailure: false,
+            live: false,
+            kind: "command",
+            entries: [command("early", false)],
+          }),
+          ThreadRow.WorkGroup({
+            id: "group:asked",
+            foldId: null,
+            summary: "Asked",
+            hasFailure: false,
+            live: false,
+            kind: "command",
+            entries: [command("before", false), answered],
+          }),
+          ...agentRows,
+        ];
+        const run = agentLayout(runRows, s.model.expanded, requests);
+        assert.isTrue(run.hiddenRows.has("group:early"));
+        const kept = run.failedOnly.get("group:asked");
+        assert.deepStrictEqual(
+          kept?._tag === "WorkGroup" ? kept.entries.map((entry) => entry.id) : null,
+          ["asked"],
+        );
       }),
   );
 

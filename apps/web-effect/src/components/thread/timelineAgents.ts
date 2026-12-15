@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { ThreadRow } from "../../domain/thread/timeline.ts";
+import type { ThreadRow, WorkEntry } from "../../domain/thread/timeline.ts";
 
 /** apps/web MessagesTimeline.logic INLINE_AGENT_LIMIT: a turn lists this many agents in place. */
 export const INLINE_AGENT_LIMIT = 3;
@@ -40,7 +40,7 @@ export interface AgentLayout {
   readonly hiddenRows: ReadonlySet<string>;
   /** The running turn's Working row, when its work is folded. */
   readonly collapsedWorking: string | null;
-  /** Work groups the folded Working row keeps, drawn with their failed entries alone. */
+  /** Work groups the folded Working row keeps, drawn with the entries it keeps alone. */
   readonly failedOnly: ReadonlyMap<string, ThreadRow>;
 }
 
@@ -54,14 +54,25 @@ const EMPTY_LAYOUT: AgentLayout = {
 type WorkGroupRow = Extract<ThreadRow, { _tag: "WorkGroup" }>;
 const failedOnlyCache = new WeakMap<WorkGroupRow, WorkGroupRow>();
 
-/** apps/web folds a turn's work down to its failures: a group keeps only its failed entries. */
+/**
+ * apps/web's folded turn keeps a tool failure in view, and what it shows as the final answer
+ * (workShownAsFinalAnswerOnly): an error, an answered question, a compaction.
+ */
+const keptWhenFolded = (entry: WorkEntry) =>
+  entry.failed ||
+  entry.tone === "error" ||
+  (entry.itemType === "error" && entry.status !== "completed") ||
+  entry.qa.length > 0 ||
+  entry.itemType === "compaction";
+
+/** A group with only the entries a folded turn keeps; the row itself when it keeps them all. */
 function failedEntriesOf(row: WorkGroupRow): WorkGroupRow {
-  if (row.entries.every((entry) => entry.failed)) return row;
+  if (row.entries.every(keptWhenFolded)) return row;
   const hit = failedOnlyCache.get(row);
   if (hit !== undefined) return hit;
   const failed: WorkGroupRow = {
     ...row,
-    entries: row.entries.filter((entry) => entry.failed),
+    entries: row.entries.filter(keptWhenFolded),
     live: false,
   };
   failedOnlyCache.set(row, failed);
@@ -174,11 +185,19 @@ export function agentLayout(
   }
   const failedOnly = new Map<string, ThreadRow>();
   if (collapsedWorking !== null) {
-    for (const row of rows.slice(workingAt + 1)) {
-      if ((row._tag === "WorkGroup" && !row.hasFailure) || row._tag === "Thinking") {
+    // apps/web folds the whole run's work, not only what follows the Working row: from the
+    // message that started the run.
+    const runStart = rows.findIndex(
+      (row) => row._tag === "UserMessage" && row.runId !== null && row.runId === collapsedRun,
+    );
+    const start = runStart >= 0 && runStart < workingAt ? runStart : workingAt;
+    for (const row of rows.slice(start + 1)) {
+      if (row._tag === "Thinking") {
         hiddenRows.add(row.id);
       } else if (row._tag === "WorkGroup") {
-        failedOnly.set(row.id, failedEntriesOf(row));
+        const kept = failedEntriesOf(row);
+        if (kept.entries.length === 0) hiddenRows.add(row.id);
+        else if (kept !== row) failedOnly.set(row.id, kept);
       }
     }
   }
