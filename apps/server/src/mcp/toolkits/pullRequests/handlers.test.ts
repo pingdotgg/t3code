@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -248,6 +249,31 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       pullRequestDetail: ({ reference }) =>
         options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
         Effect.die("pullRequests.detail is not mocked"),
+      pullRequestRead: ({ reference, diff }) =>
+        Effect.gen(function* () {
+          const detail = yield* (
+            options.pullRequests?.detail?.({
+              ...reference,
+              allowStale: false,
+            }) ?? Effect.die("pullRequests.detail is not mocked")
+          );
+          const activity = yield* (
+            options.pullRequests?.activity?.(reference, "conversation") ??
+            Effect.die("pullRequests.activity is not mocked")
+          );
+          const diffResult =
+            diff === undefined
+              ? Option.none()
+              : Option.some(
+                  yield* (
+                    options.pullRequests?.diff?.({
+                      ...reference,
+                      ...(diff.cursor === undefined ? {} : { cursor: diff.cursor }),
+                    }) ?? Effect.die("pullRequests.diff is not mocked")
+                  ),
+                );
+          return { detail, activity, diff: diffResult };
+        }),
       ...options.git,
     }),
     Layer.succeed(
@@ -833,22 +859,19 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           thread: branchThread,
           pullRequests: {
             detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
-            // A read from before the detail refresh may be stale, so the answer must not wait on it.
             activity: () =>
-              asked.length === 0
-                ? Effect.never
-                : Effect.sync(() => ({
-                    ...activity,
-                    comments: [
-                      { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
-                    ],
-                    commentCount: 1,
-                    reviewThreads: activity.reviewThreads.map((thread) => ({
-                      ...thread,
-                      comments: [edited],
-                    })),
-                    reviewThreadsTruncated,
-                  })),
+              Effect.sync(() => ({
+                ...activity,
+                comments: [
+                  { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+                ],
+                commentCount: 1,
+                reviewThreads: activity.reviewThreads.map((thread) => ({
+                  ...thread,
+                  comments: [edited],
+                })),
+                reviewThreadsTruncated,
+              })),
           },
         });
         const compact = yield* harness.call("pull_request_read", {});

@@ -836,24 +836,13 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Warms the conversation cache while the detail loads; the read below decides the result.
-    yield* pullRequests.activity(ref, "conversation").pipe(Effect.ignore, Effect.forkScoped);
-    // Detail before the reads used below: when the checkout's own push left its cached head
-    // behind, refreshing it also clears the activity and diff, including the read started above.
-    const detail = yield* git
-      .pullRequestDetail({ cwd, reference: ref })
+    const { detail, activity, diff } = yield* git
+      .pullRequestRead({
+        cwd,
+        reference: ref,
+        diff: wants("diff") ? { cursor: diffCursor } : undefined,
+      })
       .pipe(Effect.mapError(forgeFailure));
-    const [activity, diff] = yield* Effect.all(
-      [
-        pullRequests.activity(ref, "conversation"),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
@@ -948,7 +937,7 @@ const make = Effect.gen(function* () {
         : {}),
     };
     return result;
-  }, Effect.scoped);
+  });
 
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
