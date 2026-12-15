@@ -1,20 +1,25 @@
+import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthFilesystemReadScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
   ThreadId,
   type AuthSessionState,
+  type ReviewDiffPreviewInput,
+  type ReviewDiffPreviewResult,
   type ScopedThreadRef,
   ThreadIssueLink,
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
@@ -28,6 +33,11 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  diffPreview: null as
+    | ((target: {
+        readonly input: ReviewDiffPreviewInput;
+      }) => Atom.Atom<AsyncResult.AsyncResult<ReviewDiffPreviewResult, Error>>)
+    | null,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -121,7 +131,7 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   const session = Atom.make(
     AsyncResult.success({
       authenticated: true,
-      scopes: [AuthSourceControlWriteScope],
+      scopes: [AuthSourceControlWriteScope, AuthFilesystemReadScope],
       auth: {
         policy: "remote-reachable",
         bootstrapMethods: ["one-time-token"],
@@ -174,11 +184,31 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
     },
   };
 });
+vi.mock(import("~/state/review"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const emptyPreview = Atom.make(
+    AsyncResult.success<ReviewDiffPreviewResult>({
+      cwd: "/work/repo",
+      generatedAt: DateTime.makeUnsafe("2026-12-10T00:00:00.000Z"),
+      sources: [],
+    }),
+  );
+  return {
+    ...actual,
+    reviewEnvironment: {
+      ...actual.reviewEnvironment,
+      diffPreview: ((target: { readonly input: ReviewDiffPreviewInput }) =>
+        state.diffPreview?.(target) ?? emptyPreview) as never,
+    },
+  };
+});
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { useDiffPanelSessionStore, useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
+import { TooltipProvider } from "../ui/tooltip";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
@@ -198,7 +228,8 @@ function setup(input: {
   configLoaded?: boolean;
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
-  workingTree?: { insertions: number; deletions: number };
+  workingTree?: { insertions: number; deletions: number; filesOmitted?: boolean };
+  branchChanges?: { baseRef: string; insertions: number; deletions: number };
   draftId?: DraftId;
 }) {
   state.configLoaded = input.configLoaded ?? true;
@@ -207,6 +238,7 @@ function setup(input: {
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
+  state.diffPreview = null;
   state.statusAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -218,9 +250,11 @@ function setup(input: {
           workingTree: {
             rootPath: input.workspaceRoot,
             files: [],
+            ...(input.workingTree?.filesOmitted ? { filesOmitted: true } : {}),
             insertions: input.workingTree?.insertions ?? 0,
             deletions: input.workingTree?.deletions ?? 0,
           },
+          ...(input.branchChanges ? { branchChanges: input.branchChanges } : {}),
           hasUpstream: false,
           aheadCount: 0,
           behindCount: 0,
@@ -240,13 +274,38 @@ function setup(input: {
         }),
       )
     : null;
-  useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
+  useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+  useDiffPanelStore.setState({
+    byThreadKey: {},
+    branchBaseRefByThreadKey: {},
+    gitRepositoryPathByThreadKey: {},
+  });
+  useDiffPanelSessionStore.setState({
+    ignoreWhitespace: null,
+    collapsedFileKeysByScopeKey: {},
+    knownFileKeysByScopeKey: {},
+  });
+  const registry = AtomRegistry.make();
   const anchor = document.createElement("div");
   document.body.append(anchor);
   return {
+    registry,
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
+      state.diffPreview = null;
+      registry.dispose();
+      useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+      useDiffPanelStore.setState({
+        byThreadKey: {},
+        branchBaseRefByThreadKey: {},
+        gitRepositoryPathByThreadKey: {},
+      });
+      useDiffPanelSessionStore.setState({
+        ignoreWhitespace: null,
+        collapsedFileKeysByScopeKey: {},
+        knownFileKeysByScopeKey: {},
+      });
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -271,6 +330,8 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  workspaceMutationId = null,
+  onOpenChanges,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -282,6 +343,8 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  workspaceMutationId?: string | null;
+  onOpenChanges?: () => void;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -322,7 +385,7 @@ function Panel({
         showOpenInPicker={false}
         openInShortcutEnabled={false}
         gitCwd={state.folder}
-        workspaceMutationId={null}
+        workspaceMutationId={workspaceMutationId}
         isGitRepo={isGitRepo}
         offersWorkspaceModes={offersWorkspaceModes}
         forceNewWorktree={forceNewWorktree}
@@ -338,6 +401,7 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
+        {...(onOpenChanges ? { onOpenChanges } : {})}
         usage={{} as never}
         taskList={null}
       />
@@ -440,4 +504,110 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("defers branch diff preview until the Changes breakdown is hovered or comparison overrides are active", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "feature",
+      refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
+    },
+    workingTree: { insertions: 0, deletions: 0, filesOmitted: true },
+    branchChanges: { baseRef: "main", insertions: 12, deletions: 4 },
+  });
+
+  const requestedInputs: ReviewDiffPreviewInput[] = [];
+  const previewAtoms = new Map<
+    string,
+    Atom.Atom<AsyncResult.AsyncResult<ReviewDiffPreviewResult, Error>>
+  >();
+  state.diffPreview = ({ input }) => {
+    const key = JSON.stringify([input.baseRef ?? null, input.ignoreWhitespace ?? false]);
+    let atom = previewAtoms.get(key);
+    if (!atom) {
+      atom = Atom.readable(() => {
+        requestedInputs.push(input);
+        return AsyncResult.success<ReviewDiffPreviewResult>({
+          cwd: input.cwd,
+          generatedAt: DateTime.makeUnsafe("2026-12-10T00:00:00.000Z"),
+          sources: [
+            {
+              id: "branch-range",
+              kind: "branch-range",
+              title: "Branch",
+              baseRef: input.baseRef ?? "main",
+              headRef: "HEAD",
+              diff: "",
+              diffHash: "hash",
+              truncated: false,
+              patchesDeferred: true,
+              files: [
+                { path: "src/app.ts", previousPath: null, additions: 10, deletions: 3 },
+                { path: "src/app.test.ts", previousPath: null, additions: 2, deletions: 1 },
+              ],
+            },
+          ],
+        });
+      });
+      previewAtoms.set(key, atom);
+    }
+    return atom;
+  };
+
+  const renderPanel = (workspaceMutationId: string) => (
+    <RegistryContext.Provider value={fixture.registry}>
+      <TooltipProvider delay={0}>
+        <Panel
+          fixture={fixture}
+          isGitRepo
+          workspaceMutationId={workspaceMutationId}
+          onOpenChanges={() => {}}
+        />
+      </TooltipProvider>
+    </RegistryContext.Provider>
+  );
+
+  await using screen = await render(renderPanel("mut-1"));
+  const changes = page.getByRole("button", { name: /^Changes/ });
+  await expect.element(changes).toHaveAccessibleName(/12 additions, 4 deletions/);
+
+  for (const mutationId of ["mut-2", "mut-3", "mut-4", "mut-5", "mut-6"]) {
+    await screen.rerender(renderPanel(mutationId));
+    await Promise.resolve();
+  }
+  expect(requestedInputs).toHaveLength(0);
+
+  await userEvent.hover(changes.getByText("Changes", { exact: true }));
+  await vi.waitFor(() => expect(requestedInputs).toHaveLength(1));
+  await expect.element(page.getByText(/^Code\b/)).toBeVisible();
+  await expect.element(page.getByText(/^Tests\b/)).toBeVisible();
+
+  await userEvent.unhover(changes.getByText("Changes", { exact: true }));
+  await expect.element(page.getByText(/^Code\b/)).not.toBeInTheDocument();
+
+  for (const mutationId of ["mut-7", "mut-8"]) {
+    await screen.rerender(renderPanel(mutationId));
+    await Promise.resolve();
+  }
+  expect(requestedInputs).toHaveLength(1);
+
+  await act(() => {
+    useRightPanelStore.getState().open(threadRef, "diff");
+  });
+  await vi.waitFor(() => expect(requestedInputs).toHaveLength(2));
+
+  await act(() => {
+    useDiffPanelSessionStore.getState().setIgnoreWhitespace(false);
+  });
+  await vi.waitFor(() => expect(requestedInputs).toHaveLength(3));
+  expect(requestedInputs[2]?.ignoreWhitespace).toBe(false);
+
+  await act(() => {
+    useRightPanelStore.getState().close(threadRef);
+    useDiffPanelStore.getState().selectBranchBaseRef(threadRef, "release");
+  });
+  await vi.waitFor(() => expect(requestedInputs).toHaveLength(4));
+  expect(requestedInputs[3]?.baseRef).toBe("release");
 });

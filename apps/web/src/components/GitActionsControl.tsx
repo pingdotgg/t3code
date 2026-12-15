@@ -105,11 +105,7 @@ import { useProjectClone } from "~/state/projectClones";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import { useFilesystemReadAccess } from "~/state/filesystem";
-import { reviewEnvironment } from "~/state/review";
-import {
-  branchChangesStatusRevision,
-  revisionedQuery,
-} from "@t3tools/client-runtime/state/revisionedQuery";
+import { useChangesPreview } from "./useChangesPreview";
 import {
   selectThreadBranchBaseRef,
   useDiffPanelSessionStore,
@@ -1071,32 +1067,18 @@ function CheckoutGitActionsControl({
   const ignoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
   const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
-  // Same input and workspace revision as the Diff panel's branch query, so both read one
-  // cached result, under the same status detail.
-  const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
-  const changesPreview = useEnvironmentQuery(
-    showChanges &&
-      isRepo &&
-      canReadFiles &&
-      changesStatusRevision !== null &&
-      activeEnvironmentId !== null &&
-      gitCwd !== null
-      ? revisionedQuery(
-          reviewEnvironment.diffPreview({
-            environmentId: activeEnvironmentId,
-            input: {
-              cwd: gitCwd,
-              ...(changesBaseRef ? { baseRef: changesBaseRef } : {}),
-              ignoreWhitespace,
-              metadataOnly: true,
-              sourceKind: "branch-range",
-            },
-          }),
-          workspaceMutationId,
-          { detail: changesStatusRevision },
-        )
-      : null,
-  );
+  const changesPreview = useChangesPreview({
+    activeThreadRef,
+    activeEnvironmentId,
+    gitCwd,
+    gitStatus: gitStatusForActions,
+    showChanges,
+    isRepo,
+    canReadFiles,
+    changesBaseRef,
+    ignoreWhitespace,
+    workspaceMutationId,
+  });
   const resolvedChangesTotals = resolveChangesTotals(
     gitStatusForActions,
     changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
@@ -1767,8 +1749,9 @@ function CheckoutGitActionsControl({
       )}
 
       {showChanges && isRepo && !quietEmptyDraft ? (
-        <Tooltip>
+        <Tooltip {...changesPreview.tooltipProps}>
           <TooltipTrigger
+            {...changesPreview.triggerProps}
             render={
               <ThreadDetailsControl
                 type="button"
@@ -1832,6 +1815,11 @@ function CheckoutGitActionsControl({
                 total={{ additions: changesTotals.insertions, deletions: changesTotals.deletions }}
                 formatCount={formatDiffCount}
               />
+            </TooltipPopup>
+          ) : changesPreview.isBreakdownPending &&
+            (changesTotals.insertions > 0 || changesTotals.deletions > 0) ? (
+            <TooltipPopup side="bottom">
+              <T>Loading breakdown</T>
             </TooltipPopup>
           ) : null}
         </Tooltip>
