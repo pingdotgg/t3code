@@ -6,6 +6,7 @@ import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type OrchestrationV2ThreadShell,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerConfig,
@@ -48,6 +49,19 @@ export interface UpdateEverythingMachine {
 export interface RestartingMachine {
   readonly environmentId: EnvironmentId;
   readonly continuesThreads: boolean;
+}
+
+/** Restart recovery does not continue a run left waiting on the user; see restartContinuationBlockReason on the server. */
+export function resumesAfterRestart(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">,
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  return (
+    request === null ||
+    request.blocking === false ||
+    request.kind === "dynamic_tool_call" ||
+    request.kind === "auth_refresh"
+  );
 }
 
 export function collectRestartingMachines(

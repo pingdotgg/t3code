@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
@@ -19,25 +19,45 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
-import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
+import {
+  type RestartingMachine,
+  resumesAfterRestart,
+  type UpdateEverythingRow,
+} from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";
 
+const countThreads = (
+  environmentIds: string,
+  get: Atom.AtomContext,
+  include: (thread: OrchestrationV2ThreadShell) => boolean,
+) =>
+  environmentIds
+    .split("\n")
+    .filter((id) => id !== "")
+    .reduce(
+      (count, id) =>
+        count +
+        get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(include)
+          .length,
+      0,
+    );
+
 const runningThreadCountAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) => countThreads(environmentIds, get, (thread) => isRunning(thread.status))).pipe(
+    Atom.withLabel(`update-everything-running-threads:${environmentIds}`),
+  ),
+);
+
+const resumableThreadCountAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) =>
-    environmentIds
-      .split("\n")
-      .filter((id) => id !== "")
-      .reduce(
-        (count, id) =>
-          count +
-          get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
-            (thread) => isRunning(thread.status),
-          ).length,
-        0,
-      ),
-  ).pipe(Atom.withLabel(`update-everything-running-threads:${environmentIds}`)),
+    countThreads(
+      environmentIds,
+      get,
+      (thread) => isRunning(thread.status) && resumesAfterRestart(thread),
+    ),
+  ).pipe(Atom.withLabel(`update-everything-resumable-threads:${environmentIds}`)),
 );
 
 interface UpdateEverythingDialogProps {
@@ -112,23 +132,15 @@ function UpdateEverythingDialogContent({
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
-  const stopped = useAtomValue(
-    runningThreadCountAtom(
-      restarts
-        .filter((machine) => !machine.continuesThreads)
-        .map((machine) => machine.environmentId)
-        .join("\n"),
-    ),
+  const continuingMachines = restarts
+    .filter((machine) => machine.continuesThreads)
+    .map((machine) => machine.environmentId)
+    .join("\n");
+  const running = useAtomValue(
+    runningThreadCountAtom(restarts.map((machine) => machine.environmentId).join("\n")),
   );
-  const continuing = useAtomValue(
-    runningThreadCountAtom(
-      restarts
-        .filter((machine) => machine.continuesThreads)
-        .map((machine) => machine.environmentId)
-        .join("\n"),
-    ),
-  );
-  const running = stopped + continuing;
+  const continuing = useAtomValue(resumableThreadCountAtom(continuingMachines));
+  const stopped = running - continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
