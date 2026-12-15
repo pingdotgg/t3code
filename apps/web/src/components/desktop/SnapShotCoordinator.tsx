@@ -19,14 +19,16 @@ import {
 import {
   LAST_USED_PROJECT_STORAGE_KEY,
   lastUsedProjectKeySchema,
+  readLastUsedProjectKey,
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { readThreadShell } from "../../state/entities";
+import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import {
   beginSnapShotAnimation,
@@ -240,7 +242,7 @@ export async function deliverSnapShot(
   dispatchSnapShotComposerFocus();
 }
 
-export function SnapShotCoordinator() {
+function Active() {
   const m = useMessages();
   const {
     activeDraftThread,
@@ -549,4 +551,20 @@ export function SnapShotCoordinator() {
   }, []);
 
   return null;
+}
+
+export function SnapShotCoordinator() {
+  const enabled = useClientSettings((s) => s.snapShotEnabled);
+  const route = useThreadRouteTarget();
+  const target = route ? (route.kind === "server" ? route.threadRef : route.draftId) : "";
+  const workspace = useThreadWorkspace(typeof target === "string" ? null : target);
+  const draft = useComposerDraftStore((s) => (target ? s.getDraftThread(target) : null));
+  const project = workspace && typeof target !== "string" ? { ...target, ...workspace } : draft;
+  const key = project && scopedProjectKey(project);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
+  useEffect(() => {
+    if (key && key !== readLastUsedProjectKey())
+      writeLocalStorageValue(LAST_USED_PROJECT_STORAGE_KEY, key, null, lastUsedProjectKeySchema);
+  }, [key]);
+  return enabled && getDesktopSnapShotBridge() ? <Active /> : null;
 }
