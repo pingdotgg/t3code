@@ -188,6 +188,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       PreviewAgentActivity.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
+      ThreadViewers.layer,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
       TurnItemPositionStore.layer,
@@ -230,6 +231,7 @@ const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.p
       ProjectStore.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
+      ThreadViewers.layer,
       IdAllocator.layer,
       layerProviderSessionManagerProvided,
       ThreadCommandExecutor.layer,
@@ -241,6 +243,7 @@ const layerCheckpointCaptureServiceProvided = CheckpointCaptureService.layer.pip
     Layer.mergeAll(
       layerCheckpointServiceProvided,
       layerEventSink,
+      ThreadViewers.layer,
       IdAllocator.layer,
       ThreadCommandExecutor.layer,
     ),

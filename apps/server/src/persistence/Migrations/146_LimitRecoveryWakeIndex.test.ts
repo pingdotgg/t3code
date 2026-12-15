@@ -9,7 +9,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../Sqlite.ts";
 import { traceSqlRouting } from "../testkit/SqliteRouting.ts";
 
-const WAKE_INDEX = "idx_orchestration_v2_projection_threads_limit_recovery_wake";
+const WAKE_INDEX = "orchestration_v2_projection_threads_limit_recovery_wake_idx";
 
 const layer = Layer.mergeAll(
   ProjectionStore.layer.pipe(
