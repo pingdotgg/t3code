@@ -1445,106 +1445,107 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "signs in with `agy login`, relays its plan list, and shows the chosen plan",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const nodePath = yield* HostProcess.ExecutablePath;
-        const mockAgentPath = yield* h.path.fromFileUrl(
-          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-        );
-        const directory = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-agy-login-" });
-        const executablePath = h.path.join(directory, "agy");
-        const cliLog = h.path.join(directory, "cli.log");
-        const loginUrl =
-          "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test" +
-          "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code" +
-          "&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=login-state";
-        // The 1.5.30 `agy login --no-browser` prompts, with ACP reporting the plan it stored.
-        yield* h.fs.writeFileString(
-          executablePath,
-          [
-            "#!/bin/sh",
-            `log=${shellQuote(cliLog)}`,
-            `if [ "$1" = "logout" ]; then echo "logout" >> "$log"; echo "Signed out."; exit 0; fi`,
-            `if [ "$1" = "login" ]; then`,
-            `  echo "$*" >> "$log"`,
-            `  printf 'Open this URL in a browser to sign in with Google:\n\n  %s\n' ${shellQuote(loginUrl)}`,
-            `  read code; echo "code:$code" >> "$log"`,
-            `  printf '\nSelect a plan for person@example.com:\n  1. Google AI Pro\n  2. Gemini Enterprise (example-project, global)\nEnter plan number (1-2, or q to cancel): '`,
-            `  read plan; echo "plan:$plan" >> "$log"`,
-            `  echo "Signed in as person@example.com."; exit 0`,
-            "fi",
-            "export T3_ACP_AGENT_VERSION=1.5.30",
-            `export T3_ACP_ANTIGRAVITY_TIER=${shellQuote(
-              JSON.stringify({
-                userTier: "GCP_ENTERPRISE_TIER",
-                tierDisplayName: "Gemini Enterprise",
-              }),
-            )}`,
-            `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
-            "",
-          ].join("\n"),
-        );
-        yield* h.fs.chmod(executablePath, 0o755);
-        h.controls.selected = {
-          executablePath,
-          source: "managed",
-          version: "1.5.30",
-          managedVersionDirectory: directory,
-        };
-        const controller = h.instance.auth;
-        if (!controller?.respond) return yield* Effect.die("Antigravity has no auth controller.");
-        const owner = "plan-test-owner";
-        const next = (predicate: (state: ProviderAuthState) => boolean) =>
-          controller.subscribe(owner).pipe(
-            Stream.filter(predicate),
-            Stream.runHead,
-            Effect.flatMap((state) =>
-              state._tag === "Some" ? Effect.succeed(state.value) : Effect.die("No auth state."),
-            ),
+  for (const planStream of ["stdout", "stderr"] as const)
+    it.effect.skipIf(windowsHost)(
+      `signs in with \`agy login\`, relays its plan list (on ${planStream}), and shows the chosen plan`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness();
+          const nodePath = yield* HostProcess.ExecutablePath;
+          const mockAgentPath = yield* h.path.fromFileUrl(
+            new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
           );
-        const started = yield* controller.start(owner);
-        const waiting = yield* next((state) => state.interaction?.type === "credentials");
-        expect(waiting.authorizationUrl).toBe(loginUrl);
-        yield* controller.respond(owner, {
-          instanceId: h.instance.instanceId,
-          flowId: started.flowId!,
-          interactionId: started.flowId!,
-          response: { type: "credentials", values: { code: "4/0Ab-code" } },
-        });
-        const choosing = yield* next((state) => state.interaction?.type === "choice");
-        const interaction = choosing.interaction;
-        if (interaction?.type !== "choice") return yield* Effect.die("Expected a plan choice.");
-        expect(interaction.options.map((option) => option.label)).toEqual([
-          "Google AI Pro",
-          "Gemini Enterprise (example-project, global)",
-        ]);
-        yield* controller.respond(owner, {
-          instanceId: h.instance.instanceId,
-          flowId: started.flowId!,
-          interactionId: interaction.id,
-          response: { type: "choice", optionId: "2" },
-        });
-        const finished = yield* next(
-          (state) => state.phase === "succeeded" || state.phase === "failed",
-        );
-        expect(finished.message).toBe("Signed in with Google.");
-        expect((yield* h.fs.readFileString(cliLog)).trim().split("\n")).toEqual([
-          "logout",
-          "login --no-browser",
-          "code:4/0Ab-code",
-          "plan:2",
-        ]);
-        const login = h.launches.find((launch) => launch.args[0] === "login");
-        expect(login?.profileDirectory).toBe(h.profileDirectory);
-        expect(login?.environment.SSH_CONNECTION).toBeTruthy();
-        const snapshot = yield* h.instance.snapshot.getSnapshot;
-        expect(snapshot.auth.plan).toEqual({ name: "Gemini Enterprise", kind: "business" });
-        expect(snapshot.status).toBe("ready");
-      }),
-  );
+          const directory = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-agy-login-" });
+          const executablePath = h.path.join(directory, "agy");
+          const cliLog = h.path.join(directory, "cli.log");
+          const loginUrl =
+            "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test" +
+            "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code" +
+            "&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=login-state";
+          // The 1.5.30 `agy login --no-browser` prompts, with ACP reporting the plan it stored.
+          yield* h.fs.writeFileString(
+            executablePath,
+            [
+              "#!/bin/sh",
+              `log=${shellQuote(cliLog)}`,
+              `if [ "$1" = "logout" ]; then echo "logout" >> "$log"; echo "Signed out."; exit 0; fi`,
+              `if [ "$1" = "login" ]; then`,
+              `  echo "$*" >> "$log"`,
+              `  printf 'Open this URL in a browser to sign in with Google:\n\n  %s\n' ${shellQuote(loginUrl)}`,
+              `  read code; echo "code:$code" >> "$log"`,
+              `  printf '\nSelect a plan for person@example.com:\n  1. Google AI Pro\n  2. Gemini Enterprise (example-project, global)\nEnter plan number (1-2, or q to cancel): '${planStream === "stderr" ? " >&2" : ""}`,
+              `  read plan; echo "plan:$plan" >> "$log"`,
+              `  echo "Signed in as person@example.com."; exit 0`,
+              "fi",
+              "export T3_ACP_AGENT_VERSION=1.5.30",
+              `export T3_ACP_ANTIGRAVITY_TIER=${shellQuote(
+                JSON.stringify({
+                  userTier: "GCP_ENTERPRISE_TIER",
+                  tierDisplayName: "Gemini Enterprise",
+                }),
+              )}`,
+              `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
+              "",
+            ].join("\n"),
+          );
+          yield* h.fs.chmod(executablePath, 0o755);
+          h.controls.selected = {
+            executablePath,
+            source: "managed",
+            version: "1.5.30",
+            managedVersionDirectory: directory,
+          };
+          const controller = h.instance.auth;
+          if (!controller?.respond) return yield* Effect.die("Antigravity has no auth controller.");
+          const owner = "plan-test-owner";
+          const next = (predicate: (state: ProviderAuthState) => boolean) =>
+            controller.subscribe(owner).pipe(
+              Stream.filter(predicate),
+              Stream.runHead,
+              Effect.flatMap((state) =>
+                state._tag === "Some" ? Effect.succeed(state.value) : Effect.die("No auth state."),
+              ),
+            );
+          const started = yield* controller.start(owner);
+          const waiting = yield* next((state) => state.interaction?.type === "credentials");
+          expect(waiting.authorizationUrl).toBe(loginUrl);
+          yield* controller.respond(owner, {
+            instanceId: h.instance.instanceId,
+            flowId: started.flowId!,
+            interactionId: started.flowId!,
+            response: { type: "credentials", values: { code: "4/0Ab-code" } },
+          });
+          const choosing = yield* next((state) => state.interaction?.type === "choice");
+          const interaction = choosing.interaction;
+          if (interaction?.type !== "choice") return yield* Effect.die("Expected a plan choice.");
+          expect(interaction.options.map((option) => option.label)).toEqual([
+            "Google AI Pro",
+            "Gemini Enterprise (example-project, global)",
+          ]);
+          yield* controller.respond(owner, {
+            instanceId: h.instance.instanceId,
+            flowId: started.flowId!,
+            interactionId: interaction.id,
+            response: { type: "choice", optionId: "2" },
+          });
+          const finished = yield* next(
+            (state) => state.phase === "succeeded" || state.phase === "failed",
+          );
+          expect(finished.message).toBe("Signed in with Google.");
+          expect((yield* h.fs.readFileString(cliLog)).trim().split("\n")).toEqual([
+            "logout",
+            "login --no-browser",
+            "code:4/0Ab-code",
+            "plan:2",
+          ]);
+          const login = h.launches.find((launch) => launch.args[0] === "login");
+          expect(login?.profileDirectory).toBe(h.profileDirectory);
+          expect(login?.environment.SSH_CONNECTION).toBeTruthy();
+          const snapshot = yield* h.instance.snapshot.getSnapshot;
+          expect(snapshot.auth.plan).toEqual({ name: "Gemini Enterprise", kind: "business" });
+          expect(snapshot.status).toBe("ready");
+        }),
+    );
 
   it.effect.skipIf(windowsHost)(
     "warns when a GCP-project instance is signed in on the individual plan",

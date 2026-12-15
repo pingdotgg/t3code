@@ -926,14 +926,11 @@ export const AntigravityDriver: ProviderDriver<
         Stream.runForEach(readEvents(makeAntigravityLoginOutputParser())),
         Effect.forkScoped,
       );
-      // Errors such as "no plan found for this account" go to stderr; links never do.
+      // Errors such as "no plan found for this account" go to stderr. The plan list and prompt
+      // are parsed there too, with their own parser, in case a runtime prints them on stderr.
       yield* child.stderr.pipe(
         Stream.decodeText(),
-        Stream.runForEach((text) =>
-          Effect.sync(() => {
-            if (/no plan found for this account/i.test(text)) noPlan = true;
-          }),
-        ),
+        Stream.runForEach(readEvents(makeAntigravityLoginOutputParser())),
         Effect.ignore,
         Effect.forkScoped,
       );
