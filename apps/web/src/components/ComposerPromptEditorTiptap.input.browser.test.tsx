@@ -313,10 +313,12 @@ it.each([true])(
   },
 );
 
-it.each([false, true])(
-  "selects the whole draft on the first composing Cmd+A (rich text: %s)",
-  async (richText) => {
-    const prefix = richText ? "---\n" : "";
+it.each([
+  { richText: false, prefix: "", key: "a" },
+  { richText: true, prefix: "---\n**bold** ", key: "Process" },
+])(
+  "selects the whole draft on the first composing Cmd+A (rich text: $richText)",
+  async ({ richText, prefix, key: selectKey }) => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using screen = await mountEditor(prefix, richText);
     const { editor } = screen;
@@ -335,14 +337,16 @@ it.each([false, true])(
         const press = new KeyboardEvent("keydown", { ...chord, key, cancelable: true });
         expect(dom.dispatchEvent(press)).toBe(true);
         if (release) dom.dispatchEvent(new KeyboardEvent("keyup", { key }));
+        // Blink CommitText dispatches compositionupdate before compositionend.
+        dom.dispatchEvent(new CompositionEvent("compositionupdate", { data }));
         dom.dispatchEvent(new CompositionEvent("compositionend", { data }));
       });
     };
     await compose("가", "q"); // Cmd+Q on AZERTY
     expect(editor.state.selection.empty).toBe(true);
-    await compose("나", "a", true);
+    await compose("나", selectKey, true);
     expect(editor.state.selection.empty).toBe(true);
-    await compose("다", "a");
+    await compose("다", selectKey);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prefix}가나다`);
     expect(editor.state.selection).toBeInstanceOf(AllSelection);
     await act(async () => {

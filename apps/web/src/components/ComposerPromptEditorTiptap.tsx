@@ -959,58 +959,60 @@ const ComposerImeSelectAll = Extension.create({
   addProseMirrorPlugins() {
     if (!isMacPlatform(navigator.platform)) return [];
     let preserveAllSelection = false;
-    const plugin = new Plugin({
-      appendTransaction(transactions, { selection: before }, state) {
-        if (!preserveAllSelection) return null;
-        if (transactions.some((tr) => tr.docChanged || tr.getMeta("pointer"))) {
+    return [
+      new Plugin({
+        appendTransaction(transactions, { selection: before }, state) {
+          if (!preserveAllSelection) return null;
+          if (
+            !(before instanceof AllSelection) ||
+            transactions.some((tr) => tr.docChanged || tr.getMeta("pointer"))
+          ) {
+            preserveAllSelection = false;
+            return null;
+          }
+          const { selection: next } = state;
+          if (!(next instanceof TextSelection)) return null;
           preserveAllSelection = false;
-          return null;
-        }
-        const { selection: next } = state;
-        if (!(before instanceof AllSelection) || !(next instanceof TextSelection)) return null;
-        preserveAllSelection = false;
-        // Delayed IME cleanup reads back only text, omitting leading rules included by atStart.
-        const range = TextSelection.between(before.$from, before.$to);
-        if (next.empty || next.from !== range.from || next.to !== range.to) return null;
-        return state.tr.setSelection(new AllSelection(state.doc));
-      },
-      view(view) {
-        const controller = new AbortController();
-        const { signal } = controller;
-        let generation = 0;
-        let pending = false;
-        const cancel = ({ type }: Event) => {
-          generation++;
-          pending = false;
-          if (type !== "keyup" && type !== "compositionupdate") preserveAllSelection = false;
-        };
-        const onKeyDown = (event: KeyboardEvent) => {
-          cancel(event);
-          pending = isComposingSelectAll(view, event);
-        };
-        const onCompositionEnd = () => {
-          if (!pending) return;
-          pending = false;
-          const current = generation;
-          // ProseMirror queues the final DOM flush in its own compositionend listener.
-          queueMicrotask(() => {
-            if (current !== generation || signal.aborted || view.isDestroyed) return;
-            if (!view.editable || view.composing || !view.hasFocus()) return;
-            preserveAllSelection = true;
-            view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
-          });
-        };
-        for (const type of ["keyup", "blur", "pointerdown", "mousedown"]) {
-          view.dom.addEventListener(type, cancel, { signal });
-        }
-        view.dom.addEventListener("compositionstart", cancel, { signal });
-        view.dom.addEventListener("compositionupdate", cancel, { signal });
-        view.dom.addEventListener("keydown", onKeyDown, { signal });
-        view.dom.addEventListener("compositionend", onCompositionEnd, { signal });
-        return { destroy: () => controller.abort() };
-      },
-    });
-    return [plugin];
+          // Delayed IME cleanup reads back only text, omitting leading rules included by atStart.
+          const range = TextSelection.between(before.$from, before.$to);
+          if (next.empty || next.from !== range.from || next.to !== range.to) return null;
+          return state.tr.setSelection(new AllSelection(state.doc));
+        },
+        view(view) {
+          const controller = new AbortController();
+          const { signal } = controller;
+          let generation = 0;
+          let pending = false;
+          const cancel = ({ type }: Event) => {
+            generation++;
+            pending = false;
+            if (type !== "keyup") preserveAllSelection = false;
+          };
+          const onKeyDown = (event: KeyboardEvent) => {
+            cancel(event);
+            pending = isComposingSelectAll(view, event);
+          };
+          const onCompositionEnd = () => {
+            if (!pending) return;
+            pending = false;
+            const current = generation;
+            // ProseMirror queues the final DOM flush in its own compositionend listener.
+            queueMicrotask(() => {
+              if (current !== generation || signal.aborted || view.isDestroyed) return;
+              if (!view.editable || view.composing || !view.hasFocus()) return;
+              view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+              preserveAllSelection = view.state.selection instanceof AllSelection;
+            });
+          };
+          for (const type of ["keyup", "blur", "pointerdown", "mousedown", "compositionstart"]) {
+            view.dom.addEventListener(type, cancel, { signal });
+          }
+          view.dom.addEventListener("keydown", onKeyDown, { signal });
+          view.dom.addEventListener("compositionend", onCompositionEnd, { signal });
+          return { destroy: () => controller.abort() };
+        },
+      }),
+    ];
   },
 });
 
