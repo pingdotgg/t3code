@@ -36,6 +36,7 @@ import {
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { usePanelCopyReferenceShortcut } from "../../hooks/useActiveCopyReferenceTarget";
 import { m } from "../../i18n/messages";
 import { filterNonBotProjects } from "../../lib/bot";
 import { buildBotWorkItemPrompt, queueBotHandoff } from "../../lib/botHandoff";
@@ -204,6 +205,12 @@ export function BotLedgerView({
   const renderedSurface = presence.value?.activeSurface ?? null;
   const panelEnvironmentId =
     (renderedSurface?.environmentId as EnvironmentId | undefined) ?? environmentId;
+  usePanelCopyReferenceShortcut({
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: panelEnvironmentId,
+    thread: null,
+    enabled: ledgerTab !== "issues",
+  });
   const panelConfig = useAtomValue(serverEnvironment.configValueAtom(panelEnvironmentId));
 
   const selectSurfaceInUrl = (surface: RightPanelSurface | null) =>

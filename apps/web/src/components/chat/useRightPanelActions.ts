@@ -183,9 +183,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     const store = useDiffPanelStore.getState();
     const selected =
       resourceId ?? store.selectedRepositoryByThreadKey[scopedThreadKey(activeThreadRef)];
-    const target =
-      workspace.resources.find((resource) => resource.id === selected)?.id ??
-      workspace.bindings.find((binding) => binding.rootId === workspace.primaryRootId)?.resourceId;
+    const target = resolveThreadWorkspaceRepository(workspace, selected)?.id;
     if (target) store.selectRepository(activeThreadRef, target);
   };
   const addDiffSurface = () => {

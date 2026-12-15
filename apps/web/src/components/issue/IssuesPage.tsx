@@ -36,18 +36,10 @@ import {
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import {
-  Fragment,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
@@ -85,14 +77,9 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
-import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import { isElectron } from "~/env";
-import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
+import { usePanelCopyReferenceShortcut } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
-import { resolveShortcutCommand } from "~/keybindings";
-import { copyActiveReference } from "~/lib/copyThreadReference";
-import { isTerminalFocused } from "~/lib/terminalFocus";
 import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
@@ -104,7 +91,6 @@ import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
-import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
   requirementSelection,
   type RequirementSearchPatch,
@@ -253,18 +239,6 @@ function surfaceMatchesRow(
   return false;
 }
 
-function getShortcutContext() {
-  return {
-    terminalFocus: isTerminalFocused(),
-    terminalOpen: false,
-    previewFocus: false,
-    previewOpen: false,
-    modelPickerOpen: false,
-    isWeb: !isElectron,
-    isDesktop: isElectron,
-  };
-}
-
 export function TrackerIssuesView({
   search,
   updateSearch,
@@ -284,30 +258,12 @@ export function TrackerIssuesView({
   const { environments } = useEnvironments();
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const readActiveCopyTarget = useActiveCopyReferenceReader({
+  usePanelCopyReferenceShortcut({
     panelRef,
     fallbackEnvironmentId,
-    thread: null,
+    fallbackIssueUrl: search.issueUrl,
+    enabled: true,
   });
-  const copyReferenceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || isCommandPaletteOpen()) return;
-    const command = resolveShortcutCommand(event, keybindings, {
-      context: getShortcutContext(),
-    });
-    if (command !== "thread.copyReference") return;
-    const target = readActiveCopyTarget();
-    if (target === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the copy-reference shortcut on the standalone issues page
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => copyReferenceFromShortcut(event);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
 
   const savedDefaults = readIssueListPreferences();
   const who = search.who ?? savedDefaults.who;

@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
@@ -9,19 +9,24 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { useMessages } from "gt-react";
-import { useContext } from "react";
+import { useContext, useEffect, useEffectEvent } from "react";
 
 import { configuredHostedAppUrl } from "../hostedPairing";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import {
   resolveThreadWorkspaceRepository,
   selectThreadDiffPanelSelection,
   useDiffPanelStore,
 } from "../diffPanelStore";
+import { isElectron } from "../env";
 import { m, type MessageResolver } from "../i18n/messages";
+import { resolveShortcutCommand } from "../keybindings";
 import {
+  copyActiveReference,
   resolveActiveReferenceCopyTarget,
   type ActiveReferenceCopyTarget,
 } from "../lib/copyThreadReference";
+import { isTerminalFocused } from "../lib/terminalFocus";
 import {
   previewNavStatus,
   readThreadPreviewState,
@@ -38,7 +43,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShell, useServerConfigs } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { useEnvironmentQuery } from "../state/query";
-import { environmentServerConfigsAtom } from "../state/server";
+import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../state/server";
 import { environmentThreadShells } from "../state/threads";
 import {
   readOpenPanelPullRequestUrl,
@@ -206,6 +211,60 @@ export function useActiveCopyReferenceReader(
   const registry = useContext(RegistryContext);
   const messages = useMessages();
   return () => readActiveCopyReferenceTarget(input, { registry, resolve: messages });
+}
+
+function getCopyReferenceShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
+
+export interface UsePanelCopyReferenceShortcutInput extends Omit<
+  UseActiveCopyReferenceTargetInput,
+  "thread"
+> {
+  readonly thread?: UseActiveCopyReferenceTargetInput["thread"];
+  readonly enabled?: boolean;
+}
+
+/**
+ * Handles `thread.copyReference` (Cmd/Ctrl+Shift+C) on pages whose right panel is not hosted by
+ * `ChatView`. Callers must keep one caller enabled per document: the standalone issues view owns
+ * the shortcut while it is mounted, and the requirements/bot shells yield to it on that tab.
+ */
+export function usePanelCopyReferenceShortcut(input: UsePanelCopyReferenceShortcutInput): void {
+  const { enabled = true, ...targetInput } = input;
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    ...targetInput,
+    thread: targetInput.thread ?? null,
+  });
+  const copyReferenceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!enabled) return;
+    if (event.defaultPrevented || event.isComposing || isCommandPaletteOpen()) return;
+    const command = resolveShortcutCommand(event, keybindings, {
+      context: getCopyReferenceShortcutContext(),
+    });
+    if (command !== "thread.copyReference") return;
+    const target = readActiveCopyTarget();
+    if (target === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the copy-reference shortcut on standalone panel pages
+  useEffect(() => {
+    if (!enabled) return;
+    const handleKeyDown = (event: KeyboardEvent) => copyReferenceFromShortcut(event);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [enabled]);
 }
 
 /**

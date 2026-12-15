@@ -1,7 +1,8 @@
 import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useRef } from "react";
-import { useDiffPanelStore } from "../diffPanelStore";
+import { resolveThreadWorkspaceRepository, useDiffPanelStore } from "../diffPanelStore";
+import { useQuietThreadShell } from "../state/entities";
 import {
   selectActiveRightPanelSurface,
   pullRequestSurface,
@@ -77,6 +78,7 @@ export function useProactivePanels(input: {
     typeof observeProactivePanelUserChoice
   > | null>(null);
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
+  const threadWorkspace = useQuietThreadShell(threadRef)?.workspace;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs, subagents, and linked PRs change
   useEffect(() => {
@@ -243,7 +245,13 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
-    useDiffPanelStore.getState().selectDefaultScope(threadRef);
+    const diffStore = useDiffPanelStore.getState();
+    const repository = resolveThreadWorkspaceRepository(
+      threadWorkspace,
+      diffStore.selectedRepositoryByThreadKey[scopedThreadKey(threadRef)],
+    );
+    if (repository) diffStore.selectRepository(threadRef, repository.id);
+    diffStore.selectDefaultScope(threadRef);
     onDiffPanelOpen?.();
   }, [
     activeLatestRun?.runId,
@@ -266,6 +274,7 @@ export function useProactivePanels(input: {
     threadDetailLoading,
     threadKey,
     threadRef,
+    threadWorkspace,
     turnDiffSummaries,
     visiblePullRequestCount,
   ]);

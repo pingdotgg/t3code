@@ -10,7 +10,7 @@ import {
   type ThreadWorkspaceRevision,
 } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -25,6 +25,7 @@ import { environmentThreadShells } from "../state/threads";
 import {
   readActiveCopyReferenceTarget,
   useActiveCopyReferenceTarget,
+  usePanelCopyReferenceShortcut,
 } from "./useActiveCopyReferenceTarget";
 import {
   readOpenPanelPullRequestUrl,
@@ -195,6 +196,66 @@ it("reads the selected workspace repository's commit and turn file root", async 
   await expect.element(output).toHaveTextContent("file:src\\file.ts");
 });
 
+function CopyReferenceShortcutProbe(props: {
+  readonly fallbackEnvironmentId: EnvironmentId;
+  readonly enabled: boolean;
+}) {
+  usePanelCopyReferenceShortcut({
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: props.fallbackEnvironmentId,
+    thread: null,
+    enabled: props.enabled,
+  });
+  return null;
+}
+
+it("copies the open requirements panel link on Cmd/Ctrl+Shift+C only while enabled", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const url = "https://github.com/acme/repo/issues/7";
+  useRightPanelStore.getState().openIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    tracker: "github",
+    scope: "acme/repo",
+    key: "7",
+    url,
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const ui = (enabled: boolean) => (
+    <AppAtomRegistryProvider>
+      <CopyReferenceShortcutProbe enabled={enabled} fallbackEnvironmentId={environmentId} />
+    </AppAtomRegistryProvider>
+  );
+  await using screen = await render(ui(false));
+  const dispatchShortcut = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "C",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  await dispatchShortcut();
+  expect(writeText).not.toHaveBeenCalled();
+
+  await screen.rerender(ui(true));
+  await dispatchShortcut();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
+  expect(writeText).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(ui(false));
+  await dispatchShortcut();
+  expect(writeText).toHaveBeenCalledTimes(1);
+});
+
 it("validates the panel pull request URL through the project host for read and hook", async () => {
   resetStores();
   const environmentId = EnvironmentId.make("env-1");
@@ -240,13 +301,16 @@ it("validates the panel pull request URL through the project host for read and h
     url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/7",
   });
   expect(readOpenPanelPullRequestUrl(threadRef, registry())).toBeUndefined();
-  await using invalidScreen = await render(
-    <AppAtomRegistryProvider>
-      <PullRequestUrlOutput threadRef={threadRef} />
-    </AppAtomRegistryProvider>,
-  );
-  await expect.element(invalidScreen.getByLabelText("pull request url")).toHaveTextContent("none");
-  await invalidScreen.unmount();
+  {
+    await using invalidScreen = await render(
+      <AppAtomRegistryProvider>
+        <PullRequestUrlOutput threadRef={threadRef} />
+      </AppAtomRegistryProvider>,
+    );
+    await expect
+      .element(invalidScreen.getByLabelText("pull request url"))
+      .toHaveTextContent("none");
+  }
 
   useRightPanelStore.setState({ byThreadKey: {} });
   useRightPanelStore.getState().openPullRequest(threadRef, target);

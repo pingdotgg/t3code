@@ -205,7 +205,10 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         }),
       selectTurnRepository: (ref, turnId, repository) =>
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
+          const threadKey = repositoryDiffKey(
+            ref,
+            state.selectedRepositoryByThreadKey[scopedThreadKey(ref)],
+          );
           const previous = state.byThreadKey[threadKey];
           return {
             byThreadKey: {

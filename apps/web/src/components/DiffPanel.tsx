@@ -562,8 +562,9 @@ export default function DiffPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection when a rewind discards the selected tool call
   useEffect(() => {
     if (!routeThreadRef || !toolCallRolledBack) return;
+    if (repository) useDiffPanelStore.getState().selectRepository(routeThreadRef, repository.id);
     useDiffPanelStore.getState().selectGitScope(routeThreadRef, "branch");
-  }, [toolCallRolledBack, routeThreadRef]);
+  }, [toolCallRolledBack, routeThreadRef, repository]);
 
   const selectedRunId = diffSelection.kind === "turn" ? diffSelection.turnId : null;
   const selectedGitScope =
@@ -1388,6 +1389,8 @@ export default function DiffPanel({
       selectGitScope("branch");
     } else if (value.startsWith("commit:")) {
       if (panelThreadRef) {
+        if (repository)
+          useDiffPanelStore.getState().selectRepository(panelThreadRef, repository.id);
         useDiffPanelStore.getState().selectCommit(panelThreadRef, value.slice("commit:".length), {
           repositoryPath: gitRepository?.repositoryPath ?? null,
         });

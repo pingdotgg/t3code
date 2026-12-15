@@ -194,13 +194,7 @@ import {
   useCommandPalettePopupMount,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
-import {
-  ISSUES_PANEL_REF,
-  PULL_REQUESTS_PANEL_REF,
-  REQUIREMENTS_PANEL_REF,
-  selectActiveRightPanel,
-  useRightPanelStore,
-} from "../rightPanelStore";
+import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -245,6 +239,7 @@ import {
   getEnvironmentBrowsePlatform,
   remoteProjectInputPlaceholder,
   reduceCommandPaletteSearchState,
+  resolveCommandPaletteReferenceRoute,
   type SearchOverlayMode,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
@@ -477,6 +472,7 @@ function OpenCommandPaletteDialog(props: {
   const router = useRouter();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const locationSearch = useLocation({ select: (location) => location.search });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
   const setEnvironmentPinned = useSetEnvironmentPinned();
@@ -585,25 +581,26 @@ function OpenCommandPaletteDialog(props: {
       ? BOT_UNAVAILABLE_PERMISSION_ATOM
       : serverEnvironment.ensureBot.permissionAtom(botTarget.environmentId),
   );
-  const isRequirementsRoute = pathname === "/requirements" || pathname === "/bot";
-  const referencePanelRef =
-    pathname === "/pull-requests"
-      ? environments.some((environment) => environment.serverConfig !== null)
-        ? PULL_REQUESTS_PANEL_REF
-        : null
-      : isRequirementsRoute
-        ? issuesPanelEnvironmentId !== null
-          ? REQUIREMENTS_PANEL_REF
-          : null
-        : pathname === "/issues"
-          ? issuesPanelEnvironmentId !== null
-            ? ISSUES_PANEL_REF
-            : null
-          : activeThread
-            ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-            : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
-              ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
-              : null;
+  const activeCopyThreadRef = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
+  const draftCopyThreadRef =
+    paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
+      ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
+      : null;
+  const {
+    referencePanelRef,
+    fallbackEnvironmentId: referenceFallbackEnvironmentId,
+    includeThreadReference,
+  } = resolveCommandPaletteReferenceRoute({
+    pathname,
+    search: locationSearch,
+    environments,
+    issuesPanelEnvironmentId,
+    botTargetEnvironmentId: botTarget?.environmentId ?? null,
+    activeThreadRef: activeCopyThreadRef,
+    draftThreadRef: draftCopyThreadRef,
+  });
   const activeCopyThreadOrDraft =
     activeThread ?? (paletteRouteTarget?.kind === "draft" ? activeDraftThread : null);
   const activeCopyProject = activeCopyThreadOrDraft
@@ -622,23 +619,19 @@ function OpenCommandPaletteDialog(props: {
   );
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
-    fallbackEnvironmentId:
-      pathname === "/issues" || isRequirementsRoute ? issuesPanelEnvironmentId : null,
+    fallbackEnvironmentId: referenceFallbackEnvironmentId,
     workspaceRoot:
       activeCopyThreadOrDraft?.worktreePath ?? activeCopyProject?.workspaceRoot ?? null,
     thread:
-      pathname === "/pull-requests" ||
-      pathname === "/issues" ||
-      isRequirementsRoute ||
-      !activeThread
-        ? null
-        : {
+      includeThreadReference && activeThread
+        ? {
             threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
             title: activeThread.title,
             pullRequests: activeThread.pullRequests,
             linkedPullRequestUrl:
               activeThread.linkedPullRequest?.url ?? activeThread.branchPullRequest?.url ?? null,
-          },
+          }
+        : null,
   });
   const copyActiveThreadReference = async () => {
     if (activeThreadReferenceCopyTarget === null) return;

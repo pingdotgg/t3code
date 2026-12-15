@@ -44,6 +44,11 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  REQUIREMENTS_PANEL_REF,
+} from "../rightPanelStore";
 
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
@@ -1035,4 +1040,99 @@ export function newThreadNoProjectIndex(
   }
   const pinnedCount = projects.filter((entry) => entry.pinned).length;
   return Math.min(pinnedCount + 1, projects.length);
+}
+
+export interface CommandPaletteReferenceRouteInput {
+  readonly pathname: string;
+  readonly search: unknown;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly serverConfig: unknown;
+  }>;
+  readonly issuesPanelEnvironmentId: EnvironmentId | null;
+  readonly botTargetEnvironmentId: EnvironmentId | null;
+  readonly activeThreadRef: ScopedThreadRef | null;
+  readonly draftThreadRef: ScopedThreadRef | null;
+}
+
+export interface CommandPaletteReferenceRoute {
+  readonly isRequirementsLedgerRoute: boolean;
+  readonly referencePanelRef: ScopedThreadRef | null;
+  readonly fallbackEnvironmentId: EnvironmentId | null;
+  readonly includeThreadReference: boolean;
+}
+
+function readRouteSearchParam(search: unknown, key: string): string | null {
+  if (typeof search !== "object" || search === null || Array.isArray(search)) return null;
+  const value = (search as Record<string, unknown>)[key];
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function findRouteEnvironment(
+  environments: CommandPaletteReferenceRouteInput["environments"],
+  search: unknown,
+  keys: ReadonlyArray<string>,
+): EnvironmentId | null {
+  for (const key of keys) {
+    const value = readRouteSearchParam(search, key);
+    if (value === null) continue;
+    const match = environments.find((environment) => environment.environmentId === value);
+    if (match !== undefined) return match.environmentId;
+  }
+  return null;
+}
+
+/**
+ * Resolves which right panel the command palette copies from on page routes. Only the standalone
+ * requirements board and the Bot ledger view (`/bot?view=ledger`) own `REQUIREMENTS_PANEL_REF`;
+ * the Bot router, lanes, and watchdog views must not read a hidden ledger panel.
+ */
+export function resolveCommandPaletteReferenceRoute(
+  input: CommandPaletteReferenceRouteInput,
+): CommandPaletteReferenceRoute {
+  const { pathname, search, environments, issuesPanelEnvironmentId, botTargetEnvironmentId } =
+    input;
+  const isBotLedgerRoute = pathname === "/bot" && readRouteSearchParam(search, "view") === "ledger";
+  const isRequirementsLedgerRoute = pathname === "/requirements" || isBotLedgerRoute;
+  const hasConfiguredEnvironment = environments.some(
+    (environment) => environment.serverConfig !== null,
+  );
+  const referencePanelRef =
+    pathname === "/pull-requests"
+      ? hasConfiguredEnvironment
+        ? PULL_REQUESTS_PANEL_REF
+        : null
+      : isRequirementsLedgerRoute
+        ? hasConfiguredEnvironment
+          ? REQUIREMENTS_PANEL_REF
+          : null
+        : pathname === "/issues"
+          ? issuesPanelEnvironmentId !== null
+            ? ISSUES_PANEL_REF
+            : null
+          : (input.activeThreadRef ?? input.draftThreadRef);
+  const urlEnvironmentId = isRequirementsLedgerRoute
+    ? pathname === "/bot"
+      ? findRouteEnvironment(environments, search, ["detailEnvironmentId", "environmentId", "env"])
+      : findRouteEnvironment(environments, search, ["environmentId", "detailEnvironmentId"])
+    : null;
+  const fallbackEnvironmentId = isRequirementsLedgerRoute
+    ? (urlEnvironmentId ??
+      (isBotLedgerRoute ? botTargetEnvironmentId : null) ??
+      issuesPanelEnvironmentId)
+    : pathname === "/issues"
+      ? issuesPanelEnvironmentId
+      : null;
+  return {
+    isRequirementsLedgerRoute,
+    referencePanelRef,
+    fallbackEnvironmentId,
+    includeThreadReference:
+      pathname !== "/pull-requests" &&
+      pathname !== "/issues" &&
+      !isRequirementsLedgerRoute &&
+      input.activeThreadRef !== null,
+  };
 }

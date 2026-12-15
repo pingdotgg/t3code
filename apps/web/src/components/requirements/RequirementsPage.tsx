@@ -53,6 +53,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
+import { usePanelCopyReferenceShortcut } from "../../hooks/useActiveCopyReferenceTarget";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import * as Schema from "effect/Schema";
 import { Button } from "../ui/button";
@@ -707,6 +708,12 @@ export function RequirementBoard({
   ) : null;
   const panelEnvironmentId =
     (renderedSurface?.environmentId as EnvironmentId | undefined) ?? detailEnvironmentId;
+  usePanelCopyReferenceShortcut({
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: panelEnvironmentId,
+    thread: null,
+    enabled: usesStandalonePanel && mode !== "issues",
+  });
   const renderedRequirementIssue =
     renderedSurface?.kind === "requirement-issue"
       ? renderedSurface
