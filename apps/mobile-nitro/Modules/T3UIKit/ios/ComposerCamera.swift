@@ -1,29 +1,87 @@
 internal import AVFoundation
+internal import CoreMedia
 internal import Foundation
 internal import NitroModules
 internal import UIKit
 
 /// Matches apps/mobile's CameraPanel. Each presentation owns its capture session and its result.
-final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
-  private enum Phase {
-    case starting, ready, capturing(CGSize), finished
+final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
+  AVCaptureFileOutputRecordingDelegate
+{
+  enum Capture: Equatable, Sendable {
+    case photo(Data), movie(URL)
+  }
+
+  private enum Event {
+    case ready, tap(CGSize), photo(Data)
+    case hold(AVAuthorizationStatus), permission(Bool), release, prepared, recording
+    case stopped, sizeLimit, movie(URL)
+    case cancelHold, cancel, failure
+  }
+
+  private enum Phase: Equatable {
+    case starting, ready, capturing(CGSize)
+    case asking, preparing, startingMovie, releasePending, recording, stopping, validating
+    case captured(Capture), cancelled, denied, failed
+
+    func transition(_ event: Event) -> Phase? {
+      switch (self, event) {
+      case (.captured, _), (.cancelled, _), (.denied, _), (.failed, _): return nil
+      case (_, .cancel): return .cancelled
+      case (_, .failure): return .failed
+      case (.starting, .ready): return .ready
+      case (.ready, .tap(let size)): return .capturing(size)
+      case (.capturing, .photo(let data)): return .captured(.photo(data))
+      case (.ready, .hold(.authorized)): return .preparing
+      case (.ready, .hold(.notDetermined)): return .asking
+      case (.ready, .hold): return .denied
+      // The system permission sheet cancels the original touch. Require a fresh hold.
+      case (.asking, .permission(let granted)): return granted ? .ready : .denied
+      case (.preparing, .cancelHold), (.startingMovie, .cancelHold), (.recording, .cancelHold):
+        return .cancelled
+      case (.preparing, .release): return .cancelled
+      case (.preparing, .prepared): return .startingMovie
+      case (.startingMovie, .recording): return .recording
+      case (.startingMovie, .release): return .releasePending
+      case (.releasePending, .recording), (.recording, .release): return .stopping
+      case (.recording, .sizeLimit), (.stopping, .sizeLimit), (.stopping, .stopped): return .validating
+      case (.recording, .stopped): return .cancelled
+      case (.validating, .movie(let url)): return .captured(.movie(url))
+      default: return nil
+      }
+    }
   }
 
   private let session = AVCaptureSession()
   private let output = AVCapturePhotoOutput()
+  private let movie = AVCaptureMovieFileOutput()
+  private let movieURL = FileManager.default.temporaryDirectory
+    .appendingPathComponent("\(UUID().uuidString).mov")
+  private let shutterLabel: String
+  private let recordingLabel: String
   private let queue = DispatchQueue(label: "t3.composer-camera")
   private let panel = UIView()
   private let cancel = UIButton()
   private let shutter = UIButton()
+  private let disk = CALayer()
   private lazy var preview = AVCaptureVideoPreviewLayer(session: session)
-  private let completion: CheckedContinuation<Data?, Error>
+  private let completion: CheckedContinuation<Capture?, Error>
   private var phase = Phase.starting
 
-  init(shutterLabel: String, completion: CheckedContinuation<Data?, Error>) {
+  init(options: AttachmentPickerOptions, completion: CheckedContinuation<Capture?, Error>) {
     self.completion = completion
+    shutterLabel = options.shutterLabel
+    recordingLabel = options.recordingLabel
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .overFullScreen
     shutter.accessibilityLabel = shutterLabel
+    if options.includeVideos, options.maxVideoBytes > 0 {
+      // AVFoundation's size stop is approximate and the MOV still needs its final metadata.
+      movie.maxRecordedFileSize = max(1, Int64(options.maxVideoBytes * 0.95))
+      let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdShutter(_:)))
+      hold.minimumPressDuration = 0.4
+      shutter.addGestureRecognizer(hold)
+    }
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -48,7 +106,6 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
     shutter.layer.borderWidth = 4
     shutter.layer.borderColor = UIColor.white.cgColor
     shutter.backgroundColor = UIColor.black.withAlphaComponent(0.25)
-    let disk = CALayer()
     disk.frame = shutter.bounds.insetBy(dx: 8, dy: 8)
     disk.cornerRadius = 32
     disk.backgroundColor = UIColor.white.cgColor
@@ -67,7 +124,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
     let failed = notification.name == AVCaptureSession.runtimeErrorNotification
     DispatchQueue.main.async {
       if failed && self.session.isRunning { return }
-      if failed { self.fail() } else { self.close() }
+      self.send(failed ? .failure : .cancel)
     }
   }
 
@@ -80,7 +137,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
     preview.frame = panel.bounds
     shutter.center = CGPoint(
       x: bounds.midX, y: height - max(view.safeAreaInsets.bottom + 8, 32) - 40)
-    guard case .ready = phase, let connection = preview.connection else { return }
+    guard phase == .ready, let connection = preview.connection else { return }
     let angle: CGFloat
     switch view.window?.windowScene?.interfaceOrientation {
     case .landscapeLeft: angle = 180
@@ -93,13 +150,13 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    guard case .starting = phase else { return }
+    guard phase == .starting else { return }
     queue.async { [session, output] in
       if Self.configure(session, output) { session.startRunning() }
       let started = session.isRunning
       DispatchQueue.main.async {
-        guard case .starting = self.phase else { return }
-        guard started else { return self.fail() }
+        guard self.phase == .starting else { return }
+        guard started else { return self.send(.failure) }
         let notifications = [
           AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification,
         ]
@@ -107,21 +164,17 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
           NotificationCenter.default.addObserver(
             self, selector: #selector(ComposerCamera.sessionEnded(_:)), name: name, object: session)
         }
-        self.phase = .ready
-        self.view.setNeedsLayout()
-        self.shutter.isEnabled = true
-        self.shutter.alpha = 1
+        self.send(.ready)
       }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-      guard let self, case .starting = self.phase else { return }
-      self.fail()
-    }
+    timeout(.starting)
   }
 
   private nonisolated static func configure(
     _ session: AVCaptureSession, _ output: AVCapturePhotoOutput
   ) -> Bool {
+    // Keep capture from changing the shared session used by voice input and playback.
+    session.usesApplicationAudioSession = false
     session.beginConfiguration()
     defer { session.commitConfiguration() }
     let cameras = [
@@ -142,21 +195,130 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
     return false
   }
 
-  @objc private func shoot() {
-    guard case .ready = phase else { return }
-    guard session.isRunning else { return fail() }
-    phase = .capturing(preview.bounds.size)
-    shutter.isEnabled = false
-    shutter.alpha = 0.5
+  @objc private func shoot() { send(.tap(preview.bounds.size)) }
+
+  @objc private func holdShutter(_ hold: UILongPressGestureRecognizer) {
+    switch hold.state {
+    case .began: send(.hold(AVCaptureDevice.authorizationStatus(for: .audio)))
+    case .ended: send(.release)
+    case .cancelled: send(.cancelHold)
+    default: break
+    }
+  }
+
+  private func timeout(_ expected: Phase, after seconds: Double = 15) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      guard let self, self.phase == expected else { return }
+      self.send(.failure)
+    }
+  }
+
+  private func send(_ event: Event) {
+    guard let next = phase.transition(event) else { return }
+    phase = next
+    disk.backgroundColor = (next == .recording ? UIColor.systemRed : UIColor.white).cgColor
+    shutter.accessibilityLabel = next == .recording ? recordingLabel : shutterLabel
+    switch next {
+    case .starting: break
+    case .ready:
+      view.setNeedsLayout()
+      shutter.isEnabled = true
+      shutter.alpha = 1
+    case .capturing:
+      guard session.isRunning else { return send(.failure) }
+      shutter.isEnabled = false
+      shutter.alpha = 0.5
+      align(output)
+      output.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+      timeout(next)
+    case .asking:
+      AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+        DispatchQueue.main.async { self?.send(.permission(granted)) }
+      }
+      timeout(next, after: 60)
+    case .preparing:
+      queue.async { [session, output, movie] in
+        let ready = Self.configureMovie(session, output, movie)
+        DispatchQueue.main.async { self.send(ready ? .prepared : .failure) }
+      }
+      timeout(next)
+    case .startingMovie:
+      guard session.isRunning, movie.connection(with: .audio)?.isActive == true,
+        movie.connection(with: .video)?.isActive == true
+      else { return send(.failure) }
+      align(movie)
+      movie.startRecording(to: movieURL, recordingDelegate: self)
+      timeout(next)
+    case .releasePending: timeout(next)
+    case .recording: break
+    case .stopping:
+      movie.stopRecording()
+      timeout(next)
+    case .validating:
+      queue.async { [movieURL] in
+        let asset = AVURLAsset(url: movieURL)
+        let valid = [AVMediaType.audio, .video].allSatisfy { type in
+          asset.tracks(withMediaType: type).contains { $0.timeRange.duration.seconds > 0 }
+        }
+        DispatchQueue.main.async { self.send(valid ? .movie(movieURL) : .failure) }
+      }
+      timeout(next)
+    case .captured(let capture): finish(.success(capture))
+    case .cancelled: finish(.success(nil))
+    case .denied: finish(.failure(RuntimeError("Microphone access was denied.")))
+    case .failed: finish(.failure(RuntimeError("Could not capture a photo or video.")))
+    }
+  }
+
+  private func align(_ output: AVCaptureOutput) {
     if let camera = output.connection(with: .video), let angle = preview.connection?.videoRotationAngle,
       camera.isVideoRotationAngleSupported(angle)
     {
       camera.videoRotationAngle = angle
     }
-    output.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-      guard let self, case .capturing = self.phase else { return }
-      self.fail()
+  }
+
+  private nonisolated static func configureMovie(
+    _ session: AVCaptureSession, _ photo: AVCapturePhotoOutput, _ movie: AVCaptureMovieFileOutput
+  ) -> Bool {
+    guard let microphone = AVCaptureDevice.default(for: .audio),
+      let input = try? AVCaptureDeviceInput(device: microphone)
+    else { return false }
+    session.beginConfiguration()
+    defer { session.commitConfiguration() }
+    session.removeOutput(photo)
+    if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+    guard session.canAddInput(input) else { return false }
+    session.addInput(input)
+    guard session.canAddOutput(movie) else { return false }
+    session.addOutput(movie)
+    return true
+  }
+
+  nonisolated func fileOutput(
+    _ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
+    from connections: [AVCaptureConnection]
+  ) {
+    DispatchQueue.main.async {
+      guard fileURL.lastPathComponent == self.movieURL.lastPathComponent else { return }
+      self.send(.recording)
+    }
+  }
+
+  nonisolated func fileOutput(
+    _ output: AVCaptureFileOutput, didFinishRecordingTo fileURL: URL,
+    from connections: [AVCaptureConnection], error: Error?
+  ) {
+    let reachedLimit = (error as? AVError)?.code == .maximumFileSizeReached
+      && ((error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true
+    let event: Event = error == nil ? .stopped : (reachedLimit ? .sizeLimit : .failure)
+    DispatchQueue.main.async {
+      guard fileURL.lastPathComponent == self.movieURL.lastPathComponent else { return }
+      if self.phase == .cancelled || self.phase == .failed {
+        self.queue.async { try? FileManager.default.removeItem(at: fileURL) }
+        return
+      }
+      self.send(event)
     }
   }
 
@@ -166,12 +328,12 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
     let data = error == nil ? photo.fileDataRepresentation() : nil
     DispatchQueue.main.async {
       guard case .capturing(let size) = self.phase else { return }
-      guard let data else { return self.fail() }
+      guard let data else { return self.send(.failure) }
       self.queue.async {
         let jpeg = Self.croppedJPEG(data, previewSize: size)
         DispatchQueue.main.async {
-          guard let jpeg else { return self.fail() }
-          self.finish(.success(jpeg))
+          guard let jpeg else { return self.send(.failure) }
+          self.send(.photo(jpeg))
         }
       }
     }
@@ -204,14 +366,16 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate {
     return true
   }
 
-  @objc private func close() { finish(.success(nil)) }
-  private func fail() { finish(.failure(RuntimeError("Could not capture a photo."))) }
+  @objc private func close() { send(.cancel) }
 
-  private func finish(_ result: Result<Data?, Error>) {
-    if case .finished = phase { return }
-    phase = .finished
+  private func finish(_ result: Result<Capture?, Error>) {
     NotificationCenter.default.removeObserver(self)
-    queue.async { [session] in session.stopRunning() }
+    queue.async { [session, movie, movieURL] in
+      if movie.isRecording { movie.stopRecording() }
+      session.stopRunning()
+      if case .success(.some) = result { return }
+      try? FileManager.default.removeItem(at: movieURL)
+    }
     if presentingViewController != nil {
       dismiss(animated: false) { [completion] in completion.resume(with: result) }
     } else {
