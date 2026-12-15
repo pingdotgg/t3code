@@ -116,7 +116,8 @@ function makeRoutineSpanRecorder() {
       ).toBe(true);
     }
   };
-  return { tracer, expectRoutine };
+  const spanCount = (name: string) => ended.filter((span) => span.name === name).length;
+  return { tracer, expectRoutine, spanCount };
 }
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
@@ -2754,6 +2755,67 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toBeNull();
     }),
+  );
+
+  it.effect(
+    "branchPullRequest reuses remote-tracking existence and findPublishedBranchRemote refs across unpublished branches until invalidated or forced fresh",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
+        for (const branch of [
+          "feature/unpublished-1",
+          "feature/unpublished-2",
+          "feature/unpublished-3",
+          "feature/unpublished-4",
+        ]) {
+          yield* runGit(repoDir, ["branch", branch]);
+        }
+
+        const { manager, providerCalls } = yield* makeManager();
+        const { tracer, spanCount } = makeRoutineSpanRecorder();
+
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/unpublished-1" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/unpublished-2" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(1);
+        expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(2);
+        expect(providerCalls).toEqual([]);
+
+        yield* manager.invalidateStatus(repoDir);
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/unpublished-3" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(2);
+        expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
+
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-4" },
+              { freshGitState: true },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(3);
+        expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
+        expect(providerCalls).toEqual([]);
+      }),
   );
 
   it.effect(

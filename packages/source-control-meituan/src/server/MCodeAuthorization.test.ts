@@ -166,6 +166,7 @@ describe("Meituan authorization", () => {
               process: {
                 run: (input) => {
                   expect(input.env?.MCODE_SKIP_MOA).not.toBe("1");
+                  expect(input.timeoutMs).toBe(15_000);
                   commands.push(input.args);
                   return input.args[0] === "--version"
                     ? runProbe(input)
