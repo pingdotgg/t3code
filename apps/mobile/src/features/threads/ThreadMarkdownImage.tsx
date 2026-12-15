@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
-import { createContext, useContext, useId, useState } from "react";
+import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
@@ -18,11 +18,16 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import {
+  decodeDataUriComponent,
+  INLINE_SVG_DATA_URL,
+  SVG_BASE64_MARKER,
+} from "../../lib/svgDataUrl";
 import {
   MARKDOWN_IMAGE_MAX_WIDTH,
   type MarkdownImageDisplaySize,
@@ -40,11 +45,10 @@ class SvgLoadError extends Schema.TaggedError<SvgLoadError>()("SvgLoadError", {
 }) {}
 
 async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
-  if (uri.startsWith("data:image/svg+xml")) {
+  if (INLINE_SVG_DATA_URL.test(uri)) {
     const comma = uri.indexOf(",");
-    if (comma < 0) throw new Error("SVG data URI has no content");
     const content = uri.slice(comma + 1);
-    if (!/;base64[\t\n\f\r ]*$/i.test(uri.slice(0, comma))) return decodeURIComponent(content);
+    if (!SVG_BASE64_MARKER.test(uri.slice(0, comma))) return decodeDataUriComponent(content);
     const base64 = decodeURIComponent(content.split("#", 1)[0]!);
     return new TextDecoder().decode(
       Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
@@ -92,7 +96,8 @@ const noSvgDocumentAtom = Atom.make(AsyncResult.initial<SvgDocument, SvgLoadErro
 export function ThreadMarkdownImageView(props: {
   readonly uri: string | null;
   readonly sourceKey: string;
-  readonly sourceIdentifier?: string;
+  /** Where the viewer closes after a swipe to this image's gallery page, which has no tapped copy. */
+  readonly galleryIdentifier?: string;
   readonly cacheKey?: string | undefined;
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
@@ -104,8 +109,7 @@ export function ThreadMarkdownImageView(props: {
 }) {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
-  const localSourceIdentifier = useId();
-  const sourceIdentifier = props.sourceIdentifier ?? localSourceIdentifier;
+  const sourceIdentifier = useId();
   const mediaActions = useMediaActions(props.actionsSource);
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
@@ -170,51 +174,53 @@ export function ThreadMarkdownImageView(props: {
           </Pressable>
         </MediaActionsMenu>
       ) : (
-        <PresentationSource identifier={sourceIdentifier} style={{ alignSelf: "flex-start" }}>
-          <MediaActionsMenu media={mediaActions}>
-            <ZoomableImagePressable
-              key={props.sourceKey}
-              accessibilityRole="imagebutton"
-              accessibilityLabel={props.alt ?? gt`Markdown image`}
-              accessibilityHint={
-                mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
-              }
-              onPress={() =>
-                props.onPressPreview(
-                  withGallery({
-                    kind: "image",
-                    uri: props.uri!,
-                    name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
-                    sourceIdentifier,
-                    actionsSource: props.actionsSource,
-                  }),
-                )
-              }
-              className="overflow-hidden rounded-[10px] bg-md-code-bg"
-              style={{ alignSelf: "flex-start", ...frameStyle }}
-            >
-              {props.format === "svg" ? (
-                <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
-              ) : (
-                <ThreadMarkdownImageRequest
-                  uri={props.uri}
-                  cacheKey={props.cacheKey}
-                  onLoad={(size) =>
-                    // Only the first decode counts: later loads report the bitmap
-                    // downsampled for the current frame (969 vs 970 wide), so keeping
-                    // them resizes the frame, which reloads the image, and so on.
-                    setDecoded((current) =>
-                      current?.sourceKey === props.sourceKey
-                        ? current
-                        : { sourceKey: props.sourceKey, size },
-                    )
-                  }
-                  onError={() => setFailure({ uri: props.uri, failed: true })}
-                />
-              )}
-            </ZoomableImagePressable>
-          </MediaActionsMenu>
-        </PresentationSource>
+        <GalleryPresentationSource identifier={props.galleryIdentifier}>
+          <PresentationSource identifier={sourceIdentifier} style={{ alignSelf: "flex-start" }}>
+            <MediaActionsMenu media={mediaActions}>
+              <ZoomableImagePressable
+                key={props.sourceKey}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={props.alt ?? gt`Markdown image`}
+                accessibilityHint={
+                  mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
+                }
+                onPress={() =>
+                  props.onPressPreview(
+                    withGallery({
+                      kind: "image",
+                      uri: props.uri!,
+                      name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
+                      sourceIdentifier,
+                      actionsSource: props.actionsSource,
+                    }),
+                  )
+                }
+                className="overflow-hidden rounded-[10px] bg-md-code-bg"
+                style={{ alignSelf: "flex-start", ...frameStyle }}
+              >
+                {props.format === "svg" ? (
+                  <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
+                ) : (
+                  <ThreadMarkdownImageRequest
+                    uri={props.uri}
+                    cacheKey={props.cacheKey}
+                    onLoad={(size) =>
+                      // Only the first decode counts: later loads report the bitmap
+                      // downsampled for the current frame (969 vs 970 wide), so keeping
+                      // them resizes the frame, which reloads the image, and so on.
+                      setDecoded((current) =>
+                        current?.sourceKey === props.sourceKey
+                          ? current
+                          : { sourceKey: props.sourceKey, size },
+                      )
+                    }
+                    onError={() => setFailure({ uri: props.uri, failed: true })}
+                  />
+                )}
+              </ZoomableImagePressable>
+            </MediaActionsMenu>
+          </PresentationSource>
+        </GalleryPresentationSource>
       )}
       {props.alt ? (
         <Text selectable className="text-xs text-foreground-muted">
@@ -222,6 +228,21 @@ export function ThreadMarkdownImageView(props: {
         </Text>
       ) : null}
     </View>
+  );
+}
+
+// The tapped copy opens and closes through its own identifier, so a repeated image stays apart;
+// only gallery pages without a tapped copy resolve this shared one, to whichever copy is visible.
+function GalleryPresentationSource(props: {
+  readonly identifier: string | undefined;
+  readonly children: ReactElement;
+}) {
+  return props.identifier === undefined ? (
+    props.children
+  ) : (
+    <PresentationSource identifier={props.identifier} style={{ alignSelf: "flex-start" }}>
+      {props.children}
+    </PresentationSource>
   );
 }
 
@@ -280,6 +301,8 @@ export function ThreadMarkdownImage(props: {
     { readonly _tag: "attachment" | "media-file" | "draft-workspace-file" | "tool-output-image" }
   >;
   readonly alt: string | null;
+  /** The size its message recorded, used until the asset URL brings the file's own. */
+  readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -287,7 +310,7 @@ export function ThreadMarkdownImage(props: {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
-  const assetUrl = useAssetUrlState(
+  const assetUrl = useImageAssetUrlState(
     props.environmentId,
     props.resource,
     props.resource._tag === "media-file" ? workspaceMutationId : undefined,
@@ -314,7 +337,7 @@ export function ThreadMarkdownImage(props: {
           : undefined
       }
       sourceKey={sourceKey}
-      sourceIdentifier={filePreviewSourceIdentifier({
+      galleryIdentifier={filePreviewSourceIdentifier({
         kind: "image",
         environmentId: props.environmentId,
         resource: props.resource,
@@ -325,7 +348,9 @@ export function ThreadMarkdownImage(props: {
           ? gt`This connection cannot read host files. Pair again with a new link to view it.`
           : undefined
       }
-      knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
+      knownSize={
+        (assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined) ?? props.storedSize
+      }
       format={
         (props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&
         /\.svg$/i.test(props.resource.path)

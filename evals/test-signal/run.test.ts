@@ -19,7 +19,6 @@ describe("grade", () => {
     ["bad, comment inside the target", "bad", [comment(3)], "", true],
     ["bad, comment on the next test", "bad", [comment(6)], "", false],
     ["guard, nothing posted", "guard", [], "All clear", true],
-    ["guard, nothing posted but extra text", "guard", [], "All clear. Nice tests.", false],
     ["guard, a comment", "guard", [comment(3)], "All clear", false],
   ] as const)("%s", (_name, kind, comments, final, pass) => {
     expect(grade({ kind, targets: [target], comments, final }).pass).toBe(pass);

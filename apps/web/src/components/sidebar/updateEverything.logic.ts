@@ -6,19 +6,25 @@ import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  PROVIDER_DISPLAY_NAMES,
+  type ProviderDriverKind,
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { msg, plural, part } from "gt-react";
+import { type M, mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
+import {
+  countUpdatedProviders,
+  type ProviderUpdateRunOutcome,
+} from "../ProviderUpdateLaunchNotification.logic";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
 export interface UpdateEverythingMachine {
@@ -78,13 +84,26 @@ export interface SkippedMachine {
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
 const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
 
+/** The registry can know a release this app's own check has not found yet. Only a newer release on
+ * the app's track raises the version servers move to. */
+export function resolveFleetTargetVersion(
+  appTarget: string,
+  registryVersion: string | null,
+): string {
+  return registryVersion !== null &&
+    cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
+    compareSemverVersions(registryVersion, appTarget) > 0
+    ? registryVersion
+    : appTarget;
+}
+
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
  * release before it restarts, so no registry precheck runs here. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
@@ -178,7 +197,10 @@ export interface ChannelSwitchRelease {
 }
 
 /** Components pass `useMessages()` so labels follow a language switch. */
-export const channelSwitchLabel = (channel: DesktopUpdateChannel, resolve: MessageResolver = m) =>
+export const channelSwitchLabel = (
+  channel: DesktopUpdateChannel,
+  resolve: MessageResolver = mSource,
+) =>
   channel === "nightly"
     ? resolve(msg({ context: "release track" })`Nightly`)
     : resolve(msg({ context: "release track" })`Stable`);
@@ -265,7 +287,7 @@ export function localSwitchBlockReason(
   }>,
   backendCount: number,
   localEnvironmentEnabled: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!localEnvironmentEnabled || !crossesTrack(appVersion, release)) return null;
   if (
@@ -313,7 +335,7 @@ function managedMachineUpdateDenial(
 export function collectChannelSwitchTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   release: ChannelSwitchRelease,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
@@ -401,6 +423,7 @@ export function collectChannelSwitchTargets(
 export function awaitsTrackSwitch(
   machine: Pick<UpdateEverythingMachine, "serverConfig" | "hostedByThisApp">,
   channel: DesktopUpdateChannel,
+  m: M,
 ): boolean {
   const config = machine.serverConfig;
   return (
@@ -442,7 +465,7 @@ function trackSwitchMove(
 }
 
 export interface UpdateEverythingSteps<Providers, Servers> {
-  readonly downloadLocal?: () => Promise<boolean>;
+  readonly prepareLocal: () => Promise<string | null>;
   readonly updateProviders: () => Promise<Providers>;
   readonly stageServers?: () => ReadonlyMap<EnvironmentId, Promise<unknown>>;
   readonly updateServers: (
@@ -450,26 +473,25 @@ export interface UpdateEverythingSteps<Providers, Servers> {
   ) => Promise<Servers>;
 }
 
-/** Finish provider installs before server restarts; servers stage meanwhile and each server's
- * update waits only on its own stage. Install this app last when localReady; failed downloads skip
- * only that install. */
+/** Providers finish before server restarts. Keep the prepared desktop version through
+ * server handoff so a later poll cannot substitute another build during the countdown. */
 export async function runUpdateEverything<Providers, Servers>(
   steps: UpdateEverythingSteps<Providers, Servers>,
 ): Promise<{
-  readonly localReady: boolean;
+  readonly localVersion: string | null;
   readonly providers: Providers;
   readonly servers: Servers;
 }> {
   const staged = new Map(
     Array.from(steps.stageServers?.() ?? [], ([id, stage]) => [id, stage.catch(() => undefined)]),
   );
-  const [localReady, remote] = await Promise.all([
-    steps.downloadLocal?.() ?? Promise.resolve(true),
+  const [localVersion, remote] = await Promise.all([
+    steps.prepareLocal(),
     steps
       .updateProviders()
       .then(async (providers) => ({ providers, servers: await steps.updateServers(staged) })),
   ]);
-  return { localReady, ...remote };
+  return { localVersion, ...remote };
 }
 
 export type UpdateRunMachineStatus =
@@ -523,6 +545,7 @@ export type RestoredRetry = ServerUpdateTarget | "current";
 export function resolveRestoredRetry(
   machine: UpdateRunMachine,
   machines: ReadonlyArray<UpdateEverythingMachine>,
+  m: M = mSource,
 ): RestoredRetry | null {
   const targetVersion = machine.handedOffVersion;
   if (machine.result !== "failed" || machine.server !== null || targetVersion === null) return null;
@@ -536,7 +559,7 @@ export function resolveRestoredRetry(
   ) {
     return "current";
   }
-  return collectServerUpdateTargets([current], targetVersion).targets[0] ?? null;
+  return collectServerUpdateTargets([current], targetVersion, m).targets[0] ?? null;
 }
 
 export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
@@ -553,7 +576,7 @@ export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythi
 
 const UPDATE_SLOW_AFTER_MS = 3 * 60 * 1000;
 
-export function formatUpdateElapsed(ms: number, resolve: MessageResolver = m): string {
+export function formatUpdateElapsed(ms: number, resolve: MessageResolver = mSource): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return resolve(msg("<1m"));
   if (minutes < 60) return resolve(msg`${{ minutes }}m`);
@@ -585,7 +608,7 @@ export function describeUpdateCapsule(
   machines: ReadonlyArray<UpdateRunMachineView>,
   local: UpdateRunLocalState,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): UpdateCapsuleView {
   if (run.phase === "countdown" && run.restartAt !== null) {
     const seconds = Math.max(0, Math.ceil((run.restartAt - now) / 1000));
@@ -679,22 +702,22 @@ export interface UpdateEverythingResult {
   readonly restarting: ReadonlyArray<string>;
 }
 
-export function collectUpdateEverythingResult(input: {
-  readonly localVersion: string | null;
-  readonly localFailures: ReadonlyArray<string>;
-  readonly servers: ReadonlyArray<{
-    readonly label: string;
-    readonly outcome: ServerUpdateOutcome;
-  }>;
-  readonly providers: ReadonlyArray<
-    | { readonly status: "interrupted" | "updated" }
-    | { readonly status: "failed"; readonly line: string }
-  >;
-}): UpdateEverythingResult {
+export function collectUpdateEverythingResult(
+  input: {
+    readonly localVersion: string | null;
+    readonly localFailures: ReadonlyArray<string>;
+    readonly servers: ReadonlyArray<{
+      readonly label: string;
+      readonly outcome: ServerUpdateOutcome;
+    }>;
+    readonly providers: ReadonlyArray<ProviderUpdateRunOutcome>;
+  },
+  m: M,
+): UpdateEverythingResult {
   return {
     localVersion: input.localVersion,
     updatedServers: input.servers.filter(({ outcome }) => outcome.status === "updated").length,
-    updatedProviders: input.providers.filter((outcome) => outcome.status === "updated").length,
+    updatedProviders: countUpdatedProviders(input.providers),
     restarting: [],
     failures: [
       ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
@@ -709,6 +732,7 @@ export function collectUpdateEverythingResult(input: {
 export function getUpdateEverythingToastView(
   result: UpdateEverythingResult,
   appVersion: string,
+  m: MessageResolver,
 ): {
   readonly type: "success" | "error";
   readonly title: string;
@@ -766,7 +790,7 @@ export interface UpdateEverythingPlan {
   readonly providerMachines: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
-    readonly providers: ReadonlyArray<string>;
+    readonly candidates: ReadonlyArray<{ readonly driver: ProviderDriverKind }>;
   }>;
   readonly skipped: ReadonlyArray<SkippedMachine>;
 }
@@ -782,7 +806,12 @@ export interface UpdateEverythingRow {
 /** "Update this app, 2 servers, and 3 providers" as one sentence per combination; null when nothing. */
 function updateTargetsSentence(
   verb: "update" | "updated",
-  targets: { readonly app: boolean; readonly servers: number; readonly providers: number },
+  targets: {
+    readonly app: boolean;
+    readonly servers: number;
+    readonly providers: number;
+    readonly providerMachines?: number;
+  },
   resolve: MessageResolver,
 ): string | null {
   const { app, servers, providers } = targets;
@@ -918,6 +947,24 @@ function updateTargetsSentence(
         );
   }
   if (providers > 0) {
+    const machines = targets.providerMachines ?? 0;
+    if (update && machines > 1) {
+      return resolve(
+        msg`Update ${plural(
+          { providers },
+          {
+            one: part`${{ providers }} provider`,
+            other: part`${{ providers }} providers`,
+          },
+        )} on ${plural(
+          { machines },
+          {
+            one: part`${{ machines }} machine`,
+            other: part`${{ machines }} machines`,
+          },
+        )}`,
+      );
+    }
     return update
       ? resolve(
           msg`Update ${plural(
@@ -952,28 +999,13 @@ function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): strin
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
 export function describeUpdateEverything(
   plan: UpdateEverythingPlan,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly summary: string;
   readonly version: string | null;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
 } {
-  const providerCount = plan.providerMachines.reduce(
-    (count, machine) => count + machine.providers.length,
-    0,
-  );
-  const summary =
-    updateTargetsSentence(
-      "update",
-      {
-        app: Boolean(plan.localVersion),
-        servers: plan.servers.length,
-        providers: providerCount,
-      },
-      resolve,
-    ) ?? resolve(msg`Update ${{ items: "" }}`);
-
   const rows = new Map<EnvironmentId | null, UpdateEverythingRow>();
   const update = (
     environmentId: EnvironmentId | null,
@@ -1002,12 +1034,30 @@ export function describeUpdateEverything(
       app: server.selfUpdate === "desktop-managed" ? "desktop-app" : "server",
     });
   }
+  const drivers = new Set<ProviderDriverKind>();
   for (const machine of plan.providerMachines) {
-    update(machine.environmentId, machine.label, { providers: machine.providers });
+    const providers = machine.candidates.map(({ driver }) => {
+      drivers.add(driver);
+      return PROVIDER_DISPLAY_NAMES[driver] ?? driver;
+    });
+    update(machine.environmentId, machine.label, { providers });
   }
   for (const machine of plan.skipped) {
     update(machine.environmentId, machine.label, { skipped: machine.reason });
   }
+
+  const providerCount = drivers.size;
+  const summary =
+    updateTargetsSentence(
+      "update",
+      {
+        app: Boolean(plan.localVersion),
+        servers: plan.servers.length,
+        providers: providerCount,
+        providerMachines: plan.providerMachines.length,
+      },
+      resolve,
+    ) ?? resolve(msg`Update ${{ items: "" }}`);
 
   return {
     summary,

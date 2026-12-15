@@ -20,6 +20,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
+  restoreModelOptions: vi.fn((value: unknown) => value),
   projects: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
@@ -36,6 +37,9 @@ const mocks = vi.hoisted(() => ({
   serverConfig: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
+  repositoryChoices: vi.fn(),
+  refreshRepositoryChoices: vi.fn(),
+  appActive: new Set<() => void>(),
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
@@ -80,7 +84,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
-  withRememberedModelOptions: (value: unknown) => value,
+  withRememberedModelOptions: mocks.restoreModelOptions,
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
@@ -88,6 +92,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,
   retargetNewTaskDraft: mocks.retargetDraft,
+  newWorktreeBase: () => null,
   updateComposerDraftSettings: mocks.writeSettings,
   setComposerDraftText: mocks.writeText,
   useStickyComposerModelSelection: () => null,
@@ -111,6 +116,15 @@ vi.mock("../../state/workspace", () => ({
 }));
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+vi.mock("../../lib/appState", () => ({
+  subscribeAppActive: (onActive: () => void) => {
+    mocks.appActive.add(onActive);
+    return () => mocks.appActive.delete(onActive);
+  },
+}));
+vi.mock("../../state/use-worktree-repository-choices", () => ({
+  useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
+}));
 
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
@@ -133,6 +147,12 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
+  mocks.appActive.clear();
+  mocks.repositoryChoices.mockReturnValue({
+    choices: [],
+    tracksGitRepositories: false,
+    refresh: mocks.refreshRepositoryChoices,
+  });
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
@@ -250,11 +270,11 @@ function setup() {
     get current() {
       return current;
     },
-    async render(active: boolean, pickOnMount?: EnvironmentProject) {
+    async render(active: boolean, pickOnMount?: EnvironmentProject, routeDraftId?: string) {
       await act(async () =>
         root.render(
           <RegistryContext.Provider value={registry}>
-            <NewTaskFlowProvider active={active} flowKey="test-flow">
+            <NewTaskFlowProvider active={active} flowKey="test-flow" routeDraftId={routeDraftId}>
               <Probe pickOnMount={pickOnMount} />
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
@@ -287,6 +307,92 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("does not send a saved draft to another project after its project is removed", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const originalProject = screen.projects[0]!;
+  const project = screen.projects[1]!;
+  const draftId = mocks.createDraft({
+    environmentId: originalProject.environmentId,
+    projectId: originalProject.id,
+  });
+  mocks.writeSettings(draftId, {
+    text: "Update the billing logic in this repository",
+    modelSelection: { instanceId: "codex", model: "test-model" },
+    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+  });
+  await screen.render(true, undefined, draftId);
+  expect(screen.current.selectedProject).toEqual(originalProject);
+  act(() => screen.current.setProject(project));
+  expect(screen.current.selectedProject).toEqual(project);
+  const metadata = {
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  };
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
+
+  mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));
+  await screen.render(true, undefined, draftId);
+
+  expect(screen.snapshot(draftId).project).toEqual({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+});
+
+it("keeps the first line's indentation in a multiline first message", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const project = screen.projects[0]!;
+  const draftId = mocks.createDraft({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  mocks.writeSettings(draftId, {
+    text: '\n    if ready:\n        print("go")\n',
+    modelSelection: { instanceId: "codex", model: "test-model" },
+    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+  });
+  await screen.render(true, undefined, draftId);
+
+  const message = screen.current.buildPendingTaskMessage({
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  });
+  expect(message?.text).toBe('    if ready:\n        print("go")');
 });
 
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {
@@ -350,114 +456,32 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
-it("does not persist a provisional workspace default after releasing inactive status", async () => {
+it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
-  await screen.render(true);
-  await screen.emit("/a", "main", false);
-  const draftKey = screen.current.draftKey!;
-  screen.clearWorkspace(draftKey);
-  mocks.writeSettings.mockClear();
-  expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  await screen.render(false);
-  expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  expect(mocks.writeSettings).not.toHaveBeenCalled();
-  await screen.expireIdle();
-  screen.holdStatus();
-  await screen.render(true);
-  expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  await screen.emit("/a", "main", false);
-  expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  expect(mocks.writeSettings).not.toHaveBeenCalled();
-});
-
-it("uses cached repository capability and branch defaults while offline", async () => {
-  using screen = setup();
-  screen.offline();
-  await screen.render(true);
-  expect(screen.current.currentCheckoutBranchName).toBeNull();
-  expect(screen.current.isGitRepoKnown).toBe(true);
-  expect(screen.current.workspaceMode).toBe("worktree");
-  expect(screen.current.selectedBranchName).toBe("main");
-  const draftKey = screen.current.draftKey!;
-  expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  await screen.render(false);
-  await screen.expireIdle();
-  await screen.render(true);
-  expect(screen.current.draftKey).toBe(draftKey);
-  expect(screen.current.selectedBranchName).toBe("main");
-});
-
-const playbookPrompt = (machine: string) =>
-  `Read [triage-playbook.md](/${machine}/triage-playbook.md) and follow it. `;
-
-/** A triage draft on machine one's No project home; machine two opens its own. */
-async function renderTriageDraft(screen: ReturnType<typeof setup>) {
   mocks.serverConfig.mockReturnValue({
-    scratchWorkspaceRoot: "/a",
-    providers: [],
     settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
   });
-  mocks.openScratch.mockResolvedValue({ _tag: "Success", value: screen.projects[2] });
   await screen.render(true);
-  act(() => screen.current.setPrompt(`${playbookPrompt("one")}It is slow.`));
-}
-
-it("takes a triage draft's session along when its machine changes", async () => {
-  using screen = setup();
-  await renderTriageDraft(screen);
-  mocks.prepareTriage.mockResolvedValue({
-    _tag: "Success",
-    value: { prompt: playbookPrompt("two") },
+  const options = [{ id: "reasoningEffort", value: "high" }];
+  const selection = { instanceId: "codex", model: "test-model" };
+  mocks.restoreModelOptions.mockReturnValueOnce({
+    ...selection,
+    options: [{ id: "reasoningEffort", value: "low" }],
   });
-
-  await act(async () => {
-    await screen.current.switchEnvironment(EnvironmentId.make("two"));
+  act(() => screen.current.setSelectedModelKey("codex:test-model", options));
+  expect(screen.snapshot(screen.current.draftKey).modelSelection).toEqual({
+    ...selection,
+    options,
   });
-
-  expect(screen.current.prompt).toBe(`${playbookPrompt("two")}It is slow.`);
-  expect(screen.current.selectedProject).toEqual(screen.projects[2]);
 });
-
-it.each([
-  [
-    "a project is picked",
-    1,
-    (flow: ReturnType<typeof useNewTaskFlow>, picked: EnvironmentProject) =>
-      flow.setProject(picked),
-  ],
-  [
-    "a send starts and ends",
-    0,
-    (flow: ReturnType<typeof useNewTaskFlow>) => {
-      flow.setSubmitting(true);
-      flow.setSubmitting(false);
-    },
-  ],
-] as const)(
-  "leaves a triage draft alone when %s while its new machine prepares",
-  async (_name, expectedProject, interrupt) => {
-    using screen = setup();
-    await renderTriageDraft(screen);
-    let finishPreparing!: (result: unknown) => void;
-    mocks.prepareTriage.mockReturnValue(
-      new Promise((resolve) => {
-        finishPreparing = resolve;
-      }),
-    );
-
-    let switching!: Promise<boolean>;
-    act(() => {
-      switching = screen.current.switchEnvironment(EnvironmentId.make("two"));
-    });
-    await act(async () => interrupt(screen.current, screen.projects[1]!));
-    let switched = true;
-    await act(async () => {
-      finishPreparing({ _tag: "Success", value: { prompt: playbookPrompt("two") } });
-      switched = await switching;
-    });
-
-    expect(switched).toBe(false);
-    expect(screen.current.prompt).toBe(`${playbookPrompt("one")}It is slow.`);
-    expect(screen.current.selectedProject).toEqual(screen.projects[expectedProject]);
-  },
-);

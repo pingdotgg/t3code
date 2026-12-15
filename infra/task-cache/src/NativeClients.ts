@@ -171,7 +171,9 @@ const make = Effect.gen(function* () {
       if (length === null || !(Number(length) <= 64 * 1024))
         return yield* new NativeClientsError({ status: 413, reason: "parts_too_large" });
       const body = yield* decodeComplete(yield* r2(() => request.text())).pipe(
-        Effect.mapError(() => new NativeClientsError({ status: 400, reason: "invalid_parts" })),
+        Effect.mapError(
+          (cause) => new NativeClientsError({ status: 400, reason: "invalid_parts", cause }),
+        ),
       );
       yield* r2(() => upload.complete([...body.parts]));
       yield* Effect.annotateCurrentSpan({ "native.result": "stored" });
