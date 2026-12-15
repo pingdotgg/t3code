@@ -10,6 +10,7 @@ export const ru: Messages = {
       "Zero: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build, Muse Code и Antigravity.",
     homeLabel: "Главная страница Zero",
     docs: "Документация",
+    webApp: "Веб-версия",
     download: "Скачать",
     starsLabel: "Поставить звезду Zero на GitHub, звёзд: {stars}",
     githubStars: "{stars} звёзд на GitHub",
@@ -88,7 +89,8 @@ export const ru: Messages = {
     nightly: "Nightly",
     intelNote: "Mac на Intel? {link}.",
     intelLink: "Скачайте сборку x64",
-    armNote: "На ARM? Скачайте {deb} или {appimage} для arm64.",
+    linuxNote:
+      "Для обновления из приложения установите пакет .deb или запускайте файл AppImage напрямую. Распакованные копии не могут обновляться самостоятельно.",
     mobile: "Мобильные приложения",
     iphoneIpad: "iPhone и iPad",
     terminal: "Терминал",

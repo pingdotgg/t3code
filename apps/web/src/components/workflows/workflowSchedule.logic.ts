@@ -2,9 +2,9 @@ import type { WorkflowSummary } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { workflowChip } from "@t3tools/client-runtime/workflows";
-import { msg, part, plural } from "gt-react";
+import { mSource, msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { formatTimeOfDay } from "../../timestampFormat";
 import type { WorkflowEditableSchedule } from "./workflowScheduleRewrite.logic";
 
@@ -231,7 +231,7 @@ export function formatWorkflowSchedule(
     readonly resolve?: MessageResolver;
   },
 ): string {
-  const resolve = options.resolve ?? m;
+  const resolve = options.resolve ?? mSource;
   if (schedule.type === "interval") {
     const totalMinutes = Math.max(1, Math.round(schedule.everyMs / MINUTE_MS));
     if (totalMinutes >= 60 && totalMinutes % 60 === 0) {
@@ -275,7 +275,10 @@ export function formatWorkflowSchedule(
   return resolve(msg`${{ days: dayText }} ${{ time }}`);
 }
 
-function formatWorkflowNonScheduleTrigger(trigger: string, resolve: MessageResolver = m): string {
+function formatWorkflowNonScheduleTrigger(
+  trigger: string,
+  resolve: MessageResolver = mSource,
+): string {
   if (trigger.startsWith("webhook ")) {
     return resolve(msg`Webhook: ${{ name: trigger.slice("webhook ".length) }}`);
   }
@@ -299,7 +302,7 @@ export function formatWorkflowScheduleSummary(
   readonly kind: "scheduled" | "manual" | "event" | "multiple";
   readonly label: string;
 } {
-  const resolve = options.resolve ?? m;
+  const resolve = options.resolve ?? mSource;
   const schedules = workflow.schedules ?? [];
   if (schedules.length === 1 && workflow.triggers.length <= 1) {
     return {
@@ -330,7 +333,10 @@ export function formatWorkflowScheduleSummary(
   };
 }
 
-export function formatIntervalPresetLabel(minutes: number, resolve: MessageResolver = m): string {
+export function formatIntervalPresetLabel(
+  minutes: number,
+  resolve: MessageResolver = mSource,
+): string {
   if (minutes >= 60 && minutes % 60 === 0) {
     const hours = minutes / 60;
     return resolve(msg`${{ hours }}h`);
@@ -470,7 +476,7 @@ export function computeUpcomingRuns(
   return results;
 }
 
-export function formatUpcomingDelta(diffMs: number, resolve: MessageResolver = m): string {
+export function formatUpcomingDelta(diffMs: number, resolve: MessageResolver = mSource): string {
   const minutes = Math.max(1, Math.ceil(diffMs / MINUTE_MS));
   if (minutes < 2) return resolve(msg`in under a minute`);
   if (minutes < 60) return resolve(msg`in ${{ minutes }}m`);
@@ -513,7 +519,7 @@ export function formatUpcomingRun(
     readonly resolve?: MessageResolver;
   },
 ): { readonly when: string; readonly relative: string } {
-  const resolve = options.resolve ?? m;
+  const resolve = options.resolve ?? mSource;
   const zone = safeTimeZone(options.timeZone);
   const time = formatInstantTime(epochMs, options.timestampFormat, zone, options.formattingLocale);
   const nowParts = getZonedParts(options.nowMs, zone);
@@ -589,7 +595,7 @@ export function formatHistoryRunStart(
 ): string {
   const epochMs = Date.parse(isoDate);
   if (!Number.isFinite(epochMs)) return "";
-  const resolve = options.resolve ?? m;
+  const resolve = options.resolve ?? mSource;
   const time = formatInstantTime(
     epochMs,
     options.timestampFormat,

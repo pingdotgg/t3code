@@ -217,7 +217,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
             <div
               data-model-picker-selected-indicator="true"
               className={cn(
-                "pointer-events-none absolute right-0.5 z-10 h-5 w-0.5 rounded-full bg-primary transition-[top,opacity] duration-200 ease-out",
+                "pointer-events-none absolute right-0.5 z-10 h-5 w-0.5 rounded-full bg-primary transition-[top,opacity] duration-200 ease-out forced-colors:bg-[Highlight] motion-reduce:transition-none",
                 props.dimIndicator && "opacity-25",
               )}
               style={{ top: selectedIndicatorTop }}

@@ -120,7 +120,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
 
   const arrow = (name: string, enabled: boolean, onPress: () => void) => (
     <Pressable onPress={enabled ? onPress : () => undefined} layout={{ padding: 6 }}>
-      <Icon name={name} size={15} color={enabled ? theme.primary : theme.tertiary} />
+      <Icon name={name} size={15} color={enabled ? theme.muted : theme.tertiary} />
     </Pressable>
   );
 
@@ -164,7 +164,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
                     onPress={pairing === null ? () => pairDirectly(route) : () => undefined}
                     layout={{ padding: 6 }}
                   >
-                    <Text fontSize={15} color={pairing === id ? theme.tertiary : theme.primary}>
+                    <Text fontSize={15} color={pairing === id ? theme.tertiary : theme.primaryText}>
                       {pairing === id ? m(msg("Pairing…")) : m(msg("Pair directly"))}
                     </Text>
                   </Pressable>

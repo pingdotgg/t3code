@@ -182,10 +182,10 @@ function LocalSpeechModel({
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(progress)}
-                className="h-1 overflow-hidden rounded-full bg-muted"
+                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
               >
                 <div
-                  className="h-full bg-primary transition-[width] duration-200"
+                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
                   style={{ width: `${progress}%` }}
                 />
               </div>

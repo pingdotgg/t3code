@@ -7,7 +7,7 @@ import {
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "~/lib/appIcons";
 import {
   type CSSProperties,
@@ -18,7 +18,7 @@ import {
   useState,
 } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   Menu,
@@ -89,7 +89,7 @@ export function describeComposerEffort(
   traits: TraitsSelectionInput | null,
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { suffix: ReactNode; detail: string | null } {
   if (!traits) return { suffix: null, detail: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
@@ -195,11 +195,15 @@ function handleEffortKeyDown(event: KeyboardEvent<HTMLElement>) {
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLElement>("[data-effort-row]:not(:disabled)"),
   );
-  const index = rows.findIndex((row) => row === event.target);
+  const activeElement = event.currentTarget.ownerDocument.activeElement;
+  const index = rows.findIndex((row) => row === activeElement || row === event.target);
   if (index < 0 || rows[index]?.hasAttribute("data-effort-level")) return;
+  const next = rows[index + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
   event.preventDefault();
   event.stopPropagation();
-  rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+  next.focus();
+  next.scrollIntoView({ block: "nearest" });
 }
 
 function EffortOptions(props: { traits: TraitsSelectionInput }) {
@@ -948,7 +952,7 @@ export function ComposerEffortSection(props: { traits: TraitsSelectionInput | nu
 }
 
 const FOOTER_SEGMENT =
-  "flex h-6 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-muted-foreground text-xs font-medium outline-none transition-[background-color,color,box-shadow] duration-150 hover:text-foreground data-checked:bg-card data-checked:text-foreground data-checked:shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex h-6 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-muted-foreground text-xs font-medium outline-none transition-[background-color,color,box-shadow] duration-150 hover:text-foreground data-checked:bg-card data-checked:text-foreground data-checked:shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:data-checked:focus-visible:outline-4 forced-colors:data-checked:focus-visible:outline-double forced-colors:data-checked:focus-visible:-outline-offset-4";
 
 function SpeedSegment(props: {
   checked: boolean;

@@ -6,12 +6,15 @@ import {
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
 import { ComposerEffortSection, describeComposerEffort } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
@@ -212,4 +215,42 @@ it("resets pending slider picks when switching between models", async () => {
   await expect.element(switchedSlider).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(switchedSlider).toHaveAttribute("aria-valuetext", "High");
+});
+
+it("moves between option rows with arrow keys in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <EffortSection />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+    { router: false },
+  );
+
+  const sessionMode = popoutWindow.document.querySelector<HTMLButtonElement>(
+    "[data-effort-row]:not([data-effort-level])",
+  );
+  if (sessionMode === null) throw new Error("expected Session Mode row button");
+  sessionMode.focus();
+  expect(popoutWindow.document.activeElement).toBe(sessionMode);
+
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Speed");
+
+  await press("ArrowUp");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
 });

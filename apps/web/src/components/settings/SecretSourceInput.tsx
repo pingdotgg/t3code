@@ -19,7 +19,7 @@ import {
   RefreshCwIcon,
   TypeIcon,
 } from "~/lib/appIcons";
-import { useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { OnePasswordIcon } from "../Icons";
@@ -244,6 +244,7 @@ export function SecretSourceInput({
   const messages = useMessages();
   const [pendingProvider, setPendingProvider] = useState<SecretProviderId | null>(null);
   const [rejectedReference, setRejectedReference] = useState<string | null>(null);
+  const rejectedReferenceErrorId = useId();
   const secret = typeof value === "string" ? undefined : value;
   const input = { ...rest, value: typeof value === "string" ? value : "" };
   const provider = pendingProvider ?? secret?.provider ?? null;
@@ -309,6 +310,14 @@ export function SecretSourceInput({
             spellCheck={false}
             aria-label={gt`${{ label }} reference`}
             aria-invalid={rejectedReference !== null}
+            aria-describedby={
+              [
+                input["aria-describedby"],
+                rejectedReference !== null ? rejectedReferenceErrorId : null,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
           />
           {environmentId !== undefined &&
           secret !== undefined &&
@@ -323,7 +332,7 @@ export function SecretSourceInput({
           ) : null}
         </div>
         {rejectedReference !== null ? (
-          <p className="text-2xs text-destructive">
+          <p id={rejectedReferenceErrorId} role="alert" className="text-2xs text-destructive">
             {definition
               ? invalidSecretReferenceText(definition.invalidReferenceMessage, messages)
               : gt`Enter a valid secret reference.`}

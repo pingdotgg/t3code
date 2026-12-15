@@ -40,6 +40,8 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
 
+Turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
+
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile.
@@ -50,4 +52,4 @@ Open **Settings → Providers** and click **Update now** on individual providers
 - **Version mismatch**: Update whichever side (app or server) the connection notice names.
 - **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the T3 home directory.
 - **macOS Alpha → Beta**: Open `/Applications/Zero (Beta).app` manually and re-pin it to the Dock.
-- **Desktop won't start**: Use the recovery window's **Update** button, install the linked last-working version, or **Copy details** for a bug report.
+- **Desktop won't start?** If the recovery window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Select **Update** if available or **Copy details** for a bug report.

@@ -11,7 +11,6 @@ import { type LimitPace, type ResetCreditChoice } from "@t3tools/shared/usageLim
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "~/lib/appIcons";
 import { msg, T, useMessages } from "gt-react";
 import { useLayoutEffect, useState } from "react";
-
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";

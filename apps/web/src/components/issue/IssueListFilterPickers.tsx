@@ -26,6 +26,7 @@ import {
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
+import { textDirection } from "~/textDirection";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -194,7 +195,9 @@ function ProjectChoices(props: {
           >
             <span className="flex min-w-0 items-center gap-2">
               <ProjectFavicon project={project} className="size-3.5" />
-              <span className="min-w-0 flex-1 truncate">{project.title}</span>
+              <span className="min-w-0 flex-1 truncate" dir={textDirection(project.title)}>
+                {project.title}
+              </span>
             </span>
           </MenuCheckboxItem>
         );

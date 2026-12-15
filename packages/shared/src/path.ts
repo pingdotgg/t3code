@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 function trimTrailingPathSeparators(value: string): string {
-  if (value.length === 0 || isRootPath(value)) {
+  if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
   const trimmed = value.startsWith("/")
@@ -63,6 +63,15 @@ export function normalizeProjectPathForComparison(value: string): string {
     return normalized.replaceAll("/", "\\").toLowerCase();
   }
   return normalized;
+}
+
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
+export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  const rootKey = normalizeProjectPathForComparison(root);
+  const targetKey = normalizeProjectPathForComparison(target);
+  if (targetKey === rootKey) return true;
+  const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
+  return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
 
 export function normalizeFileMetadataPath(value: string): string {
@@ -117,6 +126,7 @@ export function foldLatinDiacritics(text: string): string {
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldSearchText(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")

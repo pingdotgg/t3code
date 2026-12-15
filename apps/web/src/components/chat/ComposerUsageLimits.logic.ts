@@ -18,9 +18,9 @@ import {
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { providerClients } from "../settings/providerDriverMeta";
 import { composerVisibleUsageWindows, formatShortWindowLabel } from "./ComposerStatusMetrics.logic";
 
@@ -128,7 +128,7 @@ export function resolveWindowBarPresentation(
 export function formatCompactResetDuration(
   window: ServerProviderUsageWindow,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -288,7 +288,7 @@ export function resolveComposerUsagePopoverModel(input: {
   readonly resolve?: MessageResolver;
 }): ComposerUsagePopoverModel {
   const { report, providers, sources, now } = input;
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const [first] = report.accounts;
   if (!first) return { kind: "empty" };
 

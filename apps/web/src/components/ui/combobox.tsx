@@ -128,6 +128,8 @@ function ComboboxSearchInput({
           className="pointer-events-none absolute top-1/2 left-0 size-4 shrink-0 -translate-y-1/2 text-muted-foreground/70 transition-colors group-focus-within/search:text-foreground"
         />
         <ComboboxInput
+          // The wrapping label has no text, so without this the field has no accessible name.
+          aria-label={props.placeholder}
           {...props}
           className={cn(
             "flex w-full [&_input]:h-6.5 [&_input]:ps-5.5 [&_input]:font-sans [&_input]:leading-6.5",
@@ -238,6 +240,7 @@ function ComboboxItem({
         selectedFill === "primary" &&
           "data-selected:bg-primary/[0.09] [&[data-highlighted][data-selected]]:bg-primary/[0.13]",
         className,
+        "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_*]:bg-transparent! forced-colors:data-highlighted:[&_*]:border-[ButtonText]!",
       )}
       data-slot="combobox-item"
       {...props}
@@ -285,10 +288,17 @@ function ComboboxList({
 }
 
 /** Omits ScrollArea when an external virtualizer owns scrolling. */
-function ComboboxListVirtualized({ className, ...props }: ComboboxPrimitive.List.Props) {
+function ComboboxListVirtualized({
+  className,
+  flush = false,
+  ...props
+}: ComboboxPrimitive.List.Props & {
+  /** Lets the inner virtualizer own list padding and scrollbar gutters directly. */
+  flush?: boolean;
+}) {
   return (
     <ComboboxPrimitive.List
-      className={cn("size-full min-w-0 not-empty:px-1 not-empty:py-1", className)}
+      className={cn("size-full min-w-0", !flush && "not-empty:px-1 not-empty:py-1", className)}
       data-slot="combobox-list"
       {...props}
     />

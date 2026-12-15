@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
 import type {
   ProviderInstanceId,
   ServerProvider,
@@ -22,6 +21,7 @@ export function useUsageLimitsPanel(input: {
 }) {
   const { threadKey, panelKey, providerInstanceId, model, providerDriver, providers, sources } =
     input;
+  const messages = useMessages();
   const [panel, setPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -52,7 +52,7 @@ export function useUsageLimitsPanel(input: {
     setPanel(null);
     toastManager.add({
       type: "info",
-      title: m(msg("Usage limits are unavailable for this provider")),
+      title: messages(msg("Usage limits are unavailable for this provider")),
     });
     return false;
   });

@@ -17,7 +17,7 @@ All fx instances on a machine share that machine's fx login.
 
 ## Backends, models, skills, and MCP
 
-- **Backends**: fx supports Vercel AI Gateway, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends show their login command (e.g. `fx login grok`).
+- **Backends**: fx supports Vercel AI Gateway, Google, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends show their login command (e.g. `fx login grok`).
 - **Default model & effort**: **Default** uses fx's configured default for that project folder. **Effort** defaults to Medium.
 - **Skills & MCP**: Type `$` to invoke skills discovered by fx (case-insensitive deduplication; type exact case if two skills differ only in casing). MCP servers load from `~/.fx/mcp.json`.
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Vite's Connect middleware and its signing key run outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite's Connect middleware and its signing key run outside the Effect runtime.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";

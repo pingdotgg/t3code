@@ -20,7 +20,7 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
-  return { ...gt, useMessages: () => gt.mFallback };
+  return { ...gt, useMessages: () => gt.mSource };
 });
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
@@ -93,9 +93,20 @@ describe("useFileContextMenu", () => {
       "open-with",
     ]);
     await menu.activate("open", BASE_TARGET);
-    expect(state.openInEditor).toHaveBeenCalledWith({
-      environmentId: BASE_TARGET.environmentId,
-      input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
-    });
+    await menu.activate("editor:cursor", { ...BASE_TARGET, filePath: "report.txt:12" });
+    expect(state.openInEditor.mock.calls).toEqual([
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager", position: {} },
+        },
+      ],
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/report.txt:12", editor: "cursor", position: {} },
+        },
+      ],
+    ]);
   });
 });

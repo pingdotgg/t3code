@@ -2,28 +2,22 @@ import "~/index.css";
 
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { EnvironmentId, ThreadId, type ThreadContextBreakdown } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { ThreadDetailsContext } from "./ThreadDetailsContext";
 
-const state = vi.hoisted(() => ({
-  breakdown: null as ThreadContextBreakdown | null,
-}));
-
-vi.mock(import("~/state/query"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironmentQuery: ((atom: unknown) => ({
-    data: atom === null ? null : { breakdown: state.breakdown },
-    dataUpdatedAt: 0,
-    error: null,
-    failure: null,
-    isPending: false,
-    isSuccess: atom !== null,
-    refresh: () => {},
-  })) as never,
-}));
+function stubContextBreakdown(breakdown: ThreadContextBreakdown | null) {
+  const atom = Atom.make(AsyncResult.success({ breakdown }));
+  return vi
+    .spyOn(orchestrationEnvironment, "threadContextBreakdown")
+    .mockReturnValue(
+      atom as unknown as ReturnType<typeof orchestrationEnvironment.threadContextBreakdown>,
+    );
+}
 
 function makeUsage(overrides: Partial<ContextWindowSnapshot> = {}): ContextWindowSnapshot {
   return {
@@ -56,7 +50,7 @@ const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("thread-context-test");
 
 it("renders breakdown rows, toggles collapse, runs Compact now, and opens Details dialog", async () => {
-  state.breakdown = {
+  using _breakdown = stubContextBreakdown({
     source: "provider",
     usedTokens: 18_000,
     maxTokens: 1_000_000,
@@ -71,7 +65,7 @@ it("renders breakdown rows, toggles collapse, runs Compact now, and opens Detail
       { name: "read_file", tokens: 6_000, group: "mcp_tools", secondary: "fs" },
     ],
     updatedAt: "2026-12-09T00:00:00.000Z",
-  };
+  });
   const onCompact = vi.fn();
 
   await using screen = await render(
@@ -110,7 +104,7 @@ it("renders breakdown rows, toggles collapse, runs Compact now, and opens Detail
 });
 
 it("disables Compact now when compactDisabled is true", async () => {
-  state.breakdown = null;
+  using _breakdown = stubContextBreakdown(null);
 
   await using screen = await render(
     <ThreadDetailsContext

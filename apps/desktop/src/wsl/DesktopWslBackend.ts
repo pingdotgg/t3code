@@ -69,9 +69,7 @@ export const layer = Layer.effect(
     const reconcileMutex = yield* Semaphore.make(1);
 
     const preflightErrorRef = yield* Ref.make(Option.none<string>());
-    const ownershipRefusedRef = yield* Ref.make(
-      Option.none<DesktopBackendPool.BackendInstanceId>(),
-    );
+    const refusedInstanceRef = yield* Ref.make(Option.none<DesktopBackendPool.BackendInstanceId>());
 
     const findExistingWslInstance = pool.list.pipe(
       Effect.map((instances) => instances.find((instance) => isWslInstanceId(instance.id))),
@@ -115,6 +113,10 @@ export const layer = Layer.effect(
         distro: input.distro ?? null,
       });
 
+      const recordRefusal = (reason: string) =>
+        Ref.set(refusedInstanceRef, Option.some(targetId)).pipe(
+          Effect.andThen(Ref.set(preflightErrorRef, Option.some(reason))),
+        );
       const instance = yield* pool
         .register({
           id: targetId,
@@ -122,19 +124,14 @@ export const layer = Layer.effect(
           configResolve: configuration.resolveWsl({ port: allocatedPort, distro: input.distro }),
           onPreflightFailed: (failure) =>
             Ref.set(preflightErrorRef, Option.some(failure.reason)).pipe(Effect.as(false)),
+          onStartupFailure: (failure) =>
+            failure.kind === "incompatible-database" ? recordRefusal(failure.reason) : Effect.void,
           onStateDirOwned: () =>
-            Ref.set(ownershipRefusedRef, Option.some(targetId)).pipe(
-              Effect.andThen(
-                Ref.set(
-                  preflightErrorRef,
-                  Option.some(
-                    "Another Zero server is using this distro's Zero home, or an older background service is set up for it. Stop that server or pair with it, or try `zero update` in the distro. If the older launcher cannot update, run `zero service uninstall` and optionally reinstall with `zero service install` from a current CLI in the distro. If `zero` is missing or outdated, reinstall it from Zero Releases or with `install.sh`, and pass `--base-dir` with the service's Zero home to each command.",
-                  ),
-                ),
-              ),
+            recordRefusal(
+              "Another Zero server is using this distro's Zero home, or an older background service is set up for it. Stop that server or pair with it, or try `zero update` in the distro. If the older launcher cannot update, run `zero service uninstall` and optionally reinstall with `zero service install` from a current CLI in the distro. If `zero` is missing or outdated, reinstall it from Zero Releases or with `install.sh`, and pass `--base-dir` with the service's Zero home to each command.",
             ),
           onReady: () =>
-            Ref.set(ownershipRefusedRef, Option.none()).pipe(
+            Ref.set(refusedInstanceRef, Option.none()).pipe(
               Effect.andThen(Ref.set(preflightErrorRef, Option.none())),
             ),
         })
@@ -180,7 +177,7 @@ export const layer = Layer.effect(
         const isIdle =
           !snapshot.ready && Option.isNone(snapshot.activePid) && !snapshot.restartScheduled;
         if (isIdle) {
-          const refused = yield* Ref.get(ownershipRefusedRef);
+          const refused = yield* Ref.get(refusedInstanceRef);
           if (Option.isSome(refused) && refused.value === existingInstance.id) return;
           yield* logWslBackendInfo("retrying idle WSL backend", { id: existingInstance.id });
           yield* Ref.set(preflightErrorRef, Option.none());
@@ -190,7 +187,7 @@ export const layer = Layer.effect(
       }
 
       yield* Ref.set(preflightErrorRef, Option.none());
-      yield* Ref.set(ownershipRefusedRef, Option.none());
+      yield* Ref.set(refusedInstanceRef, Option.none());
 
       if (Option.isSome(existingId)) {
         yield* logWslBackendInfo("tearing down WSL backend", { id: existingId.value });

@@ -1,7 +1,7 @@
 import { ISSUE_LIST_MAX_EXCLUDED_PROJECTS, type EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
@@ -104,7 +104,7 @@ export function buildSidebarIssuesSearch(input: {
 
 export function resolveProjectScopeTriggerLabel(
   scopedProjectGroups: ReadonlyArray<Pick<SidebarProjectSnapshot, "displayName">>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (scopedProjectGroups.length === 0) return resolve(msg("All projects"));
   if (scopedProjectGroups.length === 1) return scopedProjectGroups[0]!.displayName;

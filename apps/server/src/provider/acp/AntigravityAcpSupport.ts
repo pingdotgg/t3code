@@ -60,7 +60,11 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
+  /** Client MCP servers whose tools the model sees directly instead of via `call_mcp_tool`. */
+  readonly eagerMcpServers?: ReadonlyArray<string>;
   readonly authMethod?: AntigravityAuthMethod;
+  /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
+  readonly profileMcpNames?: ReadonlyArray<string>;
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
@@ -80,6 +84,8 @@ function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<numbe
 export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
+// `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
+const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -108,10 +114,20 @@ export const antigravityAppendsSystemPrompt = (
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
+  eagerMcpServers: ReadonlyArray<string> = [],
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
-  return systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
-    ? { antigravity: { systemPrompt: { append: systemPromptAppend } } }
-    : undefined;
+  const version = parseAntigravityVersion(initializeResult.agentInfo?.version);
+  const antigravity = {
+    ...(systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+      ? { systemPrompt: { append: systemPromptAppend } }
+      : {}),
+    ...(eagerMcpServers.length > 0 &&
+    version !== undefined &&
+    compareVersions(version, EAGER_MCP_SERVERS_RELEASE) >= 0
+      ? { eagerMcpServers: [...eagerMcpServers] }
+      : {}),
+  };
+  return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
 }
 
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
@@ -121,9 +137,26 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const profileMcpNames = new Set(input.profileMcpNames);
+  const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
+    options: Options,
+  ): Options => {
+    const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
+      servers?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))));
+    return {
+      ...options,
+      ...(options.mcpServers === undefined ? {} : { mcpServers: filter(options.mcpServers) }),
+      ...(options.acpMcpServers === undefined
+        ? {}
+        : { acpMcpServers: filter(options.acpMcpServers) }),
+      ...(options.httpMcpServers === undefined
+        ? {}
+        : { httpMcpServers: filter(options.httpMcpServers) }),
+    };
+  };
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
-      ...input,
+      ...withoutProfileMcp(input),
       authMethodId: input.authMethod ?? "oauth-personal",
       authenticateEagerly: true,
       resumeMethod: "resume",
@@ -132,7 +165,11 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
+        antigravitySessionMeta(
+          initializeResult,
+          input.sessionSystemPromptAppend,
+          input.eagerMcpServers,
+        ),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -155,7 +192,20 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       ),
     ),
   );
-  return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
+  const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+    Effect.provide(context),
+  );
+  if (profileMcpNames.size === 0) return runtime;
+  return {
+    ...runtime,
+    newSession: (options) => runtime.newSession(options && withoutProfileMcp(options)),
+    loadSession: (sessionId, options) =>
+      runtime.loadSession(sessionId, options && withoutProfileMcp(options)),
+    resumeSession: (sessionId, options) =>
+      runtime.resumeSession(sessionId, options && withoutProfileMcp(options)),
+    forkSession: (sessionId, options, meta) =>
+      runtime.forkSession(sessionId, options && withoutProfileMcp(options), meta),
+  };
 });
 
 export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {

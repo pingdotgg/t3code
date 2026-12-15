@@ -10,6 +10,7 @@ export const en = {
       "Zero: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
     homeLabel: "Zero home",
     docs: "Docs",
+    webApp: "Web app",
     download: "Download",
     starsLabel: "Star Zero on GitHub, {stars} stars",
     githubStars: "{stars} GitHub stars",
@@ -88,7 +89,8 @@ export const en = {
     nightly: "Nightly",
     intelNote: "On an Intel Mac? {link}.",
     intelLink: "Download the x64 build",
-    armNote: "On ARM? Download the arm64 {deb} or {appimage}.",
+    linuxNote:
+      "For in-app updates, install the .deb or run the AppImage directly. Extracted copies cannot update themselves.",
     mobile: "Mobile",
     iphoneIpad: "iPhone & iPad",
     terminal: "Terminal",

@@ -15,9 +15,9 @@ import {
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import type { UsageTone } from "./ThreadDetailsUsage";
 import {
@@ -270,7 +270,7 @@ export function resolveComposerLimitWindows(input: {
   readonly timestampFormat: TimestampFormat;
   readonly resolve?: MessageResolver;
 }): readonly ComposerLimitWindowMetric[] {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const resolved = resolveThreadDetailsLimits(
     input.providerInstanceId,
     input.model,

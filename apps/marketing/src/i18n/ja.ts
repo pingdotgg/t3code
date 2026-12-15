@@ -10,6 +10,7 @@ export const ja: Messages = {
       "Zero：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Muse Code、Antigravity に対応。",
     homeLabel: "Zero ホーム",
     docs: "ドキュメント",
+    webApp: "Webアプリ",
     download: "ダウンロード",
     starsLabel: "GitHub で Zero にスターを付ける（{stars} スター）",
     githubStars: "GitHub スター {stars}",
@@ -91,7 +92,8 @@ export const ja: Messages = {
     nightly: "Nightly",
     intelNote: "Intel Mac をお使いですか？　{link}。",
     intelLink: "x64 版をダウンロード",
-    armNote: "ARM をお使いですか？　arm64 版の {deb} または {appimage} をダウンロード。",
+    linuxNote:
+      "アプリ内で更新するには、.deb をインストールするか、AppImage を直接実行してください。展開したコピーはアプリ内で更新できません。",
     mobile: "モバイル",
     iphoneIpad: "iPhone と iPad",
     terminal: "ターミナル",

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type {
@@ -12,6 +13,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -21,6 +23,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -262,10 +265,15 @@ function WindowRow(props: {
   readonly now: number;
 }) {
   const { window, now } = props;
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
   const remaining = remainingPercent(window);
-  const tick = paceTickFraction(paceRemainingPercent(window, now));
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
+  const timeLeft = paceRemainingPercent(window, now);
+  const tick = paceTickFraction(
+    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+  );
   const pace = paceOf(window, now);
   const resetsCompact = resetLabels(window, now, m)?.compact;
   const fill = remaining <= 10 ? theme.danger : remaining <= 25 ? theme.warning : props.color;
@@ -294,7 +302,7 @@ function WindowRow(props: {
           <PaceBadge remaining={remaining} pace={pace} />
         </View>
         <Text fontSize={13} fontWeight="semibold" color={valueColor}>
-          {m(msg`${{ remaining }}% left`)}
+          {showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ remaining }}% left`)}
         </Text>
       </View>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -303,8 +311,8 @@ function WindowRow(props: {
             layout={{ height: 5, flexDirection: "row", overflow: "hidden" }}
             style={{ background: theme.subtle, cornerRadius: 3 }}
           >
-            <View layout={{ flex: remaining }} style={{ background: fill, cornerRadius: 3 }} />
-            <View layout={{ flex: 100 - remaining }} />
+            <View layout={{ flex: displayed }} style={{ background: fill, cornerRadius: 3 }} />
+            <View layout={{ flex: 100 - displayed }} />
           </View>
           {tick === null ? null : (
             <View

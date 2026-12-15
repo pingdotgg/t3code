@@ -148,6 +148,7 @@ export const ChartNoAxesColumnIcon = desktopIcon(
   "chart-no-axes-column",
 );
 export const CheckCircle2Icon = desktopIcon(glyph.CircleCheckIcon, "circle-check");
+export const CheckCheckIcon = desktopIcon(glyph.TickDouble02Icon, "check-check");
 export const CheckIcon = desktopIcon(glyph.CheckIcon, "check");
 export const ChevronDownIcon = desktopIcon(glyph.ChevronDownIcon, "chevron-down");
 export const ChevronLeftIcon = desktopIcon(glyph.ChevronLeftIcon, "chevron-left");
@@ -176,6 +177,7 @@ export const ClockAlertIcon = desktopIcon(glyph.ClockAlertIcon, "clock-alert");
 export const ClockIcon = desktopIcon(glyph.Clock01Icon, "clock");
 export const CloudDownloadIcon = desktopIcon(glyph.CloudDownloadIcon, "cloud-download");
 export const CloudIcon = desktopIcon(glyph.CloudIcon, "cloud");
+export const CloudOffIcon = desktopIcon(glyph.CloudOffIcon, "cloud-off");
 export const CloudUploadIcon = desktopIcon(glyph.CloudUploadIcon, "cloud-upload");
 export const Code2Icon = desktopIcon(glyph.CodeXmlIcon, "code-xml");
 export const CodeIcon = desktopIcon(glyph.CodeIcon, "code");
@@ -202,6 +204,10 @@ export const FileTextIcon = desktopIcon(glyph.FileTextIcon, "file-text");
 export const FileXIcon = desktopIcon(glyph.FileXIcon, "file-x");
 export const FilesIcon = desktopIcon(glyph.Files01Icon, "files");
 export const FilmIcon = desktopIcon(glyph.Film01Icon, "film");
+export const FingerprintPatternIcon = desktopIcon(
+  glyph.FingerprintPatternIcon,
+  "fingerprint-pattern",
+);
 export const FlaskConicalIcon = desktopIcon(glyph.FlaskConicalIcon, "flask-conical");
 export const FlaskConicalOffIcon = desktopIcon(glyph.FlaskConicalOffIcon, "flask-conical-off");
 export const FoldVerticalIcon = desktopIcon(glyph.FoldVerticalIcon, "fold-vertical");
@@ -372,6 +378,10 @@ export const SlidersHorizontalIcon = desktopIcon(glyph.SlidersHorizontalIcon, "s
 export const SmartphoneIcon = desktopIcon(glyph.SmartphoneIcon, "smartphone");
 export const SmilePlusIcon = desktopIcon(glyph.SmilePlusIcon, "smile-plus");
 export const SnapShotIcon = desktopIcon(glyph.ScanImageIcon, "snap-shot");
+export const SquareArrowDownLeftIcon = desktopIcon(
+  glyph.SquareArrowDownLeftIcon,
+  "square-arrow-down-left",
+);
 export const SquareArrowOutUpRightIcon = desktopIcon(
   glyph.SquareArrowOutUpRightIcon,
   "square-arrow-out-up-right",

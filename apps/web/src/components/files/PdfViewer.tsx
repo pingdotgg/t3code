@@ -12,8 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { msg, useGT, plural, part } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "~/lib/appIcons";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -88,6 +87,8 @@ function PdfPage(props: {
   onPageLink: (index: number) => void;
   onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -171,7 +172,10 @@ function PdfPage(props: {
       await Promise.all([shown, layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
       if (!cancelled)
-        onError(thrownErrorMessage(cause, m) ?? m(msg("This PDF page could not render.")));
+        onError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("This PDF page could not render.")),
+        );
     });
     return () => {
       cancelled = true;
@@ -186,6 +190,11 @@ function PdfPage(props: {
   useEffect(() => {
     const node = text.current;
     if (!node) return;
+    if (!props.query.trim()) {
+      for (const hit of node.querySelectorAll(".pdf-find-match"))
+        hit.classList.remove("pdf-find-match");
+      return;
+    }
     const mark = () => {
       const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
       const hits = pdfFindMatchRuns(
@@ -267,6 +276,8 @@ export default function PdfViewer(props: {
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [savedPosition] = useState(() =>
@@ -305,7 +316,24 @@ export default function PdfViewer(props: {
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
-  const zoomAnchor = useRef<{ page: number; offset: number; width: number } | null>(null);
+  const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
+  const zoomAnchor = useRef<{
+    page: number;
+    offset: number;
+    width: number;
+    zoom: number | null;
+    // A pinch keeps the page point under the pointer; x and y are on the page at `width`.
+    point: { clientX: number; clientY: number; time: number; x: number; y: number } | undefined;
+  } | null>(null);
+  const lastPinch = useRef<{
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+    page: number;
+    width: number;
+    time: number;
+  } | null>(null);
   const initialPage = initialView.page;
   const ready = pdf !== null && error === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Focus the Find input once it mounts.
@@ -327,7 +355,7 @@ export default function PdfViewer(props: {
     let task: ReturnType<typeof openPdf> | undefined;
     const startTimeout = () =>
       setTimeout(() => {
-        setError(m(msg("This PDF took too long to load. Try again.")));
+        setError(readMessages()(msg("This PDF took too long to load. Try again.")));
         controller.abort();
         void task?.destroy();
       }, 30_000);
@@ -353,7 +381,9 @@ export default function PdfViewer(props: {
         const document = await task.promise;
         if (document.numPages > MAX_PAGES)
           throw new Error(
-            m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
+            readMessages()(
+              msg("Preview limited to 2,000 pages. Save this PDF to read it in full."),
+            ),
           );
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
         const sizes = await Promise.all(
@@ -377,7 +407,9 @@ export default function PdfViewer(props: {
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
-          setError(previewErrorText(cause, m(msg("Unable to open PDF."))));
+          setError(
+            previewErrorText(cause, readMessages()(msg("Unable to open PDF.")), readMessages()),
+          );
         }
       })
       .finally(() => clearTimeout(timeout));
@@ -468,14 +500,89 @@ export default function PdfViewer(props: {
     if (atLimit) scroll.current?.focus({ preventScroll: true });
     showPage(next);
   };
-  const changeZoom = (value: number | null) => {
+  const pageLeft = (pageWidthPx: number) => Math.max(16, (viewport.width - pageWidthPx) / 2);
+  const changeZoom = (value: number | null, client?: { x: number; y: number; time: number }) => {
+    const node = scroll.current;
+    const rect = client && node?.getBoundingClientRect();
+    const top = (node?.scrollTop ?? 0) + (rect ? client.y - rect.top : 0);
+    // Scrolling can clamp at an edge, so a pinch that goes on at the same spot keeps its first page point.
+    const last = lastPinch.current;
+    const same =
+      client &&
+      last &&
+      last.clientX === client.x &&
+      last.clientY === client.y &&
+      client.time - last.time < 500;
+    const page = same ? last.page : rect ? currentPdfPage(offsets, ratios.length, top) : current;
     zoomAnchor.current = {
-      page: current,
-      offset: (scroll.current?.scrollTop ?? 0) - (offsets[current]! - 16),
+      page,
+      offset: top - (offsets[page]! - 16),
       width,
+      zoom: value,
+      point: rect && {
+        clientX: client.x,
+        clientY: client.y,
+        time: client.time,
+        x: same
+          ? (last.x * width) / last.width
+          : node!.scrollLeft + client.x - rect.left - pageLeft(width),
+        y: same ? (last.y * width) / last.width : top - offsets[page]!,
+      },
     };
     setZoom(value);
   };
+  const zoomBy = (factor: number, clientX: number, clientY: number, time: number) => {
+    const node = scroll.current;
+    if (!pdf || !node) return;
+    // Several pinch events can arrive before React commits the previous zoom.
+    const pending = zoomAnchor.current;
+    const from = pending?.zoom ?? scale;
+    const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * factor));
+    if (next === from) return;
+    if (pending) {
+      pending.zoom = next;
+      setZoom(next);
+      return;
+    }
+    changeZoom(next, { x: clientX, y: clientY, time });
+  };
+  const wheelZoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey || !pdf) return;
+    event.preventDefault();
+    const delta = Math.max(-25, Math.min(25, event.deltaY));
+    zoomBy(Math.exp(-delta / 100), event.clientX, event.clientY, event.timeStamp);
+  });
+  // Safari reports a trackpad pinch as gesture events with a cumulative scale instead of a ctrl wheel.
+  const gestureScale = useRef(1);
+  const gestureZoom = useEffectEvent((event: Event) => {
+    if (!pdf) return;
+    event.preventDefault();
+    const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number };
+    const next = gesture.scale;
+    if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
+    if (event.type === "gesturestart") {
+      gestureScale.current = next;
+      return;
+    }
+    const factor = next / gestureScale.current;
+    gestureScale.current = next;
+    zoomBy(factor, gesture.clientX ?? 0, gesture.clientY ?? 0, event.timeStamp);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
+  useEffect(() => {
+    const node = scroll.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => wheelZoom(event);
+    const onGesture = (event: Event) => gestureZoom(event);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    node.addEventListener("gesturestart", onGesture, { passive: false });
+    node.addEventListener("gesturechange", onGesture, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", onWheel);
+      node.removeEventListener("gesturestart", onGesture);
+      node.removeEventListener("gesturechange", onGesture);
+    };
+  }, []);
   const stepZoom = (direction: -1 | 1) => {
     const next = stepPdfZoom(scale, direction);
     const atLimit = direction < 0 ? next <= PDF_MIN_ZOOM : next >= PDF_MAX_ZOOM;
@@ -489,9 +596,22 @@ export default function PdfViewer(props: {
     const node = scroll.current;
     if (!node || !pdf) return;
     if (anchor && anchor.width !== width) {
-      node.scrollTo({
-        top: offsets[anchor.page]! - 16 + (anchor.offset * width) / anchor.width,
-      });
+      const point = anchor.point;
+      const ratio = width / anchor.width;
+      lastPinch.current = point ? { ...point, page: anchor.page, width: anchor.width } : null;
+      // The region can move while zooming (the toolbar label changes), so measure it again.
+      const rect = node.getBoundingClientRect();
+      node.scrollTo(
+        point
+          ? {
+              top: offsets[anchor.page]! + point.y * ratio - (point.clientY - rect.top),
+              left: pageLeft(width) + point.x * ratio - (point.clientX - rect.left),
+            }
+          : { top: offsets[anchor.page]! - 16 + anchor.offset * ratio },
+      );
+      // A parent re-render from onViewChange can land before the scroll event; without this it reads
+      // the old width as a resize and moves back to the old top.
+      setScrolled({ top: node.scrollTop, width, pdf });
     } else if (resized) node.scrollTo({ top: scrollTop });
     saveView(node, anchor !== null);
   });
@@ -503,6 +623,7 @@ export default function PdfViewer(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
     if (!pdf || !query.trim()) {
+      findText.current = null;
       // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
       setFinding(false);
       return;
@@ -514,6 +635,8 @@ export default function PdfViewer(props: {
       setMatches([]);
       setMatch(0);
       void (async () => {
+        if (findText.current?.pdf !== pdf) findText.current = { pdf, pages: [] };
+        const { pages } = findText.current;
         const found: number[] = [];
         const sizes: number[] = [];
         let size = 0;
@@ -521,14 +644,17 @@ export default function PdfViewer(props: {
           const page = await pdf.getPage(index + 1);
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
-          const content = await page.getTextContent();
           if (cancelled) return;
-          const text = pdfPageText(content.items);
+          const text = pages[index] ?? pdfPageText((await page.getTextContent()).items);
+          if (cancelled) return;
           size += text.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
-              m(msg("This PDF has too much text to search. Save it to search in another app.")),
+              readMessages()(
+                msg("This PDF has too much text to search. Save it to search in another app."),
+              ),
             );
+          pages[index] = text;
           if (!pdfFindIncludes(text, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
@@ -542,7 +668,10 @@ export default function PdfViewer(props: {
       })()
         .catch((cause: unknown) => {
           if (!cancelled)
-            setFindError(thrownErrorMessage(cause, m) ?? m(msg("Could not search this PDF.")));
+            setFindError(
+              thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not search this PDF.")),
+            );
         })
         .finally(() => {
           if (!cancelled) setFinding(false);

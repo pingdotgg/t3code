@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - Test seeds real SQLite fixture files on disk.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Test seeds real SQLite fixture files on disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Test seeds real SQLite fixture files on disk.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";

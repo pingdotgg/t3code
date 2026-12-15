@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Uses node:sqlite read-only backup so live T3 Code databases are snapshotted without writing to ~/.t3.
 import * as NodeSqlite from "node:sqlite";
 
 import {

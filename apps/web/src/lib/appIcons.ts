@@ -44,6 +44,7 @@ const CameraIcon = desktopIcons?.CameraIcon ?? web.CameraIcon;
 export const ChartNoAxesColumnIcon =
   desktopIcons?.ChartNoAxesColumnIcon ?? web.ChartNoAxesColumnIcon;
 export const CheckIcon = desktopIcons?.CheckIcon ?? web.CheckIcon;
+export const CheckCheckIcon = desktopIcons?.CheckCheckIcon ?? web.CheckCheckIcon;
 export const CheckCircle2Icon = desktopIcons?.CheckCircle2Icon ?? web.CheckCircle2Icon;
 export const ChevronDownIcon = desktopIcons?.ChevronDownIcon ?? web.ChevronDownIcon;
 export const ChevronLeftIcon = desktopIcons?.ChevronLeftIcon ?? web.ChevronLeftIcon;
@@ -70,6 +71,7 @@ export const ClockAlertIcon = desktopIcons?.ClockAlertIcon ?? web.ClockAlertIcon
 export const ClockIcon = desktopIcons?.ClockIcon ?? web.ClockIcon;
 export const CloudDownloadIcon = desktopIcons?.CloudDownloadIcon ?? web.CloudDownloadIcon;
 export const CloudIcon = desktopIcons?.CloudIcon ?? web.CloudIcon;
+export const CloudOffIcon = desktopIcons?.CloudOffIcon ?? web.CloudOffIcon;
 export const CloudUploadIcon = desktopIcons?.CloudUploadIcon ?? web.CloudUploadIcon;
 export const Code2Icon = desktopIcons?.Code2Icon ?? web.Code2Icon;
 export const CodeIcon = desktopIcons?.CodeIcon ?? web.CodeIcon;
@@ -94,6 +96,8 @@ export const FileSpreadsheetIcon = desktopIcons?.FileSpreadsheetIcon ?? web.File
 export const FileTextIcon = desktopIcons?.FileTextIcon ?? web.FileTextIcon;
 const FilesIcon = desktopIcons?.FilesIcon ?? web.FilesIcon;
 export const FilmIcon = desktopIcons?.FilmIcon ?? web.FilmIcon;
+export const FingerprintPatternIcon =
+  desktopIcons?.FingerprintPatternIcon ?? web.FingerprintPatternIcon;
 export const FlaskConicalIcon = desktopIcons?.FlaskConicalIcon ?? web.FlaskConicalIcon;
 export const FlaskConicalOffIcon = desktopIcons?.FlaskConicalOffIcon ?? web.FlaskConicalOffIcon;
 export const FoldVerticalIcon = desktopIcons?.FoldVerticalIcon ?? web.FoldVerticalIcon;
@@ -233,6 +237,8 @@ export const SlidersHorizontalIcon =
 export const SmartphoneIcon = desktopIcons?.SmartphoneIcon ?? web.SmartphoneIcon;
 export const SmilePlusIcon = desktopIcons?.SmilePlusIcon ?? web.SmilePlusIcon;
 export const SquareIcon = desktopIcons?.SquareIcon ?? web.SquareIcon;
+export const SquareArrowDownLeftIcon =
+  desktopIcons?.SquareArrowDownLeftIcon ?? web.SquareArrowDownLeftIcon;
 export const SquareArrowOutUpRightIcon =
   desktopIcons?.SquareArrowOutUpRightIcon ?? web.SquareArrowOutUpRightIcon;
 export const SquareDashedIcon = desktopIcons?.SquareDashedIcon ?? web.SquareDashedIcon;

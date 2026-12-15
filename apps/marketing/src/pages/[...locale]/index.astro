@@ -54,6 +54,7 @@ const t = messagesFor(locale).home;
         <a
           id="download-btn"
           href={RELEASES_URL}
+          data-linux-href={localizedHref(locale, "/download")}
           class="btn btn-primary btn-lg"
           data-label-mac={t.downloadForMac}
           data-label-win={t.downloadForWindows}
@@ -283,10 +284,6 @@ const t = messagesFor(locale).home;
     if (platform.os === "mac") {
       return assets.find((a) => a.name.endsWith("-arm64.dmg"))?.browser_download_url ?? null;
     }
-    if (platform.os === "linux") {
-      const suffix = platform.arch === "arm64" ? "-arm64.AppImage" : "-x86_64.AppImage";
-      return assets.find((a) => a.name.endsWith(suffix))?.browser_download_url ?? null;
-    }
     return null;
   }
 
@@ -306,6 +303,12 @@ const t = messagesFor(locale).home;
     if (platformLabel && ctaLabel) ctaLabel.textContent = platformLabel;
     if (kbd && platform.os !== "mac") kbd.textContent = "Ctrl ⏎";
 
+    // Linux browsers don't reliably identify the distro. Let users choose .deb or AppImage.
+    if (platform.os === "linux" && btn?.dataset.linuxHref) {
+      btn.href = btn.dataset.linuxHref;
+      if (ctaBtn) ctaBtn.href = btn.dataset.linuxHref;
+      return;
+    }
 
     try {
       const release = await fetchLatestRelease();
@@ -1072,6 +1075,10 @@ const t = messagesFor(locale).home;
     line-height: 1.55;
     letter-spacing: -0.005em;
   }
+  :global([data-platform="linux"]) .cta-actions .btn-ghost {
+    display: none;
+  }
+
   .cta-actions {
     display: flex; gap: 10px;
     justify-content: center; flex-wrap: wrap;

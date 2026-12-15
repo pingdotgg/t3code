@@ -1,5 +1,6 @@
 import {
   isDeliveredProviderTurn,
+  latestProviderTurnForAttempt,
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -59,7 +60,11 @@ export function cancelledTurnItemWork(
               ? ` (id ${nativeId}; resume it with SendMessage to '${nativeId}')`
               : ` (id ${nativeId})`,
         ),
-        id: item.id,
+        // Resuming a native child can give it a new turn item on each restart.
+        id:
+          item.origin === "provider_native" && resumeId !== undefined
+            ? `resume:${item.driver}:${resumeId}`
+            : item.id,
       };
     }
     case "command_execution":
@@ -239,6 +244,31 @@ export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Su
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }
+
+/**
+ * Whether the run before this one on its provider thread failed and T3 interrupted its turn.
+ * Claude records that interrupt as the user rejecting the running tool, so the next turn corrects it.
+ */
+export function previousTurnInterruptedOnFailure(input: {
+  readonly run: Pick<OrchestrationV2Run, "id" | "providerThreadId">;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
+  >;
+}): boolean {
+  const previous = latestStartedRun(
+    input.runs.filter((candidate) => candidate.id !== input.run.id),
+    input.run.providerThreadId,
+  );
+  return (
+    previous?.status === "failed" &&
+    latestProviderTurnForAttempt(input.providerTurns, previous.activeAttemptId)?.status ===
+      "interrupted"
+  );
+}
+
+export const SERVER_FAILURE_INTERRUPT_NOTE =
+  "Note: Zero stopped your previous turn because of a server error, not because of the user. A tool call reported as rejected or interrupted by the user in that turn was cut short by that error; no person asked you to stop.";
 
 type ProviderTurnState = Pick<
   OrchestrationV2ProviderTurn,
@@ -502,7 +532,7 @@ function continuationNote(
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
   let current = source;
-  let work = current.restartCancelledBackgroundWork ?? [];
+  const work = [current.restartCancelledBackgroundWork ?? []];
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
@@ -513,10 +543,10 @@ function continuationNote(
     if (previous === undefined || visited.has(previous.id)) break;
     visited.add(previous.id);
     current = previous;
-    work = mergeRestartCancelledBackgroundWork(current.restartCancelledBackgroundWork ?? [], work);
+    work.push(current.restartCancelledBackgroundWork ?? []);
   }
   return {
-    work,
+    work: mergeRestartCancelledBackgroundWork(...work.reverse()),
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
   };
 }
@@ -621,17 +651,27 @@ export function pendingRestartCancelledBackgroundWork(input: {
 }
 
 export function mergeRestartCancelledBackgroundWork(
-  current: ReadonlyArray<Work>,
-  added: ReadonlyArray<Work>,
+  ...groups: ReadonlyArray<ReadonlyArray<Work>>
 ): ReadonlyArray<Work> {
-  const identity = (entry: Work) => entry.id ?? `${entry.kind}\u0000${entry.label}`;
-  const seen = new Set(current.map(identity));
-  const merged = [...current];
-  for (const entry of added) {
-    const key = identity(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(entry);
+  const identity = ({ kind, id, label }: Work) => {
+    if (id === undefined) return `label:${kind}:${label}`;
+    if (kind !== "subagent") return `work:${id}`;
+    // Older Codex records stored the turn item for "<call id>:<child thread id>".
+    const subagentId = id.replace(
+      /^turn-item:provider:codex:native-item:[^:]+%3A([\w-]+)$/,
+      "resume:codex:$1",
+    );
+    return `subagent:${subagentId}`;
+  };
+  const seen = new Set<string>();
+  const merged: Work[] = [];
+  for (const group of groups) {
+    for (const entry of group) {
+      const key = identity(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(entry);
+    }
   }
   return merged;
 }

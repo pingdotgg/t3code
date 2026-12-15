@@ -7,7 +7,7 @@ import {
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -79,7 +79,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows).toHaveLength(2);
@@ -123,7 +123,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows[0]?.tone).toBe("warning");
@@ -145,7 +145,7 @@ describe("resolveComposerLimitWindows", () => {
         sources: [],
         now,
         timestampFormat: "24-hour",
-        resolve: mFallback,
+        resolve: mSource,
       }),
     ).toEqual([]);
 
@@ -163,7 +163,7 @@ describe("resolveComposerLimitWindows", () => {
         sources: [],
         now,
         timestampFormat: "24-hour",
-        resolve: mFallback,
+        resolve: mSource,
       }),
     ).toEqual([]);
   });
@@ -205,7 +205,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [httpSource],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows).toHaveLength(1);
@@ -254,7 +254,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows).toHaveLength(1);
@@ -303,7 +303,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows).toHaveLength(1);
@@ -352,7 +352,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows).toHaveLength(1);
@@ -438,7 +438,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [httpSource],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows.map((window) => window.shortLabel)).toEqual(["Mo", "Wk"]);
@@ -470,7 +470,7 @@ describe("resolveComposerLimitWindows", () => {
         sources: [],
         now,
         timestampFormat: "24-hour",
-        resolve: mFallback,
+        resolve: mSource,
       });
 
     expect(
@@ -548,7 +548,7 @@ describe("resolveComposerLimitWindows", () => {
       sources: [httpSource],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(windows).toHaveLength(2);
@@ -619,7 +619,7 @@ describe("resolveComposerLimitWindows", () => {
       ],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(crossSource).toMatchObject([
       { shortLabel: "Mo", remainingPercent: 75, fullLabel: "Org A budget", details: ["Org A"] },
@@ -658,7 +658,7 @@ describe("resolveComposerLimitWindows", () => {
       ],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(sameSourceMultiAccount).toMatchObject([
       {
@@ -721,7 +721,7 @@ describe("resolveComposerLimitWindows", () => {
       ],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(cursorOnly).toMatchObject([
       { shortLabel: "Mo", remainingPercent: 80, fullLabel: "Cursor Models" },
@@ -741,7 +741,7 @@ describe("resolveComposerLimitWindows", () => {
       ],
       now,
       timestampFormat: "24-hour",
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(mixed).toMatchObject([
       { shortLabel: "Mo", remainingPercent: 80, fullLabel: "Cursor Models" },
@@ -810,7 +810,7 @@ describe("resolveComposerLimitWindows", () => {
         ],
         now,
         timestampFormat: "24-hour",
-        resolve: mFallback,
+        resolve: mSource,
       });
 
     expect(resolveForPool([{ id: "acct-1", autoUsed: 99.6, apiUsed: 10 }])).toMatchObject([

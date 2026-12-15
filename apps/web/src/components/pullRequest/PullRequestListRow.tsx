@@ -6,6 +6,7 @@ import type {
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -67,21 +68,45 @@ export function PullRequestRowLines({
   signals,
   meta,
   metaClassName,
+  metaStatus,
   updatedAt,
+  layout = "panel",
 }: {
   number: ReactNode;
-  title: ReactNode;
+  title: string;
   status?: ReactNode;
   signals?: ReactNode;
   meta?: ReactNode;
   metaClassName?: string;
+  /** Right of the second line, before the time: what the pull request is waiting on. */
+  metaStatus?: ReactNode;
   updatedAt?: string | null | undefined;
+  /** Page rows read title first with the number after it; narrow panels lead with the number. */
+  layout?: "panel" | "page";
 }) {
+  const page = layout === "page";
   return (
     <span className="min-w-0 flex-1">
-      <span className="flex min-w-0 items-center gap-1.5">
-        {number}
-        <span className="min-w-0 truncate text-sm">{title}</span>
+      <span
+        className={cn(
+          "flex min-w-0 items-center gap-1.5",
+          // A narrow list gives the title its own line or two; the number and signals follow it.
+          page &&
+            "@max-md/issue-list:flex-wrap @max-md/issue-list:gap-y-1 @max-md/pr-list:flex-wrap @max-md/pr-list:gap-y-1",
+        )}
+      >
+        {page ? null : number}
+        <span
+          className={cn(
+            "min-w-0 truncate text-sm",
+            page &&
+              "@max-md/issue-list:w-full @max-md/issue-list:line-clamp-2 @max-md/issue-list:whitespace-normal @max-md/issue-list:wrap-anywhere @max-md/pr-list:w-full @max-md/pr-list:line-clamp-2 @max-md/pr-list:whitespace-normal @max-md/pr-list:wrap-anywhere",
+          )}
+          dir={textDirection(title)}
+        >
+          {title}
+        </span>
+        {page ? number : null}
         {signals ? (
           <span className="flex shrink-0 items-center gap-1 text-2xs">{signals}</span>
         ) : null}
@@ -92,11 +117,21 @@ export function PullRequestRowLines({
       <span
         className={cn(
           "flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground",
+          metaStatus && "@max-md/pr-list:flex-wrap @max-md/pr-list:gap-y-1",
           metaClassName,
         )}
       >
         {meta}
-        {updatedAt ? (
+        {metaStatus ? (
+          <span className="ml-auto flex min-w-0 max-w-3/5 shrink-0 items-center gap-2 pl-2 @max-md/pr-list:ml-0 @max-md/pr-list:max-w-none @max-md/pr-list:basis-full @max-md/pr-list:justify-between @max-md/pr-list:pl-0">
+            {metaStatus}
+            {updatedAt ? (
+              <span className="shrink-0 whitespace-nowrap tabular-nums">
+                <RelativeTime timestamp={updatedAt} />
+              </span>
+            ) : null}
+          </span>
+        ) : updatedAt ? (
           <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
             <RelativeTime timestamp={updatedAt} />
           </span>
@@ -112,6 +147,7 @@ export function WorkspaceTrackerRow({
   title,
   status,
   meta,
+  metaStatus,
   updatedAt,
 }: {
   glyph: ReactNode;
@@ -119,6 +155,7 @@ export function WorkspaceTrackerRow({
   title: string;
   status?: ReactNode;
   meta: ReactNode;
+  metaStatus?: ReactNode;
   updatedAt: string;
 }) {
   return (
@@ -131,6 +168,11 @@ export function WorkspaceTrackerRow({
         <span className="block truncate text-sm font-medium">{title}</span>
         <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground">
           {meta}
+          {metaStatus ? (
+            <span className="ms-auto flex shrink-0 items-center gap-2 font-medium text-foreground">
+              {metaStatus}
+            </span>
+          ) : null}
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-2 text-2xs">
@@ -167,9 +209,10 @@ export function PullRequestRowAuthor({
 export function PullRequestRowBranches({ head, base }: { head: string; base: string }) {
   return (
     <span className="flex min-w-0 items-center gap-1 font-mono">
-      <MiddleTruncate value={head} />
-      <span className="shrink-0">→</span>
-      <MiddleTruncate value={base} className="max-w-[45%] shrink-0" />
+      {/* Cap-aligned so the mono branches sit on the sans author's baseline. */}
+      <MiddleTruncate value={head} variant="cap-aligned" />
+      <span className="shrink-0 [text-box:trim-both_cap_alphabetic]">→</span>
+      <MiddleTruncate value={base} variant="cap-aligned" className="max-w-[45%] shrink-0" />
     </span>
   );
 }

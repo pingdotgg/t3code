@@ -36,8 +36,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   useResourceTelemetry,
@@ -57,6 +57,8 @@ import { toastManager } from "../ui/toast";
 import {
   formatCpuPercent,
   formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
@@ -79,12 +81,6 @@ function formatRate(value: number): string {
   return `${formatBytes(value)}/s`;
 }
 
-function formatDurationMicros(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(2).replace(/\.0+$/, "")} ms`;
-  return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
-}
-
 function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
   if (process.name.trim()) return process.name;
   const firstToken = process.command.trim().split(/\s+/)[0] ?? process.command;
@@ -94,7 +90,7 @@ function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "
 
 function categoryLabel(
   category: ResourceTelemetryProcessCategory,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (category) {
     case "server":
@@ -129,7 +125,7 @@ function categoryDotClass(category: ResourceTelemetryProcessCategory): string {
 
 function ioSemanticsLabel(
   semantics: ResourceTelemetryIoSemantics,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (semantics) {
     case "storage":
@@ -146,7 +142,7 @@ function ioSemanticsLabel(
 function booleanStateLabel(
   value: BackgroundBooleanState,
   labels: { readonly true: string; readonly false: string },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (value === "true") return labels.true;
   if (value === "false") return labels.false;
@@ -870,7 +866,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
-                {(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s
+                {formatDurationSeconds(entry.durationMs / 1_000)}s
               </td>
             </tr>
           ))}
@@ -954,7 +950,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not confirm signal`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Failed to send ${{ signal }}.`,
         });
         return;
@@ -997,7 +993,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not send ${{ signal }}`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Failed to send ${{ signal }}.`,
         });
       })
@@ -1032,7 +1028,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not restart resource monitor`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`The resource monitor retry failed.`,
         });
       })

@@ -1,8 +1,8 @@
 import type { ProviderDriverKind, ProviderOptionDescriptor } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import { msg, T } from "gt-react";
+import { mSource, msg, T } from "gt-react";
 import { desktopIcons, ZapIcon } from "~/lib/appIcons";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { UltrafastIcon as BrowserUltrafastIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 import { ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
@@ -11,7 +11,7 @@ const UltrafastIcon = desktopIcons?.FastForwardIcon ?? BrowserUltrafastIcon;
 
 export function getTraitsSpeedDisplay(
   descriptor: ProviderOptionDescriptor,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { label: string; speedIcon: "fast" | "ultrafast" | null } | null {
   if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
     return {

@@ -6,7 +6,7 @@ import {
   type UsageLimitSourceSnapshot,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -74,7 +74,7 @@ describe("formatCompactResetDuration", () => {
           resetsAt: "2026-10-30T13:42:00.000Z",
         },
         now,
-        mFallback,
+        mSource,
       ),
     ).toBe("1h 42m");
     expect(
@@ -87,7 +87,7 @@ describe("formatCompactResetDuration", () => {
           resetsAt: "2026-10-30T12:00:30.000Z",
         },
         now,
-        mFallback,
+        mSource,
       ),
     ).toBe("<1m");
     expect(
@@ -100,7 +100,7 @@ describe("formatCompactResetDuration", () => {
           resetsAt: "2026-10-30T11:59:00.000Z",
         },
         now,
-        mFallback,
+        mSource,
       ),
     ).toBe("now");
   });
@@ -140,7 +140,7 @@ describe("resolveComposerUsagePopoverModel", () => {
       providers: [],
       sources: [],
       now,
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(model.kind).toBe("single");
@@ -161,7 +161,7 @@ describe("resolveComposerUsagePopoverModel", () => {
       providers: [],
       sources: [],
       now,
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(model).toEqual({ kind: "empty" });
@@ -276,7 +276,7 @@ describe("resolveComposerUsagePopoverModel", () => {
       providers: [workProvider],
       sources: [source],
       now,
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(model?.kind).toBe("multi");
@@ -385,7 +385,7 @@ describe("resolveComposerUsagePopoverModel", () => {
       providers: [],
       sources: [],
       now,
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(apiModel.kind).toBe("multi");
     if (apiModel.kind === "multi") {
@@ -409,7 +409,7 @@ describe("resolveComposerUsagePopoverModel", () => {
       providers: [],
       sources: [],
       now,
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(autoModel.kind).toBe("multi");
     if (autoModel.kind === "multi") {

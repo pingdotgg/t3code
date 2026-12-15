@@ -13,30 +13,24 @@ import {
   type UsageLimitsReport,
 } from "@t3tools/contracts";
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { ComposerStatusMetrics } from "./ComposerStatusMetrics";
 import { ComposerUsageLimitsPopover } from "./ComposerUsageLimits";
 
-const state = vi.hoisted(() => ({
-  breakdown: null as ThreadContextBreakdown | null,
-}));
-
-vi.mock(import("~/state/query"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironmentQuery: ((atom: unknown) => ({
-    data: atom === null ? null : { breakdown: state.breakdown },
-    dataUpdatedAt: 0,
-    error: null,
-    failure: null,
-    isPending: false,
-    isSuccess: atom !== null,
-    refresh: () => {},
-  })) as never,
-}));
+function stubContextBreakdown(breakdown: ThreadContextBreakdown | null) {
+  const atom = Atom.make(AsyncResult.success({ breakdown }));
+  return vi
+    .spyOn(orchestrationEnvironment, "threadContextBreakdown")
+    .mockReturnValue(
+      atom as unknown as ReturnType<typeof orchestrationEnvironment.threadContextBreakdown>,
+    );
+}
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("thread-composer-metrics-test");
@@ -168,7 +162,7 @@ function MetricsWithPopover({
 
 it("renders exact limit, cache, and context metrics and opens the progressive context popover before details dialog", async () => {
   await page.viewport(900, 600);
-  state.breakdown = {
+  using _breakdown = stubContextBreakdown({
     source: "provider",
     usedTokens: 148_000,
     maxTokens: 200_000,
@@ -179,7 +173,7 @@ it("renders exact limit, cache, and context metrics and opens the progressive co
     ],
     details: [{ name: "Base prompt", tokens: 4_000, group: "system_prompt" }],
     updatedAt: "2026-12-09T00:00:00.000Z",
-  };
+  });
   const onOpenUsageLimits = vi.fn();
   const onCompactContext = vi.fn();
 

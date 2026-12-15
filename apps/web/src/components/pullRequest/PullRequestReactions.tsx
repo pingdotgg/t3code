@@ -9,7 +9,6 @@ import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "~/lib/appIcons";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
@@ -74,7 +73,7 @@ export function ReactionBar({
       return { signature: current.signature, values: next };
     });
     if (saved) return;
-    toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
+    toastManager.add({ type: "error", title: messages(msg("The reaction could not be saved")) });
   };
 
   if (shown.length === 0 && !canReact) return null;
@@ -95,7 +94,7 @@ export function ReactionBar({
               className={cn(
                 PILL_CLASS,
                 reaction.viewerHasReacted
-                  ? "border-primary/60 bg-primary/10 text-foreground"
+                  ? "border-primary/60 bg-primary/10 text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "border-border/70 bg-muted/40 text-muted-foreground",
                 canReact ? "hover:border-primary/60" : "cursor-default",
               )}
@@ -138,7 +137,8 @@ export function ReactionBar({
                     aria-label={pullRequestReactionName(content, messages)}
                     className={cn(
                       "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      reacted && "bg-primary/10",
+                      reacted &&
+                        "bg-primary/10 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                     )}
                     onClick={() => {
                       setPickerOpen(false);
