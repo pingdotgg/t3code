@@ -2413,19 +2413,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
-      if (call.joined !== undefined) {
+      const launcher = call.joined;
+      if (launcher !== undefined) {
         const running = threads.get(childId);
-        if (running?.active !== undefined && running.subagent !== undefined) {
+        if (
+          running?.active !== undefined &&
+          running.subagent?.call === launcher &&
+          running.subagent.turns === launcher.run &&
+          isOrchestrationV2WorkActive(launcher.status)
+        ) {
           // The launching call keeps the row and thread title; this call only shares its run.
           call.child = running;
-          call.run = running.subagent.turns;
+          call.run = launcher.run;
           yield* writeRules(running, rootOf(call.state).policy).pipe(
             Effect.timeout(REQUEST_REPLY_TIMEOUT),
             Effect.ignore({ log: true }),
           );
           return;
         }
-        // The child finished before this call reached it, so it starts a new run of its own.
+        // The launcher's run ended before this call reached the child, so the call owns its own run.
         call.joined = undefined;
       }
       const info = announced.get(childId);

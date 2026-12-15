@@ -1655,28 +1655,33 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("gives a call to a child woken after its report a row of its own", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...launchedAndRunning,
-        execOk(CHILD),
-        subagentReport("msg_report_1", "FIRST_OK"),
-        execStart(CHILD),
-        ...callAgain(),
-        execOk(CHILD),
-        execOk(),
-        subagentReport("msg_report_2", "SECOND_OK"),
-      ]);
-      yield* thread.startTurn("hi");
-      yield* harness.awaitEventOf(
-        "subagent.updated",
-        (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
-      );
-      assert.deepEqual(
-        Object.fromEntries(harness.subagents().map((s) => [s.title, [s.status, s.result]])),
-        { Sleep: ["completed", "FIRST_OK"], Again: ["completed", "SECOND_OK"] },
-      );
-    }),
+  it.effect(
+    "gives a call a row of its own when the child starts a new run before it attaches",
+    () =>
+      Effect.gen(function* () {
+        const [started, called, ...attached] = callAgain();
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          started!,
+          called!,
+          execOk(CHILD),
+          execStart(CHILD),
+          ...attached,
+          execOk(CHILD),
+          execOk(),
+          subagentReport("msg_report_1", "FIRST_OK"),
+          subagentReport("msg_report_2", "SECOND_OK"),
+        ]);
+        yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
+        );
+        assert.deepEqual(
+          Object.fromEntries(harness.subagents().map((s) => [s.title, [s.status, s.result]])),
+          { Sleep: ["completed", "FIRST_OK"], Again: ["completed", "SECOND_OK"] },
+        );
+      }),
   );
 
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
