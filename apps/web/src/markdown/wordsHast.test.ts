@@ -65,7 +65,7 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   ],
   [
     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.t3\\shot.png and \\*kept\\*",
-    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and C:\\Users\\me\\.t3\\shot.png and *kept*</p>',
+    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
     '```ts title="a.ts"\nconst a = 1;\n```',
@@ -295,7 +295,8 @@ describe("wordsHast", () => {
     visit(tree);
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
 
-    const withInsight = "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter $z$.";
+    const withInsight =
+      "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter [a/$b.ts](/r/a/$b.ts) and $z$.";
     const mathSlices: string[] = [];
     const visitMath = (node: Root | Element) => {
       for (const child of node.children) {

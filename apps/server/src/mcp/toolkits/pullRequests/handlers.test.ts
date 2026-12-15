@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -248,6 +249,31 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       pullRequestDetail: ({ reference }) =>
         options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
         Effect.die("pullRequests.detail is not mocked"),
+      pullRequestRead: ({ reference, diff }) =>
+        Effect.gen(function* () {
+          const detail = yield* (
+            options.pullRequests?.detail?.({
+              ...reference,
+              allowStale: false,
+            }) ?? Effect.die("pullRequests.detail is not mocked")
+          );
+          const activity = yield* (
+            options.pullRequests?.activity?.(reference, "conversation") ??
+            Effect.die("pullRequests.activity is not mocked")
+          );
+          const diffResult =
+            diff === undefined
+              ? Option.none()
+              : Option.some(
+                  yield* (
+                    options.pullRequests?.diff?.({
+                      ...reference,
+                      ...(diff.cursor === undefined ? {} : { cursor: diff.cursor }),
+                    }) ?? Effect.die("pullRequests.diff is not mocked")
+                  ),
+                );
+          return { detail, activity, diff: diffResult };
+        }),
       ...options.git,
     }),
     Layer.succeed(
@@ -541,6 +567,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           { type: "thread.pull-request.unlink", number: 5 },
         ]);
+      }),
+    );
+
+    it.effect("unlinks a PR named by number alone in the project's repository", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: makeThread([makeLink(5)]) });
+        expect(yield* harness.call("unlink_pull_request", { number: 5 })).toEqual({
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 5,
+          wasLinked: true,
+        });
       }),
     );
 
