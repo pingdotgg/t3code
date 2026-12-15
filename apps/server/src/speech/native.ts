@@ -14,10 +14,12 @@ let threads;
 let vadModel;
 let vad;
 let session;
+let offlineSession;
 let stream;
 let audio;
 let options;
 let nativeStreaming;
+let lowLatency;
 let useVad;
 let scored;
 let revision;
@@ -27,7 +29,8 @@ const warnVad = () => console.warn("Silero silence filtering unavailable; preser
 const resetAsr = () => {
   if (stream) stream.reset();
   if (session) session.dispose();
-  stream = session = undefined;
+  if (offlineSession) offlineSession.dispose();
+  stream = session = offlineSession = undefined;
 };
 const newAudio = (filterSilence) => createSpeechAudio({
   frameSamples: 512, filterSilence, nativeStreaming,
@@ -36,8 +39,20 @@ const newAudio = (filterSilence) => createSpeechAudio({
 const openAsr = async () => {
   if (nativeStreaming) {
     session = model.createSession(threads);
-    stream = await session.stream(options);
+    stream = await session.stream(lowLatency ? { ...options, family: lowLatency } : options);
   }
+};
+const disposeVad = () => {
+  vad?.dispose();
+  vadModel?.dispose();
+  vad = vadModel = undefined;
+};
+const loadVad = async (vadPath) => {
+  if (vadModel) return;
+  vadModel = await speech.TranscribeModel.load(vadPath, { backend: "cpu" });
+  if (vadModel.vadInfo.sampleRate !== 16000 || vadModel.vadInfo.frameSamples !== 512)
+    throw new Error("Unsupported Silero model frames.");
+  vad = vadModel.createVadSession({ nThreads: 1 });
 };
 const begin = async (message, live) => {
   resetAsr();
@@ -50,17 +65,10 @@ const begin = async (message, live) => {
     (!nativeStreaming && !model.supports("long_form")));
   if (useVad) {
     try {
-      if (!vadModel) {
-        vadModel = await speech.TranscribeModel.load(message.vadPath, { backend: "cpu" });
-        if (vadModel.vadInfo.sampleRate !== 16000 || vadModel.vadInfo.frameSamples !== 512)
-          throw new Error("Unsupported Silero model frames.");
-        vad = vadModel.createVadSession({ nThreads: 1 });
-      }
+      await loadVad(message.vadPath);
       await vad.streamReset();
     } catch {
-      vad?.dispose();
-      vadModel?.dispose();
-      vad = vadModel = undefined;
+      disposeVad();
       useVad = false;
       warnVad();
     }
@@ -70,14 +78,14 @@ const begin = async (message, live) => {
 };
 const transcribe = async (pcm) => {
   try {
-    // model.transcribe would open its session with the library's default thread count.
-    const offline = model.createSession(threads);
-    try {
-      texts.push((await offline.run(pcm, options)).text);
-    } finally {
-      offline.dispose();
-    }
+    // One session serves every chunk of a recording. model.transcribe would open its own with
+    // the library's default thread count.
+    offlineSession ??= model.createSession(threads);
+    texts.push((await offlineSession.run(pcm, options)).text);
   } catch (error) {
+    // A session that failed a run is not trusted with the next one.
+    offlineSession?.dispose();
+    offlineSession = undefined;
     if ((error?.constructor?.name !== "OutputTruncated" &&
          error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;
     const middle = Math.floor(pcm.length / 2);
@@ -154,6 +162,13 @@ process.on("message", async (message) => {
         throw new Error("The selected speech GPU is unavailable.");
       model = await TranscribeModel.load(message.path, device ? { device } : { backend: message.acceleration });
       threads = { nThreads: message.nThreads };
+      // A smaller window finalizes sooner but costs several times the compute, which only a
+      // dedicated GPU absorbs; CPUs and integrated GPUs keep the model's own window.
+      const buffered = { kind: "parakeet_buffered", chunkMs: 560, rightMs: 560 };
+      lowLatency = model.device?.deviceType === "gpu" && model.capabilities.supportsStreaming &&
+        model.accepts?.(buffered) ? buffered : undefined;
+      // Loading Silero with the model keeps the first recording from waiting on it.
+      if (message.vadPath) await loadVad(message.vadPath).catch(disposeVad);
       process.send({ type: "t3-speech-reply", ok: true, backend: model.backend,
         languages: model.capabilities.languages,
         supportsStreaming: model.capabilities.supportsStreaming,
@@ -179,10 +194,16 @@ process.on("message", async (message) => {
       audio = undefined;
       process.send({ type: "t3-speech-reply", ok: true });
     } else if (message.kind === "transcribe") {
-      await begin(message, false);
-      await feed(message.pcm, true);
-      const text = texts.join(" ").trim();
-      audio = undefined;
+      let text;
+      try {
+        await begin(message, false);
+        await feed(message.pcm, true);
+        text = texts.join(" ").trim();
+      } finally {
+        // The offline session lives for this batch only; a loaded model can idle for minutes.
+        resetAsr();
+        audio = undefined;
+      }
       process.send({ type: "t3-speech-reply", ok: true, text });
     }
   } catch (error) {
@@ -330,12 +351,13 @@ export async function loadNativeSpeechModel(
   signal: AbortSignal,
   moduleUrl?: string,
   acceleration = "auto",
+  vadPath?: string,
 ) {
   try {
-    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, acceleration);
+    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, acceleration, vadPath);
   } catch (error) {
     if (acceleration !== "auto" || signal.aborted) throw error;
-    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, "cpu");
+    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, "cpu", vadPath);
   }
 }
 
@@ -344,6 +366,7 @@ async function loadNativeSpeechModelOnce(
   signal: AbortSignal,
   moduleUrl?: string,
   acceleration = "auto",
+  vadPath?: string,
 ) {
   signal.throwIfAborted();
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
@@ -421,6 +444,7 @@ async function loadNativeSpeechModelOnce(
       path,
       moduleUrl,
       acceleration,
+      vadPath,
       // The library default is a thread per core, and those threads spin while they wait on
       // each other, so a decode on a machine busy with agents slows down several times over.
       // Half the cores avoids most of that at a modest cost when the machine is idle.

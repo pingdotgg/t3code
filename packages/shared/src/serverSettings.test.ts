@@ -58,6 +58,14 @@ describe("fallbackTextGenerationModelSelection", () => {
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
   });
+  it("replaces the sidebar row layout whole, so an empty one restores the stock layout", () => {
+    const custom = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultSidebarRowLayout: { top: ["title"], keep: ["middle"] },
+    });
+    expect(
+      applyServerSettingsPatch(custom, { defaultSidebarRowLayout: {} }).defaultSidebarRowLayout,
+    ).toEqual({});
+  });
   it.each(["claude_work"])("uses the configured driver's text model for %s", (id) => {
     const configured = ProviderInstanceId.make(id);
     const providerInstances = {
@@ -732,5 +740,67 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("resolveReviewGuideModelSelection", () => {
+  it("falls back when the saved review guide provider cannot investigate a checkout", () => {
+    const writer = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const openCode = createModelSelection(ProviderInstanceId.make("opencode"), "gpt-5");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWriterModelSelection: writer,
+      reviewGuideModelSelection: openCode,
+      providerInstances: {
+        [writer.instanceId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {},
+        },
+        [openCode.instanceId]: {
+          driver: ProviderDriverKind.make("opencode"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const codexSnapshot = {
+      instanceId: writer.instanceId,
+      enabled: true,
+      installed: true,
+      investigatesCheckout: true,
+    };
+
+    expect(
+      resolveReviewGuideModelSelection(
+        settings,
+        [
+          codexSnapshot,
+          {
+            instanceId: openCode.instanceId,
+            enabled: true,
+            installed: true,
+            investigatesCheckout: false,
+          },
+        ] as never,
+        null,
+      ),
+    ).toBe(writer);
+
+    // Legacy servers omit investigatesCheckout; keep the saved selection until reported.
+    expect(
+      resolveReviewGuideModelSelection(
+        settings,
+        [
+          codexSnapshot,
+          {
+            instanceId: openCode.instanceId,
+            enabled: true,
+            installed: true,
+          },
+        ] as never,
+        null,
+      ),
+    ).toBe(openCode);
   });
 });

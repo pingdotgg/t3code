@@ -32,6 +32,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 
 export function AssistantSelectionToolbar({
   viewport,
+  isWorking,
   threadRef,
   onCite,
   getShortcutContext,
@@ -39,6 +40,7 @@ export function AssistantSelectionToolbar({
   readFromHere,
 }: {
   viewport: HTMLElement | null;
+  isWorking: boolean;
   threadRef: ScopedThreadRef;
   onCite?: (
     citation: AssistantCitation,
@@ -76,22 +78,17 @@ export function AssistantSelectionToolbar({
   const portalContainer = usePortalContainer();
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
-    if (
-      !toolbar ||
-      event.isComposing ||
-      event.defaultPrevented ||
-      toolbar.contains(event.target as Node)
-    ) {
-      return;
-    }
+    if (!toolbar || event.isComposing || event.defaultPrevented) return;
     const citeButton = citeButtonRef.current;
     if (citeButton && !citeButton.disabled) {
       const context = getShortcutContext?.(event.target) ?? {
         editableFocus: isEditableFocused(event.target),
       };
       if (
-        !context.editableFocus &&
-        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection"
+        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection" &&
+        // Screen readers can select reply text while focus stays in the composer.
+        (!context.editableFocus ||
+          (viewport !== null && captureAssistantTextSelection(viewport, view.getSelection())))
       ) {
         event.preventDefault();
         event.stopPropagation();
@@ -101,6 +98,7 @@ export function AssistantSelectionToolbar({
     }
     if (
       backgroundThread ||
+      toolbar.contains(event.target as Node) ||
       event.key !== "Tab" ||
       event.shiftKey ||
       event.altKey ||
@@ -133,6 +131,11 @@ export function AssistantSelectionToolbar({
     toolbar.style.left = `${position.x}px`;
     toolbar.style.top = `${position.y}px`;
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
+  useEffect(() => {
+    if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
+  }, [isWorking]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {

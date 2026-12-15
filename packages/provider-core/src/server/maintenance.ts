@@ -12,6 +12,14 @@ export interface ProviderMaintenanceCapabilities {
    * `latestVersion`, then npm.
    */
   readonly lookupLatestVersion?: Effect.Effect<string | null>;
+  /**
+   * Fetches the installer metadata `lookupLatestVersion` reads. It writes to the host, so only an
+   * explicit update check runs it, once per `key` for lookups that share an installation.
+   */
+  readonly refreshLatestVersionSource?: {
+    readonly key: string;
+    readonly run: Effect.Effect<void>;
+  };
   /** Separates installer release channels that share an update command. */
   readonly latestVersionCacheKey?: string;
   /** Fail closed when the live version lookup cannot verify what an unpinned updater would install. */
@@ -19,6 +27,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
+  /** Names the installation the launched command runs, alike across T3 servers and versions. */
+  readonly commandPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
   /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
