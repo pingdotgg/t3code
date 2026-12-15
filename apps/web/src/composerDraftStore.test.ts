@@ -637,10 +637,12 @@ describe("composerDraftStore context persistence", () => {
       });
       expect(await store.syncPersistedAttachments(threadRef, [attachment])).toBe(false);
 
-      const draft =
+      const draft = () =>
         tab.useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(threadRef)];
-      expect(draft?.persistedAttachments).toEqual([attachment]);
+      expect(draft()?.persistedAttachments).toEqual([attachment]);
+      expect(draft()?.nonPersistedImageIds).toEqual([image.id]);
       window.dispatchEvent(new Event("beforeunload"));
+      expect(draft()?.nonPersistedImageIds).toEqual([]);
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
         attachment,

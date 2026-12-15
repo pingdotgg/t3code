@@ -249,8 +249,10 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
     setItem: (name, text) => {
       try {
         composerDraftBaseStorage.setItem(name, text);
-        if (composerDraftPendingWrite?.text === text)
+        if (composerDraftPendingWrite?.text === text) {
           composerDraftLastWrite = composerDraftPendingWrite;
+          confirmWrittenAttachments(composerDraftLastWrite.merged);
+        }
       } catch {
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
       }
@@ -2748,14 +2750,12 @@ function verifyPersistedAttachments(
     replace?: false,
   ) => void,
 ): boolean {
-  let saved: ReadonlyArray<PersistedComposerImageAttachment>;
+  let saved: ReadonlyArray<PersistedComposerImageAttachment> = [];
+  let deferred = false;
   try {
-    // Storage still holds the previous write, so it can't confirm these attachments yet.
-    if (!composerDebouncedStorage.flush()) return false;
-    saved = readPersistedAttachmentsFromStorage(threadKey);
-  } catch {
-    saved = [];
-  }
+    deferred = !composerDebouncedStorage.flush();
+    if (!deferred) saved = readPersistedAttachmentsFromStorage(threadKey);
+  } catch {}
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
     if (!current) {
@@ -2763,10 +2763,13 @@ function verifyPersistedAttachments(
     }
     const imageIdSet = new Set(current.images.map((image) => image.id));
     const savedUrls = new Map(saved.map(({ id, dataUrl }) => [id, dataUrl]));
-    const persistedAttachments = current.persistedAttachments.filter(
-      ({ id, dataUrl }) => imageIdSet.has(id) && savedUrls.get(id) === dataUrl,
+    const ownedAttachments = current.persistedAttachments.filter(({ id }) => imageIdSet.has(id));
+    const confirmedAttachments = ownedAttachments.filter(
+      ({ id, dataUrl }) => savedUrls.get(id) === dataUrl,
     );
-    const persistedIdSet = new Set(persistedAttachments.map(({ id }) => id));
+    // A deferred write still carries the unconfirmed records; it clears their warning when it lands.
+    const persistedAttachments = deferred ? ownedAttachments : confirmedAttachments;
+    const persistedIdSet = new Set(confirmedAttachments.map(({ id }) => id));
     const nonPersistedImageIds: string[] = [];
     for (const image of current.images) {
       if (!persistedIdSet.has(image.id)) {
@@ -2786,7 +2789,32 @@ function verifyPersistedAttachments(
     }
     return { draftsByThreadKey: nextDraftsByThreadKey };
   });
-  return true;
+  return !deferred;
+}
+
+function confirmWrittenAttachments(written: PersistedComposerDraftStoreState): void {
+  composerDraftStore.setState((state) => {
+    let nextDraftsByThreadKey: Record<string, ComposerThreadDraftState> | null = null;
+    for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+      if (draft.nonPersistedImageIds.length === 0) continue;
+      const savedUrls = new Map(
+        (written.draftsByThreadKey[threadKey]?.attachments ?? []).map(({ id, dataUrl }) => [
+          id,
+          dataUrl,
+        ]),
+      );
+      const confirmedIds = new Set(
+        draft.persistedAttachments
+          .filter(({ id, dataUrl }) => savedUrls.get(id) === dataUrl)
+          .map(({ id }) => id),
+      );
+      const nonPersistedImageIds = draft.nonPersistedImageIds.filter((id) => !confirmedIds.has(id));
+      if (nonPersistedImageIds.length === draft.nonPersistedImageIds.length) continue;
+      nextDraftsByThreadKey ??= { ...state.draftsByThreadKey };
+      nextDraftsByThreadKey[threadKey] = { ...draft, nonPersistedImageIds };
+    }
+    return nextDraftsByThreadKey ? { draftsByThreadKey: nextDraftsByThreadKey } : state;
+  });
 }
 
 function hydratePersistedComposerImageAttachment(
