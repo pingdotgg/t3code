@@ -1545,7 +1545,17 @@ function ThreadDetailBody(
     if (result.value.outcome !== "withdrawn" || draftKey === null) return;
     // Appends to whatever is already in the composer rather than replacing it.
     const { content, droppedAttachmentCount } = withdrawnSteerDraftContent(item);
-    await mergeComposerDraftContent(draftKey, content);
+    // The composer already shows the text when saving it fails; only a restart would lose it.
+    const saved = await mergeComposerDraftContent(draftKey, content).then(
+      () => true,
+      () => false,
+    );
+    if (!saved) {
+      Dialog.alert(
+        gt`Steer taken back`,
+        gt`Drafts are kept in this session, but could not be saved on this device.`,
+      );
+    }
     if (!scope.aborted && selectedThreadKey === threadKey) composerEditorRef.current?.focus();
     if (droppedAttachmentCount > 0) {
       Dialog.alert(

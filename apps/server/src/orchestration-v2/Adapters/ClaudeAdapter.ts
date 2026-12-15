@@ -11465,7 +11465,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             dropped.pdfReservation.refund();
             yield* persistAttachmentBudget(context.nativeThreadId);
           }
-          if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
+          if (
+            !context.steersClosed &&
+            context.pendingSteers.size === 0 &&
+            context.heldResult !== undefined
+          ) {
             yield* finalizeActiveTurn({
               context,
               status: "completed",
@@ -16978,10 +16982,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return "already_read" as const;
             }
             if (input.action === "withdraw") {
+              // The turn ended meanwhile, so the orchestrator may already be sending the item as the
+              // next turn: let it, rather than claim a withdrawal that could lose that race.
+              if (context.steersClosed) {
+                yield* releaseDroppedSteer(context, uuid);
+                return "already_read" as const;
+              }
               // Before the release, which can end the turn: an item still pending then is re-sent.
               yield* emitSteerStatus(context, input.messageId, "withdrawn");
-              if (context.steersClosed) context.pendingSteers.delete(uuid);
-              else yield* releaseDroppedSteer(context, uuid);
+              yield* releaseDroppedSteer(context, uuid);
               return "withdrawn" as const;
             }
             // A turn that ended meanwhile leaves the item pending, so it runs as the next turn.
@@ -17033,8 +17042,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return "sent_now" as const;
           });
           context.controlledSteers.add(uuid);
+          // Uninterruptible: an RPC dropped mid-request must not leave a steer cancelled in Claude
+          // but still held as pending.
           return yield* settle.pipe(
             Effect.ensuring(Effect.sync(() => context.controlledSteers.delete(uuid))),
+            Effect.uninterruptible,
           );
         });
 

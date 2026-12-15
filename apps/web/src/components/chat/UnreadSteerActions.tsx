@@ -1,9 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { assetEnvironment } from "../../state/assets";
 import { useQuietThreadProjection } from "../../state/entities";
@@ -65,25 +69,37 @@ export function UnreadSteerActions({
     return result._tag === "Success" ? result.value.outcome : null;
   };
 
+  // Attachments are prepared and checked first: a failure leaves the steer where it was.
   const edit = async () => {
+    const showError = (title: string) => toastManager.add({ type: "error", title });
+    let files: File[] = [];
+    if (message.attachments !== undefined && message.attachments.length > 0) {
+      const connection = readPreparedConnection(environmentId);
+      if (!connection) return showError(gt`The selected environment is not connected.`);
+      // Like "Edit from here": its attachments come back as local files for the composer.
+      try {
+        files = await prepareRevertedMessageAttachments({
+          message,
+          environmentId,
+          httpBaseUrl: connection.httpBaseUrl,
+          createAssetUrl,
+        });
+      } catch (error) {
+        return showError(thrownErrorMessage(error, m) ?? String(error));
+      }
+      const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+      if (
+        (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ) {
+        return showError(
+          m(
+            msg`A message can have at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
+          ),
+        );
+      }
+    }
     if ((await run("withdraw")) !== "withdrawn") return;
-    // Like "Edit from here": its attachments come back as local files for the composer.
-    const connection = readPreparedConnection(environmentId);
-    const files =
-      message.attachments === undefined || message.attachments.length === 0 || !connection
-        ? []
-        : await prepareRevertedMessageAttachments({
-            message,
-            environmentId,
-            httpBaseUrl: connection.httpBaseUrl,
-            createAssetUrl,
-          }).catch((error: unknown) => {
-            toastManager.add({
-              type: "error",
-              title: thrownErrorMessage(error, m) ?? String(error),
-            });
-            return [];
-          });
     const prompt = restoreMessageToDraft({ message, draftTarget: threadRef, threadId, files });
     // The thread's draft is behind a queued message's edit draft until that edit ends.
     if (!isEditingQueuedRun(threadRef)) {

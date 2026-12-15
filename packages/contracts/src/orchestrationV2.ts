@@ -5020,7 +5020,7 @@ export type OrchestrationV2ControlUnreadSteerInput =
   typeof OrchestrationV2ControlUnreadSteerInput.Type;
 
 export const OrchestrationV2ControlUnreadSteerResult = Schema.Struct({
-  /** `already_read`: the agent took the steer first, so it stays in the turn unchanged. */
+  /** `already_read`: the agent took the steer first, or its turn ended and it runs as the next one. */
   outcome: Schema.Literals(["withdrawn", "sent_now", "already_read"]),
 });
 export type OrchestrationV2ControlUnreadSteerResult =
