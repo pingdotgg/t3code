@@ -1,3 +1,4 @@
+import { agentGitOverrides } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -611,6 +612,7 @@ export const codexAppServerEnvironment = (
 ): NodeJS.ProcessEnv => ({
   CODEX_INTERNAL_ORIGINATOR_OVERRIDE: CODEX_CLIENT_NAME,
   ...environment,
+  ...agentGitOverrides(environment),
 });
 
 export function buildCodexInitializeParams(): CodexSchema.V1InitializeParams {

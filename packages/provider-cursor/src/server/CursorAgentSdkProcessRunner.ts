@@ -1,4 +1,5 @@
 import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import { agentGitOverrides } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -189,7 +190,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 stdin: { stream: "pipe", endOnDone: false },
                 stdout: "pipe",
                 stderr: "pipe",
-                env,
+                env: { ...env, ...agentGitOverrides(env) },
                 killSignal: "SIGTERM",
                 forceKillAfter: WORKER_EXIT_TIMEOUT,
               }),
