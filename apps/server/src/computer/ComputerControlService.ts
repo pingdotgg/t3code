@@ -89,6 +89,36 @@ export interface WindowStackMeta {
   readonly layer?: number | undefined;
 }
 
+// Editing shortcuts stay inside the app's window. Anything else with ⌘ or Ctrl (quit, close,
+// switch apps, Spotlight) or Ctrl+arrows (macOS Spaces) can reach past it, so it needs full access.
+const EDITING_SHORTCUT_KEYS = new Set(["a", "c", "v", "x", "z", "y", "f", "g", "b", "i", "u"]);
+const TEXT_NAVIGATION_KEYS = new Set([
+  "left",
+  "right",
+  "up",
+  "down",
+  "arrowleft",
+  "arrowright",
+  "arrowup",
+  "arrowdown",
+  "backspace",
+  "delete",
+  "home",
+  "end",
+]);
+
+export const isFullAccessKey = (key: string, modifiers: ReadonlyArray<string> = []): boolean => {
+  const name = key.trim().toLowerCase();
+  const held = new Set(modifiers.filter((modifier) => modifier !== "shift"));
+  if (held.size === 0) return false;
+  if (held.size === 1 && held.has("alt")) return !TEXT_NAVIGATION_KEYS.has(name);
+  if (held.size === 1 && held.has("cmd")) {
+    return !(EDITING_SHORTCUT_KEYS.has(name) || TEXT_NAVIGATION_KEYS.has(name));
+  }
+  if (held.size === 1 && held.has("ctrl")) return !EDITING_SHORTCUT_KEYS.has(name);
+  return true;
+};
+
 const windowStackMeta = new WeakMap<ComputerWindow, WindowStackMeta>();
 
 export const setWindowStackMeta = (win: ComputerWindow, meta: WindowStackMeta): ComputerWindow => {
@@ -2682,7 +2712,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         resolved.kind === "desktop" ||
         deliveryMode === "foreground" ||
         options.actions.some(
-          (action) => action.kind === "key" && (action.modifiers?.length ?? 0) > 0,
+          (action) => action.kind === "key" && isFullAccessKey(action.key, action.modifiers),
         );
       const tier: SurfaceAccessTier = requiresFullTier ? "full" : "act";
       const summary = options.actions.map((action) => action.kind).join(" → ");

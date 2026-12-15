@@ -13,6 +13,7 @@ import {
   checkDesktopTargetSafe,
   detectSolidBlackPng,
   filterUserFacingApps,
+  isFullAccessKey,
   isLikelyBrowserAppName,
   parsePngDimensions,
   setWindowStackMeta,
@@ -610,5 +611,30 @@ describe("ComputerControlService helpers", () => {
     expect(isLikelyBrowserAppName("Firefox")).toBe(true);
     expect(isLikelyBrowserAppName("Safari")).toBe(true);
     expect(isLikelyBrowserAppName("Calculator")).toBe(false);
+  });
+});
+
+describe("isFullAccessKey", () => {
+  it("keeps editing shortcuts in the app's window and gates ones that reach past it", () => {
+    const act = [
+      ["a", ["cmd"]],
+      ["z", ["cmd", "shift"]],
+      ["v", ["ctrl"]],
+      ["left", ["alt", "shift"]],
+      ["backspace", ["cmd"]],
+      ["Return", []],
+      ["A", ["shift"]],
+    ] as const;
+    const full = [
+      ["q", ["cmd"]],
+      ["w", ["ctrl"]],
+      ["tab", ["cmd"]],
+      ["space", ["cmd"]],
+      ["left", ["ctrl"]],
+      ["F4", ["alt"]],
+      ["escape", ["cmd", "alt"]],
+    ] as const;
+    for (const [key, modifiers] of act) expect(isFullAccessKey(key, modifiers)).toBe(false);
+    for (const [key, modifiers] of full) expect(isFullAccessKey(key, modifiers)).toBe(true);
   });
 });
