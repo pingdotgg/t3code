@@ -73,6 +73,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
+  isThreadMoveMessage,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -471,7 +472,11 @@ export function threadFeedCompaction(
   resolve: M = mSource,
   locale?: string,
 ) {
-  if (entry.type === "message" && isCompactionCommandMessage(entry.message)) {
+  if (
+    entry.type === "message" &&
+    isCompactionCommandMessage(entry.message) &&
+    !isThreadMoveMessage(entry.message)
+  ) {
     const active = unsettledRunId !== null && entry.message.runId === unsettledRunId;
     const reason = idleCompactionOf(entry.message);
     const label = !active
@@ -2578,7 +2583,8 @@ export function deriveThreadFeedPresentation(
       (entry.type === "message" &&
         entry.message.runId !== null &&
         compactionItemRunIds.has(entry.message.runId) &&
-        isCompactionCommandMessage(entry.message)) ||
+        isCompactionCommandMessage(entry.message) &&
+        !isThreadMoveMessage(entry.message)) ||
       (entry.type === "activity-group" &&
         entry.runId !== null &&
         compactionItemRunIds.has(entry.runId) &&
