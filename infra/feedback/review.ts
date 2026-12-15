@@ -64,7 +64,9 @@ export function fromReview(request: Request) {
 }
 
 export async function signIn(request: Request, run: string, secret: string) {
-  fromReview(request);
+  if (request.method !== "GET" || request.headers.get("sec-fetch-site") !== "same-origin") {
+    throw refused(403, "Start sign-in from the review page.");
+  }
   const registration = await fetch(control + "/oauth/register", {
     method: "POST",
     redirect: "manual",
@@ -178,6 +180,12 @@ export function reviewPage(run: string, job?: Job, csrf?: string) {
   const commit = job?.commitId;
   const smoke = job?.account === smokeAccount;
   const ready = job?.status === "review" && commit && csrf;
+  const dispatch =
+    job?.status === "verifying" || job?.status === "publishing"
+      ? job.lease
+        ? `<p><a href="https://github.com/${repo}/actions/runs/${job.lease}">View the running workflow</a></p>`
+        : `<p>If the dispatcher is offline, <a href="https://github.com/${repo}/actions/workflows/feedback.yml">run S3 feedback on GitHub</a> on <b>main</b> with the deployment check off. Refresh this page to see the result.</p>`
+      : "";
   const diff = ready
     ? job.patch
         .split("\n")
@@ -189,7 +197,7 @@ export function reviewPage(run: string, job?: Job, csrf?: string) {
     : "";
   const body = job
     ? `<p class="pill">${status[job.status]}</p><h1>${escape(job.text)}</h1>
-      <p>${escape(job.note)}</p>
+      <p>${escape(job.note)}</p>${dispatch}
       <dl><dt>Submitted from</dt><dd>${escape(job.platform)}</dd><dt>Base revision</dt><dd><code>${job.base}</code></dd>
       ${commit ? `<dt>Candidate</dt><dd><code>${commit}</code></dd>` : ""}
       ${job.verifiedRun ? `<dt>Verification</dt><dd><a href="https://github.com/${repo}/actions/runs/${job.verifiedRun}">View independent checks</a></dd>` : ""}</dl>
@@ -203,7 +211,7 @@ export function reviewPage(run: string, job?: Job, csrf?: string) {
       }
       <form method="post" action="/review/${run}/logout"><button class="link">Sign out</button></form>`
     : `<h1>Review a feedback fix</h1><p>Sign in as a maintainer to see the request, checks and proposed changes.</p>
-      <form method="post" action="/review/${run}/login"><button class="primary">Sign in with sbx</button></form>`;
+      <a class="primary sign-in" href="/review/${run}/login">Sign in with sbx</a>`;
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>Feedback review · S3 Code</title>
@@ -218,14 +226,16 @@ export function reviewPage(run: string, job?: Job, csrf?: string) {
       .add{background:light-dark(#dafbe1,#1a4228)}.remove{background:light-dark(#ffebe9,#582526)}
       form{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}button{cursor:pointer;border-radius:9px;padding:9px 15px;background:transparent;color:inherit;font:inherit;border:1px solid var(--line)}
       .primary{background:light-dark(#18181b,#fafafa);color:light-dark(#fff,#18181b);font-weight:550}a,.link{color:inherit;text-decoration:underline}.link{font-size:13px;color:var(--dim);border:none;padding:18px 0}
+      .sign-in{display:inline-block;padding:9px 15px;border-radius:9px;text-decoration:none}
     </style></head><body><main><header>S3 Code <span> / Feedback review</span></header>${body}</main></body></html>`,
     {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "private, no-store",
         "content-security-policy":
-          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' https://sbx.spandrelresearch.com; base-uri 'none'",
-        "referrer-policy": "no-referrer",
+          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+        // Chromium sends Origin: null on same-origin form POSTs under no-referrer.
+        "referrer-policy": "same-origin",
         "x-content-type-options": "nosniff",
         "x-robots-tag": "noindex",
       },

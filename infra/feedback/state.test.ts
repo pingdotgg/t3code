@@ -66,8 +66,14 @@ describe("feedback publication", () => {
     expect(queued.text).not.toContain("alice@example.com");
     expect(receipt(checked)).not.toHaveProperty("patch");
     expect(receipt(checked)).not.toHaveProperty("account");
-    const signedOut = await reviewPage(run).text();
+    const login = reviewPage(run);
+    expect(login.headers.get("referrer-policy")).toBe("same-origin");
+    const signedOut = await login.text();
+    expect(signedOut).toContain(`href="/review/${run}/login"`);
     expect(signedOut).not.toContain("decorative icon");
+    expect(signedOut).not.toContain("actions/workflows");
+    expect(await reviewPage(run, reported).text()).toContain("actions/workflows/feedback.yml");
+    expect(await reviewPage(run, candidate).text()).toContain("actions/runs/34");
     const page = await reviewPage(run, checked, "csrf").text();
     expect(page).not.toContain("<script>");
     expect(page).toContain("&lt;script&gt;");
