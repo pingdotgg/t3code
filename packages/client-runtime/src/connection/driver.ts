@@ -83,6 +83,8 @@ export class ConnectionDriver extends Context.Service<
     readonly connect: (
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+      /** Dials only these routes, for a connection made beside a live one. */
+      onlyRouteIds?: ReadonlySet<string>,
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
@@ -100,8 +102,13 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
+  onlyRouteIds?: ReadonlySet<string>,
 ) {
-  const routes = usableRoutes(entry);
+  // Narrowed after the whole entry decided which routes may carry their token:
+  // a route can borrow the token of one that is left out here.
+  const routes = usableRoutes(entry).filter(
+    (route) => onlyRouteIds === undefined || onlyRouteIds.has(connectionRouteId(route.target)),
+  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -306,6 +313,7 @@ export const make = Effect.gen(function* () {
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    onlyRouteIds?: ReadonlySet<string>,
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -360,6 +368,7 @@ export const make = Effect.gen(function* () {
         return { prepared, session } satisfies RouteConnection;
       }),
       routeOrder,
+      onlyRouteIds,
     );
   });
 

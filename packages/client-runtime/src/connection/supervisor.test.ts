@@ -293,10 +293,15 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   const connect = Effect.fn("TestConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
+    onlyRouteIds?: ReadonlySet<string>,
   ) {
     yield* reportProgress({ stage: "preparing" });
-    return yield* ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
-      connectRoute(route.target, reportProgress),
+    return yield* ConnectionDriver.connectOverRoutes(
+      entry,
+      checkRoute,
+      (route) => connectRoute(route.target, reportProgress),
+      "responsive",
+      onlyRouteIds,
     );
   });
 
@@ -1988,6 +1993,124 @@ describe("EnvironmentSupervisor routes", () => {
         "RelayConnectionTarget",
       );
     }),
+  );
+
+  // The socket and the host's HTTP origin both stall, as on a LAN the device
+  // left, and only the 3 or 15 second probe deadline would end the wait.
+  const makeStalledRouteHarness = (options: {
+    readonly probe?: Effect.Effect<void>;
+    readonly checkHost?: Effect.Effect<ConnectionDriver.RouteCheck>;
+    readonly prepareBackup?: (prepared: PreparedConnection) => Effect.Effect<PreparedConnection>;
+    readonly firstRoute: ConnectionTarget["_tag"];
+  }) =>
+    makeHarness({
+      initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+      prepare: (_attempt, target) =>
+        target._tag === options.firstRoute
+          ? Effect.succeed(preparedFor(target))
+          : (options.prepareBackup ?? Effect.succeed)(preparedFor(target)),
+      probe: (attempt) => (attempt === 1 ? (options.probe ?? Effect.never) : Effect.void),
+      checkHost: () => options.checkHost ?? Effect.never,
+    });
+
+  it.effect.each([
+    {
+      route: "LAN",
+      entry: LAN_THEN_RELAY_ENTRY,
+      firstRoute: "BearerConnectionTarget",
+      backupRoute: "RelayConnectionTarget",
+      silentMs: 1_000,
+    },
+    {
+      route: "remote",
+      entry: {
+        target: RELAY_TARGET,
+        profile: Option.none(),
+        alternateRoutes: [LAN_ROUTE],
+        enabled: true,
+      } satisfies ConnectionCatalogEntry,
+      firstRoute: "RelayConnectionTarget",
+      backupRoute: "BearerConnectionTarget",
+      silentMs: 2_500,
+    },
+  ] as const)(
+    "moves to a backup route when a $route socket and its host both stop answering",
+    ({ entry, firstRoute, backupRoute, silentMs }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeStalledRouteHarness({ firstRoute });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("network-changed");
+        yield* TestClock.adjust(silentMs - 1);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+          backupRoute,
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("reconnects on its own route when a slow host check answers and the backup hangs", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeStalledRouteHarness({
+        firstRoute: "BearerConnectionTarget",
+        checkHost: Effect.sleep("1200 millis").pipe(Effect.as("answered" as const)),
+        prepareBackup: () => Effect.never,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      // No later wakeup follows the offline report, so this probe alone must recover.
+      yield* harness.setNetworkStatus("offline");
+      yield* TestClock.adjust("1699 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      // The host check began at 500 ms, beside the backup that began at 1 second.
+      yield* TestClock.adjust("1 millis");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+        "BearerConnectionTarget",
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps a route whose socket answers while a backup is still connecting", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeStalledRouteHarness({
+        firstRoute: "BearerConnectionTarget",
+        probe: Effect.sleep("1500 millis"),
+        prepareBackup: (prepared) => Effect.sleep("1 second").pipe(Effect.as(prepared)),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("10 seconds");
+
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 1,
+      });
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+        "BearerConnectionTarget",
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   const directEndpointReports = [

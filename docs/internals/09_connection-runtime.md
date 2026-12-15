@@ -13,8 +13,12 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
+  two exceptions. A socket that died during suspension can give no close event, so on mobile
+  resume or desktop system wake a slow probe races a replacement connection. And a route the
+  device left stalls the socket and fresh requests to its host alike, so a probe that finds both
+  silent races a connection over the other saved routes. That backup only wins by connecting
+  while the session stays silent: once the host answers, the reconnect starts over on every
+  route, because the session's own route may be the only one that works. A successful probe keeps
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
