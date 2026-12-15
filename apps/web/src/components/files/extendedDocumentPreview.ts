@@ -346,11 +346,16 @@ async function odfHtml(
       )
     : inherited;
   const inline = paragraph || node.name === "text:span";
-  // Impress counts a text box's numbered lists as one run until a bullet list or another number format breaks it.
+  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
+  // another number format breaks it.
   const odpRun = "\nodp";
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
-  if (odfSlide && node.name === "draw:text-box") endOdpRun();
+  if (
+    odfSlide &&
+    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
+  )
+    endOdpRun();
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
