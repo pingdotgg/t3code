@@ -18,6 +18,7 @@ import {
   MessageId,
   RuntimeRequestId,
   RunId,
+  TurnItemId,
   type OrchestrationV2Run,
   ThreadId,
   type OrchestrationProjectShell,
@@ -641,6 +642,8 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
           ),
         ),
+      getLimitRecoveryCandidates: () => Effect.succeed([]),
+      hasRunInterruptRequest: () => Effect.succeed(false),
       ...options.projections,
       getSettlementCandidates: (threadId) =>
         Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
@@ -1319,6 +1322,230 @@ describe("ThreadSettlementServiceV2 worker", () => {
           ]);
           expect(yield* Ref.get(fixture.branchCalls)).toEqual([]);
           expect(yield* Ref.get(fixture.summaryCalls)).toEqual([]);
+        }).pipe(Effect.provide(fixture.layer));
+      }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
+  it.effect("skips auto-settling a failed delegated child armed for usage-limit auto-resume", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = appThread("armed-limit-parent", null);
+      const runId = RunId.make("run:armed-limit-child");
+      const resetAt = "2026-08-29T12:00:00.000Z";
+      const child: OrchestrationV2AppThread = {
+        ...appThread("armed-limit-child", null),
+        lineage: {
+          rootThreadId: parent.id,
+          parentThreadId: parent.id,
+          relationshipToParent: "subagent",
+        },
+        limitRecovery: {
+          runId,
+          resetAt,
+          autoResume: true,
+          snooze: false,
+        },
+      };
+      for (const thread of [parent, child]) {
+        yield* store.apply({
+          type: "thread.created",
+          id: EventId.make(`created:${thread.id}`),
+          threadId: thread.id,
+          occurredAt: thread.createdAt,
+          payload: thread,
+        });
+      }
+      const nowUtc = DateTime.makeUnsafe(NOW);
+      const run: OrchestrationV2Run = {
+        id: runId,
+        threadId: child.id,
+        ordinal: 1,
+        providerInstanceId: child.providerInstanceId,
+        modelSelection: child.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make(`message:${child.id}`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "failed",
+        requestedAt: nowUtc,
+        startedAt: nowUtc,
+        completedAt: nowUtc,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      yield* store.apply({
+        type: "run.created",
+        id: EventId.make(`created:${run.id}`),
+        threadId: child.id,
+        occurredAt: nowUtc,
+        payload: run,
+      });
+      yield* store.apply({
+        type: "turn-item.updated",
+        id: EventId.make(`error:${run.id}`),
+        threadId: child.id,
+        occurredAt: nowUtc,
+        payload: {
+          id: TurnItemId.make(`error:${run.id}`),
+          type: "error",
+          threadId: child.id,
+          runId: run.id,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "failed",
+          title: "Usage limit reached",
+          startedAt: nowUtc,
+          completedAt: nowUtc,
+          updatedAt: nowUtc,
+          failure: {
+            class: "usage_limit",
+            message: "Plan limit reached.",
+            code: "usageLimitExceeded",
+            retryable: null,
+            resetAt,
+          },
+        },
+      });
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        projections: store,
+        settings: { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: false },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* service.drain;
+        expect(yield* Ref.get(fixture.commands)).toEqual([]);
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
+  it.effect(
+    "skips auto-settling an unarmed usage-limit failed delegated child when auto-resume applies unless stopped",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const parent = appThread("unarmed-limit-parent", null);
+        const child: OrchestrationV2AppThread = {
+          ...appThread("unarmed-limit-child", null),
+          lineage: {
+            rootThreadId: parent.id,
+            parentThreadId: parent.id,
+            relationshipToParent: "subagent",
+          },
+        };
+        const marker = appThread("unarmed-limit-marker", "settled");
+        for (const thread of [parent, child, marker]) {
+          yield* store.apply({
+            type: "thread.created",
+            id: EventId.make(`created:${thread.id}`),
+            threadId: thread.id,
+            occurredAt: thread.createdAt,
+            payload: thread,
+          });
+        }
+        const nowUtc = DateTime.makeUnsafe(NOW);
+        const run: OrchestrationV2Run = {
+          id: RunId.make(`run:${child.id}`),
+          threadId: child.id,
+          ordinal: 1,
+          providerInstanceId: child.providerInstanceId,
+          modelSelection: child.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(`message:${child.id}`),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "failed",
+          requestedAt: nowUtc,
+          startedAt: nowUtc,
+          completedAt: nowUtc,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+        yield* store.apply({
+          type: "run.created",
+          id: EventId.make(`created:${run.id}`),
+          threadId: child.id,
+          occurredAt: nowUtc,
+          payload: run,
+        });
+        yield* store.apply({
+          type: "turn-item.updated",
+          id: EventId.make(`error:${run.id}`),
+          threadId: child.id,
+          occurredAt: nowUtc,
+          payload: {
+            id: TurnItemId.make(`error:${run.id}`),
+            type: "error",
+            threadId: child.id,
+            runId: run.id,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: nowUtc,
+            completedAt: nowUtc,
+            updatedAt: nowUtc,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt: "2026-08-29T12:00:00.000Z",
+            },
+          },
+        });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          projections: store,
+          settings: { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: true },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* service.drain;
+          expect(yield* Ref.get(fixture.commands)).toEqual([]);
+
+          yield* store.apply({
+            type: "turn-item.updated",
+            id: EventId.make(`interrupt:${run.id}`),
+            threadId: child.id,
+            occurredAt: nowUtc,
+            payload: {
+              id: TurnItemId.make(`interrupt:${run.id}`),
+              type: "run_interrupt_request",
+              threadId: child.id,
+              runId: run.id,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "completed",
+              title: "Stopping",
+              message: "Stopping",
+              startedAt: nowUtc,
+              completedAt: nowUtc,
+              updatedAt: nowUtc,
+            },
+          });
+          yield* fixture.publishEvent(settledEvent(marker));
+          expect(yield* Queue.take(fixture.closedIdle)).toEqual({ threadId: marker.id });
+          yield* service.drain;
+          expect(yield* Ref.get(fixture.commands)).toEqual([
+            expect.objectContaining({ type: "thread.auto-settle", threadId: child.id }),
+          ]);
         }).pipe(Effect.provide(fixture.layer));
       }).pipe(Effect.provide(projectionStoreSql)),
   );
