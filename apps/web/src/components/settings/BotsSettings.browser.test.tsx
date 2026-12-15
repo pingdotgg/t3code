@@ -507,6 +507,9 @@ describe("BotsSection", () => {
       await expect.element(access("Full access")).toHaveAttribute("aria-pressed", "true");
       await expect.element(note()).toBeVisible();
       await expect
+        .element(note().getByText(/can use every tool a normal thread can/))
+        .toBeVisible();
+      await expect
         .element(page.getByRole("group", { name: "Browse the web access level" }))
         .not.toBeInTheDocument();
       await userEvent.click(access("Files only"));
@@ -552,7 +555,8 @@ describe("BotsSection", () => {
               ownerGatewayOffer: undefined as never,
               toolPolicy: {
                 mcpServers: [],
-                allow: ["*"],
+                // The server keeps the bot's own list beside the wildcard, for anyone else.
+                allow: ["*", ...DEFAULT_ALLOW_GLOBS],
                 deny: [],
                 fullAccessOffer: "accepted",
                 ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
@@ -598,7 +602,10 @@ describe("BotsSection", () => {
           .element(page.getByRole("switch", { name: "Use your MCP gateway" }))
           .toBeChecked();
         await userEvent.click(page.getByRole("button", { name: "Save" }));
-        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual(["*"]);
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual([
+          "*",
+          ...DEFAULT_ALLOW_GLOBS,
+        ]);
       });
 
       it("keeps its tools and never asks again once the owner says no", async () => {

@@ -54,8 +54,8 @@ export function BotFullAccessNote() {
       <p className="text-pretty text-muted-foreground">
         <T>
           This bot can use every tool a normal thread can, including the shell, in conversations you
-          start and your routines. Anyone else gets its files, browser and helpers only. Give it
-          only what it needs: pick Files only or Files + shell, or Custom to choose each ability.
+          start and your routines. Anyone else gets only a limited set. Give it only what it needs:
+          pick Files only or Files + shell, or Custom to choose each ability.
         </T>
       </p>
     </div>

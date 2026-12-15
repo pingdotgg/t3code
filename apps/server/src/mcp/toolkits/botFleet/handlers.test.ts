@@ -451,6 +451,39 @@ it.effect("t3_bot_create gives a narrowed bot's new bot its maker's access, not 
   }),
 );
 
+it.effect("t3_bot_create never makes a full-access bot for someone other than the owner", () =>
+  Effect.gen(function* () {
+    const upserted: Array<BotUpsertInput> = [];
+    const layer = handlersWith({
+      botThreads: {
+        threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY },
+        asker: { channel: "team-relay", id: "visitor", displayName: "Visitor" },
+      },
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_ALPHA] }),
+        upsert: (input) => {
+          upserted.push(input);
+          return Effect.succeed({
+            bot: makeBot({ id: BotId.make("bot:scout"), name: input.name }),
+          });
+        },
+      },
+    });
+    // The maker has full access, but this turn isn't its owner's: the new bot gets what it gets.
+    yield* callTool(BOT_CREATE_TOOL, { name: "Scout", instructions: "Help." }).pipe(
+      Effect.provide(layer),
+    );
+    expect(upserted[0]?.toolPolicy.allow).toEqual(BOT_SHARED_ALLOW_GLOBS);
+    const refused = yield* callTool(BOT_CREATE_TOOL, {
+      name: "Scout",
+      instructions: "Help.",
+      allowTools: ["*"],
+    }).pipe(Effect.provide(layer));
+    expect(refused).toMatchObject({ code: "capability_denied" });
+    expect(upserted).toHaveLength(1);
+  }),
+);
+
 it.effect("t3_bot_create requires modelSelection when called from a non-bot thread", () =>
   Effect.gen(function* () {
     let upserts = 0;

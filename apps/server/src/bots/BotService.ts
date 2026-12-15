@@ -824,10 +824,11 @@ const make = Effect.gen(function* () {
     if (!input.accept) {
       return yield* saveToolPolicy(bot, { ...bot.toolPolicy, fullAccessOffer: "dismissed" });
     }
-    // Full access includes the owner's gateway, unless the owner already answered that offer.
+    // Its own list stays beside the wildcard, for turns its owner didn't start. Full access
+    // includes the owner's gateway, unless the owner already answered that offer.
     return yield* saveToolPolicy(bot, {
       ...bot.toolPolicy,
-      allow: [BOT_FULL_ACCESS_GLOB],
+      allow: [BOT_FULL_ACCESS_GLOB, ...bot.toolPolicy.allow],
       fullAccessOffer: "accepted",
       ...(offersOwnerGateway(bot) ? { ownerGateway: DEFAULT_BOT_OWNER_GATEWAY } : {}),
     });

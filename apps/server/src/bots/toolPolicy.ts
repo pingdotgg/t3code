@@ -171,10 +171,15 @@ export function botToolHardNo(toolName: string): boolean {
   );
 }
 
-/** A tool runs only when no hard no forbids it, an allow glob matches it and no deny glob does. */
+/**
+ * A tool runs only when no hard no forbids it, its MCP server is attached, an allow glob matches it
+ * and no deny glob does.
+ */
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
   if (botToolHardNo(toolName)) return false;
   if (NEVER_FOR_BOTS.has(toolName)) return false;
+  const server = /^mcp__(.+?)__/su.exec(toolName)?.[1];
+  if (server !== undefined && !botMcpServerAllowed(policy, server)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
@@ -193,9 +198,10 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
 }
 
 /**
- * Full access is its owner's: a turn the owner started, or the owner's routine, gets every tool,
- * and anyone else's turn gets what a new bot got before full access was the default. A policy the
- * owner narrowed applies as written to every turn.
+ * Full access is its owner's: a turn the owner started, or the owner's routine, gets every tool.
+ * Anyone else's turn gets the policy's other allow globs, which an older bot kept when it accepted
+ * full access, or else what a new bot got before full access was the default. A policy the owner
+ * narrowed applies as written to every turn.
  */
 export function botTurnToolPolicy(
   policy: BotToolPolicy,
@@ -203,7 +209,7 @@ export function botTurnToolPolicy(
 ): BotToolPolicy {
   if (input.ownerTurn || !policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return policy;
   const kept = policy.allow.filter((glob) => glob !== BOT_FULL_ACCESS_GLOB);
-  return { ...policy, allow: [...new Set([...kept, ...BOT_SHARED_ALLOW_GLOBS])] };
+  return { ...policy, allow: kept.length > 0 ? kept : [...BOT_SHARED_ALLOW_GLOBS] };
 }
 
 export function botMcpServerAllowed(policy: BotToolPolicy, server: string): boolean {

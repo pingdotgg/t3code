@@ -2,6 +2,7 @@ import {
   BOT_T3_CHANNEL,
   type BotAsker,
   type BotError,
+  BOT_FULL_ACCESS_GLOB,
   DEFAULT_BOT_ALLOW_GLOBS,
   type OrchestrationV2ThreadShell,
   OrchestratorMcpFailure,
@@ -14,6 +15,7 @@ import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
+import { botTurnToolPolicy } from "../../../bots/toolPolicy.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -116,16 +118,15 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       const botThreads = yield* BotThreads.BotThreads;
       const threads = yield* ThreadManagementService.ThreadManagementService;
 
-      if (scope.thread !== undefined) {
-        if (scope.thread.subagent === true) {
-          return yield* denied("Subagent threads cannot create bots.");
-        }
-        const callerShell = yield* threads
-          .getThreadShell(scope.thread.threadId)
-          .pipe(Effect.mapError(unavailable));
-        if (callerShell?.lineage.relationshipToParent === "subagent") {
-          return yield* denied("Subagent threads cannot create bots.");
-        }
+      if (scope.thread?.subagent === true) {
+        return yield* denied("Subagent threads cannot create bots.");
+      }
+      const callerShell =
+        scope.thread === undefined
+          ? null
+          : yield* threads.getThreadShell(scope.thread.threadId).pipe(Effect.mapError(unavailable));
+      if (callerShell?.lineage.relationshipToParent === "subagent") {
+        return yield* denied("Subagent threads cannot create bots.");
       }
 
       const callerBot =
@@ -161,8 +162,24 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         directMessages: params.wake?.directMessages ?? true,
         routines: params.wake?.routines ?? true,
       };
-      // A bot's new bot starts with its maker's access, so full access never comes from a narrowed bot.
-      const allow = params.allowTools ?? callerBot?.toolPolicy.allow ?? DEFAULT_BOT_ALLOW_GLOBS;
+      // A bot's new bot starts with what its maker has in this turn: full access only from a
+      // full-access bot in a turn its owner started. A turn nobody asked is the owner's.
+      const turn =
+        callerBot === undefined || scope.thread === undefined
+          ? undefined
+          : yield* currentTurn(scope.thread.threadId, callerShell);
+      const ownerTurn = turn === undefined || BotThreads.ownerGatewayTurn(turn.asker);
+      if (!ownerTurn && params.allowTools?.includes(BOT_FULL_ACCESS_GLOB) === true) {
+        return yield* denied(
+          "Only a turn this bot's owner started can give a new bot full access. Name the tools it needs in `allowTools`.",
+        );
+      }
+      const allow =
+        params.allowTools ??
+        (callerBot === undefined
+          ? undefined
+          : botTurnToolPolicy(callerBot.toolPolicy, { ownerTurn }).allow) ??
+        DEFAULT_BOT_ALLOW_GLOBS;
       const deny =
         params.denyTools ??
         (params.allowTools === undefined ? callerBot?.toolPolicy.deny : []) ??

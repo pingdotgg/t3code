@@ -2070,7 +2070,8 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           assert.isTrue(renamed.bot.fullAccessOffer);
 
           const accepted = yield* bots.answerFullAccessOffer({ id: accepting.id, accept: true });
-          assert.deepStrictEqual(accepted.bot.toolPolicy.allow, ["*"]);
+          // Its own list stays beside the wildcard: what anyone but its owner still gets.
+          assert.deepStrictEqual(accepted.bot.toolPolicy.allow, ["*", ...legacyPolicy.allow]);
           assert.deepStrictEqual(accepted.bot.toolPolicy.deny, legacyPolicy.deny);
           assert.strictEqual(accepted.bot.toolPolicy.fullAccessOffer, "accepted");
           // Full access includes the gateway when its own offer was still open.
@@ -2084,11 +2085,11 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             id: gatewayDismissed.id,
             accept: true,
           });
-          assert.deepStrictEqual(keptOff.bot.toolPolicy.allow, ["*"]);
+          assert.deepStrictEqual(keptOff.bot.toolPolicy.allow, ["*", ...legacyPolicy.allow]);
           assert.isFalse(keptOff.bot.toolPolicy.ownerGateway?.inherit);
           // A team bot never takes the gateway.
           const teamAccepted = yield* bots.answerFullAccessOffer({ id: team.id, accept: true });
-          assert.deepStrictEqual(teamAccepted.bot.toolPolicy.allow, ["*"]);
+          assert.deepStrictEqual(teamAccepted.bot.toolPolicy.allow, ["*", ...legacyPolicy.allow]);
           assert.isUndefined(teamAccepted.bot.toolPolicy.ownerGateway);
 
           const dismissed = yield* bots.answerFullAccessOffer({ id: dismissing.id, accept: false });

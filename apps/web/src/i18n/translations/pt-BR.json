@@ -9688,7 +9688,7 @@
   "2ddb1b9a28ca9efb": "Só arquivos",
   "338c096630dd821b": "Arquivos + shell",
   "d292627e33bc2cc2": "Personalizado",
-  "0e468b66372c0cb7": "Este bot pode usar todas as ferramentas que uma thread normal tem, incluindo o shell, nas conversas que você inicia e nas suas rotinas. Qualquer outra pessoa só recebe os arquivos, o navegador e os ajudantes dele. Dê a ele só o que ele precisa: escolha Só arquivos ou Arquivos + shell, ou Personalizado para escolher cada habilidade.",
+  "9313fdf4d2352d2e": "Este bot pode usar todas as ferramentas que uma thread normal tem, incluindo o shell, nas conversas que você inicia e nas suas rotinas. Qualquer outra pessoa só recebe um conjunto limitado. Dê a ele só o que ele precisa: escolha Só arquivos ou Arquivos + shell, ou Personalizado para escolher cada habilidade.",
   "4e4973b6396a3008": "Rosa-coral",
   "55fc0823561f8fcc": "Pêssego",
   "aa25c5518a294238": "Mel",

@@ -381,6 +381,21 @@ describe("full access, the default for a new bot", () => {
     assert.isTrue(botToolAllowed(visitor, "mcp__t3-code__preview_open"));
   });
 
+  it("gives anyone else the bot's own list when full access sits beside one", () => {
+    // An older bot that accepted full access keeps what it gave others before.
+    const accepted = { ...full, allow: ["*", "Read", "mcp__sheets__*"], mcpServers: ["sheets"] };
+    const visitor = botTurnToolPolicy(accepted, { ownerTurn: false });
+    assert.deepStrictEqual(visitor.allow, ["Read", "mcp__sheets__*"]);
+    assert.isFalse(botToolAllowed(visitor, "Write"));
+    assert.isTrue(botToolAllowed(visitor, "mcp__sheets__get_values"));
+  });
+
+  it("never reaches a server the turn doesn't attach, wildcard or not", () => {
+    assert.isFalse(botToolAllowed(ownerTurn, "mcp__glean__search"));
+    assert.isFalse(botToolAllowed({ ...full, allow: ["mcp__glean__*"] }, "mcp__glean__search"));
+    assert.isTrue(botToolAllowed({ ...full, mcpServers: ["glean"] }, "mcp__glean__search"));
+  });
+
   it("leaves a narrowed bot's list as its owner wrote it, in any turn", () => {
     const narrow = { mcpServers: [], allow: ["Read", "Bash"], deny: [] };
     assert.strictEqual(botTurnToolPolicy(narrow, { ownerTurn: false }), narrow);

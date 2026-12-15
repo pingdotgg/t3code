@@ -9506,7 +9506,7 @@
   "2ddb1b9a28ca9efb": "Files only",
   "338c096630dd821b": "Files + shell",
   "d292627e33bc2cc2": "Custom",
-  "0e468b66372c0cb7": "This bot can use every tool a normal thread can, including the shell, in conversations you start and your routines. Anyone else gets its files, browser and helpers only. Give it only what it needs: pick Files only or Files + shell, or Custom to choose each ability.",
+  "9313fdf4d2352d2e": "This bot can use every tool a normal thread can, including the shell, in conversations you start and your routines. Anyone else gets only a limited set. Give it only what it needs: pick Files only or Files + shell, or Custom to choose each ability.",
   "4e4973b6396a3008": "Rose",
   "55fc0823561f8fcc": "Peach",
   "aa25c5518a294238": "Honey",

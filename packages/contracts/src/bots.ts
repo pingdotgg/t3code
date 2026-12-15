@@ -98,8 +98,9 @@ export const LEGACY_BOT_OWNER_GATEWAY: BotOwnerGateway = {
 
 /**
  * The allow glob that means full access: every tool a normal thread has, in turns its owner
- * started and its routines. Anyone else's turn gets `BOT_SHARED_ALLOW_GLOBS` instead. Deny globs,
- * the hard nos and the tools no bot may call still apply.
+ * started and its routines. Anyone else's turn gets the policy's other allow globs, or
+ * `BOT_SHARED_ALLOW_GLOBS` when there are none. Deny globs, the hard nos and the tools no bot may
+ * call still apply.
  */
 export const BOT_FULL_ACCESS_GLOB = "*";
 
