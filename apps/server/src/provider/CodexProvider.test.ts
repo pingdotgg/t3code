@@ -5,11 +5,14 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -17,6 +20,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
+  codexAppServerEnvironment,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
@@ -24,6 +28,60 @@ import {
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
+
+it.live("a fetch in a Codex shell preserves inherited Git settings and skips automatic GC", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-fetch-" });
+    const base = {
+      PATH: (yield* HostProcess.Environment).PATH,
+      GIT_CONFIG_GLOBAL: path.join(cwd, "empty.gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_PARAMETERS: "'user.name=T3 Agent' 'user.email=agent@example.com'",
+    };
+    const git = (args: string[], env: NodeJS.ProcessEnv) =>
+      ChildProcess.make("git", args, { cwd, env, extendEnv: false });
+    const run = Effect.fnUntraced(function* (args: string[], env: NodeJS.ProcessEnv = base) {
+      assert.equal(yield* spawner.exitCode(git(args, env)), 0, args.join(" "));
+    });
+    yield* run(["init", "-q"]);
+    for (const message of ["first", "second"]) {
+      yield* run(["-c", "maintenance.auto=false", "commit", "--allow-empty", "-qm", message]);
+      yield* run(["repack", "-qd"]);
+    }
+    yield* run(["config", "gc.autoPackLimit", "1"]);
+    yield* run(["config", "gc.autoDetach", "false"]);
+    yield* run(["config", "maintenance.autoDetach", "false"]);
+    yield* run(["config", "maintenance.auto", "true"]);
+
+    const traceEvent = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        Schema.Struct({ event: Schema.String, name: Schema.optional(Schema.String) }),
+      ),
+    );
+    const fetch = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv, file: string) {
+      const trace = path.join(cwd, file);
+      yield* run(["fetch", ".", "HEAD"], { ...env, GIT_TRACE2_EVENT: trace });
+      const lines = (yield* fs.readFileString(trace)).trim().split("\n");
+      const events = yield* Effect.forEach(lines, (line) => traceEvent(line));
+      return events
+        .filter(
+          ({ event, name }) => event === "cmd_name" && (name === "maintenance" || name === "gc"),
+        )
+        .map(({ name }) => name);
+    });
+    const agent = codexAppServerEnvironment(base);
+    assert.deepEqual(yield* fetch(agent, "agent.trace"), []);
+    assert.deepEqual(yield* fetch(base, "control.trace"), ["maintenance", "gc"]);
+    const config = (args: string[]) =>
+      spawner.string(git(args, agent)).pipe(Effect.map((s) => s.trim()));
+    assert.equal(yield* config(["config", "user.name"]), "T3 Agent");
+    assert.equal(yield* config(["config", "gc.auto"]), "0");
+    assert.equal(yield* config(["-c", "gc.auto=42", "config", "gc.auto"]), "42");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{
