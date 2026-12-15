@@ -124,6 +124,47 @@ export function draftTerminalLabel(
   return terminalLabels.get(`${session.environmentId}:${session.threadId}`) ?? null;
 }
 
+export function resolveDraftRowPreview(
+  composer: ComposerThreadDraftState | null,
+  fallbackLabel: string | null,
+  gt: ReturnType<typeof useGT>,
+  resolve: ReturnType<typeof useMessages>,
+): string {
+  const parts = composer ?? EMPTY_COMPOSER_PARTS;
+  const terminalLabels = terminalContextDisplayLabels(parts.terminalContexts, resolve);
+  const promptPreview =
+    assistantCitationsToPlainText(
+      composerFileLinksToPlainText(
+        replaceComposerContextReferences(
+          parts.prompt,
+          (occurrence) =>
+            (occurrence.kind === "terminal"
+              ? terminalLabels.get(occurrence.contextId)
+              : undefined) ?? occurrence.label,
+        ),
+      ),
+    )
+      .trim()
+      .split("\n", 1)[0] ?? "";
+  // images mirrors persistedAttachments once rehydration finishes; before
+  // that only the persisted list is populated, hence max not sum.
+  const attachmentCount =
+    Math.max(parts.images.length, parts.persistedAttachments.length) +
+    parts.files.length +
+    parts.terminalContexts.length +
+    parts.previewAnnotations.length +
+    parts.reviewComments.length;
+  if (promptPreview.length > 0) return promptPreview;
+  if (attachmentCount === 0 && fallbackLabel !== null) return fallbackLabel;
+  return gt`${plural(
+    { count: attachmentCount },
+    {
+      one: part`${{ count: attachmentCount }} attachment`,
+      other: part`${{ count: attachmentCount }} attachments`,
+    },
+  )}`;
+}
+
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   composer: ComposerThreadDraftState | null;
@@ -144,44 +185,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   onFileDrop: (draftId: DraftId, files: File[]) => void;
 }) {
   const { draftId, onContextMenu, onDiscard, onFileDrop, onNavigate } = props;
-  const composer = props.composer ?? EMPTY_COMPOSER_PARTS;
   const gt = useGT();
   const resolve = useMessages();
-  const terminalLabels = terminalContextDisplayLabels(composer.terminalContexts, resolve);
-  const promptPreview =
-    assistantCitationsToPlainText(
-      composerFileLinksToPlainText(
-        replaceComposerContextReferences(
-          composer.prompt,
-          (occurrence) =>
-            (occurrence.kind === "terminal"
-              ? terminalLabels.get(occurrence.contextId)
-              : undefined) ?? occurrence.label,
-        ),
-      ),
-    )
-      .trim()
-      .split("\n", 1)[0] ?? "";
-  // images mirrors persistedAttachments once rehydration finishes; before
-  // that only the persisted list is populated, hence max not sum.
-  const attachmentCount =
-    Math.max(composer.images.length, composer.persistedAttachments.length) +
-    composer.files.length +
-    composer.terminalContexts.length +
-    composer.previewAnnotations.length +
-    composer.reviewComments.length;
-  const preview =
-    promptPreview.length > 0
-      ? promptPreview
-      : attachmentCount === 0 && props.fallbackLabel !== null
-        ? props.fallbackLabel
-        : gt`${plural(
-            { count: attachmentCount },
-            {
-              one: part`${{ count: attachmentCount }} attachment`,
-              other: part`${{ count: attachmentCount }} attachments`,
-            },
-          )}`;
+  const preview = resolveDraftRowPreview(props.composer, props.fallbackLabel, gt, resolve);
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: gt`Unsent draft`,
