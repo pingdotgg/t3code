@@ -4,7 +4,8 @@ A pipeline is a saved sequence of agent steps. Each step runs in its own thread,
 hands off is passed to the next step. Use one when you repeat the same hand-offs, such as refine a
 request, implement it, then test and review the result.
 
-Pipelines need a T3 Code server that supports them. Update an older server before using them.
+Pipelines work on web, desktop and both mobile apps (the React Native app and the Nitro app). They
+need a T3 Code server that supports them. Update an older server before using them.
 
 ## Set up a pipeline
 
@@ -165,8 +166,9 @@ coordinator, it opens by itself while you are looking at that step. The step's m
 every later step, including the one that passed it on, redoes its work. When that is unclear it
 asks you, and when the step should do the work after all it sends it back there. On a message,
 **Send feedback** lets the coordinator decide where it goes, or sends it straight to one step. On
-mobile, tap **Coordinator** on the bar above a step's composer to chat in a sheet, and the speech
-bubble below an assistant message to send feedback.
+mobile, tap **Coordinator** on the bar above a step's composer to chat in a sheet, and the feedback
+button below an assistant message (a speech bubble, or a return arrow in the Nitro app) to send
+feedback.
 
 ### Shared workspace
 
