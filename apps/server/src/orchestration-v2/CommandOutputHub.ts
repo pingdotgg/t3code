@@ -98,6 +98,16 @@ function persistedCommandOutput(output: string | undefined): {
   };
 }
 
+/** Settlements that omit output fall back to the retained tail. */
+function settledOutput(
+  item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
+  tail: TerminalOutputScreenState | undefined,
+): { readonly text: string; readonly truncated: boolean } {
+  return item.output === undefined && tail !== undefined
+    ? formatTerminalOutput(tail)
+    : persistedCommandOutput(commandItemOutput(item));
+}
+
 function setBounded<V>(
   map: Map<string, V>,
   key: string,
@@ -182,11 +192,7 @@ export const make = Effect.gen(function* () {
             !isOrchestrationV2WorkActive(initial.status) &&
             !tails.has(key)
           ) {
-            const tail = finished.get(key);
-            const output =
-              initial.output === undefined && tail !== undefined
-                ? formatTerminalOutput(tail)
-                : persistedCommandOutput(commandItemOutput(initial));
+            const output = settledOutput(initial, finished.get(key));
             observeRead?.("command", [{ ...initial, output: output.text }]);
             return Stream.succeed({ kind: "replace" as const, ...output, running: false });
           }
@@ -286,10 +292,7 @@ export const make = Effect.gen(function* () {
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
           if (settled !== undefined) {
-            const output =
-              settled.output === undefined && tail !== undefined
-                ? formatTerminalOutput(tail)
-                : persistedCommandOutput(commandItemOutput(settled));
+            const output = settledOutput(settled, tail);
             if (settledAtSubscribe) {
               observeRead?.("command", [{ ...settled, output: output.text }]);
             }
