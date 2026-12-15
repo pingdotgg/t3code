@@ -5626,7 +5626,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.settledAt === null &&
       (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now))
     ) {
-      // Subagents created before they stopped inheriting a group are never snoozed with it.
+      // Only listed members count: older subagents still carry their parent's group, and
+      // nothing snoozes them, a side chat or a workflow step.
       const members = (yield* projectionStore
         .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: command.group.id })
         .pipe(mapDispatchError(command))).threads.filter((member) =>
