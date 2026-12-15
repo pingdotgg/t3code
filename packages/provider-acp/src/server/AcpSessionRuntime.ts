@@ -38,6 +38,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
+import { agentGitOverrides } from "@t3tools/provider-core/server/instanceEnvironment";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
@@ -1577,7 +1578,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     .spawn(
       ChildProcess.make(containedSpawnCommand.command, containedSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        ...(spawnEnvironment ? { env: spawnEnvironment } : {}),
+        env: {
+          ...spawnEnvironment,
+          ...agentGitOverrides(commandLookupEnv, hostPlatform === "win32"),
+        },
         extendEnv: spawnExtendsEnv(options.spawn),
         // Windows `detached` gives the child its own console, which breaks stdio pipes through
         // `.cmd` shims; taskkill /T cleans up the tree there without it.

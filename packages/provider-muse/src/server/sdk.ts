@@ -10,6 +10,7 @@ import {
   type SpawnedMspConnection,
 } from "@muse-code/sdk";
 import type { RuntimeMode } from "@t3tools/contracts";
+import { agentGitOverrides } from "@t3tools/provider-core/server/instanceEnvironment";
 import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -173,11 +174,12 @@ export async function createMuseSdkHost(
 ): Promise<MuseSdkHost> {
   options.signal?.throwIfAborted();
   const launch = options.launch ?? { command: options.binaryPath, args: [] };
+  const env = options.environment ?? makeMuseEnvironment();
   const handshake = spawn({
     command: launch.command,
     args: [...launch.args, ...(options.launchArgs ?? []), ...museServeArgs(options)],
     ...(options.cwd ? { cwd: options.cwd } : {}),
-    env: options.environment ?? makeMuseEnvironment(),
+    env: { ...env, ...agentGitOverrides(env) },
     shutdownTimeoutMs: 10_000,
     ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
     ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),

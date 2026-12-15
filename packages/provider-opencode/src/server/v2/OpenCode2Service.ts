@@ -1,4 +1,5 @@
 import { Service } from "@opencode/client/effect/service";
+import { agentGitOverrides } from "@t3tools/provider-core/server/instanceEnvironment";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -109,7 +110,11 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
           file,
           command: [command.command, ...command.args],
           // T3 Desktop's backend sets this; undefined overrides the inherited value at spawn.
-          env: { ...env, ELECTRON_RUN_AS_NODE: undefined } as unknown as Record<string, string>,
+          env: {
+            ...env,
+            ...agentGitOverrides(env),
+            ELECTRON_RUN_AS_NODE: undefined,
+          } as unknown as Record<string, string>,
         }),
       ),
       Effect.uninterruptible,
