@@ -40,10 +40,15 @@ function measureTransitionWidths(element: HTMLElement, transitions: CSSTransitio
     if (startWidth < element.clientWidth) animation.currentTime = 0;
   }
   const narrowestWidth = element.clientWidth;
+  for (const animation of transitions) {
+    const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
+    animation.currentTime = animation.currentTime === 0 ? end : 0;
+  }
+  const widestWidth = element.clientWidth;
   transitions.forEach((animation, index) => {
     animation.currentTime = times[index] ?? null;
   });
-  return { transitions, narrowestWidth };
+  return { transitions, narrowestWidth, widestWidth };
 }
 
 export function ChatCanvas({
@@ -125,6 +130,7 @@ export function ChatCanvas({
               : null,
           width,
           narrowestWidth: transitionWidths?.narrowestWidth ?? width,
+          widestWidth: transitionWidths?.widestWidth ?? width,
           height: element.clientHeight,
           padding: Number.parseFloat(styles.paddingLeft),
           maxChatWidth: Number.parseFloat(styles.width),
@@ -198,7 +204,7 @@ export function ChatCanvas({
           {
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
-            "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
+            "--chat-lane-inset-end": model.chatLaneInsetEnd,
             ...htmlPreviewLane,
           } as CSSProperties
         }

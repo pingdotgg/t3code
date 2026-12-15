@@ -338,6 +338,14 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
     expect(parseMarkdownFileLink(text)).toBeNull();
   });
+
+  it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
+    expect(
+      ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
+        (span) => !INLINE_CODE_FILE_LINK_REGEX.test(span),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
