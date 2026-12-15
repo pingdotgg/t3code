@@ -248,22 +248,32 @@ const completeIconResolver = createFileTreeIconResolver(T3_PIERRE_ICONS);
 
 const LANGUAGE_EXTENSION_ALIASES: Record<string, string> = {
   bash: "sh",
+  "c#": "cs",
+  "c++": "cpp",
+  console: "sh",
   csharp: "cs",
   elixir: "ex",
+  golang: "go",
   haskell: "hs",
   javascript: "js",
   jsx: "jsx",
   kotlin: "kt",
   markdown: "md",
   mdx: "mdx",
+  objc: "m",
+  "objective-c": "m",
   plaintext: "txt",
   powershell: "ps1",
+  ps: "ps1",
+  pwsh: "ps1",
   python: "py",
   ruby: "rb",
   rust: "rs",
   shell: "sh",
   shellscript: "sh",
+  shellsession: "sh",
   swift: "swift",
+  text: "txt",
   typescript: "ts",
   tsx: "tsx",
   yaml: "yml",
@@ -275,6 +285,7 @@ export function basenameOfPath(pathValue: string): string {
 }
 
 const LANGUAGE_FILE_NAMES: Record<string, string> = {
+  docker: "Dockerfile",
   dockerfile: "Dockerfile",
 };
 
