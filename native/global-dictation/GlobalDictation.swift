@@ -29,7 +29,7 @@ private struct Target {
         let selection = attribute(element, kAXSelectedTextAttribute) as? String
         guard send(text) else { return false }
         if let before, selection != text {
-            // Electron may acknowledge an edit before updating the accessibility tree.
+            // Editors may acknowledge an edit before updating the accessibility tree.
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) {
                 if self.stillFocused(), let after = attribute(self.element, kAXValueAttribute) as? String, after == before {
                     onUnchanged()
@@ -40,11 +40,17 @@ private struct Target {
     }
 
     private func send(_ text: String) -> Bool {
-        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.anthropic.claudefordesktop" else {
+        // These editors can report writable selected text without applying the edit.
+        // Choose one insertion method up front to avoid duplicating a delayed write.
+        switch NSRunningApplication(processIdentifier: pid)?.bundleIdentifier {
+        case "com.anthropic.claudefordesktop", "com.microsoft.Outlook":
+            return sendUnicode(text)
+        default:
             return stillFocused() && AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
         }
+    }
 
-        // Send text directly to Claude's editor. Never replay an AX write that may have succeeded.
+    private func sendUnicode(_ text: String) -> Bool {
         let source = CGEventSource(stateID: .privateState)
         for character in text {
             let units = Array(String(character).utf16)
