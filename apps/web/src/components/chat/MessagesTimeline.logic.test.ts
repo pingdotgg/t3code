@@ -3010,6 +3010,75 @@ it.each([false, true])(
   },
 );
 
+it("keeps a wake's answer visible when the same task reports completion again", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const finished = (id: string, run: string, second: number) => ({
+    kind: "work" as const,
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: id,
+      tone: "info" as const,
+      itemType: "notification" as const,
+      projectedItem: {
+        item: {
+          type: "notification",
+          source: { kind: "delegated_task", taskIds: ["task"] },
+          outcome: "completed",
+        },
+      } as never,
+    },
+  });
+  const answer = (id: string, run: string, second: number, text = id) => ({
+    kind: "message" as const,
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: "assistant" as const,
+      text,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const report = `## Findings\n\n${"- a finding the user has to read\n".repeat(40)}`;
+  const ids = deriveMessagesTimelineRows({
+    timelineEntries: [
+      {
+        kind: "event" as const,
+        id: "child-task",
+        createdAt: time(2),
+        projectedItem: {
+          item: { type: "subagent", runId: "launch", subagentId: "task", status: "completed" },
+        } as never,
+      },
+      answer("launched", "launch", 5),
+      finished("first-completion", "run-n", 20),
+      answer("report", "run-n", 48, report),
+      // The child's provider continued after its result and finished a second time.
+      finished("second-completion", "run-n-plus-1", 48),
+      answer("short-reply", "run-n-plus-1", 50),
+    ],
+    latestRun: {
+      runId: RunId.make("run-n-plus-1"),
+      status: "completed",
+      startedAt: time(48),
+      completedAt: time(50),
+    },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  }).map((row) => row.id);
+  expect(ids).toContain("short-reply");
+  expect(ids).toContain("report");
+});
+
 it("keeps the working header in place across worktree setup handoff", () => {
   const snapshot: WorktreeSetupSnapshot = {
     threadId: ThreadId.make("thread-setup"),
