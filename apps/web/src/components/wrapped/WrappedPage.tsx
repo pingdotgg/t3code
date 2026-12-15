@@ -77,13 +77,18 @@ function GraphicWrappedShell({ children }: { readonly children: React.ReactNode 
 
 function ScanningScreen({
   environments,
+  readyCount,
+  onSkipWait,
 }: {
   readonly environments: readonly {
     readonly environmentId: string;
     readonly label: string;
     readonly isConnected: boolean;
     readonly isPending: boolean;
+    readonly summary: unknown;
   }[];
+  readonly readyCount: number;
+  readonly onSkipWait?: (() => void) | undefined;
 }) {
   return (
     <GraphicWrappedShell>
@@ -99,24 +104,47 @@ function ScanningScreen({
           </span>
         </h1>
         <p className="mt-[clamp(12px,2vh,22px)] text-[clamp(18px,2.4vw,34px)] leading-[1.18] font-semibold tracking-[-0.026em] text-[#F4EFE6]/65">
-          <T>Reading local orchestration history and provider token logs.</T>
+          {environments.length > 1 ? (
+            <T>
+              Gathering orchestration &amp; usage across <Var>{environments.length}</Var> connected
+              environments.
+            </T>
+          ) : (
+            <T>Reading local orchestration history and provider token logs.</T>
+          )}
         </p>
         {environments.length > 0 ? (
           <div className="mt-7 flex flex-wrap gap-2.5">
-            {environments.map((env) => (
-              <span
-                key={env.environmentId}
-                className="inline-flex items-center gap-2 rounded-[10px] bg-[#F4EFE6]/10 px-3 py-1.5 font-mono text-xs font-semibold tracking-[0.08em] text-[#F4EFE6]/85 uppercase"
-              >
+            {environments.map((env) => {
+              const isDone = env.summary !== null && !env.isPending;
+              return (
                 <span
-                  className="size-2 rounded-full"
-                  style={{
-                    backgroundColor: env.isConnected ? "#6EE7B7" : "rgba(244,239,230,0.3)",
-                  }}
-                />
-                {env.label}
-              </span>
-            ))}
+                  key={env.environmentId}
+                  className="inline-flex items-center gap-2 rounded-[10px] bg-[#F4EFE6]/10 px-3 py-1.5 font-mono text-xs font-semibold tracking-[0.08em] text-[#F4EFE6]/85 uppercase"
+                >
+                  <span
+                    className="size-2 rounded-full"
+                    style={{
+                      backgroundColor: isDone
+                        ? "#6EE7B7"
+                        : env.isConnected
+                          ? "#818CF8"
+                          : "rgba(244,239,230,0.3)",
+                    }}
+                  />
+                  {env.label}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+        {readyCount > 0 && onSkipWait ? (
+          <div className="mt-8">
+            <Button size="lg" variant="outline" onClick={onSkipWait}>
+              <T>
+                Continue with <Var>{readyCount}</Var> ready
+              </T>
+            </Button>
           </div>
         ) : null}
       </div>
@@ -202,6 +230,7 @@ export function WrappedPage() {
   const navigate = useNavigate();
   const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
   const [ignoredOffline, setIgnoredOffline] = useState(false);
+  const [skippedPending, setSkippedPending] = useState(false);
   const [beatIndex, setBeatIndex] = useState(0);
   const [hideMoney, setHideMoney] = useState(false);
 
@@ -214,6 +243,10 @@ export function WrappedPage() {
 
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
+  const readyCount = live.environments.filter((env) => env.summary !== null).length;
+  const anyConnectedPending = live.environments.some(
+    (env) => env.isConnected && env.canReadDiagnostics && env.isPending,
+  );
   const hasOffline = totalCount > 1 && connectedCount < totalCount;
 
   if (hasOffline && !ignoredOffline) {
@@ -227,8 +260,14 @@ export function WrappedPage() {
     );
   }
 
-  if (live.storyModel === null) {
-    return <ScanningScreen environments={live.environments} />;
+  if (live.storyModel === null || (anyConnectedPending && !skippedPending)) {
+    return (
+      <ScanningScreen
+        environments={live.environments}
+        readyCount={readyCount}
+        onSkipWait={readyCount > 0 ? () => setSkippedPending(true) : undefined}
+      />
+    );
   }
 
   const model = live.storyModel;

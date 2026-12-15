@@ -2526,7 +2526,7 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
-        emit: (value: WrappedSummary) => Effect.Effect<void>,
+        _emit: (value: WrappedSummary) => Effect.Effect<void>,
         _previous: Option.Option<WrappedSummary>,
       ) {
         const maxStaleMs = input.maxStaleMs ?? 0;
@@ -2536,12 +2536,13 @@ export function createServerEnvironmentAtoms<R, E>(
             maxStaleMs,
           });
         }
-        // Single-pass provisional fetch: warm server caches return final data in one RPC (<1ms).
+        // Always run a full live lookup across every connected environment (local + T3 Connect).
         // If a remote T3 Connect server is on an older build without server.getWrappedSummary,
         // fall back to server.getUsageSummary so its tokens/cost/models still merge into Wrapped.
-        const initial = yield* request(WS_METHODS.serverGetWrappedSummary, {
+        return yield* request(WS_METHODS.serverGetWrappedSummary, {
           ...input,
-          provisional: true,
+          provisional: false,
+          awaitRefresh: true,
           maxStaleMs,
         }).pipe(
           Effect.catch((wrappedError) =>
@@ -2550,6 +2551,8 @@ export function createServerEnvironmentAtoms<R, E>(
               untilDay: UsageDay.make(`${input.year}-12-31`),
               timeZone: input.timeZone,
               resolution: "day",
+              provisional: false,
+              awaitRefresh: true,
               maxStaleMs,
             }).pipe(
               Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
@@ -2557,16 +2560,6 @@ export function createServerEnvironmentAtoms<R, E>(
             ),
           ),
         );
-        if (initial.usage.status !== "provisional") {
-          return initial;
-        }
-        yield* emit(initial);
-        return yield* request(WS_METHODS.serverGetWrappedSummary, {
-          ...input,
-          provisional: false,
-          awaitRefresh: true,
-          maxStaleMs,
-        }).pipe(Effect.orElseSucceed(() => initial));
       }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
