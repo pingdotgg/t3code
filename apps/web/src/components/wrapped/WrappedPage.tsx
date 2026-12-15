@@ -247,7 +247,12 @@ export function WrappedPage() {
   const anyConnectedPending = live.environments.some(
     (env) => env.isConnected && env.canReadDiagnostics && env.isPending,
   );
-  const hasOffline = totalCount > 1 && connectedCount < totalCount;
+  const hasOffline = totalCount > 0 && connectedCount < totalCount;
+  const allFailedOrDenied =
+    totalCount > 0 &&
+    !anyConnectedPending &&
+    readyCount === 0 &&
+    live.environments.every((env) => !env.canReadDiagnostics || env.hasError);
 
   if (hasOffline && !ignoredOffline) {
     return (
@@ -255,9 +260,13 @@ export function WrappedPage() {
         readyCount={connectedCount}
         totalCount={totalCount}
         onContinue={() => setIgnoredOffline(true)}
-        onRetry={() => setIgnoredOffline(false)}
+        onRetry={() => window.location.reload()}
       />
     );
+  }
+
+  if (allFailedOrDenied) {
+    return <NoPromptsScreen onNewThread={handleClose} />;
   }
 
   if (live.storyModel === null || (anyConnectedPending && !skippedPending)) {

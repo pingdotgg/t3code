@@ -26,6 +26,7 @@ export interface EnvironmentWrappedStatus {
   readonly isPending: boolean;
   readonly isConnected: boolean;
   readonly canReadDiagnostics: boolean;
+  readonly hasError: boolean;
   readonly summary: WrappedSummary | null;
 }
 
@@ -62,6 +63,7 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
           isPending: false,
           isConnected,
           canReadDiagnostics: false,
+          hasError: isConnected,
           summary: null,
         });
         continue;
@@ -88,6 +90,7 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
         isPending: result.waiting,
         isConnected,
         canReadDiagnostics: true,
+        hasError: result._tag === "Failure",
         summary,
       });
     }

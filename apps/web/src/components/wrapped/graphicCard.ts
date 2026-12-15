@@ -247,10 +247,15 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   block(k, R, COBALT);
 
   const pitch = port ? 25 : 27;
-  const step = port ? 34 : 40;
-  const lead = port ? 40 : 46;
+  const baseStep = port ? 34 : 40;
+  const baseLead = port ? 40 : 46;
   const rT = port ? 7.5 : 8.5;
   const rS = port ? 5.5 : 6.5;
+  const rawSpan = maxSubsInLane > 0 ? baseLead + baseStep * (maxSubsInLane - 1) + rS : rT * 2;
+  const maxDiagramW = Math.max(80, w - z.pad * 2 - 124);
+  const diagramScale = rawSpan > maxDiagramW ? maxDiagramW / rawSpan : 1;
+  const step = baseStep * diagramScale;
+  const lead = baseLead * diagramScale;
   const diagramSpan = maxSubsInLane > 0 ? lead + step * (maxSubsInLane - 1) + rS : rT * 2;
   const x0 = x + w - z.pad - diagramSpan;
   const lanesH = (lanes.length - 1) * pitch;
@@ -330,20 +335,27 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   );
   if (models.length > 0) {
     const gap = 4;
-    const usable = iw - gap * (models.length - 1);
+    const usable = Math.max(0, iw - gap * (models.length - 1));
+    const minSeg = Math.min(8, Math.floor(usable / models.length));
+    const extra = Math.max(0, usable - minSeg * models.length);
+    const totalPct = models.reduce((acc, m) => acc + Math.max(0, m.pct), 0) || 100;
     let cx = x + z.pad;
     models.forEach((m, i) => {
-      const sw = Math.max(8, (usable * m.pct) / 100);
+      const sw = minSeg + (extra * Math.max(0, m.pct)) / totalPct;
+      const segW =
+        i === models.length - 1
+          ? Math.max(0, x + z.pad + iw - cx)
+          : Math.max(0, Math.min(sw, x + z.pad + iw - cx));
       o.push({
         k: "rect",
         x: cx,
         y: sy,
-        w: Math.max(0, Math.min(sw, x + z.pad + iw - cx)),
+        w: segW,
         h: sh,
         r: 4,
         fill: graphicModelInk(m.provider, i)[0],
       });
-      cx += sw + gap;
+      cx += segW + gap;
     });
   } else {
     o.push({ k: "rect", x: x + z.pad, y: sy, w: iw, h: sh, r: 4, fill: ink(0.12) });

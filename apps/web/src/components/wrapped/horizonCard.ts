@@ -361,14 +361,17 @@ export function deriveValueMetrics(
   const uncachedUsd = costUsd + savingsUsd;
   const cacheHitPct = Math.round(clampNum(0, model.cacheHitRate, 1) * 100);
 
+  let labelBilledShare = 1;
   let billedShare = 1;
-  if (hasMoney && uncachedUsd > 0 && savingsUsd > 0) {
-    billedShare = clampNum(0.03, costUsd / uncachedUsd, 0.98);
+  if (!effectiveHideMoney && hasMoney && uncachedUsd > 0 && savingsUsd > 0) {
+    labelBilledShare = clampNum(0, costUsd / uncachedUsd, 1);
+    billedShare = clampNum(0.03, labelBilledShare, 0.98);
   } else if (model.cacheHitRate > 0) {
-    billedShare = clampNum(0.03, 1 - model.cacheHitRate, 0.98);
+    labelBilledShare = clampNum(0, 1 - model.cacheHitRate, 1);
+    billedShare = clampNum(0.03, labelBilledShare, 0.98);
   }
-  const billedPct = billedShare * 100;
-  const cachedPct = (1 - billedShare) * 100;
+  const billedPct = labelBilledShare * 100;
+  const cachedPct = (1 - labelBilledShare) * 100;
   const billedPctStr = billedPct < 10 ? billedPct.toFixed(1) : String(Math.round(billedPct));
   const cachedPctStr = cachedPct > 90 ? cachedPct.toFixed(1) : String(Math.round(cachedPct));
 

@@ -529,8 +529,15 @@ const make = Effect.gen(function* () {
           END AS "prJson"
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
-          AND created_at >= ${utcStart}
-          AND created_at < ${utcEnd}
+          AND (
+            (created_at >= ${utcStart} AND created_at < ${utcEnd})
+            OR thread_id IN (
+              SELECT DISTINCT thread_id
+              FROM orchestration_v2_projection_runs
+              WHERE requested_at >= ${utcStart}
+                AND requested_at < ${utcEnd}
+            )
+          )
       `,
       // Covered by orchestration_v2_projection_runs_wrapped_idx(requested_at, completed_at, thread_id, status).
       // Return numeric epoch ms and integer status codes to avoid allocating 300k+ strings across SQLite->V8.
@@ -591,15 +598,17 @@ const make = Effect.gen(function* () {
           AND m.updated_at >= ${utcStart}
           AND m.updated_at < ${utcEnd}
       `,
-      // Uses covering index `orchestration_v2_projection_turn_items_thread_type_idx` without reading large item payloads.
+      // Filter turn items by their run's requested_at so work on older threads counts in the year it ran.
       sql<KeyedCountRow>`
         SELECT ti.type AS "key", COUNT(*) AS "count"
-        FROM orchestration_v2_projection_threads t
+        FROM orchestration_v2_projection_runs r
+        INNER JOIN orchestration_v2_projection_threads t
+          ON t.thread_id = r.thread_id
         INNER JOIN orchestration_v2_projection_turn_items ti
-          ON ti.thread_id = t.thread_id
+          ON ti.run_id = r.run_id
         WHERE t.deleted_at IS NULL
-          AND t.created_at >= ${utcStart}
-          AND t.created_at < ${utcEnd}
+          AND r.requested_at >= ${utcStart}
+          AND r.requested_at < ${utcEnd}
         GROUP BY ti.type
       `,
       sql<KeyedCountRow>`
@@ -612,11 +621,13 @@ const make = Effect.gen(function* () {
       sql<CountRow>`
         SELECT COUNT(*) AS "count"
         FROM orchestration_v2_projection_plans p
+        INNER JOIN orchestration_v2_projection_runs r
+          ON r.run_id = p.run_id
         INNER JOIN orchestration_v2_projection_threads t
           ON t.thread_id = p.thread_id
         WHERE t.deleted_at IS NULL
-          AND t.created_at >= ${utcStart}
-          AND t.created_at < ${utcEnd}
+          AND r.requested_at >= ${utcStart}
+          AND r.requested_at < ${utcEnd}
       `,
       sql<RequestCountRow>`
         SELECT kind, status, COUNT(*) AS "count"
@@ -670,18 +681,19 @@ const make = Effect.gen(function* () {
 
     for (let i = 0; i < threadRows.length; i++) {
       const row = threadRows[i]!;
-      const createdMs = Date.parse(row.createdAt);
-      const packed = toLocalPacked(createdMs);
-      if (packed < 0) continue;
-
       const isSubagent = row.relationship === "subagent" || row.hasDelegatedFrom === 1;
       const isFork = row.relationship === "fork";
 
+      // Always populate metadata so runs on threads created in prior years keep their project/subagent info.
       threadMeta.set(row.threadId, {
         projectId: row.projectId,
         title: row.title,
         isSubagent,
       });
+
+      const createdMs = Date.parse(row.createdAt);
+      const packed = toLocalPacked(createdMs);
+      if (packed < 0) continue;
 
       if (isSubagent) {
         subagentThreads += 1;

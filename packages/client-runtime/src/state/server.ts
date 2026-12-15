@@ -2539,26 +2539,32 @@ export function createServerEnvironmentAtoms<R, E>(
         // Always run a full live lookup across every connected environment (local + T3 Connect).
         // If a remote T3 Connect server is on an older build without server.getWrappedSummary,
         // fall back to server.getUsageSummary so its tokens/cost/models still merge into Wrapped.
-        return yield* request(WS_METHODS.serverGetWrappedSummary, {
-          ...input,
+        const primary = yield* Effect.result(
+          request(WS_METHODS.serverGetWrappedSummary, {
+            ...input,
+            provisional: false,
+            awaitRefresh: true,
+            maxStaleMs,
+          }),
+        );
+        if (primary._tag === "Success") {
+          return primary.success;
+        }
+        const wrappedError = primary.failure;
+        if (wrappedError._tag !== "RpcClientError") {
+          return yield* wrappedError;
+        }
+        return yield* request(WS_METHODS.serverGetUsageSummary, {
+          sinceDay: UsageDay.make(`${input.year}-01-01`),
+          untilDay: UsageDay.make(`${input.year}-12-31`),
+          timeZone: input.timeZone,
+          resolution: "day",
           provisional: false,
           awaitRefresh: true,
           maxStaleMs,
         }).pipe(
-          Effect.catch((wrappedError) =>
-            request(WS_METHODS.serverGetUsageSummary, {
-              sinceDay: UsageDay.make(`${input.year}-01-01`),
-              untilDay: UsageDay.make(`${input.year}-12-31`),
-              timeZone: input.timeZone,
-              resolution: "day",
-              provisional: false,
-              awaitRefresh: true,
-              maxStaleMs,
-            }).pipe(
-              Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
-              Effect.catchTags({ UsageReadError: () => Effect.fail(wrappedError) }),
-            ),
-          ),
+          Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
+          Effect.catchTags({ UsageReadError: () => Effect.fail(wrappedError) }),
         );
       }),
     }),
