@@ -98,11 +98,10 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
       "Live E2E requires either RELAY_LIVE_CLERK_TOKEN or CLERK_SECRET_KEY in the environment.",
     );
   }
-  const clerk = createClerkClient({ secretKey: Redacted.value(secretKey.value).trim() });
+  const rawSecretKey = Redacted.value(secretKey.value).trim();
+  const clerk = createClerkClient({ secretKey: rawSecretKey });
   const existingUserId = yield* optionalTrimmed("RELAY_LIVE_CLERK_USER_ID");
-  const template = Option.orElse(yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE"), () =>
-    Option.none<string>(),
-  );
+  const template = yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE");
   const resolvedTemplate = Option.isSome(template)
     ? template
     : yield* optionalTrimmed("CLERK_JWT_TEMPLATE");
@@ -110,6 +109,11 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
   let userId = Option.getOrUndefined(existingUserId);
   let createdEphemeralUser = false;
   if (!userId) {
+    if (rawSecretKey.startsWith("sk_live_")) {
+      return yield* Effect.die(
+        "Refusing to create/delete ephemeral users in a live Clerk instance (sk_live_*). Set RELAY_LIVE_CLERK_USER_ID to a dedicated test user (or pass RELAY_LIVE_CLERK_TOKEN).",
+      );
+    }
     const suffix = NodeCrypto.randomBytes(6).toString("hex");
     const created = yield* Effect.promise(() =>
       clerk.users.createUser({
