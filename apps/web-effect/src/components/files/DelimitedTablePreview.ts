@@ -36,7 +36,8 @@ import {
 
 export const PREVIEW_PAGE_ROWS = 32;
 const ROW_HEIGHT = 29;
-const ROW_HEADER_WIDTH = 56;
+/** px-2 padding plus ~8 px per text-xs digit; 56 px holds five digits. */
+export const rowHeaderWidth = (count: number) => Math.max(56, 16 + 8 * String(count).length);
 // Taller spacers stop laying out, so a longer file maps its rows onto this scroll range.
 const MAX_SCROLL_HEIGHT = 8_000_000;
 const MAX_CACHED_PAGES = 12;
@@ -143,6 +144,7 @@ const visibleColumns = (
   columns: number,
   left: number,
   width: number,
+  rowHeader: number,
 ) => {
   if (sizes.length < columns) return { first: 0, end: Math.min(columns, INITIAL_COLUMNS) };
   let offset = 0;
@@ -150,8 +152,8 @@ const visibleColumns = (
   let end = columns;
   for (let column = 0; column < columns; column += 1) {
     const next = offset + sizes[column]!;
-    if (next <= left - ROW_HEADER_WIDTH) first = column + 1;
-    if (offset >= left + width - ROW_HEADER_WIDTH) {
+    if (next <= left - rowHeader) first = column + 1;
+    if (offset >= left + width - rowHeader) {
       end = column + 1;
       break;
     }
@@ -203,10 +205,14 @@ export const MountDelimitedTable = Mount.makeStream(
           worker.postMessage({ type: "page", index: page }, []);
         };
 
-        const measure = (columns: number, width: number): ReadonlyArray<number> => {
+        const measure = (
+          columns: number,
+          width: number,
+          rowHeader: number,
+        ): ReadonlyArray<number> => {
           const fallback = Math.max(
             128,
-            Math.min(320, (width - ROW_HEADER_WIDTH) / Math.max(1, Math.min(columns, 6))),
+            Math.min(320, (width - rowHeader) / Math.max(1, Math.min(columns, 6))),
           );
           const header = rowAt(0);
           if (header === undefined || columns > MEASURED_MAX_COLUMNS) {
@@ -215,7 +221,7 @@ export const MountDelimitedTable = Mount.makeStream(
           const table = document.createElement("table");
           table.setAttribute("aria-hidden", "true");
           table.className = "invisible absolute top-0 border-separate border-spacing-0 text-xs";
-          table.style.width = `${Math.max(width - ROW_HEADER_WIDTH, columns * 128)}px`;
+          table.style.width = `${Math.max(width - rowHeader, columns * 128)}px`;
           const head = table.createTHead().insertRow();
           for (let column = 0; column < columns; column += 1) {
             const cell = document.createElement("th");
@@ -266,7 +272,8 @@ export const MountDelimitedTable = Mount.makeStream(
         const measureRowHeights = (first: number, end: number, columns: number) => {
           const overflowing =
             sizes.length >= columns &&
-            sizes.reduce((sum, size) => sum + size, ROW_HEADER_WIDTH) > node.clientWidth;
+            sizes.reduce((sum, size) => sum + size, rowHeaderWidth(meta?.count ?? 0)) >
+              node.clientWidth;
           let next: ReadonlyArray<RowHeight> = [];
           let remaining = false;
           if (overflowing) {
@@ -325,15 +332,17 @@ export const MountDelimitedTable = Mount.makeStream(
           if (meta === null) return;
           const columns = meta.columns;
           const width = node.clientWidth;
-          if (rowAt(0) !== undefined && measuredFor !== width) {
-            measuredFor = width;
-            const next = measure(columns, width);
+          const rowHeader = rowHeaderWidth(meta.count);
+          // The gutter widens as indexing counts more rows, which leaves the columns less room.
+          if (rowAt(0) !== undefined && measuredFor !== width - rowHeader) {
+            measuredFor = width - rowHeader;
+            const next = measure(columns, width, rowHeader);
             if (!sameNumbers(next, sizes)) {
               sizes = next;
               Queue.offerUnsafe(queue, { _tag: "sized", sizes });
             }
           }
-          const visible = visibleColumns(sizes, columns, node.scrollLeft, width);
+          const visible = visibleColumns(sizes, columns, node.scrollLeft, width, rowHeader);
           if (visible.first !== shownColumns.first || visible.end !== shownColumns.end) {
             shownColumns = visible;
             Queue.offerUnsafe(queue, { _tag: "scrolledColumns", ...visible });
@@ -581,6 +590,7 @@ export const DelimitedTablePreview = Html.component({
     const meta = model.meta;
     const columns = meta?.columns ?? 0;
     const sizeOf = (column: number) => model.sizes[column] ?? 128;
+    const rowHeader = rowHeaderWidth(meta?.count ?? 0);
     const ready = meta !== null && (meta.count === 0 || model.header !== null);
     const columnStart = Math.min(model.columnStart, columns);
     const columnIndexes = Array.from(
@@ -610,7 +620,9 @@ export const DelimitedTablePreview = Html.component({
         "sticky top-0 z-10 flex min-h-[29px] w-max min-w-full border-b border-border bg-muted/60 font-medium backdrop-blur",
       )
       .children(
-        h.div.class("sticky left-0 z-10 w-14 shrink-0 border-r border-border bg-background"),
+        h.div
+          .class("sticky left-0 z-10 shrink-0 border-r border-border bg-background")
+          .style({ width: `${rowHeader}px` }),
         gap("before", before),
         columnIndexes.map((column) => {
           const label = model.header?.[column] ?? columnLabel(column);
@@ -643,7 +655,8 @@ export const DelimitedTablePreview = Html.component({
         .children(
           h.div
             .attr("role", "rowheader")
-            .class(`w-14 ${ROW_HEADER_CLASS}`)
+            .class(ROW_HEADER_CLASS)
+            .style({ width: `${rowHeader}px` })
             .children(h.span.class("sticky top-0 block").children(String(index))),
           gap("before", before),
           columnIndexes.map((column) =>

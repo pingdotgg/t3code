@@ -63,6 +63,25 @@ it.effect("a small CSV from the undecoded path draws apps/web's table", () =>
   }),
 );
 
+it.effect("a million-row table widens its row number gutter, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(DelimitedTablePreview, {
+      name: "big.csv",
+      url: "",
+      text: "a\n1\n",
+      sizeBytes: 4,
+      delimiter: ",",
+    });
+    s.mounted(MountDelimitedTable, {
+      _tag: "meta",
+      meta: { count: 1_000_001, columns: 1, columnsTruncated: false, complete: true, sizeBytes: 4 },
+    })
+      .mounted(MountDelimitedTable, { _tag: "rows", header: ["a"], start: 1, rows: [["1"]] })
+      .expect(HtmlLocator.role("rowheader", { name: "1" }))
+      .toHaveAttribute("style", "width:72px");
+  }),
+);
+
 it.effect("an empty table says so, and a worker failure retries on a fresh viewer", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(DelimitedTablePreview, {
