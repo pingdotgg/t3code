@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   decodeMarkdownFragmentId,
@@ -395,6 +395,47 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   event.clipboardData.setData("text/plain", text);
 }
 
+// LegendList unmounts rows that leave its draw distance, which moves the start of a selection
+// dragged past them. Keep the selected rows, and every row between them, mounted.
+function useSelectedRowIndices(container: HTMLElement | null) {
+  const [span, setSpan] = useState<readonly [number, number] | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
+  useEffect(() => {
+    if (!container) return;
+    const { ownerDocument } = container;
+    const update = () => {
+      const selection = ownerDocument.getSelection();
+      const range =
+        selection && !selection.isCollapsed && selection.rangeCount > 0
+          ? selection.getRangeAt(0)
+          : null;
+      let first = Infinity;
+      let last = -Infinity;
+      if (range?.intersectsNode(container)) {
+        for (const row of container.querySelectorAll<HTMLElement>("[data-markdown-find-row]")) {
+          if (!range.intersectsNode(row)) continue;
+          const index = Number(row.dataset.markdownFindRow);
+          first = Math.min(first, index);
+          last = Math.max(last, index);
+        }
+      }
+      setSpan((current) =>
+        first > last
+          ? null
+          : current?.[0] === first && current[1] === last
+            ? current
+            : [first, last],
+      );
+    };
+    ownerDocument.addEventListener("selectionchange", update);
+    return () => {
+      ownerDocument.removeEventListener("selectionchange", update);
+      setSpan(null);
+    };
+  }, [container]);
+  return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
+}
+
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   readonly chunks: readonly MarkdownChunk[];
@@ -427,6 +468,8 @@ export function ChunkedMarkdown(props: {
     items.push({ kind: "footnotes", index: items.length, section: footnotesSection });
   }
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
@@ -583,13 +626,14 @@ export function ChunkedMarkdown(props: {
 
   const list = (
     <div
-      ref={(container) => {
-        containerRef.current = container;
-        if (!container) return;
+      ref={(node) => {
+        containerRef.current = node;
+        setContainer(node);
+        if (!node) return;
         // Native Select All selects the whole page, so the copy event fires outside the preview.
-        const { ownerDocument } = container;
+        const { ownerDocument } = node;
         const copyWholeFile = (event: ClipboardEvent) =>
-          copyEnclosedMarkdown(event, container, joinMarkdownChunks(chunks));
+          copyEnclosedMarkdown(event, node, joinMarkdownChunks(chunks));
         ownerDocument.addEventListener("copy", copyWholeFile);
         return () => ownerDocument.removeEventListener("copy", copyWholeFile);
       }}
@@ -617,6 +661,7 @@ export function ChunkedMarkdown(props: {
           });
         }}
         extraData={extraData}
+        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
         keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
         estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
         drawDistance={800}
