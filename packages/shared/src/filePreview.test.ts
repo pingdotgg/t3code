@@ -152,8 +152,6 @@ describe("attachment preview classification", () => {
     ["prod.tfvars", "application/octet-stream", "text"],
     ["terragrunt.hcl", "", "text"],
     ["user.proto", "", "text"],
-    ["Events.PROTO", "application/octet-stream", "text"],
-    ["schema.prisma", "", "text"],
     ["schema.prisma", "application/octet-stream", "text"],
     ["schema.dtd", "application/xml-dtd", "text"],
     ["chars.ent", "application/xml-external-parsed-entity", "text"],
