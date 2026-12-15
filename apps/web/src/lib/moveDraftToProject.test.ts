@@ -8,7 +8,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { draftFanoutSelectionsAtom } from "../components/chat/draftFanoutSelectionsAtom";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";

@@ -40,18 +40,20 @@ import {
   orderPullRequestComments,
   pullRequestCheckoutCommand,
   pullRequestLinkSubject,
-  readPullRequestDetailSnapshot,
-  resolveDisplayedPullRequestDetail,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
   pullRequestTabUsesActivity,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
   buildPullRequestTimeline,
-  writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
+import {
+  readPullRequestDetailSnapshot,
+  resolveDisplayedPullRequestDetail,
+  writePullRequestDetailSnapshot,
+} from "./pullRequestDetailSnapshot";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {

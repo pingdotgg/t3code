@@ -37,13 +37,13 @@ import {
   withMessageContext,
 } from "../ChatView.logic";
 import {
-  draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
   type prepareTurnAttachments,
   restoreComposerDraft,
   startFanoutThread,
 } from "./chatViewSend";
+import { draftFanoutSelectionsAtom } from "./draftFanoutSelectionsAtom";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {

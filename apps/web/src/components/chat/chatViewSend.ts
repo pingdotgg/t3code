@@ -62,7 +62,6 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
-export { draftFanoutSelectionsAtom } from "./draftFanoutSelectionsAtom";
 const draftSendStateByRouteKey = new Map<
   string,
   {

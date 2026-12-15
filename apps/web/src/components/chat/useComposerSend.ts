@@ -151,13 +151,13 @@ import {
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
-  draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
   prepareTurnAttachments,
   restoreComposerDraft,
 } from "./chatViewSend";
+import { draftFanoutSelectionsAtom } from "./draftFanoutSelectionsAtom";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,

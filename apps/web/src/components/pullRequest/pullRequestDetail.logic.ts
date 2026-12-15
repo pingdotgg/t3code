@@ -1744,13 +1744,6 @@ export function canDeletePullRequestBranch(
   );
 }
 
-export {
-  readPullRequestDetailSnapshot,
-  resolveDisplayedPullRequestDetail,
-  resolvePullRequestReferenceHost,
-  writePullRequestDetailSnapshot,
-} from "./pullRequestDetailSnapshot";
-
 export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
 
 export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {

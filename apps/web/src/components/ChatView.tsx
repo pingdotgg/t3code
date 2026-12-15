@@ -464,7 +464,8 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import { draftSendState } from "./chat/chatViewSend";
+import { draftFanoutSelectionsAtom } from "./chat/draftFanoutSelectionsAtom";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,

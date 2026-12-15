@@ -159,7 +159,6 @@ import {
   mergeHeadPin,
   seenPullRequestHead,
   readableFailure,
-  resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   resolvePullRequestViewerReview,
   allowedPullRequestMergeMethods,
@@ -175,6 +174,7 @@ import {
   shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
+import { resolvePullRequestReferenceHost } from "./pullRequestDetailSnapshot";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
