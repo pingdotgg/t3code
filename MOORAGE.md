@@ -3,6 +3,11 @@
 Moorage Next is an unofficial fork of T3 Code (github.com/pingdotgg/t3code). Upstream lands hundreds of
 commits a day, so the fork changes as few upstream files as it can and merges upstream often.
 
+## Listing features
+
+A pull request that adds, changes or removes a feature updates its line in
+[FEATURES.md](./FEATURES.md), in the same pull request.
+
 ## Merging upstream
 
 Remotes: `origin` is this fork, `upstream` is T3 Code (fetch only).
@@ -25,9 +30,6 @@ When `README.md` conflicts, keep the fork's version. When upstream changes an ic
 fork's file.
 
 ## Where the fork's changes live
-
-A pull request that adds or changes a feature adds or updates its line in
-[FEATURES.md](./FEATURES.md), in the same pull request.
 
 - `packages/shared/src/productName.ts`: the product name, the one place to rename the app.
 - `apps/web/vite/productName.ts`: a build step that shows that name wherever upstream's web app says
