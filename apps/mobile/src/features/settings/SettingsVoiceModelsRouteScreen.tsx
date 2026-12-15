@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useLocale, Var } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -15,12 +15,13 @@ import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
-import { useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
+import { languageLabel, useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
 
 export function SettingsVoiceModelsRouteScreen({
   route,
 }: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
   const gt = useGT();
+  const locale = useLocale();
   const { environments } = useEnvironments();
   const label =
     environments.find((environment) => environment.environmentId === route.params.environmentId)
@@ -44,7 +45,12 @@ export function SettingsVoiceModelsRouteScreen({
       return benchmark ? { ...model, benchmark } : model;
     })
     .filter((model) =>
-      `${model.name} ${model.description} ${model.languages.join(" ")}`
+      [
+        model.name,
+        model.description,
+        ...model.languages.flatMap((code) => [code, languageLabel(code, locale)]),
+      ]
+        .join(" ")
         .toLowerCase()
         .includes(needle),
     );

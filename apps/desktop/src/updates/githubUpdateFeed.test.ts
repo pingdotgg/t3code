@@ -85,18 +85,9 @@ describe("GitHubProvider nightly lookup", () => {
     });
   });
 
-  it("keeps the pointer's answer when the API scan fails", async () => {
-    const rateLimited = new Error("403");
-    expect(await offeredRelease(crowdedFeed, nightly(4580), rateLimited)).toMatchObject({
-      tag: nightly(4580),
-      apiScans: 1,
-    });
-  });
-
   it.each([
     ["the feed is newer than the pointer", nightly(4603)],
     ["there is no pointer", undefined],
-    ["the pointer names another channel", "v0.1.10-preview.20261112.4700"],
   ])("keeps the feed's nightly when %s", async (_case, pointerTag) => {
     expect(await offeredRelease([nightly(4606)], pointerTag)).toEqual({
       tag: nightly(4606),

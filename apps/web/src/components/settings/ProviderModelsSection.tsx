@@ -179,13 +179,13 @@ export function ProviderModelsSection({
   ).length;
   const flagMissingReasoning = models.some(hasReasoningControl);
   const showFilter = models.length > FILTER_THRESHOLD;
-  const normalizedFilter = filter.trim().toLowerCase();
+  const normalizedFilter = filter.trim().normalize("NFC").toLowerCase();
   const isFiltering = showFilter && normalizedFilter.length > 0;
   const visibleModels = isFiltering
     ? displayModels.filter(
         (model) =>
-          model.name.toLowerCase().includes(normalizedFilter) ||
-          model.slug.toLowerCase().includes(normalizedFilter),
+          model.name.normalize("NFC").toLowerCase().includes(normalizedFilter) ||
+          model.slug.normalize("NFC").toLowerCase().includes(normalizedFilter),
       )
     : displayModels;
 

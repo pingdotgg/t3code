@@ -500,3 +500,16 @@ export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
     () => ownerKey !== null && presentedOwners.has(ownerKey),
   );
 }
+
+export function hasPresentedActiveVoiceInput(): boolean {
+  for (const session of sessions.keys()) {
+    if (
+      session.ownerKey !== null &&
+      presentedOwners.has(session.ownerKey) &&
+      voiceInputBlocksSubmission(session.state)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

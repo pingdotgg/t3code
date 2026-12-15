@@ -437,11 +437,17 @@ export function makeThreadPullRequests(
     thread: OrchestrationV2AppThread,
     updated: ThreadPullRequestLink,
   ): OrchestrationV2AppThread {
+    // Links stored before a forge's key canonicalization widened (a TanStack Source companion
+    // repository) can name one pull request twice; the update stands for both.
+    let replaced = false;
     return {
       ...thread,
-      pullRequests: threadPullRequestsOf(thread).map((link) =>
-        threadPullRequestKeysEqual(link, updated) ? updated : link,
-      ),
+      pullRequests: threadPullRequestsOf(thread).flatMap((link) => {
+        if (!threadPullRequestKeysEqual(link, updated)) return [link];
+        if (replaced) return [];
+        replaced = true;
+        return [updated];
+      }),
     };
   }
 

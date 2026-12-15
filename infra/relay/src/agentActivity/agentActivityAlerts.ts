@@ -102,7 +102,7 @@ export function withObservedTerminals(input: {
 }
 
 type TransitionInput = {
-  readonly previousAggregate: RelayAgentActivityAggregateState | null;
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -160,7 +160,7 @@ export function attentionTransitionRows(input: TransitionInput) {
 }
 
 function newlyTerminalRows(
-  previousAggregate: RelayAgentActivityAggregateState | null,
+  previousAggregate: TransitionInput["previousAggregate"],
   nextAggregate: RelayAgentActivityAggregateState,
   includeUnobserved = false,
   observedTerminals: ReadonlyArray<ObservedTerminalActivity> = [],

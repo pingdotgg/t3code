@@ -25,7 +25,7 @@ import { cn } from "../../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useSidebarSideChats } from "../../state/entities";
 import { useUiStateStore } from "../../uiStateStore";
-import type { SidebarThreadStatus } from "../Sidebar.logic";
+import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { partitionSidebarSideChats, type SidebarSideChatItem } from "./SidebarSideChats.logic";
 
 export interface SidebarSideChatsProps {
@@ -41,7 +41,7 @@ export interface SidebarSideChatsProps {
 }
 
 function SideChatStatusIndicator(props: {
-  readonly status: SidebarThreadStatus;
+  readonly status: ThreadListStatus;
   readonly isUnread: boolean;
 }) {
   const gt = useGT();

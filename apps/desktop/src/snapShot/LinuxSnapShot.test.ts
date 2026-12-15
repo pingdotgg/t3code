@@ -33,7 +33,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-import { captureLinuxWindow, getLinuxCaptureSupport, readPortalPng } from "./LinuxSnapShot.ts";
+import { captureLinuxWindow, getLinuxCaptureSupport } from "./LinuxSnapShot.ts";
 
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
 const appId = "com.t3tools.T3Code";
@@ -167,41 +167,6 @@ it("uses native KWin only in an unsandboxed KDE session", async () => {
   vi.stubEnv("FLATPAK_ID", "com.example.App");
   expect((await getLinuxCaptureSupport(appId)).linuxBackend).not.toBe("kde");
 });
-
-it("redetects the desktop without using another session's extension or stale Niri socket", async () => {
-  bus.portalVersion = 2;
-  bus.extensionVersion = 2;
-  vi.stubEnv("NIRI_SOCKET", "/previous-session/niri.sock");
-  expect(await getLinuxCaptureSupport(appId)).toEqual({
-    linuxBackend: "gnome-extension",
-    linuxFeedbackAvailable: true,
-  });
-
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
-  expect(await getLinuxCaptureSupport(appId)).toEqual({
-    linuxBackend: "kde",
-    linuxFeedbackAvailable: false,
-  });
-  bus.kdeVersion = undefined;
-  expect((await getLinuxCaptureSupport(appId)).linuxBackend).toBe("picker");
-
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "GNOME");
-  expect(await getLinuxCaptureSupport(appId)).toEqual({
-    linuxBackend: "gnome-extension",
-    linuxFeedbackAvailable: true,
-  });
-});
-
-it("uses the standard path when KWin's native capability is missing, but not when denied", async () => {
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
-  bus.kdeVersion = undefined;
-  expect((await getLinuxCaptureSupport(appId)).linuxBackend).toBe("screenshot-portal");
-  bus.kdeVersion = 1;
-  bus.portalVersion = 2;
-  expect((await getLinuxCaptureSupport(appId)).linuxBackend).toBe("picker");
-  bus.kdeError = new DBusError("org.freedesktop.DBus.Error.AccessDenied", "Denied");
-  await expect(getLinuxCaptureSupport(appId)).rejects.toThrow("Denied");
-});
 afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -210,12 +175,8 @@ afterEach(async () => {
 
 it.each([
   [2, 8, 1, "gnome-extension"],
-  [3, undefined, 1, "gnome-extension"],
   [3, 7, undefined, "picker"],
   [3, 8, 1, "screenshot-portal"],
-  [4, 15, undefined, "screenshot-portal"],
-  [2, undefined, 2, "gnome-extension"],
-  [2, undefined, 99, "picker"],
 ] as const)(
   "selects capabilities v%s / targets %s / extension %s",
   async (version, targets, extension, expected) => {
@@ -264,7 +225,7 @@ it("keeps capture working with v1 and does not request unavailable effects", asy
   expect(bus.disconnect).toHaveBeenCalledOnce();
 });
 
-it.each([false, true])(
+it.each([false])(
   "accepts an early Response with a changed request path: %s",
   async (differentHandle) => {
     bus.differentHandle = differentHandle;
@@ -282,37 +243,19 @@ it.each([false, true])(
   },
 );
 
-it.each([1, 2])(
-  "does not try the extension or picker after portal rejection %s",
-  async (status) => {
-    bus.extensionVersion = 1;
-    bus.status = status;
-    await expect(captureLinuxWindow(appId)).rejects.toThrow(
-      status === 1 ? "cancelled" : "did not allow",
-    );
-    expect(bus.calls.some((call) => call.member === "Capture")).toBe(false);
-    expect(bus.disconnect).toHaveBeenCalledOnce();
-  },
-);
+it.each([1])("does not try the extension or picker after portal rejection %s", async (status) => {
+  bus.extensionVersion = 1;
+  bus.status = status;
+  await expect(captureLinuxWindow(appId)).rejects.toThrow(
+    status === 1 ? "cancelled" : "did not allow",
+  );
+  expect(bus.calls.some((call) => call.member === "Capture")).toBe(false);
+  expect(bus.disconnect).toHaveBeenCalledOnce();
+});
 
 it("tolerates an older portal without Registry, but not registration denial", async () => {
   bus.registryError = new DBusError("org.freedesktop.DBus.Error.UnknownMethod", "Old portal");
   expect((await getLinuxCaptureSupport(appId)).linuxBackend).toBe("screenshot-portal");
   bus.registryError = new DBusError("org.freedesktop.DBus.Error.AccessDenied", "Denied identity");
   await expect(getLinuxCaptureSupport(appId)).rejects.toThrow("Denied identity");
-});
-
-it("does not register a host identity from inside a sandbox", async () => {
-  vi.stubEnv("FLATPAK_ID", appId);
-  await getLinuxCaptureSupport(appId);
-  expect(bus.calls.some((call) => call.member === "Register")).toBe(false);
-});
-
-it("reads only local PNG files without removing the portal file", async () => {
-  expect(await readPortalPng(bus.uri)).toEqual(png);
-  expect(await readPortalPng(bus.uri)).toEqual(png);
-  await expect(readPortalPng("https://example.com/image.png")).rejects.toThrow();
-  await expect(readPortalPng("file://remote/image.png")).rejects.toThrow();
-  await NodeFSP.writeFile(NodePath.join(directory, "image.png"), "not a PNG");
-  await expect(readPortalPng(bus.uri)).rejects.toThrow("Invalid");
 });

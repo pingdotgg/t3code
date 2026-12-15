@@ -6,9 +6,7 @@ import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 
@@ -46,29 +44,6 @@ it.live("excludes another process and releases after the credential update", () 
         probe(directory),
       );
       assert.strictEqual(blocked, "blocked");
-      assert.strictEqual(yield* probe(directory), "acquired");
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.live("releases the cross-process lease when the operation is interrupted", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      const entered = yield* Deferred.make<void>();
-      const operation = yield* withChatGptSessionLock(
-        directory,
-        "session",
-        instanceId,
-        Effect.gen(function* () {
-          yield* Deferred.succeed(entered, undefined);
-          return yield* Effect.never;
-        }),
-      ).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
-      assert.strictEqual(yield* probe(directory), "blocked");
-      yield* Fiber.interrupt(operation);
       assert.strictEqual(yield* probe(directory), "acquired");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),

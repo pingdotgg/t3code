@@ -1,0 +1,452 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+  type EnvironmentId,
+  type MessageId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  createAssistantTextSelector,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
+import { T3UIKit } from "app-t3uikit";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { useState } from "react";
+import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
+
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { Button } from "../../ui/Button.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { alert, copyText } from "../../ui/uikit.ts";
+import {
+  assistantCitationDraftWithinLimit,
+  extractQuotablePassages,
+} from "./assistantCitationHelpers.ts";
+
+export { assistantCitationDraftWithinLimit, extractQuotablePassages };
+
+const CONTEXT_CHARS = 80;
+
+function contextBefore(prefix: string) {
+  const flat = prefix.replace(/\s+/g, " ");
+  if (flat.length <= CONTEXT_CHARS) return flat.trimStart();
+  const cut = flat.slice(-CONTEXT_CHARS);
+  return `…${cut.slice(cut.indexOf(" ") + 1)}`;
+}
+
+function contextAfter(suffix: string) {
+  const flat = suffix.replace(/\s+/g, " ");
+  if (flat.length <= CONTEXT_CHARS) return flat.trimEnd();
+  const cut = flat.slice(0, CONTEXT_CHARS);
+  return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+}
+
+type CitationSheetTarget =
+  | {
+      readonly kind: "view";
+      readonly session: number;
+      readonly citation: AssistantCitation;
+      readonly onRemove?: () => void;
+      readonly onCommentChange?: (comment: string) => void;
+      readonly canChangeComment?: (comment: string) => boolean;
+      readonly onOpenThread?: (citation: AssistantCitation) => void;
+    }
+  | {
+      readonly kind: "pick";
+      readonly session: number;
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly markdown: string;
+      readonly onCite: (citation: AssistantCitation) => void;
+    };
+
+const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
+let sheet: ViewController | undefined;
+let native: T3UIKit | undefined;
+let sessions = 0;
+const uikit = () => (native ??= new T3UIKit());
+
+function presentCitationSheet(target: CitationSheetTarget, title: string) {
+  appAtomRegistry.set(sheetTargetAtom, target);
+  if (sheet === undefined) {
+    sheet = new ViewController();
+    renderRoot(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <CitationSheetHost />
+      </RegistryContext.Provider>,
+      sheet,
+    );
+  }
+  uikit().presentSheet(
+    sheet,
+    title,
+    "",
+    () => {},
+    () => {
+      if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
+        appAtomRegistry.set(sheetTargetAtom, null);
+      }
+    },
+  );
+}
+
+function dismissCitationSheet(session: number) {
+  if (appAtomRegistry.get(sheetTargetAtom)?.session !== session) return;
+  appAtomRegistry.set(sheetTargetAtom, null);
+  uikit().dismissSheet();
+}
+
+/** Opens apps/mobile's AssistantCitationSheet for an existing citation chip or link. */
+export function openAssistantCitationSheet(input: {
+  readonly citation: AssistantCitation;
+  readonly onRemove?: () => void;
+  readonly onCommentChange?: (comment: string) => void;
+  readonly canChangeComment?: (comment: string) => boolean;
+  readonly onOpenThread?: (citation: AssistantCitation) => void;
+}): void {
+  const session = ++sessions;
+  presentCitationSheet(
+    { kind: "view", session, ...input },
+    mNow(msg({ context: "noun, a quoted passage" })`Quote`),
+  );
+}
+
+/** Opens a picker sheet to quote a passage from an assistant message into the composer. */
+export function openQuoteAssistantMessageSheet(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly markdown: string;
+  readonly onCite: (citation: AssistantCitation) => void;
+}): void {
+  const session = ++sessions;
+  presentCitationSheet({ kind: "pick", session, ...input }, mNow(msg("Quote message")));
+}
+
+function CitationSheetHost() {
+  const target = useAtomValue(sheetTargetAtom);
+  if (target === null) return null;
+  if (target.kind === "view") {
+    return (
+      <AssistantCitationSheetContent
+        key={target.session}
+        citation={target.citation}
+        onClose={() => dismissCitationSheet(target.session)}
+        onRemove={
+          target.onRemove
+            ? () => {
+                target.onRemove?.();
+                dismissCitationSheet(target.session);
+              }
+            : undefined
+        }
+        onCommentChange={target.onCommentChange}
+        canChangeComment={target.canChangeComment}
+        onOpenThread={target.onOpenThread}
+      />
+    );
+  }
+  return (
+    <QuoteAssistantMessageContent
+      key={target.session}
+      environmentId={target.environmentId}
+      threadId={target.threadId}
+      messageId={target.messageId}
+      markdown={target.markdown}
+      onCite={(citation) => {
+        dismissCitationSheet(target.session);
+        target.onCite(citation);
+      }}
+      onClose={() => dismissCitationSheet(target.session)}
+    />
+  );
+}
+
+function ActionRow(props: {
+  readonly icon: string;
+  readonly label: string;
+  readonly destructive?: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const color = props.destructive ? theme.danger : theme.foreground;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 50,
+        paddingLeft: 16,
+        paddingRight: 16,
+      }}
+    >
+      <Icon name={props.icon} size={16} color={props.destructive ? theme.danger : theme.icon} />
+      <Text fontSize={16} color={color} layout={{ flex: 1 }}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function AssistantCitationSheetContent(props: {
+  readonly citation: AssistantCitation;
+  readonly onClose: () => void;
+  readonly onRemove?: (() => void) | undefined;
+  readonly onCommentChange?: ((comment: string) => void) | undefined;
+  readonly canChangeComment?: ((comment: string) => boolean) | undefined;
+  readonly onOpenThread?: ((citation: AssistantCitation) => void) | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { citation } = props;
+  const [comment, setComment] = useState(citation.comment ?? "");
+  const commentChanged = comment.trim() !== (citation.comment ?? "");
+  const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
+
+  const saveAndClose = () => {
+    if (commentTooLong) return;
+    if (props.onCommentChange && commentChanged) {
+      props.onCommentChange(comment);
+    }
+    props.onClose();
+  };
+
+  return (
+    <ScrollPage
+      gap={20}
+      paddingTop={16}
+      paddingBottom={24}
+      paddingHorizontal={20}
+      background={theme.sheet}
+    >
+      <View
+        layout={{ flexDirection: "row", gap: 12, padding: 16 }}
+        style={{ background: theme.groupedCard, cornerRadius: 16 }}
+      >
+        <View layout={{ width: 4 }} style={{ background: theme.primary, cornerRadius: 2 }} />
+        <View layout={{ flex: 1, gap: 4 }}>
+          {citation.prefix ? (
+            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+              {contextBefore(citation.prefix)}
+            </Text>
+          ) : null}
+          <Text fontSize={15} lineHeight={22} fontWeight="medium" color={theme.foreground}>
+            {citation.text}
+          </Text>
+          {citation.suffix ? (
+            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+              {contextAfter(citation.suffix)}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      {props.onCommentChange ? (
+        <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
+          <View layout={{ padding: 12, gap: 8 }}>
+            <TextInput
+              multiline
+              defaultValue={comment}
+              placeholder={m(msg("Add an optional comment…"))}
+              onTextChanged={(change) =>
+                setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
+              }
+              layout={{ minHeight: 84, height: undefined }}
+            />
+            {commentTooLong ? (
+              <Text fontSize={13} color={theme.danger}>
+                {m(
+                  msg(
+                    "This comment makes the message too long to send. Shorten it to save and close.",
+                  ),
+                )}
+              </Text>
+            ) : null}
+            {commentChanged ? (
+              <Button
+                label={m(msg("Save comment"))}
+                tone="primary"
+                compact
+                disabled={commentTooLong}
+                onPress={saveAndClose}
+              />
+            ) : null}
+          </View>
+        </GroupedSection>
+      ) : citation.comment ? (
+        <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
+          <View layout={{ padding: 16 }}>
+            <Text fontSize={15} lineHeight={22} color={theme.foreground}>
+              {citation.comment}
+            </Text>
+          </View>
+        </GroupedSection>
+      ) : null}
+
+      <GroupedSection>
+        {[
+          ...(props.onOpenThread
+            ? [
+                <ActionRow
+                  key="go"
+                  icon="arrow.up.right"
+                  label={m(msg("Go to message"))}
+                  onPress={() => {
+                    if (commentTooLong) return;
+                    saveAndClose();
+                    props.onOpenThread?.(citation);
+                  }}
+                />,
+              ]
+            : []),
+          <ActionRow
+            key="copy"
+            icon="doc.on.doc"
+            label={m(msg("Copy quote"))}
+            onPress={() => copyText(citation.text)}
+          />,
+          ...(props.onRemove
+            ? [
+                <ActionRow
+                  key="remove"
+                  icon="trash"
+                  label={m(msg("Remove from draft"))}
+                  destructive
+                  onPress={props.onRemove}
+                />,
+              ]
+            : []),
+        ]}
+      </GroupedSection>
+    </ScrollPage>
+  );
+}
+
+function QuoteAssistantMessageContent(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly markdown: string;
+  readonly onCite: (citation: AssistantCitation) => void;
+  readonly onClose: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const normalized = props.markdown.replace(/\r\n/g, "\n");
+  const passages = extractQuotablePassages(normalized);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [comment, setComment] = useState("");
+  const chosen = passages[selectedIndex] ?? passages[0] ?? null;
+
+  const confirmQuote = () => {
+    if (chosen === null) return;
+    if (chosen.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+      alert(
+        mNow(msg("Quote is too long")),
+        mNow(
+          msg`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString() }} characters to cite.`,
+        ),
+      );
+      return;
+    }
+    const selector = createAssistantTextSelector(normalized, chosen.start, chosen.end);
+    if (selector === null) {
+      alert(
+        mNow(msg("Unable to locate quote")),
+        mNow(msg("Select more surrounding text to cite its source accurately.")),
+      );
+      return;
+    }
+    const base: AssistantCitation = {
+      version: 1,
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      messageId: props.messageId,
+      ...selector,
+    };
+    const trimmedComment = comment.trim();
+    props.onCite(trimmedComment ? withAssistantCitationComment(base, trimmedComment) : base);
+  };
+
+  return (
+    <ScrollPage
+      gap={16}
+      paddingTop={16}
+      paddingBottom={24}
+      paddingHorizontal={20}
+      background={theme.sheet}
+    >
+      <Text fontSize={14} color={theme.secondary}>
+        {m(msg("Choose a passage to quote in your reply."))}
+      </Text>
+      {passages.length === 0 ? (
+        <Text fontSize={14} color={theme.muted}>
+          {m(msg("No quotable text in this message."))}
+        </Text>
+      ) : (
+        <GroupedSection>
+          {passages.map((passage, index) => {
+            const selected = index === selectedIndex;
+            return (
+              <Pressable
+                key={`${passage.start}:${passage.end}`}
+                onPress={() => setSelectedIndex(index)}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  paddingTop: 12,
+                  paddingBottom: 12,
+                }}
+              >
+                <Text
+                  fontSize={14}
+                  lineHeight={20}
+                  color={selected ? theme.foreground : theme.secondary}
+                  numberOfLines={4}
+                  layout={{ flex: 1 }}
+                >
+                  {passage.text}
+                </Text>
+                {selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+              </Pressable>
+            );
+          })}
+        </GroupedSection>
+      )}
+      <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
+        <View layout={{ padding: 12 }}>
+          <TextInput
+            multiline
+            defaultValue=""
+            placeholder={m(msg("Add an optional comment…"))}
+            onTextChanged={(change) =>
+              setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
+            }
+            layout={{ minHeight: 68, height: undefined }}
+          />
+        </View>
+      </GroupedSection>
+      <Button
+        label={m(msg("Quote in reply"))}
+        tone="primary"
+        fullWidth
+        disabled={chosen === null}
+        onPress={confirmQuote}
+      />
+    </ScrollPage>
+  );
+}

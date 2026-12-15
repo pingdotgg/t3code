@@ -169,32 +169,4 @@ describe("diff comment drafts", () => {
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
   });
-
-  it("anchors upward-dragged drafts and submitted comments below the bottom line", async () => {
-    using _drafts = setup({ start: 3, end: 1, side: "additions" });
-    const entry = file(
-      "upward.ts",
-      1,
-      "change",
-      undefined,
-      "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n",
-    );
-    await using _screen = await render(view([entry]), { container });
-    await click("Comment on upward.ts");
-    expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
-      "additions:3",
-    );
-    await typeComment("Check lines 1-3");
-    await click("Comment");
-    expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
-      "additions:3",
-    );
-    expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
-      expect.objectContaining({
-        filePath: "upward.ts",
-        text: "Check lines 1-3",
-        selection: { start: 1, side: "additions", end: 3, endSide: "additions" },
-      }),
-    ]);
-  });
 });

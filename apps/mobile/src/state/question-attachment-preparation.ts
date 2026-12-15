@@ -1,12 +1,14 @@
 import {
   pickComposerFiles,
   pickComposerMedia,
+  type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
   appendComposerDraftAttachments,
+  clearComposerDraft,
   getComposerDraftSnapshot,
   releaseUnusedComposerAttachmentFiles,
 } from "./use-composer-drafts";
@@ -66,13 +68,27 @@ export function resolveQuestionImagePreparations(key: string, threadKey: string 
 export function appendUnsentQuestionAttachments(
   threadKey: string,
   attachments: Parameters<typeof appendComposerDraftAttachments>[1],
+  allOrNothing = false,
 ): number {
   const { text } = getComposerDraftSnapshot(threadKey);
   // Chips go after the draft's text, never over a selection the user left in it.
   return appendComposerDraftAttachments(threadKey, attachments, {
     appendReference: true,
     insertion: { text, start: text.length, end: text.length },
+    allOrNothing,
   });
+}
+
+/**
+ * Moves a question draft's attachments to the thread draft. When the thread draft has no room
+ * for all of them it moves none and returns false: what it rejects would be deleted.
+ */
+export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
+  const { attachments } = getComposerDraftSnapshot(key);
+  if (attachments.length === 0) return true;
+  if (appendUnsentQuestionAttachments(threadKey, attachments, true) > 0) return false;
+  clearComposerDraft(key);
+  return true;
 }
 
 interface QuestionAttachmentScope {
@@ -83,7 +99,7 @@ interface QuestionAttachmentScope {
 export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
-    readonly kind: "media" | "files";
+    readonly kind: ComposerMediaSource | "files";
     readonly maxUploadBytes?: number | undefined;
   },
 ): Promise<{ error: string | null; rejected: number }> {
@@ -100,6 +116,7 @@ export async function pickQuestionAttachments(
           })
         : await pickComposerMedia({
             existingCount,
+            source: input.kind,
             maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
           });

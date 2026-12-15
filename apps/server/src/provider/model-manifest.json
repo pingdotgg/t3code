@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-02T21:00:00Z",
+  "updatedAt": "2026-12-06T09:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -83,8 +83,8 @@
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": ">=1.5.22 <2",
       "ranges": [
-        { "range": ">=1.5.0 <2", "status": "supported" },
-        { "range": "<1.5.0", "status": "broken" }
+        { "range": ">=1.5.1 <2", "status": "supported" },
+        { "range": "<1.5.1", "status": "broken" }
       ]
     },
     {

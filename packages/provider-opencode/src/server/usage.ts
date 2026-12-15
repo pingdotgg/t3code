@@ -1,16 +1,23 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
+import * as NodeFSP from "node:fs/promises";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   totalTokens,
   type ProviderUsageReader,
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -95,16 +102,303 @@ export interface OpenCodeUsageReadResult {
 }
 
 interface CachedRow {
+  readonly id: unknown;
   readonly updated: unknown;
   readonly size: unknown;
   readonly created: unknown;
   readonly record: UsageRecord | null;
 }
 
+interface CachedDatabaseSnapshot {
+  readonly fullStamp: string;
+  readonly coveredSinceMs: number;
+  readonly missingTables: boolean;
+  readonly records: readonly UsageRecord[];
+}
+
+interface CachedRootScan {
+  readonly scannedAtMs: number;
+  readonly coveredSinceMs: number;
+  readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[];
+  readonly missing: boolean;
+  readonly error: boolean;
+}
+
+const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
+const OPENCODE_CACHE_VERSION = 1 as const;
+const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
+const PERSIST_DEBOUNCE_MS = 2_000;
+
+const decodeCacheFile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
+);
+
 // Parsed rows by `${databasePath}\0${table}`, then rowid, so unchanged rows are not read again.
 const rowCache = new Map<string, { version: string; rows: Map<number, CachedRow> }>();
+// Whole-DB snapshot cache keyed by database path; avoids spawning a worker when main+WAL are untouched.
+const dbSnapshotCache = new Map<string, CachedDatabaseSnapshot>();
+// Recent root scans keyed by canonical root dir, reused within `maxStaleMs` or `fromMemory`.
+const rootScanCache = new Map<string, CachedRootScan>();
+const loadedStateDirs = new Set<string>();
+const persistStateByDir = new Map<
+  string,
+  {
+    dirty: boolean;
+    lock: Semaphore.Semaphore;
+    debounceFiber: Fiber.Fiber<void> | undefined;
+    pendingPersists: Set<Fiber.Fiber<void>>;
+    write: Effect.Effect<void> | undefined;
+  }
+>();
 // Concurrent scans of the same database would each read every uncached row.
 const scanLock = Semaphore.makeUnsafe(1);
+
+type SerializedOpenCodeRecord = readonly [
+  timestampMs: number,
+  modelIndex: number,
+  rateModelIndex: number | null,
+  sessionIndex: number,
+  uncachedInputTokens: number,
+  cachedInputTokens: number,
+  cacheCreationTokens: number,
+  outputTokens: number,
+  reasoningTokens: number,
+  reportedCostUsd: number | null,
+  dedupeKey: string | null,
+];
+
+interface SerializedOpenCodeSnapshot {
+  readonly s: string;
+  readonly c: number;
+  readonly mt?: true;
+  readonly r: readonly SerializedOpenCodeRecord[];
+}
+
+function encodeOpenCodeCache(snapshots: ReadonlyMap<string, CachedDatabaseSnapshot>): string {
+  const strings: string[] = [];
+  const indexes = new Map<string, number>();
+  const intern = (value: string) => {
+    let index = indexes.get(value);
+    if (index === undefined) {
+      index = strings.length;
+      strings.push(value);
+      indexes.set(value, index);
+    }
+    return index;
+  };
+  const databases: Record<string, SerializedOpenCodeSnapshot> = {};
+  for (const [dbPath, snapshot] of snapshots) {
+    databases[dbPath] = {
+      s: snapshot.fullStamp,
+      c: snapshot.coveredSinceMs,
+      ...(snapshot.missingTables ? { mt: true as const } : {}),
+      r: snapshot.records.map((record) => [
+        record.timestampMs,
+        intern(record.model),
+        record.rateModel === undefined ? null : intern(record.rateModel),
+        intern(record.sessionId),
+        record.totals.uncachedInputTokens,
+        record.totals.cachedInputTokens,
+        record.totals.cacheCreationTokens,
+        record.totals.outputTokens,
+        record.totals.reasoningTokens,
+        record.reportedCostUsd,
+        record.dedupeKey,
+      ]),
+    };
+  }
+  return JSON.stringify({ version: OPENCODE_CACHE_VERSION, strings, databases });
+}
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnapshot> {
+  const snapshots = new Map<string, CachedDatabaseSnapshot>();
+  if (typeof document !== "object" || document === null) return snapshots;
+  const root = document as {
+    readonly version?: unknown;
+    readonly strings?: unknown;
+    readonly databases?: unknown;
+  };
+  const strings = root.strings;
+  if (
+    root.version !== OPENCODE_CACHE_VERSION ||
+    !Array.isArray(strings) ||
+    !strings.every((value): value is string => typeof value === "string") ||
+    typeof root.databases !== "object" ||
+    root.databases === null
+  ) {
+    return snapshots;
+  }
+  const stringAt = (index: unknown): string | undefined =>
+    typeof index === "number" ? strings[index] : undefined;
+  for (const [dbPath, raw] of Object.entries(root.databases as Record<string, unknown>)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const entry = raw as Partial<SerializedOpenCodeSnapshot>;
+    if (typeof entry.s !== "string" || !isFiniteNumber(entry.c) || !Array.isArray(entry.r)) {
+      continue;
+    }
+    const records: UsageRecord[] = [];
+    let valid = true;
+    for (const row of entry.r) {
+      if (!Array.isArray(row) || row.length !== 11) {
+        valid = false;
+        break;
+      }
+      const [
+        timestampMs,
+        modelIndex,
+        rateModelIndex,
+        sessionIndex,
+        uncachedInputTokens,
+        cachedInputTokens,
+        cacheCreationTokens,
+        outputTokens,
+        reasoningTokens,
+        reportedCostUsd,
+        dedupeKey,
+      ] = row as readonly unknown[];
+      const model = stringAt(modelIndex);
+      const rateModel = rateModelIndex === null ? undefined : stringAt(rateModelIndex);
+      const sessionId = stringAt(sessionIndex);
+      if (
+        !isFiniteNumber(timestampMs) ||
+        model === undefined ||
+        (rateModelIndex !== null && rateModel === undefined) ||
+        sessionId === undefined ||
+        !isFiniteNumber(uncachedInputTokens) ||
+        !isFiniteNumber(cachedInputTokens) ||
+        !isFiniteNumber(cacheCreationTokens) ||
+        !isFiniteNumber(outputTokens) ||
+        !isFiniteNumber(reasoningTokens) ||
+        (reportedCostUsd !== null && !isFiniteNumber(reportedCostUsd)) ||
+        (dedupeKey !== null && typeof dedupeKey !== "string")
+      ) {
+        valid = false;
+        break;
+      }
+      records.push({
+        provider: "opencode",
+        timestampMs,
+        model,
+        ...(rateModel === undefined ? {} : { rateModel }),
+        sessionId,
+        totals: {
+          uncachedInputTokens,
+          cachedInputTokens,
+          cacheCreationTokens,
+          outputTokens,
+          reasoningTokens,
+        },
+        reportedCostUsd,
+        speed: "standard",
+        dedupeKey,
+      });
+    }
+    if (!valid) continue;
+    snapshots.set(dbPath, {
+      fullStamp: entry.s,
+      coveredSinceMs: entry.c,
+      missingTables: entry.mt === true,
+      records,
+    });
+  }
+  return snapshots;
+}
+
+const loadDiskCacheForStateDir = Effect.fn("openCodeUsageReader.loadDiskCache")(function* (
+  stateDir: string,
+) {
+  if (loadedStateDirs.has(stateDir)) return;
+  loadedStateDirs.add(stateDir);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cachePath = path.join(stateDir, OPENCODE_CACHE_FILE_NAME);
+  const document = yield* fileSystem.readFileString(cachePath).pipe(
+    Effect.flatMap((raw) => decodeCacheFile(raw)),
+    Effect.catchCause(() => Effect.succeed(null)),
+  );
+  for (const [dbPath, snapshot] of decodeOpenCodeCache(document)) {
+    if (!dbSnapshotCache.has(dbPath)) dbSnapshotCache.set(dbPath, snapshot);
+  }
+});
+
+const schedulePersistForStateDir = Effect.fnUntraced(function* (stateDir: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let state = persistStateByDir.get(stateDir);
+  if (state === undefined) {
+    state = {
+      dirty: false,
+      lock: Semaphore.makeUnsafe(1),
+      debounceFiber: undefined,
+      pendingPersists: new Set(),
+      write: undefined,
+    };
+    persistStateByDir.set(stateDir, state);
+  }
+  state.dirty = true;
+  if (state.debounceFiber !== undefined) return;
+  const cachePath = path.join(stateDir, OPENCODE_CACHE_FILE_NAME);
+  const persistState = state;
+  const write = Effect.gen(function* () {
+    if (!persistState.dirty) return;
+    persistState.dirty = false;
+    yield* Effect.sync(() => encodeOpenCodeCache(dbSnapshotCache)).pipe(
+      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.catchCause(() =>
+        Effect.sync(() => {
+          persistState.dirty = true;
+        }),
+      ),
+    );
+  }).pipe(persistState.lock.withPermit);
+  const trackWrite = Effect.forkDetach(write).pipe(
+    Effect.map((fiber) => {
+      persistState.pendingPersists.add(fiber);
+      fiber.addObserver(() => persistState.pendingPersists.delete(fiber));
+      return fiber;
+    }),
+  );
+  persistState.write = trackWrite.pipe(Effect.flatMap(Fiber.await), Effect.asVoid);
+  persistState.debounceFiber = yield* Effect.forkDetach(
+    Effect.sleep(Duration.millis(PERSIST_DEBOUNCE_MS)).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          persistState.debounceFiber = undefined;
+        }),
+      ),
+      Effect.andThen(trackWrite),
+      Effect.asVoid,
+    ),
+  );
+});
+
+export const awaitOpenCodeUsageCachePersisted = (stateDir: string): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const state = persistStateByDir.get(stateDir);
+    if (state === undefined) return Effect.void;
+    const waiting = state.debounceFiber;
+    state.debounceFiber = undefined;
+    return (waiting !== undefined ? Fiber.interrupt(waiting) : Effect.void).pipe(
+      Effect.andThen(Fiber.awaitAll([...state.pendingPersists])),
+      Effect.andThen(
+        Effect.suspend(() =>
+          state.dirty && state.write !== undefined ? state.write : Effect.void,
+        ),
+      ),
+      Effect.asVoid,
+    );
+  });
+
+const preciseStat = (target: string) =>
+  Effect.tryPromise({
+    try: () => NodeFSP.stat(target, { bigint: true }),
+    catch: () => undefined,
+  }).pipe(Effect.option);
 
 const isNotFound = (cause: PlatformError.PlatformError) => cause.reason._tag === "NotFound";
 const MESSAGE_PAGE_SIZE = 64;
@@ -130,15 +424,20 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   root: string,
   sinceMs: number,
   retentionCutoffMs = sinceMs,
+  options?: { readonly stateDir?: string },
 ): Effect.fn.Return<OpenCodeUsageReadResult, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  if (options?.stateDir !== undefined) {
+    yield* loadDiskCacheForStateDir(options.stateDir);
+  }
   const files: { path: string; records: UsageRecord[] }[] = [];
   const seen = new Set<string>();
   let found = false;
   let error = false;
   let databaseRows = 0;
   let databasePages = 0;
+  let snapshotChanged = false;
   const append = (records: UsageRecord[], record: UsageRecord | null) => {
     if (record === null || record.timestampMs < sinceMs) return;
     if (record.dedupeKey !== null) {
@@ -151,7 +450,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   const databases = yield* fileSystem.readDirectory(root).pipe(
     Effect.flatMap((names) =>
       Effect.filter(
-        names.filter((name) => /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/.test(name)),
+        names.filter((name) => OPENCODE_DB_NAME_PATTERN.test(name)),
         (name) =>
           entryInfo(path.join(root, name)).pipe(
             Effect.map((info) => info.type === "File"),
@@ -179,21 +478,32 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
     const file = { path: path.join(root, name), records: [] as UsageRecord[] };
     files.push(file);
     // Taken before the snapshot opens, so a write that races the scan invalidates its rows.
-    const [main, wal] = yield* Effect.forEach([file.path, `${file.path}-wal`], (target) =>
-      Effect.option(fileSystem.stat(target)),
-    );
-    const stamp = (info: Option.Option<FileSystem.File.Info>) =>
+    const [main, wal] = yield* Effect.forEach([file.path, `${file.path}-wal`], preciseStat);
+    const stamp = (info: Option.Option<import("node:fs").BigIntStats>) =>
       Option.match(info, {
         onNone: () => "none",
-        onSome: (stat) => `${stat.size}:${Option.getOrNull(stat.mtime)?.getTime()}`,
+        onSome: (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
       });
-    // A replaced or restored database can repeat rowids and change markers, so every key includes
-    // the main file; WAL commits leave it alone until a checkpoint.
+    // Size and times of the main file change at every WAL checkpoint, so only the snapshot keys on
+    // them; rows key on the file's identity and match their message id, as VACUUM renumbers rowids.
     const identity = Option.match(main!, {
       onNone: () => "none",
-      onSome: (stat) =>
-        `${stat.dev}:${Option.getOrNull(stat.ino)}:${Option.getOrNull(stat.birthtime)?.getTime()}/${stamp(main!)}`,
+      onSome: (stat) => `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
     });
+    const fullStamp = `${identity}/${stamp(main!)}/${stamp(wal!)}`;
+    const cachedSnapshot = dbSnapshotCache.get(file.path);
+    if (
+      cachedSnapshot !== undefined &&
+      cachedSnapshot.fullStamp === fullStamp &&
+      cachedSnapshot.coveredSinceMs <= sinceMs
+    ) {
+      if (cachedSnapshot.missingTables) error = true;
+      for (const record of cachedSnapshot.records) append(file.records, record);
+      continue;
+    }
+    const dbRecords: UsageRecord[] = [];
+    let missingTables = false;
+    let sqlFailed = false;
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       // Fail promptly on live-writer locks instead of stalling the server.
@@ -203,7 +513,10 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           "SELECT name FROM sqlite_master WHERE type = 'table'",
         )).map((row) => row.name),
       );
-      if (!tables.has("message") && !tables.has("session_message")) error = true;
+      if (!tables.has("message") && !tables.has("session_message")) {
+        error = true;
+        missingTables = true;
+      }
       const columnsOf = (table: string) =>
         sql
           .unsafe<{ readonly name: unknown }>(`PRAGMA table_info(${table})`)
@@ -274,7 +587,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const lineage =
           table === "session_message" && forks.size > 0 && columns.has("seq") ? "seq" : "NULL";
         // Without time_updated an in-place edit can keep the length, so any database write counts.
-        const version = updated === "NULL" ? `${identity}/${stamp(wal!)}` : identity;
+        const version = updated === "NULL" ? fullStamp : identity;
         // OpenCode 2 records a compaction request's spend on its compaction message.
         const predicates =
           table === "session_message" ? ["type IN ('assistant', 'compaction')"] : [];
@@ -283,12 +596,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         // bodies; octet_length comes from the record header.
         const listed = (yield* sql.unsafe<{
           readonly row_id: number;
+          readonly id: unknown;
           readonly updated: unknown;
           readonly size: unknown;
           readonly created: unknown;
           readonly seq: unknown;
         }>(
-          `SELECT rowid AS row_id, ${updated} AS updated, octet_length(data) AS size,
+          `SELECT rowid AS row_id, id, ${updated} AS updated, octet_length(data) AS size,
              ${timestamp} AS created, ${lineage} AS seq
            FROM ${table}
            ${predicates.length ? `WHERE ${predicates.join(" AND ")}` : ""}`,
@@ -302,7 +616,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const misses: typeof listed = [];
         for (const row of listed) {
           const hit = reusable?.get(row.row_id);
-          if (hit && hit.updated === row.updated && hit.size === row.size)
+          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id)
             cached.set(row.row_id, hit);
           else misses.push(row);
         }
@@ -347,6 +661,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           // Rows the SQL filter dropped are cached as empty so they are not read again either.
           for (const row of page) {
             cached.set(row.row_id, {
+              id: row.id,
               updated: row.updated,
               size: row.size,
               created: row.created,
@@ -362,6 +677,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             if (originals.has(copyOf)) continue;
             originals.add(copyOf);
           }
+          if (record !== null && record.timestampMs >= sinceMs) dbRecords.push(record);
           append(file.records, record);
         }
         // Rows before this window were not listed; keep them for a wider window until retention.
@@ -382,10 +698,20 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       Effect.catchTags({
         SqlError: () => {
           error = true;
+          sqlFailed = true;
           return Effect.void;
         },
       }),
     );
+    if (!sqlFailed) {
+      dbSnapshotCache.set(file.path, {
+        fullStamp,
+        coveredSinceMs: sinceMs,
+        missingTables,
+        records: dbRecords,
+      });
+      snapshotChanged = true;
+    }
   }
 
   const directories = [path.join(root, "storage", "message")];
@@ -453,11 +779,50 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       }),
     );
   }
+  if (!error) {
+    const liveDbPaths = new Set(databases.map((name) => path.join(root, name)));
+    const prefix = `${root}${path.sep}`;
+    for (const dbPath of dbSnapshotCache.keys()) {
+      if (!dbPath.startsWith(prefix)) continue;
+      const name = dbPath.slice(prefix.length);
+      if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
+      if (!liveDbPaths.has(dbPath)) {
+        dbSnapshotCache.delete(dbPath);
+        snapshotChanged = true;
+      }
+    }
+  }
+  // A kept root would answer the next cached read as ok, hiding this failure.
+  if (error) rootScanCache.delete(root);
+  if (snapshotChanged && options?.stateDir !== undefined) {
+    yield* schedulePersistForStateDir(options.stateDir);
+  }
+  const result = { files, missing: !found && !error, error };
+  if (!error) {
+    const scannedAtMs = yield* Clock.currentTimeMillis;
+    const previousRoot = rootScanCache.get(root);
+    const keepWider =
+      !snapshotChanged &&
+      files.length === databases.length &&
+      previousRoot !== undefined &&
+      previousRoot.coveredSinceMs < sinceMs &&
+      files.length === previousRoot.files.length &&
+      files.every((file, index) => previousRoot.files[index]?.path === file.path);
+    const coveredSinceMs = keepWider ? previousRoot.coveredSinceMs : sinceMs;
+    const cachedFiles = keepWider ? previousRoot.files : files;
+    rootScanCache.set(root, {
+      scannedAtMs,
+      coveredSinceMs,
+      files: cachedFiles,
+      missing: result.missing,
+      error: false,
+    });
+  }
   yield* Effect.annotateCurrentSpan({
     "usage.database_rows": databaseRows,
     "usage.database_pages": databasePages,
   });
-  return { files, missing: !found && !error, error };
+  return result;
 }, scanLock.withPermit);
 
 const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
@@ -492,26 +857,130 @@ export type OpenCodeUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCodeUsageReaderEnv> = {
   kind: "scan",
   provider: "opencode",
+  awaitPersisted: awaitOpenCodeUsageCachePersisted,
   scan: Effect.fn("openCodeUsageReader.scan")(function* ({
     instances,
     windowStartMs,
     retentionCutoffMs,
+    fromMemory,
+    maxStaleMs,
+    stateDir,
   }) {
+    if (stateDir !== undefined) yield* loadDiskCacheForStateDir(stateDir);
+    const path = yield* Path.Path;
     const roots = new Set<string>();
     for (const instance of instances) {
       for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) roots.add(root);
     }
+    const filterFiles = (
+      files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[],
+    ) =>
+      files.map((file) => ({
+        path: file.path,
+        records: file.records.filter((record) => record.timestampMs >= windowStartMs),
+      }));
+    const nowMs = yield* Clock.currentTimeMillis;
     return yield* Effect.forEach(
       roots,
       (dir) =>
-        readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs).pipe(
-          Effect.map((result) => ({
+        Effect.gen(function* () {
+          const cachedRoot = rootScanCache.get(dir);
+          if (
+            maxStaleMs !== undefined &&
+            maxStaleMs > 0 &&
+            cachedRoot !== undefined &&
+            cachedRoot.coveredSinceMs <= windowStartMs &&
+            nowMs - cachedRoot.scannedAtMs <= maxStaleMs
+          ) {
+            return {
+              dir,
+              files: cachedRoot.missing && !cachedRoot.error ? null : filterFiles(cachedRoot.files),
+              status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
+              ...(cachedRoot.error ? { message: "Some OpenCode history could not be read." } : {}),
+            };
+          }
+          if (fromMemory === true) {
+            if (cachedRoot !== undefined && cachedRoot.coveredSinceMs <= windowStartMs) {
+              const filtered =
+                cachedRoot.missing && !cachedRoot.error ? null : filterFiles(cachedRoot.files);
+              return {
+                dir,
+                files: filtered,
+                status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
+                ...(cachedRoot.error
+                  ? { message: "Some OpenCode history could not be read." }
+                  : {}),
+                refreshing: true as const,
+              };
+            }
+            const prefix = `${dir}${path.sep}`;
+            const diskFiles: Array<{
+              path: string;
+              name: string;
+              missingTables: boolean;
+              records: readonly UsageRecord[];
+            }> = [];
+            let allCoverWindow = true;
+            for (const [dbPath, snapshot] of dbSnapshotCache) {
+              if (!dbPath.startsWith(prefix)) continue;
+              const name = dbPath.slice(prefix.length);
+              if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
+              if (snapshot.coveredSinceMs > windowStartMs) {
+                allCoverWindow = false;
+                break;
+              }
+              diskFiles.push({
+                path: dbPath,
+                name,
+                missingTables: snapshot.missingTables,
+                records: snapshot.records.filter((record) => record.timestampMs >= windowStartMs),
+              });
+            }
+            if (allCoverWindow && diskFiles.length > 0) {
+              diskFiles.sort((a, b) =>
+                a.name === "opencode.db"
+                  ? -1
+                  : b.name === "opencode.db"
+                    ? 1
+                    : a.name.localeCompare(b.name),
+              );
+              const seen = new Set<string>();
+              const dedupedFiles = diskFiles.map(({ path: filePath, records }) => ({
+                path: filePath,
+                records: records.filter((record) => {
+                  if (record.dedupeKey === null) return true;
+                  if (seen.has(record.dedupeKey)) return false;
+                  seen.add(record.dedupeKey);
+                  return true;
+                }),
+              }));
+              const hasMissingTables = diskFiles.some((file) => file.missingTables);
+              if (dedupedFiles.some((file) => file.records.length > 0)) {
+                return {
+                  dir,
+                  files: dedupedFiles,
+                  status: hasMissingTables ? ("partial" as const) : ("ok" as const),
+                  ...(hasMissingTables
+                    ? { message: "Some OpenCode history could not be read." }
+                    : {}),
+                  refreshing: true as const,
+                };
+              }
+            }
+          }
+          const result = yield* readOpenCodeUsage(
+            dir,
+            windowStartMs,
+            retentionCutoffMs,
+            stateDir === undefined ? undefined : { stateDir },
+          );
+          return {
             dir,
             files: result.missing && !result.error ? null : result.files,
             status: result.error ? ("partial" as const) : ("ok" as const),
             ...(result.error ? { message: "Some OpenCode history could not be read." } : {}),
-          })),
-        ),
+          };
+        }),
       { concurrency: "unbounded" },
     );
   }),

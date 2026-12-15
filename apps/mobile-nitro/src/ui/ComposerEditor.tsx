@@ -1,0 +1,189 @@
+import {
+  type ComposerChip,
+  type ComposerEditorState,
+  ComposerEditorView as NativeComposerEditorView,
+} from "app-t3uikit";
+import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type FontAsset,
+  registerView,
+  type SharedViewProps,
+  viewPropsSetters,
+} from "nitro-ui-renderer";
+
+export type { ComposerChip, ComposerEditorState };
+
+interface NativeProps extends SharedViewProps {
+  placeholder?: string;
+  textColor?: string;
+  placeholderColor?: string;
+  fontSize?: number;
+  fontAsset?: string;
+  lineHeight?: number;
+  contentInsetVertical?: number;
+  editable?: boolean;
+  scrollEnabled?: boolean;
+  enterBehavior?: string;
+  submitTitle?: string;
+  alternateSubmitTitle?: string;
+  textPasteThresholdBytes?: number;
+  maxInputChars?: number;
+}
+
+declare module "nitro-ui-renderer" {
+  interface ViewDefinitionMap {
+    ComposerEditorView: { view: NativeComposerEditorView; props: NativeProps };
+  }
+}
+
+const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEditorView(), {
+  ...viewPropsSetters,
+  placeholder: (view, value) => {
+    view.placeholder = value ?? "";
+  },
+  textColor: (view, value) => {
+    view.textColor = value ?? "";
+  },
+  placeholderColor: (view, value) => {
+    view.placeholderColor = value ?? "";
+  },
+  fontSize: (view, value) => {
+    view.fontSize = value ?? 17;
+  },
+  fontAsset: (view, value) => {
+    view.fontAsset = value ?? "";
+  },
+  lineHeight: (view, value) => {
+    view.lineHeight = value ?? 22;
+  },
+  contentInsetVertical: (view, value) => {
+    view.contentInsetVertical = value ?? 0;
+  },
+  editable: (view, value) => {
+    view.editable = value ?? true;
+  },
+  scrollEnabled: (view, value) => {
+    view.scrollEnabled = value ?? false;
+  },
+  enterBehavior: (view, value) => {
+    view.enterBehavior = value ?? "newline";
+  },
+  submitTitle: (view, value) => {
+    view.submitTitle = value ?? "";
+  },
+  alternateSubmitTitle: (view, value) => {
+    view.alternateSubmitTitle = value ?? "";
+  },
+  textPasteThresholdBytes: (view, value) => {
+    view.textPasteThresholdBytes = value ?? 0;
+  },
+  maxInputChars: (view, value) => {
+    view.maxInputChars = value ?? 0;
+  },
+});
+
+/** Programmatic control of a mounted editor; calls on an unmounted one do nothing. */
+export interface ComposerEditorHandle {
+  /** Replaces the draft (and its chips) and selects `selection`, without an `onChange`. */
+  readonly setDocument: (state: ComposerEditorState, chips: ReadonlyArray<ComposerChip>) => void;
+  /** The chips for `text`, which the editor drops if its draft has moved on. */
+  readonly setChips: (text: string, chips: ReadonlyArray<ComposerChip>) => void;
+  readonly setSelection: (start: number, end: number) => void;
+  readonly focus: () => void;
+  readonly blur: () => void;
+}
+
+export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "style"> {
+  readonly placeholder: string;
+  readonly textColor: string;
+  readonly placeholderColor: string;
+  readonly fontSize: number;
+  /** The app font for the draft and placeholder (Android); the system face when omitted. */
+  readonly font?: FontAsset | undefined;
+  readonly lineHeight: number;
+  readonly contentInsetVertical: number;
+  readonly editable: boolean;
+  readonly scrollEnabled: boolean;
+  /** `send`: Return submits and Shift-Return breaks the line; `newline`: Cmd-Return submits. */
+  readonly enterBehavior: "send" | "newline";
+  readonly submitTitle: string;
+  readonly alternateSubmitTitle: string;
+  /** Pastes at least this long go to `onPasteText`; 0 keeps them inline. */
+  readonly textPasteThresholdBytes: number;
+  readonly maxInputChars: number;
+  readonly onChange: (state: ComposerEditorState) => void;
+  readonly onSelectionChange: (state: ComposerEditorState) => void;
+  readonly onFocusChange?: (focused: boolean) => void;
+  readonly onSubmit?: (alternate: boolean) => void;
+  readonly onPasteImages?: (urls: ReadonlyArray<string>) => void;
+  readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
+  readonly onChipPress?: (source: string, start: number, end: number) => void;
+  readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
+  /** Called once the native view exists, with its handle; the cleanup runs when it goes away. */
+  readonly onAttach?: (handle: ComposerEditorHandle) => (() => void) | void;
+}
+
+/**
+ * apps/mobile's ComposerEditor on the T3UIKit ComposerEditorView: a native editor with inline
+ * mention chips (see Modules/T3UIKit/src/ComposerEditorView.nitro.ts). It owns its text; drive it
+ * through the handle `onAttach` hands over.
+ */
+export function ComposerEditor(props: ComposerEditorProps) {
+  const handlers = useRef(props);
+  useLayoutEffect(() => {
+    handlers.current = props;
+  });
+  // Stable, so React attaches each native view once; handlers read the latest props.
+  const [attach] = useState(() => (view: NativeComposerEditorView | null) => {
+    if (view === null) return;
+    view.setOnChange((state) => handlers.current.onChange(state));
+    view.setOnSelectionChange((state) => handlers.current.onSelectionChange(state));
+    view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
+    view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
+    view.setOnPasteImages((urls) => handlers.current.onPasteImages?.(urls));
+    view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
+    view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
+    view.setOnContentSizeChange((width, height, viewWidth) =>
+      handlers.current.onContentSizeChange?.(width, height, viewWidth),
+    );
+    const detach = handlers.current.onAttach?.({
+      setDocument: (state, chips) => view.setDocument(state, [...chips]),
+      setChips: (text, chips) => view.setChips(text, [...chips]),
+      setSelection: (start, end) => view.setSelection(start, end),
+      focus: () => view.focusEditor(),
+      blur: () => view.blurEditor(),
+    });
+    return () => {
+      detach?.();
+      view.setOnChange(undefined);
+      view.setOnSelectionChange(undefined);
+      view.setOnFocusChange(undefined);
+      view.setOnSubmit(undefined);
+      view.setOnPasteImages(undefined);
+      view.setOnPasteText(undefined);
+      view.setOnChipPress(undefined);
+      view.setOnContentSizeChange(undefined);
+    };
+  });
+  return (
+    <NativeHost
+      ref={attach}
+      layout={props.layout}
+      style={props.style}
+      placeholder={props.placeholder}
+      textColor={props.textColor}
+      placeholderColor={props.placeholderColor}
+      fontSize={props.fontSize}
+      {...(props.font === undefined ? {} : { fontAsset: props.font })}
+      lineHeight={props.lineHeight}
+      contentInsetVertical={props.contentInsetVertical}
+      editable={props.editable}
+      scrollEnabled={props.scrollEnabled}
+      enterBehavior={props.enterBehavior}
+      submitTitle={props.submitTitle}
+      alternateSubmitTitle={props.alternateSubmitTitle}
+      textPasteThresholdBytes={props.textPasteThresholdBytes}
+      maxInputChars={props.maxInputChars}
+    />
+  );
+}

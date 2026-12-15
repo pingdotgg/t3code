@@ -102,6 +102,9 @@ const streamRoute = HttpRouter.add(
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
       acceptBoundedSnapshot: true,
+      ...(admitted.params.get("compactTurnItems") === "1" ? { acceptCompactTurnItems: true } : {}),
+      ...(admitted.params.get("dedupeBodies") === "1" ? { acceptDedupedBodies: true } : {}),
+      ...(admitted.params.get("compactIds") === "1" ? { acceptCompactIds: true } : {}),
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
@@ -127,9 +130,12 @@ const historyRoute = HttpRouter.add(
     const cursor = admitted.params.get("cursor");
     if (!cursor) return refusal(400, "invalid_request");
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const body = yield* threads
-      .getThreadHistoryPage(admitted.threadId, cursor)
-      .pipe(Effect.flatMap(encodeHistoryPage), Effect.option);
+    const compactIds = admitted.params.get("compactIds") === "1";
+    const body = yield* threads.getThreadHistoryPage(admitted.threadId, cursor).pipe(
+      Effect.map((page) => (compactIds ? { ...page, idTable: true as const } : page)),
+      Effect.flatMap(encodeHistoryPage),
+      Effect.option,
+    );
     if (body._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
       HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),

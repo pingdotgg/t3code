@@ -515,7 +515,15 @@ export const layer = HttpApiBuilder.group(
                 return yield* failEnvironmentScopeRequired(delegatedScope);
               }
             }
-            return yield* serverAuth.issuePairingCredential(args.payload);
+            const bindToSessionKey =
+              args.payload.purpose !== "peer-link" && args.payload.bindToSessionKey === true;
+            if (bindToSessionKey && !session.proofKeyThumbprint) {
+              return yield* failEnvironmentInvalidRequest("session_key_required");
+            }
+            return yield* serverAuth.issuePairingCredential(
+              args.payload,
+              bindToSessionKey ? session.proofKeyThumbprint : undefined,
+            );
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("pairing_credential_issuance_failed", error),

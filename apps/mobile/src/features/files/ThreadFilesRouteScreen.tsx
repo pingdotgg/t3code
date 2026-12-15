@@ -11,6 +11,7 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import { type ComponentProps, type ReactNode, useId, useMemo, useState } from "react";
 import { Platform, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -68,6 +69,7 @@ import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar } from "../../components/ui/AppBar";
+import { Toast } from "../../components/ui/Toast";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
 import { WorkspaceFilePreviewError } from "./WorkspaceFilePreviewError";
@@ -663,6 +665,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
 export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
+  const insets = useSafeAreaInsets();
   const { fileInspector } = useWorkspacePaneState();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
@@ -1187,6 +1190,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         source={fullScreenPreview}
         onRequestClose={() => setFullScreenPreview(null)}
       />
+      {Platform.OS === "ios" && mediaActions.saved ? (
+        <View
+          pointerEvents="none"
+          className="absolute inset-x-6 z-50"
+          style={{ bottom: insets.bottom + 12 }}
+        >
+          <Toast message={gt`Saved to Photos`} singleLine />
+        </View>
+      ) : null}
     </View>,
   );
 }

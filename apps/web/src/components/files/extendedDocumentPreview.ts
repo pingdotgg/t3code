@@ -28,17 +28,28 @@ const NOTEBOOK_OSC_PATTERN =
 const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
+function base64Bytes(base64: string) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
 function base64ImageFits(base64: string) {
+  if (
+    !/^[a-z\d+/]*={0,2}$/i.test(base64) ||
+    base64.length % 4 === 1 ||
+    (base64.endsWith("=") && base64.length % 4 !== 0)
+  )
+    return false;
+  const prefix = base64.slice(0, 4 * Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3));
+  const header = base64Bytes(prefix);
+  if (imageFits(header)) return true;
+  // A JPEG frame header can follow any amount of metadata, past the prefix.
   return (
-    /^[a-z\d+/]*={0,2}$/i.test(base64) &&
-    base64.length % 4 !== 1 &&
-    (!base64.endsWith("=") || base64.length % 4 === 0) &&
-    imageFits(
-      Uint8Array.from(
-        atob(base64.slice(0, 4 * Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3))),
-        (char) => char.charCodeAt(0),
-      ),
-    )
+    prefix.length < base64.length &&
+    header[0] === 0xff &&
+    header[1] === 0xd8 &&
+    imageFits(base64Bytes(base64))
   );
 }
 function htmlImagesFit(html: string) {
@@ -65,6 +76,8 @@ let markupBytes = 0;
 const odfNotes: string[] = [];
 // Impress saves a slide number field in a slide shape as the placeholder "<number>".
 let odfSlide = 0;
+// Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
+let odfHiddenLayers = new Set<string>();
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -135,6 +148,11 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
     script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
+    off: (["u", "s"] as const).filter(
+      (mark) =>
+        found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
+        "none",
+    ),
   };
 }
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
@@ -206,9 +224,10 @@ async function odfHtml(
     const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
     const [body] = find(node, "text:note-body");
     const html = body ? (await odfHtml(body, archive, listStyles)).trimStart() : "";
+    const open = /^<p(?:\s[^>]*)?>/.exec(html);
     odfNotes.push(
-      html.startsWith("<p>")
-        ? `<p>${boundedMarkup(mark)}${html.slice(3)}`
+      open
+        ? `${open[0]}${boundedMarkup(mark)}${html.slice(open[0].length)}`
         : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
     );
     return boundedMarkup(mark);
@@ -241,7 +260,8 @@ async function odfHtml(
     ].includes(node.name) ||
     (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
     // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
-    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "")
+    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "") ||
+    odfHiddenLayers.has(node.attrs["draw:layer"] ?? "")
   )
     return "";
   const childImageAlt =
@@ -290,8 +310,9 @@ async function odfHtml(
       : undefined;
   // A paragraph in a frame inside raised text sits at its own style's position.
   const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
-  for (const child of node.children)
-    children += await odfHtml(
+  const parts: [string, readonly string[]][] = [];
+  for (const child of node.children) {
+    const html = await odfHtml(
       child,
       archive,
       listStyles,
@@ -303,6 +324,16 @@ async function odfHtml(
       childHidden,
       childScript,
     );
+    children += html;
+    const off =
+      paragraph && child.name === "text:span"
+        ? odfStyleMarks(listStyles, "text", child.attrs["text:style-name"]).off
+        : [];
+    const last = parts.at(-1);
+    if (last && last[1].join() === off.join()) last[0] += html;
+    else parts.push([html, off]);
+  }
+  if (!parts.length) parts.push(["", []]);
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
     "text:p": "p",
@@ -326,9 +357,14 @@ async function odfHtml(
     normalStyle: false,
   };
   // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
-  const content = marks
-    .filter((mark) => mark !== "strong" || node.name !== "text:h")
-    .reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
+  // CSS draws underline and strikethrough through every descendant, so a span that turns them off sits outside them.
+  const content = parts
+    .map(([html, off]) =>
+      marks
+        .filter((mark) => (mark !== "strong" || node.name !== "text:h") && !off.includes(mark))
+        .reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, html),
+    )
+    .join("");
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -547,10 +583,20 @@ export async function openDocument(
   const listStyles = new Map<string, XmlNode>();
   // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
+  odfHiddenLayers = new Set();
   const styles = await archive.file("styles.xml")?.async("uint8array");
   try {
-    if (styles?.length)
-      named = find(parseXml(officeXmlDecoder(styles).decode(styles)), "office:styles");
+    if (styles?.length) {
+      const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
+      named = find(stylesRoot, "office:styles");
+      if (kind === "odp")
+        for (const layer of find(stylesRoot, "draw:layer"))
+          if (
+            layer.attrs["draw:name"] &&
+            ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
+          )
+            odfHiddenLayers.add(layer.attrs["draw:name"]);
+    }
   } catch (cause) {
     if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
   }
@@ -606,7 +652,6 @@ function tracebackLines(value: unknown): unknown {
   );
 }
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "notebook-too-large" });
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
     throw new PreviewError({ code: "notebook-unsupported" });
@@ -721,7 +766,6 @@ const rtfCodePageLabel = (codePage: number) =>
   )[codePage] ?? `windows-${codePage}`;
 
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "rtf-too-large" });
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
   let source = "";
@@ -774,14 +818,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let fallback = 0;
   // \pagebb lasts until \pard or the end of its group, so a paragraph that still has it when its
   // first output arrives starts a page.
-  let pageBreakDue = false;
+  let paragraphStarted = false;
   const startParagraph = () => {
-    if (!pageBreakDue || noteDepth !== undefined) return;
-    pageBreakDue = false;
+    if (paragraphStarted || noteDepth !== undefined) return;
+    paragraphStarted = true;
     if (html && state.pageBreakBefore) finishPage();
   };
   const endParagraph = () => {
-    if (noteDepth === undefined) pageBreakDue = true;
+    if (noteDepth === undefined) paragraphStarted = false;
   };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
@@ -1047,11 +1091,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         startParagraph();
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
       } else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
-      // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
-      // and inside a footnote html holds the note, not the page.
+      // \pagebb starts the paragraph on a new page when its first output arrives, so a group that
+      // closes first leaves the page alone; inside a footnote html holds the note, not the page.
       else if (word === "pagebb" && noteDepth === undefined) {
         state.pageBreakBefore = arg !== 0;
-        if (!hidden() && arg !== 0 && html) finishPage();
       } else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
         html += "<br>";
@@ -1062,6 +1105,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           html = html.slice(0, nestedRowEnd);
         else html += "<br>";
         nestedRowEnd = -1;
+        endParagraph();
       } else if (!hidden() && (word === "par" || word === "line")) {
         startParagraph();
         html += lineBreak();
@@ -1071,6 +1115,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // A footnote has no page of its own, so its \page is one of these breaks.
       else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
+        endParagraph();
       } else {
         const character = RTF_CHARACTERS.get(word!);
         if (character) emit(character);

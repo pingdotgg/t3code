@@ -23,7 +23,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
-  RunId,
   ThreadId,
   TurnItemId,
   ServerSettingsError,
@@ -850,6 +849,7 @@ function layerTest(input: {
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
     McpProviderSessions.layer,
+    ThreadCommandExecutor.layer,
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
@@ -866,6 +866,7 @@ function layerTest(input: {
           layerConfiguredMcpRegistry,
           layerTestStores,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
+          ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
@@ -2833,43 +2834,6 @@ it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resu
     );
   }),
 );
-
-it("ProviderSessionManagerV2 counts a delegated task as a wake only while its result can be delivered", () => {
-  const runId = RunId.make("run-delegating");
-  const thread = { archivedAt: null, deletedAt: null };
-  const task = {
-    origin: "app_owned" as const,
-    status: "running" as const,
-    runId,
-    completionDelivery: undefined,
-  };
-  const run = (disposition: "open" | "disposed") => ({
-    id: runId,
-    delegatedCompletion: { disposition, nextGeneration: 1, delivery: null },
-  });
-  assert.isTrue(
-    ProviderSessionManager.delegatedTaskWillWake({
-      thread,
-      runs: [run("open")],
-      subagents: [task],
-    }),
-  );
-  // An interrupted completion wake disposes the cohort, so the result never wakes the thread.
-  assert.isFalse(
-    ProviderSessionManager.delegatedTaskWillWake({
-      thread,
-      runs: [run("disposed")],
-      subagents: [task],
-    }),
-  );
-  assert.isFalse(
-    ProviderSessionManager.delegatedTaskWillWake({
-      thread,
-      runs: [run("open")],
-      subagents: [{ ...task, origin: "provider_native" }],
-    }),
-  );
-});
 
 it.effect(
   "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",

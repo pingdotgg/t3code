@@ -5,15 +5,15 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import type { ThreadId } from "@t3tools/contracts";
 
 import {
-  resolveSidebarRowStatus,
-  resolveThreadLastVisitedAt,
-  type SidebarThreadStatus,
-} from "../Sidebar.logic";
+  resolveThreadListRowStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 
 export interface SidebarSideChatItem {
   readonly thread: EnvironmentThreadShell;
   readonly threadKey: string;
-  readonly status: SidebarThreadStatus;
+  readonly status: ThreadListStatus;
   readonly isUnread: boolean;
   readonly isSelected: boolean;
   readonly isAttention: boolean;
@@ -116,7 +116,7 @@ export function partitionSidebarSideChats(
       options.localLastVisitedAtByKey[threadKey],
     );
     const withVisit = { ...thread, lastVisitedAt };
-    const status = resolveSidebarRowStatus(withVisit);
+    const status = resolveThreadListRowStatus(withVisit);
     const isUnread =
       status === "ready" &&
       hasUnseenSideChatCompletion({ latestRun: thread.latestRun, lastVisitedAt });

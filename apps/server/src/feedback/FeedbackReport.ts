@@ -127,8 +127,8 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
 /** The MCP client label `t3 feedback` signs in with, so its reports count as `cli`. */
 export const FEEDBACK_CLI_CLIENT_LABEL = "t3 feedback cli";
 
-/** Listed `t3` command paths a report may name. A CLI test keeps this in step with binCli. */
-export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
+/** Listed `t3` command paths a report may name. */
+const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3",
   "t3 help",
   "t3 serve",
@@ -148,6 +148,7 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 auth session list",
   "t3 auth session revoke",
   "t3 environment",
+  "t3 environment name",
   "t3 environment link",
   "t3 environment list",
   "t3 environment unlink",
@@ -207,6 +208,9 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 connect login",
   "t3 connect logout",
   "t3 connect publish",
+  "t3 connect request",
+  "t3 connect request status",
+  "t3 connect request cancel",
   "t3 connect status",
   "t3 connect unlink",
 ];

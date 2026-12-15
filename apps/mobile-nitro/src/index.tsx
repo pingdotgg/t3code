@@ -1,0 +1,170 @@
+// Must stay first: installs the globals the shared runtime expects.
+import "./platform/globals.ts";
+import { Component, type ComponentType, type ReactNode, useEffect, useState } from "react";
+import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
+
+import { markStartupPhase, onLiveThreadShellSubmitted } from "./platform/startupTrace.ts";
+
+// Pool simulators do not stream app logs back, so startup failures render on screen.
+function FailureScreen(props: { readonly error: unknown }) {
+  const error = props.error;
+  const text =
+    error instanceof Error
+      ? `${error.name}: ${error.message}\n\n${error.stack ?? ""}`
+      : String(error);
+  return (
+    <ScrollView layout={{ flex: 1 }} style={{ background: 0xffffffff }}>
+      <ScrollViewContent layout={{ padding: 20, paddingTop: 80, gap: 12 }}>
+        <Text fontWeight="bold" color={0xd70015ff}>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- renders before the app and its catalogs load */}
+          T3 Nitro failed to start
+        </Text>
+        <Text fontSize={12} color={0x1c1c1eff}>
+          {text}
+        </Text>
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}
+
+class Boundary extends Component<{ readonly children: ReactNode }, { error: unknown }> {
+  override state = { error: undefined as unknown };
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+  override componentDidCatch(error: unknown, info: { readonly componentStack?: string | null }) {
+    void import("./features/settings/crashLog.ts")
+      .then(({ recordStartupCrash }) => recordStartupCrash(error, info.componentStack ?? undefined))
+      .catch(() => undefined);
+  }
+  override render() {
+    return this.state.error === undefined ? (
+      this.props.children
+    ) : (
+      <FailureScreen error={this.state.error} />
+    );
+  }
+}
+
+type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
+
+// Start evaluating the app before the first React commit. Keep evaluation failures renderable.
+const appLoad = Promise.all([import("./state/environments.ts"), import("./state/registry.ts")])
+  .then(
+    async ([{ environmentCatalog, environmentShell }, { appAtomRegistry }]): Promise<AppLoad> => {
+      const prewarmStops: Array<() => void> = [];
+      const prewarmedShells = new Set<string>();
+      let cloudStarted = false;
+      let cloudFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+      let stopLiveListener: (() => void) | undefined;
+
+      const triggerCloudStart = () => {
+        if (cloudStarted) return;
+        cloudStarted = true;
+        if (cloudFallbackTimer !== undefined) {
+          clearTimeout(cloudFallbackTimer);
+          cloudFallbackTimer = undefined;
+        }
+        stopLiveListener?.();
+        stopLiveListener = undefined;
+        void import("./state/cloud.ts")
+          .then(({ startCloudAccount }) => startCloudAccount())
+          .catch(() => undefined);
+      };
+
+      prewarmStops.push(appAtomRegistry.mount(environmentCatalog.catalogAtom));
+      prewarmStops.push(
+        appAtomRegistry.subscribe(
+          environmentCatalog.catalogValueAtom,
+          (catalog) => {
+            const entries = [...catalog.entries.values()];
+            const enabled = entries.filter((entry) => entry.enabled);
+            for (const entry of enabled) {
+              const id = entry.target.environmentId;
+              if (!prewarmedShells.has(id)) {
+                prewarmedShells.add(id);
+                prewarmStops.push(appAtomRegistry.mount(environmentShell.stateAtom(id)));
+              }
+            }
+            if (!cloudStarted && entries.length > 0) {
+              const hasEnabledRelay = enabled.some(
+                (entry) => entry.target._tag === "RelayConnectionTarget",
+              );
+              const hasEnabledDirect = enabled.some(
+                (entry) => entry.target._tag !== "RelayConnectionTarget",
+              );
+              if (hasEnabledRelay || !hasEnabledDirect) {
+                triggerCloudStart();
+              } else if (stopLiveListener === undefined) {
+                if (cloudFallbackTimer !== undefined) {
+                  clearTimeout(cloudFallbackTimer);
+                }
+                stopLiveListener = onLiveThreadShellSubmitted(triggerCloudStart);
+                cloudFallbackTimer = setTimeout(triggerCloudStart, 500);
+              }
+            }
+          },
+          { immediate: true },
+        ),
+      );
+
+      const stopPrewarming = () => {
+        if (cloudFallbackTimer !== undefined) {
+          clearTimeout(cloudFallbackTimer);
+          cloudFallbackTimer = undefined;
+        }
+        stopLiveListener?.();
+        stopLiveListener = undefined;
+        for (const stop of prewarmStops) stop();
+        prewarmStops.length = 0;
+      };
+
+      try {
+        await import("./platform/intlPolyfills.ts");
+        const { ensureGTInitialized } = await import("./i18n/messages.ts");
+        await ensureGTInitialized();
+        markStartupPhase("App import started");
+        if (!cloudStarted && stopLiveListener === undefined) {
+          // Empty or still-loading catalog: ensure cloud account starts promptly if no direct target claims priority.
+          cloudFallbackTimer = setTimeout(triggerCloudStart, 250);
+        }
+        const { App } = await import("./App.tsx");
+        markStartupPhase("App module evaluated");
+        return { App, stopPrewarming };
+      } catch (error) {
+        stopPrewarming();
+        void import("./features/settings/crashLog.ts")
+          .then(({ recordStartupCrash }) => recordStartupCrash(error))
+          .catch(() => undefined);
+        return { error };
+      }
+    },
+  )
+  .catch((error: unknown): AppLoad => {
+    void import("./features/settings/crashLog.ts")
+      .then(({ recordStartupCrash }) => recordStartupCrash(error))
+      .catch(() => undefined);
+    return { error };
+  });
+
+function Root() {
+  const [loaded, setLoaded] = useState<AppLoad | null>(null);
+  useEffect(() => {
+    void appLoad.then(setLoaded);
+    return () => {
+      void appLoad.then((result) => {
+        if ("App" in result) result.stopPrewarming();
+      });
+    };
+  }, []);
+  // Blank while the app module loads: the window shows the launch screen's color underneath.
+  if (loaded === null) return null;
+  if ("error" in loaded) return <FailureScreen error={loaded.error} />;
+  return (
+    <Boundary>
+      <loaded.App />
+    </Boundary>
+  );
+}
+
+registerApp(Root);

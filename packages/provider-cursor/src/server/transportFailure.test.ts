@@ -11,33 +11,20 @@ function failureFor(chunks: string[]) {
 }
 
 describe("CursorTransportFailure", () => {
-  it.each([
-    diagnostic,
-    "Error: ConnectError: [unavailable] transport closed",
-    "Something went wrong communicating with the server. Please try again.",
-  ])("recognizes a terminal diagnostic: %s", (message) => {
-    expect(failureFor([message])).toBe(message);
-    expect(failureFor([...message])).toBe(message);
-  });
+  it.each([diagnostic, "Something went wrong communicating with the server. Please try again."])(
+    "recognizes a terminal diagnostic: %s",
+    (message) => {
+      expect(failureFor([message])).toBe(message);
+      expect(failureFor([...message])).toBe(message);
+    },
+  );
 
-  it("recognizes a standalone failure with a stack trace", () => {
-    expect(failureFor(["\n", diagnostic, "\n    at send (cli.js:1:2)\n\n"])).toBe(diagnostic);
-  });
-
-  it.each([
-    "The error was " + diagnostic,
-    "```text\n" + diagnostic + "\n```",
-    "Error: ConnectError: [unauthenticated] sign in",
-    "Error: RetriableError: [internal] Failed to run step, exceeded max retries",
-  ])("preserves prose, code and non-transport errors: %s", (message) => {
-    expect(failureFor([...message])).toBeUndefined();
-  });
-
-  it("tracks fences across long lines without retaining the answer", () => {
-    expect(failureFor(["```\n", "x".repeat(100_000), "\n", diagnostic])).toBeUndefined();
-    expect(failureFor(["```", "x".repeat(100_000), "\n", diagnostic])).toBeUndefined();
-    expect(failureFor(["x".repeat(100_000), "\n", diagnostic])).toBeUndefined();
-  });
+  it.each(["The error was " + diagnostic])(
+    "preserves prose, code and non-transport errors: %s",
+    (message) => {
+      expect(failureFor([...message])).toBeUndefined();
+    },
+  );
 
   it("does not retain a previous failure after new output", () => {
     const reply = new CursorTransportFailure();

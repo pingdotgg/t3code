@@ -37,6 +37,7 @@ import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   canMaintainEnvironment,
   canUpdateEnvironmentProvider,
@@ -228,7 +229,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onReconnect={connections.onReconnectEnvironment}
                 onRemove={connections.onRemoveEnvironmentPress}
                 onSetEnabled={connections.onSetEnvironmentEnabled}
+                onSetPinned={connections.onSetEnvironmentPinned}
                 onUpdate={connections.onUpdateEnvironment}
+              />
+              <SettingsSwitchRow
+                icon="pin"
+                label={gt({ context: "verb, keep the environment at the top" })`Pin`}
+                subtitle={gt`Pinned environments come first in environment pickers.`}
+                value={environment.isPinned}
+                onValueChange={(pinned) =>
+                  void connections.onSetEnvironmentPinned(environmentId, pinned)
+                }
               />
             </SettingsSection>
             <EnvironmentRoutesSection

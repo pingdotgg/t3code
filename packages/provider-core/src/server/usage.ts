@@ -105,6 +105,12 @@ export interface ProviderUsageScanInput<Config> {
   readonly windowStartMs: number;
   readonly retentionCutoffMs: number;
   readonly awaitRefresh: boolean;
+  /** Answer from loaded cache without walking disk or querying databases when available. */
+  readonly fromMemory?: boolean;
+  /** Reuse a completed scan covering `windowStartMs` if finished within this many milliseconds. */
+  readonly maxStaleMs?: number;
+  /** Server state directory where scan readers may persist their own incremental caches. */
+  readonly stateDir?: string;
 }
 
 interface ProviderUsageRateModel {
@@ -144,4 +150,6 @@ export type ProviderUsageReader<Config, R> =
       readonly scan: (
         input: ProviderUsageScanInput<Config>,
       ) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError, R>;
+      /** Flushes any debounced disk cache associated with this scan reader. */
+      readonly awaitPersisted?: (stateDir: string) => Effect.Effect<void, never, R>;
     });

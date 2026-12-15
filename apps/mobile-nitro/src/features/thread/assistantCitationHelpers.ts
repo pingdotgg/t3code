@@ -1,0 +1,38 @@
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t3tools/contracts";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+
+export function assistantCitationDraftWithinLimit(text: string): boolean {
+  return (
+    text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
+    expandAssistantCitationsForProvider(text).length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+  );
+}
+
+/** Splits assistant markdown into clean plain-text passages that can be quoted accurately. */
+export function extractQuotablePassages(markdown: string): ReadonlyArray<{
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}> {
+  const normalized = markdown.replace(/\r\n/g, "\n");
+  const blocks: Array<{ readonly text: string; readonly start: number; readonly end: number }> = [];
+  let cursor = 0;
+  for (const chunk of normalized.split(/\n{2,}/)) {
+    const start = normalized.indexOf(chunk, cursor);
+    const end = start + chunk.length;
+    cursor = end;
+    const trimmed = chunk.trim();
+    if (trimmed.length === 0) continue;
+    const clamped =
+      trimmed.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
+        ? trimmed.slice(0, ASSISTANT_CITATION_MAX_TEXT_LENGTH).trimEnd()
+        : trimmed;
+    const trimmedStart = normalized.indexOf(clamped, start);
+    if (trimmedStart < 0) continue;
+    blocks.push({ text: clamped, start: trimmedStart, end: trimmedStart + clamped.length });
+  }
+  return blocks;
+}

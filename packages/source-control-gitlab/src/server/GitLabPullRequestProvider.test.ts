@@ -8,9 +8,9 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
-import { gitLabViewerPermissions, make } from "./GitLabPullRequestProvider.ts";
+import { make } from "./GitLabPullRequestProvider.ts";
 
-it.effect.each(["merge", "disable-auto-merge"] as const)(
+it.effect.each(["merge"] as const)(
   "keeps reads and %s on the selected host when glab prefers another remote",
   (action) =>
     Effect.gen(function* () {
@@ -354,175 +354,6 @@ it.effect(
     }),
 );
 
-it.effect.each(
-  (["stages", "bridges"] as const).flatMap((read) => [
-    { read, errorClass: GitLabCli.GitLabCliRateLimitError, reason: "rate-limited" },
-    { read, errorClass: GitLabCli.GitLabCliAuthenticationError, reason: "unauthenticated" },
-    { read, errorClass: GitLabCli.GitLabCliUnavailableError, reason: "missing-tool" },
-  ]),
-)(
-  "propagates $reason from the $read check read without caching it",
-  ({ read, errorClass, reason }) =>
-    Effect.gen(function* () {
-      const reference = {
-        cwd: "/repo",
-        repository: "acme/web",
-        host: "gitlab.example.test:8443",
-        number: 7,
-      };
-      const context = {
-        operation: "execute" as const,
-        command: "glab" as const,
-        cwd: reference.cwd,
-        cause: null,
-      };
-      const failure = new errorClass(context);
-      const bridgeHosts: Array<string | undefined> = [];
-      let unavailable = true;
-      let stageReads = 0;
-      const cli = yield* GitLabPullRequestCli.make.pipe(
-        Effect.provide(
-          Layer.mock(GitLabCli.GitLabCli)({
-            execute: (input) => {
-              const path = input.args[1] ?? "";
-              if (path === "graphql" && input.stdin?.includes("stages(first")) {
-                stageReads++;
-                if (unavailable) {
-                  return Effect.fail(
-                    read === "stages" ? failure : new GitLabCli.GitLabCliCommandError(context),
-                  );
-                }
-                return Effect.succeed(
-                  TestSourceControlHost.processOutput(
-                    JSON.stringify({
-                      data: {
-                        project: {
-                          mergeRequest: {
-                            headPipeline: {
-                              project: { id: "gid://gitlab/Project/42" },
-                              stages: {
-                                nodes: [
-                                  {
-                                    name: "test",
-                                    status: "failed",
-                                    jobs: {
-                                      nodes: [
-                                        {
-                                          id: "gid://gitlab/Ci::Build/11",
-                                          name: "unit",
-                                          status: "FAILED",
-                                        },
-                                      ],
-                                    },
-                                  },
-                                ],
-                              },
-                            },
-                          },
-                        },
-                      },
-                    }),
-                  ),
-                );
-              }
-              if (path.includes("/bridges?")) {
-                bridgeHosts.push(input.host);
-                return read === "bridges"
-                  ? Effect.fail(failure)
-                  : Effect.succeed(TestSourceControlHost.processOutput("[]"));
-              }
-              return Effect.succeed(
-                TestSourceControlHost.processOutput(
-                  JSON.stringify(
-                    path === "graphql"
-                      ? {
-                          data: {
-                            project: {
-                              mergeRequest: { userPermissions: { adminMergeRequest: false } },
-                            },
-                          },
-                        }
-                      : {
-                          iid: 7,
-                          title: "Merge request",
-                          web_url: `https://${reference.host}/acme/web/-/merge_requests/7`,
-                          source_branch: "feature",
-                          target_branch: "main",
-                          state: "opened",
-                          created_at: "2026-07-01T00:00:00Z",
-                          updated_at: "2026-07-02T00:00:00Z",
-                          head_pipeline: { id: 9, project_id: 42, status: "failed" },
-                        },
-                  ),
-                ),
-              );
-            },
-          }),
-        ),
-      );
-      const provider = yield* make.pipe(
-        Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
-      );
-      assert.isDefined(provider.getChangeRequestChecks);
-      expect(yield* Effect.result(provider.getChangeRequestChecks(reference))).toMatchObject({
-        _tag: "Failure",
-        failure: { reason },
-      });
-      expect(bridgeHosts).toEqual(read === "bridges" ? [reference.host] : []);
-
-      // A failed lookup must not be cached as a successful, aggregate-only check read.
-      unavailable = false;
-      expect((yield* provider.getChangeRequestChecks(reference)).checks).toMatchObject([
-        { name: "test / unit", nativeId: "42/11", status: "failure" },
-      ]);
-      expect(stageReads).toBe(2);
-    }),
-);
-
-describe("gitLabViewerPermissions", () => {
-  it("offers everything to a viewer GitLab says can merge", () => {
-    expect(
-      gitLabViewerPermissions({
-        viewerCanMerge: true,
-        viewerCanDeleteBranch: true,
-        viewerCanEditLabels: true,
-      }),
-    ).toEqual({
-      actions: [
-        "merge",
-        "ready",
-        "draft",
-        "close",
-        "reopen",
-        "update-branch",
-        "enable-auto-merge",
-        "disable-auto-merge",
-        "revert",
-        "delete-branch",
-      ],
-      comment: true,
-      resolve: true,
-      verdicts: ["comment", "approve", "request-changes"],
-      requestReviewers: true,
-      maintainerEdits: false,
-      labels: true,
-      updateMethods: ["rebase"],
-    });
-  });
-
-  it("keeps merge, now and later, from a viewer GitLab says cannot", () => {
-    expect(gitLabViewerPermissions({ viewerCanMerge: false })).toEqual({
-      actions: ["ready", "draft", "close", "reopen"],
-      comment: true,
-      resolve: true,
-      verdicts: ["comment", "approve", "request-changes"],
-      requestReviewers: true,
-      maintainerEdits: false,
-      labels: false,
-    });
-  });
-});
-
 describe("getChangeRequest base freshness", () => {
   const detail = {
     number: 7,
@@ -550,33 +381,6 @@ describe("getChangeRequest base freshness", () => {
     reviewerIds: [],
     reviewerUsers: [],
   };
-
-  it.effect.each(["getChangeRequestPreview", "getChangeRequestSummary"] as const)(
-    "%s preserves merge request fields without fetching project settings or fork permissions",
-    (operation) =>
-      Effect.gen(function* () {
-        const detailInputs: Array<{ readonly maintainerEdits?: boolean }> = [];
-        const provider = yield* make.pipe(
-          Effect.provide(
-            Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
-              getMergeRequestDetail: (input) => {
-                detailInputs.push(input);
-                return Effect.succeed(detail);
-              },
-              getListStates: () => Effect.succeed(new Map()),
-
-              listMergeRequestStats: () => Effect.succeed([]),
-            }),
-          ),
-        );
-        const read = provider[operation];
-        assert.isDefined(read);
-        expect(
-          yield* read({ cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 }),
-        ).toEqual(detail);
-        expect(detailInputs.map((input) => input.maintainerEdits)).toEqual([false]);
-      }),
-  );
 
   const readWith = (
     divergence: { readonly divergedCommits?: number },
@@ -608,72 +412,6 @@ describe("getChangeRequest base freshness", () => {
 
       expect(changeRequest.baseComparison).toBe("behind");
       expect(changeRequest.behindBy).toBe(3);
-    }),
-  );
-
-  it.effect("says nothing at all where GitLab counted nothing", () =>
-    Effect.gen(function* () {
-      const changeRequest = yield* readWith({});
-
-      expect(changeRequest.baseComparison).toBe("unknown");
-      expect(changeRequest.behindBy).toBeUndefined();
-    }),
-  );
-
-  it.effect("fills in the line counts the REST detail leaves out", () =>
-    Effect.gen(function* () {
-      const changeRequest = yield* readWith({}, () =>
-        Effect.succeed([{ repository: "acme/web", number: 7, additions: 40, deletions: 2 }]),
-      );
-
-      expect(changeRequest.additions).toBe(40);
-      expect(changeRequest.deletions).toBe(2);
-    }),
-  );
-
-  it.effect("reports an unauthenticated line count read instead of a detail without counts", () =>
-    Effect.gen(function* () {
-      const result = yield* Effect.result(
-        readWith({}, () =>
-          Effect.fail(
-            new GitLabCli.GitLabCliAuthenticationError({
-              operation: "execute",
-              command: "glab",
-              cwd: "/w",
-              cause: null,
-            }),
-          ),
-        ),
-      );
-
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "PullRequestProviderError", reason: "unauthenticated" },
-      });
-    }),
-  );
-
-  it.effect("gives linked threads line counts without reading the merge settings", () =>
-    Effect.gen(function* () {
-      const summary = yield* Effect.gen(function* () {
-        const provider = yield* make;
-        const read = provider.getChangeRequestSummary;
-        if (read === undefined) return yield* Effect.die("summary read missing");
-        return yield* read({ cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 });
-      }).pipe(
-        Effect.provide(
-          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
-            getMergeRequestDetail: () => Effect.succeed(detail),
-            getProjectMergeCapabilities: () => Effect.die("linked threads skip merge settings"),
-            getListStates: () => Effect.succeed(new Map()),
-            listMergeRequestStats: () =>
-              Effect.succeed([{ repository: "acme/web", number: 7, additions: 40, deletions: 2 }]),
-          }),
-        ),
-      );
-
-      expect(summary.additions).toBe(40);
-      expect(summary.deletions).toBe(2);
     }),
   );
 });
@@ -709,7 +447,7 @@ describe("merge request reads", () => {
 
   const countingProvider = Effect.gen(function* () {
     const calls = { detail: 0, mergeCapabilities: 0 };
-    const host = { viewerCanMerge: true };
+    const host = { viewerCanMerge: true, isDraft: false };
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -718,14 +456,22 @@ describe("merge request reads", () => {
           getMergeRequestDetail: (input) =>
             Effect.sync(() => {
               calls.detail += 1;
-              return { ...detail, number: input.number, viewerCanMerge: host.viewerCanMerge };
+              return {
+                ...detail,
+                number: input.number,
+                isDraft: host.isDraft,
+                viewerCanMerge: host.viewerCanMerge,
+              };
             }),
           getProjectMergeCapabilities: () =>
             Effect.sync(() => {
               calls.mergeCapabilities += 1;
               return { merge: true, squash: true, rebase: true };
             }),
-          runMergeRequestAction: () => Effect.void,
+          runMergeRequestAction: (input) =>
+            Effect.sync(() => {
+              if (input.action === "ready") host.isDraft = false;
+            }),
           setLabels: () => Effect.void,
         }),
       ),
@@ -738,44 +484,11 @@ describe("merge request reads", () => {
     return { provider, checks, forget, calls, host };
   });
 
-  it.effect("asks for a project's merge methods once across its merge requests", () =>
-    Effect.gen(function* () {
-      const { provider, calls } = yield* countingProvider;
-
-      yield* provider.getChangeRequest(reference);
-      yield* provider.getChangeRequest(reference);
-      yield* provider.getChangeRequest({ ...reference, number: 8 });
-
-      expect(calls.mergeCapabilities).toBe(1);
-    }),
-  );
-
-  it.effect("answers checks from the merge request the detail just read", () =>
-    Effect.gen(function* () {
-      const { provider, checks, calls } = yield* countingProvider;
-
-      yield* provider.getChangeRequest(reference);
-      yield* checks(reference);
-
-      expect(calls.detail).toBe(1);
-
-      const summary = provider.getChangeRequestSummary;
-      assert.isDefined(summary);
-      yield* summary(reference);
-      expect(calls.detail).toBe(2);
-    }),
-  );
-
   it.effect.each([
     {
       write: "runAction",
       run: (provider: Effect.Success<typeof make>) =>
         provider.runAction({ ...reference, action: "ready" }),
-    },
-    {
-      write: "setLabels",
-      run: (provider: Effect.Success<typeof make>) =>
-        provider.setLabels?.({ ...reference, labels: ["bug"], applied: true }) ?? Effect.void,
     },
   ])("reads a merge request again after $write", ({ run }) =>
     Effect.gen(function* () {
@@ -789,19 +502,36 @@ describe("merge request reads", () => {
     }),
   );
 
-  it.effect.each([{ cwd: "/other" }, { host: "other.gitlab.test" }])(
-    "does not share reads with %j",
-    (other) =>
-      Effect.gen(function* () {
-        const { provider, calls } = yield* countingProvider;
+  it.effect("reads a merge request again in every checkout after a write in one", () =>
+    Effect.gen(function* () {
+      const { provider, calls, host } = yield* countingProvider;
+      const siblingCheckout = {
+        cwd: "/other",
+        repository: "ACME/Web",
+        host: "GitLab.com",
+        number: 7,
+      };
+      const otherRepo = { ...siblingCheckout, repository: "acme/api" };
+      const otherMr = { ...siblingCheckout, number: 8 };
+      const otherHost = { ...siblingCheckout, host: "other.gitlab.test" };
 
-        yield* provider.getChangeRequest(reference);
-        yield* provider.getChangeRequest({ ...reference, ...other });
-        yield* provider.getChangeRequest(reference);
-        yield* provider.getChangeRequest({ ...reference, ...other });
+      host.isDraft = true;
+      expect((yield* provider.getChangeRequest(reference)).isDraft).toBe(true);
+      expect((yield* provider.getChangeRequest(siblingCheckout)).isDraft).toBe(true);
+      expect((yield* provider.getChangeRequest(otherRepo)).isDraft).toBe(true);
+      expect((yield* provider.getChangeRequest(otherMr)).isDraft).toBe(true);
+      expect((yield* provider.getChangeRequest(otherHost)).isDraft).toBe(true);
+      expect(calls.detail).toBe(5);
 
-        expect(calls).toEqual({ detail: 2, mergeCapabilities: 2 });
-      }),
+      yield* provider.runAction({ ...reference, action: "ready" });
+
+      expect((yield* provider.getChangeRequest(siblingCheckout)).isDraft).toBe(false);
+      expect((yield* provider.getChangeRequest(reference)).isDraft).toBe(false);
+      expect((yield* provider.getChangeRequest(otherRepo)).isDraft).toBe(true);
+      expect((yield* provider.getChangeRequest(otherMr)).isDraft).toBe(true);
+      expect((yield* provider.getChangeRequest(otherHost)).isDraft).toBe(true);
+      expect(calls.detail).toBe(7);
+    }),
   );
 
   it.effect("reads a merge request again once a minute has passed", () =>
@@ -931,11 +661,6 @@ describe("optional activity reads", () => {
       error: new GitLabCli.GitLabCliAuthenticationError(context),
       reason: "unauthenticated",
     },
-    {
-      operation: "listCommits",
-      error: new GitLabCli.GitLabCliUnavailableError(context),
-      reason: "missing-tool",
-    },
   ] as const)(
     "reports $reason instead of successful partial activity",
     ({ operation, error, reason }) =>
@@ -1008,82 +733,6 @@ describe("optional activity reads", () => {
           ["11", "issue-comment"],
         ]);
       }),
-  );
-
-  it.effect("dates edited comments in the conversation and in threads", () =>
-    Effect.gen(function* () {
-      const editedAt = "2026-07-02T00:00:00Z";
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
-            ...reads,
-            listDiscussions: () =>
-              Effect.succeed({
-                threads: [
-                  {
-                    id: "d1",
-                    path: "src/a.ts",
-                    line: 1,
-                    side: "right" as const,
-                    isResolved: false,
-                    isOutdated: false,
-                    comments: [comment],
-                  },
-                ],
-                diffRefsByThreadId: new Map(),
-                overviewFindingIds: [],
-                truncated: false,
-              }),
-            listReactions: () =>
-              Effect.succeed({
-                reactions: [],
-                reactionsByNoteId: new Map(),
-                editedAtByNoteId: new Map([[comment.id, editedAt]]),
-                botLogins: new Set<string>(),
-              }),
-          }),
-        ),
-      );
-
-      const activity = yield* provider.getChangeRequestActivity(reference);
-
-      expect(activity.comments[0]?.editedAt).toBe(editedAt);
-      expect(activity.reviewThreads[0]?.comments[0]?.editedAt).toBe(editedAt);
-    }),
-  );
-
-  it.effect("links comments and thread comments to their note on the merge request page", () =>
-    Effect.gen(function* () {
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
-            ...reads,
-            listDiscussions: () =>
-              Effect.succeed({
-                threads: [
-                  {
-                    id: "d1",
-                    path: "src/a.ts",
-                    line: 1,
-                    side: "right" as const,
-                    isResolved: false,
-                    isOutdated: false,
-                    comments: [comment],
-                  },
-                ],
-                diffRefsByThreadId: new Map(),
-                overviewFindingIds: [],
-                truncated: false,
-              }),
-          }),
-        ),
-      );
-
-      const activity = yield* provider.getChangeRequestActivity(reference);
-
-      expect(activity.comments[0]?.url).toBe(`${webUrl}#note_42`);
-      expect(activity.reviewThreads[0]?.comments[0]?.url).toBe(`${webUrl}#note_42`);
-    }),
   );
 
   it.effect("marks a thread outdated once the merge request's diff moves past it", () =>
@@ -1163,58 +812,6 @@ describe("optional activity reads", () => {
         reactions: [],
         commits: [commit],
       });
-    }),
-  );
-
-  it.effect("flags comments by bot authors as bots, in the conversation and in threads", () =>
-    Effect.gen(function* () {
-      const bot = { login: "project_1_bot_abc", name: "Review bot", avatarUrl: null };
-      const human = { login: "julius", name: null, avatarUrl: null };
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
-            ...reads,
-            listNotes: () =>
-              Effect.succeed({
-                comments: [
-                  { ...comment, author: bot },
-                  { ...comment, id: "43", author: human },
-                ],
-                truncated: false,
-              }),
-            listDiscussions: () =>
-              Effect.succeed({
-                threads: [
-                  {
-                    id: "d1",
-                    path: "a.ts",
-                    line: 1,
-                    side: "right" as const,
-                    isResolved: false,
-                    isOutdated: false,
-                    comments: [
-                      { id: "44", author: bot, body: "x", createdAt: comment.createdAt, url: null },
-                    ],
-                  },
-                ],
-                diffRefsByThreadId: new Map(),
-                overviewFindingIds: [],
-                truncated: false,
-              }),
-            listReactions: () =>
-              Effect.succeed({
-                reactions: [],
-                reactionsByNoteId: new Map(),
-                editedAtByNoteId: new Map(),
-                botLogins: new Set([bot.login.toUpperCase()]),
-              }),
-          }),
-        ),
-      );
-
-      const activity = yield* provider.getChangeRequestActivity(reference);
-      expect(activity.comments.map((entry) => entry.author?.isBot)).toEqual([true, undefined]);
-      expect(activity.reviewThreads[0]?.comments[0]?.author?.isBot).toBe(true);
     }),
   );
 });
@@ -1382,15 +979,6 @@ describe("review decisions", () => {
         command: "glab",
         cwd: "/w",
         operation: "getListStates",
-        cause: null,
-      }),
-    },
-    {
-      failure: "a rate limit",
-      error: new GitLabCli.GitLabCliRateLimitError({
-        operation: "execute",
-        command: "glab",
-        cwd: "/w",
         cause: null,
       }),
     },

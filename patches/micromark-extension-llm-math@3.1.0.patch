@@ -1,3 +1,20 @@
+diff --git a/dev/index.d.ts b/dev/index.d.ts
+--- a/dev/index.d.ts
++++ b/dev/index.d.ts
+@@ -1,6 +1,5 @@
+ import type {KatexOptions} from 'katex'
+ 
+-export {mathHtml} from './lib/html.js'
+ export {math} from './lib/syntax.js'
+ 
+ /**
+diff --git a/dev/index.js b/dev/index.js
+--- a/dev/index.js
++++ b/dev/index.js
+@@ -1,3 +1,2 @@
+ // Note: types exported from `index.d.ts`.
+ export {math} from './lib/syntax.js'
+-export {mathHtml} from './lib/html.js'
 diff --git a/dev/lib/math-flow.js b/dev/lib/math-flow.js
 --- a/dev/lib/math-flow.js
 +++ b/dev/lib/math-flow.js
@@ -417,6 +434,16 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        }
  
        // More or less accents: mark as data.
+diff --git a/index.d.ts b/index.d.ts
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -1,6 +1,5 @@
+ import type {KatexOptions} from 'katex'
+ 
+-export {mathHtml} from './lib/html.js'
+ export {math} from './lib/syntax.js'
+ 
+ /**
 diff --git a/package.json b/package.json
 --- a/package.json
 +++ b/package.json

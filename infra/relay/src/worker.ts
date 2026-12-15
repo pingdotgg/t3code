@@ -3,7 +3,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Aead from "effect/crypto/Aead";
 import * as Digest from "effect/crypto/Digest";
 import * as Kdf from "effect/crypto/Kdf";
@@ -15,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as Unify from "effect/Unify";
 import * as Etag from "effect/http/Etag";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -67,6 +67,7 @@ import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
+import * as HostRequests from "./environments/HostRequests.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
@@ -109,6 +110,7 @@ const layerRelayApi = Layer.mergeAll(
   RelayHttpApi.layerTokenApi,
   RelayHttpApi.layerDpopClientApi,
   RelayHttpApi.layerServerApi,
+  RelayHttpApi.layerHostEnrollmentApi,
 );
 
 const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair");
@@ -204,6 +206,26 @@ export const layer = Api.make(
       },
     });
     const hookInboxes = yield* HookInboxObject.HookInboxObject;
+    const hostRequestCreateRateLimit = yield* Cloudflare.RateLimit(
+      "HOST_REQUEST_CREATE_RATE_LIMIT",
+      {
+        namespaceId: 1004,
+        simple: {
+          limit: HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.limit,
+          period: HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds,
+        },
+      },
+    );
+    const agentActivityPublishRateLimit = yield* Cloudflare.RateLimit(
+      "AGENT_ACTIVITY_PUBLISH_RATE_LIMIT",
+      {
+        namespaceId: 1005,
+        simple: {
+          limit: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.limit,
+          period: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+        },
+      },
+    );
 
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
 
@@ -265,7 +287,14 @@ export const layer = Api.make(
       Layer.provideMerge(MobileRegistrations.layer),
       Layer.provideMerge(AgentActivityPublisher.layer),
       Layer.provideMerge(EnvironmentConnector.layer),
-      Layer.provideMerge(EnvironmentLinker.layer),
+      Layer.provideMerge(
+        HostRequests.layer.pipe(
+          Layer.provideMerge(EnvironmentLinker.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(HostRequests.layerStore, HostRequests.layerClerkAccountAddresses),
+          ),
+        ),
+      ),
       Layer.provideMerge(
         Layer.mergeAll(
           EnvironmentPublishSignatures.layer,
@@ -351,9 +380,27 @@ export const layer = Api.make(
       allowHook: allowWith(hookRateLimit),
       allowEndpoint: allowWith(hookEndpointRateLimit),
     });
+    const layerHostRequestRateLimiter = Layer.succeed(HostRequests.HostRequestRateLimiter, {
+      allowCreate: allowWith(
+        hostRequestCreateRateLimit,
+        "relay.host_requests.rate_limiter_failed_open",
+      ),
+    });
+    const layerAgentActivityPublishRateLimiter = Layer.succeed(
+      AgentActivityPublisher.AgentActivityPublishRateLimiter,
+      {
+        allow: allowWith(
+          agentActivityPublishRateLimit,
+          "relay.agent_activity.rate_limiter_failed_open",
+        ),
+      },
+    );
 
     const layerApp = Layer.mergeAll(
-      layerRelayApi,
+      layerRelayApi.pipe(
+        Layer.provide(layerHostRequestRateLimiter),
+        Layer.provide(layerAgentActivityPublishRateLimiter),
+      ),
       HookForwarder.layerApi.pipe(
         Layer.provide(HookForwarder.layer),
         Layer.provide(layerHookRateLimiter),
@@ -400,21 +447,28 @@ export const layer = Api.make(
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
         [
-          DpopProofs.DpopProofReplay.pipe(
-            Effect.flatMap((dpopProofs) => dpopProofs.pruneExpired),
-            Effect.andThen(
-              Effect.all([AgentActivityRows.AgentActivityRows, DateTime.now]).pipe(
-                Effect.flatMap(([activityRows, now]) =>
-                  activityRows.pruneTerminal({
-                    updatedBefore: DateTime.formatIso(DateTime.subtract(now, { minutes: 30 })),
-                  }),
-                ),
+          Effect.partition(
+            [
+              DpopProofs.DpopProofReplay.use((proofs) => proofs.pruneExpired),
+              AgentActivityRows.AgentActivityRows.use((rows) => rows.prune),
+              DeliveryAttempts.DeliveryAttempts.use((attempts) => attempts.pruneExpired),
+              HostRequests.HostRequests.use((requests) => requests.pruneExpired),
+              LiveActivities.LiveActivities.use((activities) => activities.clearExpiredAggregates),
+              Devices.Devices.use((devices) => devices.pruneTokenless),
+              EnvironmentLinks.EnvironmentLinks.use((links) => links.pruneRevoked),
+              EnvironmentCredentials.EnvironmentCredentials.use(
+                (credentials) => credentials.pruneRevoked,
               ),
-            ),
-            Effect.andThen(
-              DeliveryAttempts.DeliveryAttempts.pipe(
-                Effect.flatMap((attempts) => attempts.pruneExpired),
-              ),
+            ],
+            (cleanup) => Unify.unify(cleanup),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.flatMap(([, failures]) =>
+              failures.length > 0
+                ? Effect.logWarning("Failed to prune expired relay state", {
+                    failures: failures.map((failure) => failure._tag),
+                  })
+                : Effect.void,
             ),
             Effect.andThen(
               OAuthSessions.OAuthSessions.pipe(Effect.flatMap((sessions) => sessions.pruneExpired)),

@@ -118,3 +118,12 @@ it("advertises background on t3_thread_launch and tag/untag on t3_thread_organiz
     enum: expect.arrayContaining(["tag", "untag"]),
   });
 });
+
+it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
+  const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
+    properties: Record<string, unknown>;
+  };
+  expect(schema.properties.beforeRunId).toEqual({
+    anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});

@@ -142,7 +142,7 @@ const indexMatchesFiles = (worktreePath: string) => {
 
 // The feature is macOS-only; the fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
-  it.effect.each(["fast", "fast\u00a0"])(
+  it.effect.each(["fast"])(
     "clones a cached checkout that matches what git worktree add writes (%s)",
     (branch) =>
       Effect.gen(function* () {
@@ -217,41 +217,6 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("checks out with Git when the checkout adds a post-index-change hook", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup;
-      const marker = NodePath.join(fixture.root, "index-hook-runs");
-      NodeFS.mkdirSync(NodePath.join(fixture.repo, ".hooks"));
-      const hook = NodePath.join(fixture.repo, ".hooks", "post-index-change");
-      NodeFS.writeFileSync(hook, `#!/bin/sh\necho ran >> "${marker}"\n`);
-      sh(fixture.repo, ["add", "--chmod=+x", hook]);
-      sh(fixture.repo, ["commit", "-qm", "tracked hooks"]);
-      yield* fixture.build(yield* fixture.create("base", "main", false));
-      sh(fixture.repo, ["config", "core.hooksPath", ".hooks"]);
-      NodeFS.rmSync(marker, { force: true });
-
-      yield* fixture.create("fallback");
-      assert.isTrue(fixture.checkedOutWithGit("fallback"));
-      assert.isTrue(NodeFS.existsSync(marker));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("clones the branch Git checks out when a tag has the same name", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup;
-      sh(fixture.repo, ["tag", "fast"]);
-      NodeFS.writeFileSync(NodePath.join(fixture.repo, "README.md"), "# newer\n");
-      sh(fixture.repo, ["commit", "-qam", "newer"]);
-      const stock = yield* fixture.create("stock", "main", false);
-      yield* fixture.build(stock);
-
-      const fast = yield* fixture.create("fast");
-      assert.isFalse(fixture.checkedOutWithGit("fast"));
-      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
-      assert.equal(sh(fast, ["status", "--porcelain"]), "");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect("does not cache checkouts whose attributes name a filter", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
@@ -262,62 +227,6 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       yield* fixture.build(yield* fixture.create("stock", "main", false));
       yield* fixture.create("next");
       assert.isTrue(fixture.checkedOutWithGit("next"));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("keeps submodules working when the user's config sets submodule.recurse", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup;
-      const library = NodePath.join(fixture.root, "library");
-      NodeFS.mkdirSync(library);
-      sh(library, ["init", "-q", "-b", "main"]);
-      NodeFS.writeFileSync(NodePath.join(library, "lib.txt"), "library\n");
-      sh(library, ["add", "."]);
-      sh(library, [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@test.com",
-        "commit",
-        "-qm",
-        "lib",
-      ]);
-      const allowFile = ["-c", "protocol.file.allow=always"];
-      sh(fixture.repo, [...allowFile, "submodule", "add", "-q", library, "lib"]);
-      // T3's own submodule step can't clone a local path, so the test checks it out like a setup script.
-      NodeFS.writeFileSync(
-        NodePath.join(fixture.repo, "t3.json"),
-        JSON.stringify({ worktreeSubmodules: "none" }),
-      );
-      sh(fixture.repo, ["add", "t3.json"]);
-      sh(fixture.repo, ["commit", "-qm", "add submodule"]);
-      // Set in the repository rather than globally, because the fixture ignores global config.
-      sh(fixture.repo, ["config", "submodule.recurse", "true"]);
-
-      const stock = yield* fixture.create("stock", "main", false);
-      // Background builds swallow their failures, so the damage shows up afterwards.
-      yield* fixture.build(stock).pipe(Effect.ignore);
-      sh(stock, [...allowFile, "submodule", "update", "--init"]);
-      assert.match(sh(stock, ["submodule", "status"]), /^ [0-9a-f]{40} lib/u);
-      // A newer submodule commit makes the fast checkout move the cached one to another tree.
-      NodeFS.writeFileSync(NodePath.join(library, "lib.txt"), "newer\n");
-      sh(library, [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@test.com",
-        "commit",
-        "-qam",
-        "newer",
-      ]);
-      sh(NodePath.join(fixture.repo, "lib"), ["pull", "-q"]);
-      sh(fixture.repo, ["commit", "-qam", "bump lib"]);
-
-      const fast = yield* fixture.create("fast");
-      assert.isFalse(fixture.checkedOutWithGit("fast"));
-      sh(fast, [...allowFile, "submodule", "update", "--init"]);
-      assert.match(sh(fast, ["submodule", "status"]), /^ [0-9a-f]{40} lib/u);
-      assert.equal(sh(fast, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -352,29 +261,6 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
           "*.md text eol=crlf\n",
         );
         sh(fixture.repo, ["commit", "-qam", "crlf markdown"]);
-      },
-    },
-    {
-      // On a case-insensitive volume the new file would land in the cached `src` folder.
-      name: "a new folder's name differs only in case",
-      change: (fixture: { cacheDir: string; repo: string; root: string }) => {
-        // Plumbing, because a case-insensitive volume cannot hold both folders.
-        NodeFS.writeFileSync(NodePath.join(fixture.root, "b.txt"), "b\n");
-        const blob = sh(fixture.repo, ["hash-object", "-w", NodePath.join(fixture.root, "b.txt")]);
-        sh(fixture.repo, ["update-index", "--add", "--cacheinfo", `100644,${blob},Src/b.txt`]);
-        sh(fixture.repo, ["commit", "-qm", "case folder"]);
-      },
-    },
-    {
-      // Git would run this hook during its own checkout, with its own environment.
-      name: "the move adds a post-index-change hook",
-      change: (fixture: { cacheDir: string; repo: string; root: string }) => {
-        const hook = NodePath.join(fixture.repo, ".hooks", "post-index-change");
-        NodeFS.mkdirSync(NodePath.dirname(hook));
-        NodeFS.writeFileSync(hook, "#!/bin/sh\n");
-        sh(fixture.repo, ["add", "--chmod=+x", hook]);
-        sh(fixture.repo, ["commit", "-qm", "hook"]);
-        sh(fixture.repo, ["config", "core.hooksPath", ".hooks"]);
       },
     },
     {

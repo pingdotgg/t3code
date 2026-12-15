@@ -65,6 +65,8 @@ export function OfficePages(props: {
   }, [mounted, props.pages.length]);
   // A page laid out or mounted after the request takes the scroll when its row mounts, unless the reader moves first.
   const pendingScroll = useRef<{ index: number; y: number; top: number }>(undefined);
+  // The caller already chose the page for a jump; its scroll event must not re-derive one, since a jump clamped at the bottom would read as the last page.
+  const programmaticScrollTop = useRef<number>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a scroll request for a page the new page list does not have, so a later document never takes it.
   useEffect(() => {
     if ((pendingScroll.current?.index ?? 0) >= props.pages.length)
@@ -73,10 +75,15 @@ export function OfficePages(props: {
   const cancelPendingScroll = () => {
     pendingScroll.current = undefined;
   };
-  const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) =>
-    scroller.current?.scrollTo({
+  const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) => {
+    const root = scroller.current;
+    if (!root) return;
+    const before = root.scrollTop;
+    root.scrollTo({
       top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
     });
+    if (root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
+  };
   useImperativeHandle(
     props.scrollRef,
     () =>
@@ -99,7 +106,13 @@ export function OfficePages(props: {
       onKeyDown={cancelPendingScroll}
       onScroll={() => {
         const root = scroller.current;
-        if (!root || !props.onPageChange) return;
+        if (!root) return;
+        const programmaticTop = programmaticScrollTop.current;
+        if (programmaticTop !== undefined) {
+          programmaticScrollTop.current = undefined;
+          if (Math.abs(root.scrollTop - programmaticTop) <= 1) return;
+        }
+        if (!props.onPageChange) return;
         if (
           root.scrollHeight > root.clientHeight &&
           root.scrollTop + root.clientHeight >= root.scrollHeight - 1

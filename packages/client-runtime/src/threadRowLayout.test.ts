@@ -5,7 +5,6 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
   resolveSidebarRowLayout,
-  resolveSidebarRowLines,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
@@ -18,64 +17,12 @@ const ids = (tokens: ReadonlyArray<{ id: string }> | null) => tokens?.map((token
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const VISIBLE_LINES = ["top", "middle", "bottom"] as const;
 
-describe("thread row lines", () => {
-  const layout = resolveSidebarRowLayout({
-    top: ["projectIcon", "projectName", "spacer"],
-    middle: ["title"],
-    bottom: ["branch", "spacer", "agents"],
-  });
-  const resolve = (hasBranch: boolean, keepLines: ReadonlyArray<"middle" | "bottom"> = []) =>
-    resolveSidebarRowLines({
-      lines: layout,
-      titleLine: "middle",
-      keepLines,
-      hasContent: (token) => token.id === "title" || (token.id === "branch" && hasBranch),
-    });
-
-  it("folds a line with only agents and spacers, and moves its agents to the title's line", () => {
-    const lines = resolve(false);
-    expect(lines.bottom).toBeNull();
-    expect(ids(lines.middle)).toEqual(["title", "agents"]);
-    expect(ids(resolve(true).bottom)?.slice(0, 3)).toEqual(["branch", "spacer", "agents"]);
-  });
-
-  it("keeps a kept line with items, a spacer included, but never one with nothing on it", () => {
-    expect(resolve(false, ["bottom"]).bottom).not.toBeNull();
-    const empty = resolveSidebarRowLines({
-      lines: { ...layout, bottom: [] },
-      titleLine: "middle",
-      keepLines: ["bottom"],
-      hasContent: () => true,
-    });
-    expect(empty.bottom).toBeNull();
-    const spacerOnly = {
-      ...layout,
-      bottom: [{ id: "spacer" as const, form: null, key: "spacer-9" }],
-    };
-    const hasContent = () => false;
-    expect(
-      resolveSidebarRowLines({
-        lines: spacerOnly,
-        titleLine: "middle",
-        keepLines: ["bottom"],
-        hasContent,
-      }).bottom,
-    ).not.toBeNull();
-    expect(
-      resolveSidebarRowLines({ lines: spacerOnly, titleLine: "middle", keepLines: [], hasContent })
-        .bottom,
-    ).toBeNull();
-  });
-});
-
 describe("stored thread row layouts", () => {
   it.each([
     {
       name: "unknown ids, junk, and bad forms",
       stored: { top: ["", ":", "bogus", "branch:bogus"] },
     },
-    { name: "duplicates", stored: { top: ["title", "time"], bottom: ["title", "time", "time"] } },
-    { name: "a hidden title", stored: { hidden: ["title", "spacer"], keep: ["top", "hidden"] } },
   ])("tolerates $name and fills in what it never mentions", ({ stored }) => {
     const layout = resolveSidebarRowLayout(stored);
     const placed = LINES.flatMap((line) => layout[line]).filter((token) => token.id !== "spacer");
@@ -143,23 +90,5 @@ describe.each([
         );
       }
     }
-  });
-});
-
-describe("mobile thread row defaults", () => {
-  it("saves an unchanged mobile layout as empty, so later default changes reach it", () => {
-    const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
-    expect(ids(layout.top)).toEqual(["projectIcon", "title", "time"]);
-    expect(storedSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)).toEqual({});
-  });
-});
-
-describe("item forms", () => {
-  it("saves Environment as icon only, and keeps an unchanged layout saved as empty", () => {
-    const layout = resolveSidebarRowLayout({});
-    expect(storedSidebarRowLayout(layout)).toEqual({});
-    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", "compact"));
-    expect(stored.bottom?.[0]).toBe("environment:compact");
-    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
   });
 });

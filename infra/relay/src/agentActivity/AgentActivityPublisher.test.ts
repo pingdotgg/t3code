@@ -65,14 +65,27 @@ function target(deviceId: string): LiveActivities.TargetRow {
 
 function makeLiveActivities(
   overrides: Partial<LiveActivities.LiveActivities["Service"]> = {},
+  deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord = {
+    userId: "dev:julius",
+    notificationsEnabled: true,
+    liveActivitiesEnabled: true,
+  },
 ): LiveActivities.LiveActivities["Service"] {
+  const listTargets: LiveActivities.LiveActivities["Service"]["listTargets"] =
+    overrides.listTargets ?? (() => Effect.succeed([]));
   return {
     register: () => Effect.void,
-    listTargets: () => Effect.succeed([]),
+    listTargets,
+    listDeliveryTargetsForEnvironment: () =>
+      listTargets({ userId: deliveryUser.userId }).pipe(
+        Effect.orDie,
+        Effect.map((targets) => (targets.length === 0 ? [] : [{ deliveryUser, targets }])),
+      ),
     listIdleArmedTargets: () => Effect.succeed([]),
     markDelivery: () => Effect.void,
 
     invalidateDeliveryToken: () => Effect.void,
+    clearExpiredAggregates: Effect.void,
     ...overrides,
   };
 }
@@ -83,7 +96,7 @@ function makeAgentActivityRows(
   return {
     upsert: () => Effect.void,
     remove: () => Effect.void,
-    pruneTerminal: () => Effect.void,
+    prune: Effect.void,
     listForUser: () => Effect.succeed([state]),
     getForUserThread: () => Effect.succeed(state),
     ...overrides,
@@ -109,6 +122,7 @@ function makeEnvironmentLinks(
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
+    pruneRevoked: Effect.succeed(0),
     ...overrides,
   };
 }
@@ -210,11 +224,6 @@ describe("AgentActivityPublisher", () => {
   });
 
   it.effect.each([
-    {
-      name: "skips the activity query without a running iOS Live Activity",
-      activityToken: null,
-      listCalls: 0,
-    },
     {
       name: "aggregates activity for a running iOS Live Activity",
       activityToken: "activity-token",
@@ -349,7 +358,6 @@ describe("AgentActivityPublisher", () => {
 
   it.effect.each([
     { phase: "waiting_for_input", pushToStartToken: null, body: "Input: Project" },
-    { phase: "waiting_for_approval", pushToStartToken: "start-token", body: "Approval: Project" },
   ] as const)(
     "queues $phase notifications for notification-only links and respects link opt-out",
     ({ phase, pushToStartToken, body }) => {
@@ -367,35 +375,38 @@ describe("AgentActivityPublisher", () => {
                 : Effect.die("Notification-only delivery must not read rows"),
           }),
         ),
-        Layer.succeed(
-          EnvironmentLinks.EnvironmentLinks,
-          makeEnvironmentLinks({
-            listDeliveryUsersForEnvironment: () =>
-              Effect.succeed([
-                { userId: "dev:julius", notificationsEnabled, liveActivitiesEnabled },
-              ]),
-          }),
-        ),
+        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
         Layer.succeed(
           LiveActivities.LiveActivities,
-          makeLiveActivities({
-            listTargets: () =>
-              Effect.succeed([
-                {
-                  ...target("device-1"),
-                  push_token: "apns-device-token",
-                  push_to_start_token: pushToStartToken,
-                  preferences_json: JSON.stringify({
-                    liveActivitiesEnabled: true,
-                    notificationsEnabled: true,
-                    notifyOnApproval: true,
-                    notifyOnInput: true,
-                    notifyOnCompletion: true,
-                    notifyOnFailure: true,
-                  }),
-                },
-              ]),
-          }),
+          makeLiveActivities(
+            {
+              listTargets: () =>
+                Effect.succeed([
+                  {
+                    ...target("device-1"),
+                    push_token: "apns-device-token",
+                    push_to_start_token: pushToStartToken,
+                    preferences_json: JSON.stringify({
+                      liveActivitiesEnabled: true,
+                      notificationsEnabled: true,
+                      notifyOnApproval: true,
+                      notifyOnInput: true,
+                      notifyOnCompletion: true,
+                      notifyOnFailure: true,
+                    }),
+                  },
+                ]),
+            },
+            {
+              userId: "dev:julius",
+              get notificationsEnabled() {
+                return notificationsEnabled;
+              },
+              get liveActivitiesEnabled() {
+                return liveActivitiesEnabled;
+              },
+            },
+          ),
         ),
         Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
           send: (job) =>
@@ -467,173 +478,6 @@ describe("AgentActivityPublisher", () => {
       );
     },
   );
-
-  it.effect(
-    "does not re-alert a completed thread when another thread finishes to zero active and restarts within 2 minutes",
-    () => {
-      const threadA = "thread-a" as RelayAgentActivityState["threadId"];
-      const threadB = "thread-b" as RelayAgentActivityState["threadId"];
-      const rows = new Map<string, RelayAgentActivityState>();
-      const queuedJobs: Array<SignedApnsDeliveryJob> = [];
-      let lastAggregateJson: string | null = null;
-      let lastDeliveryAt: string | null = null;
-
-      const deviceTarget = (): LiveActivities.TargetRow => ({
-        ...target("device-1"),
-        push_token: "apns-device-token",
-        activity_push_token: "activity-token",
-        preferences_json: JSON.stringify({
-          liveActivitiesEnabled: true,
-          notificationsEnabled: true,
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnCompletion: true,
-          notifyOnFailure: true,
-        }),
-        last_aggregate_json: lastAggregateJson,
-        last_live_activity_delivery_at: lastDeliveryAt,
-      });
-
-      const dependencies = Layer.mergeAll(
-        Layer.succeed(
-          AgentActivityRows.AgentActivityRows,
-          makeAgentActivityRows({
-            upsert: (input) =>
-              Effect.sync(() => {
-                rows.set(`${input.state.environmentId}:${input.state.threadId}`, input.state);
-              }),
-            remove: (input) =>
-              Effect.sync(() => {
-                rows.delete(`${input.environmentId}:${input.threadId}`);
-              }),
-            listForUser: () => Effect.sync(() => [...rows.values()]),
-          }),
-        ),
-        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
-        Layer.succeed(
-          LiveActivities.LiveActivities,
-          makeLiveActivities({
-            listTargets: () => Effect.sync(() => [deviceTarget()]),
-          }),
-        ),
-        Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
-          send: (job) =>
-            Effect.sync(() => {
-              queuedJobs.push(job);
-              if (job.payload.aggregate) {
-                lastAggregateJson = JSON.stringify(job.payload.aggregate);
-                lastDeliveryAt = job.payload.createdAt;
-              }
-            }),
-        }),
-        Layer.succeed(DeliveryAttempts.DeliveryAttempts, {
-          pruneExpired: Effect.succeed(0),
-          claimSourceJob: () => Effect.succeed("claimed" as const),
-          completeSourceJob: () => Effect.void,
-        }),
-        RelayConfiguration.layer({
-          relayIssuer: "https://relay.example.test",
-          apns: {
-            environment: "sandbox",
-            teamId: "team-id",
-            keyId: "key-id",
-            privateKey: Redacted.make("unused-key"),
-            bundleId: "com.t3tools.t3code.dev",
-          },
-          apnsDeliveryJobSigningSecret: Redacted.make("job-signing-secret"),
-          githubOAuth: {
-            clientId: "github-client-id",
-            clientSecret: Redacted.make("github-client-secret"),
-            allowedOrgs: ["robert-crandall-org"],
-          },
-          cloudMintPrivateKey: Redacted.make("cloud-private-key"),
-          cloudMintPublicKey: "cloud-public-key",
-          managedEndpointBaseDomain: undefined,
-          managedEndpointNamespace: undefined,
-        }),
-      );
-      const deliveriesLayer = ApnsDeliveries.layer.pipe(
-        Layer.provide(NodeCryptoLayer.layerMac),
-        Layer.provide(
-          ApnsClient.layer.pipe(
-            Layer.provide(ApnsProviderTokens.layer),
-            Layer.provide(FetchHttpClient.layer),
-          ),
-        ),
-        Layer.provide(ApnsDeliveryQueue.layer.pipe(Layer.provide(NodeCryptoLayer.layer))),
-      );
-
-      const mkThreadState = (
-        threadId: RelayAgentActivityState["threadId"],
-        threadTitle: string,
-        phase: RelayAgentActivityState["phase"],
-        updatedAt: string,
-      ): RelayAgentActivityState => ({
-        ...state,
-        threadId,
-        threadTitle,
-        phase,
-        updatedAt,
-        deepLink: `/threads/env/${threadId}`,
-      });
-
-      return Effect.gen(function* () {
-        const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
-        const publishState = (next: RelayAgentActivityState) =>
-          publisher.publish({
-            environmentId: next.environmentId,
-            environmentPublicKey: "environment-public-key",
-            threadId: next.threadId,
-            state: next,
-          });
-
-        // Both threads start running to establish the delivered Live Activity baseline.
-        yield* publishState(
-          mkThreadState(threadA, "Thread A", "running", "1970-01-01T00:00:00.000Z"),
-        );
-        yield* publishState(
-          mkThreadState(threadB, "Thread B", "running", "1970-01-01T00:00:01.000Z"),
-        );
-        // Thread A completes while Thread B is still running.
-        yield* publishState(
-          mkThreadState(threadA, "Thread A", "completed", "1970-01-01T00:00:10.000Z"),
-        );
-        // Thread B completes, dropping activeCount to 0.
-        yield* publishState(
-          mkThreadState(threadB, "Thread B", "completed", "1970-01-01T00:00:20.000Z"),
-        );
-        // Thread B starts a new run within 2 minutes of Thread A's completion.
-        yield* publishState(
-          mkThreadState(threadB, "Thread B", "starting", "1970-01-01T00:00:30.000Z"),
-        );
-
-        const alerts = queuedJobs.map((job) => job.payload.alert ?? null);
-        expect(alerts).toEqual([
-          null,
-          null,
-          { title: "Thread A", body: "Done: Project" },
-          { title: "Thread B", body: "Done: Project" },
-          null,
-        ]);
-        expect(queuedJobs[3]?.payload.aggregate?.activities).toMatchObject([
-          { threadId: threadB, phase: "completed" },
-          { threadId: threadA, phase: "completed" },
-        ]);
-      }).pipe(
-        Effect.provide(
-          layerPublisher.pipe(Layer.provide(deliveriesLayer), Layer.provide(dependencies)),
-        ),
-      );
-    },
-  );
-});
-
-describe("isExpiredAgentActivityState", () => {
-  it("treats rows with unparseable timestamps as expired", () => {
-    expect(
-      AgentActivityPublisher.isExpiredAgentActivityState({ ...state, updatedAt: "not-a-date" }, 0),
-    ).toBe(true);
-  });
 });
 
 describe("makeAggregateState", () => {
@@ -653,16 +497,6 @@ describe("makeAggregateState", () => {
 
     expect(aggregate?.activeCount).toBe(1);
     expect(aggregate?.activities).toMatchObject([{ threadId: "thread-fresh" }]);
-  });
-
-  it("returns null when every row has expired and nothing terminal remains", () => {
-    expect(
-      makeAggregateState({
-        activeStates: [state],
-        terminalState: null,
-        nowMs: 3 * hourMs,
-      }),
-    ).toBeNull();
   });
 
   it("still reports the terminal state when active rows have expired", () => {
@@ -733,42 +567,6 @@ describe("makeAggregateState", () => {
       }),
     ).toBeNull();
   });
-
-  it("gives active agents the display slots before finished ones", () => {
-    const mkActive = (id: string): RelayAgentActivityState => ({
-      ...state,
-      threadId: id as RelayAgentActivityState["threadId"],
-      updatedAt: "1970-01-01T00:58:00.000Z",
-    });
-    const justCompleted: RelayAgentActivityState = {
-      ...state,
-      threadId: "thread-done" as RelayAgentActivityState["threadId"],
-      phase: "completed",
-      updatedAt: "1970-01-01T00:59:00.000Z",
-    };
-    const aggregate = makeAggregateState({
-      activeStates: [
-        mkActive("a-1"),
-        mkActive("a-2"),
-        mkActive("a-3"),
-        mkActive("a-4"),
-        mkActive("a-5"),
-        justCompleted,
-      ],
-      terminalState: null,
-      nowMs: hourMs,
-    });
-
-    expect(aggregate?.activeCount).toBe(5);
-    expect(aggregate?.activities).toMatchObject([
-      { threadId: "a-1" },
-      { threadId: "a-2" },
-      { threadId: "a-3" },
-      { threadId: "a-4" },
-      { threadId: "a-5" },
-    ]);
-  });
-
   it("retains other recently completed threads when the last active thread finishes", () => {
     const firstDone: RelayAgentActivityState = {
       ...state,

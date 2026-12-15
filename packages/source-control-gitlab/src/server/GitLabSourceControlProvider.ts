@@ -30,6 +30,10 @@ const decodeLinkSubject = Schema.decodeUnknownEffect(
   ),
 );
 
+const decodeProject = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Number, path_with_namespace: Schema.String })),
+);
+
 function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRequest {
   return {
     provider: SourceControlProviderKind.make("gitlab"),
@@ -264,6 +268,7 @@ export const make = Effect.gen(function* () {
             ...(source ? { source } : {}),
             state: input.state,
             ...(input.limit !== undefined ? { limit: input.limit } : {}),
+            ...(input.repository !== undefined ? { repository: input.repository } : {}),
           })
           .pipe(
             Effect.map((items) => items.map(toChangeRequest)),
@@ -303,6 +308,26 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
+    // glab's pick among the checkout's remotes, which prefers upstream over origin.
+    createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
+      function* ({ cwd, repository }) {
+        if (repository === null) return true;
+        const readProject = (project: string) =>
+          gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
+            Effect.flatMap((result) => decodeProject(result.stdout.trim())),
+            Effect.option,
+          );
+        const target = yield* readProject(":fullpath");
+        if (Option.isNone(target)) return true;
+        if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
+          return true;
+        }
+        // A remote that still names a renamed project reaches it through GitLab's redirect.
+        const remote = yield* readProject(encodeURIComponent(repository));
+        return Option.isSome(remote) && remote.value.id === target.value.id;
+      },
+    ),
     createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("GitLabSourceControlProvider.createChangeRequest")(
       function (input) {

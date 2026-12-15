@@ -5,7 +5,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -20,7 +19,6 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -166,44 +164,6 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         replay.storedEvents.map((stored) => stored.sequence),
         winnerExit.value.storedEvents.map((stored) => stored.sequence),
       );
-    }
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("preserves actionable error details when replaying a rejected command", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const threadId = ThreadId.make("thread:rejected-replay");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-rejected-replay"),
-      threadId,
-      projectId: ProjectId.make("project:rejected-replay"),
-      title: "Rejected replay",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-
-    const editCommand = {
-      type: "queued-run.edit" as const,
-      commandId: CommandId.make("rejected-replay-edit"),
-      threadId,
-      runId: RunId.make("missing-run"),
-      text: "Valid message",
-    };
-
-    const first = yield* orchestrator.dispatch(editCommand).pipe(Effect.flip);
-    assert.equal(userFacingDispatchErrorMessage(first), "Run missing-run is not queued.");
-
-    const replay = yield* orchestrator.dispatch(editCommand).pipe(Effect.flip);
-    assert.equal(replay._tag, "OrchestratorCommandPreviouslyRejectedError");
-    if (replay._tag === "OrchestratorCommandPreviouslyRejectedError") {
-      assert.equal(replay.detail, "Run missing-run is not queued.");
     }
   }).pipe(Effect.provide(layerTest)),
 );

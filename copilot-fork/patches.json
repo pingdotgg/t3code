@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "2e2a8fcd6b857493f2e07246c3d9ba197cef4836",
+  "lastUpstreamMainSha": "4f7fcb929d460cf72818a851c14bd006c5a34b97",
   "patches": [
     {
       "pr": 36617,
@@ -90,17 +90,17 @@
       "pr": 39696,
       "url": "https://github.com/pingdotgg/t3code/pull/39696",
       "title": "fix(acp): dev servers an ACP agent starts show under its thread",
-      "status": "integrated",
+      "status": "merged_upstream",
       "reviewedHeadSha": "8f6e17be229317b4d004d58d9dc21e34ae561bfb",
-      "notes": "Calls host.trackAgent scoped to ACP runtimeScope and replacementScope so PortScanner attributes dev servers started by ACP agents (including Copilot) to their thread. Superseded upstream on 2026-12-06 by #50037 (645ab08c53); keep integrated until 7-day upstream sync passes 2026-12-06."
+      "notes": "Calls host.trackAgent scoped to ACP runtimeScope and replacementScope so PortScanner attributes dev servers started by ACP agents (including Copilot) to their thread. Superseded upstream on 2026-12-06 by #50037 (645ab08c53); keep integrated until 7-day upstream sync passes 2026-12-06. Closed upstream on 2026-12-06T17:47:35Z after canonical session-scope PortDiscovery.trackAgent landed in pingdotgg/t3code#50037 (included in 4f7fcb929d)."
     },
     {
       "pr": 40426,
       "url": "https://github.com/pingdotgg/t3code/pull/40426",
       "title": "fix(effect-acp): a failed write no longer hides the agent's exit",
-      "status": "integrated",
+      "status": "merged_upstream",
       "reviewedHeadSha": "02bde727ae3ee9f1dd70faf0049594029dc1b994",
-      "notes": "Gives broken stdin writes and UnexpectedEof reads a 250ms grace check for child exit so AcpProcessExitedError is reported instead of AcpTransportError. Merged upstream on 2026-12-06 (8e5ae19e07); keep integrated until 7-day upstream sync passes 2026-12-06."
+      "notes": "Gives broken stdin writes and UnexpectedEof reads a 250ms grace check for child exit so AcpProcessExitedError is reported instead of AcpTransportError. Merged upstream on 2026-12-06 (8e5ae19e07); keep integrated until 7-day upstream sync passes 2026-12-06. Merged upstream on 2026-12-06T12:32:46Z in 8e5ae19e07 (included in 4f7fcb929d)."
     },
     {
       "pr": 35842,

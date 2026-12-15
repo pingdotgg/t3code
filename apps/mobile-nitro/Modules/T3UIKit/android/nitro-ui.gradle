@@ -1,0 +1,15 @@
+configurations.configureEach {
+  resolutionStrategy.force("com.google.guava:listenablefuture:1.0")
+}
+
+dependencies {
+  implementation("androidx.webkit:webkit:1.14.0")
+  implementation("com.google.guava:listenablefuture:1.0")
+  implementation("androidx.camera:camera-core:1.6.0")
+  implementation("androidx.camera:camera-camera2:1.6.0")
+  implementation("androidx.camera:camera-lifecycle:1.6.0")
+  implementation("androidx.camera:camera-view:1.6.0")
+  implementation("com.google.mlkit:barcode-scanning:17.3.0")
+  implementation("com.caverock:androidsvg-aar:1.4")
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
+}
