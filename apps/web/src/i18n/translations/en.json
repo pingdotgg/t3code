@@ -3382,6 +3382,8 @@
   "410d2dafa1c24692": [["hours"], "h"],
   "82e06f1c9780e8ed": [["days"], "d"],
   "7ac271fd763812bc": "Queued message",
+  "d01cbbcbbb3545c6": "Move up",
+  "020d18c320e5dd3f": "Move down",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -9213,6 +9215,7 @@
       "v": "v"
     }
   ],
+  "9e6242f83ed0ad04": "Copy code",
   "f8c4463601e2eb2e": "Details",
   "e302f2ff8b95e12b": "Failed to copy relative path",
   "62464c2e857ca14f": "Failed to copy full path",
@@ -12511,7 +12514,6 @@
   "327d060c2cf9c51c": "Pairing link",
   "21a479a4e2ae9e93": ["Link created at ", ["time"]],
   "7e1af7e45a4afe12": "Copy code",
-  "9e6242f83ed0ad04": "Copy code",
   "dbe183a9dbab32db": "Show link",
   "ed2bb78baf496744": "Hosted app pairing link",
   "1beaf4a85c14844b": "Pairing code",
