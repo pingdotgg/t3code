@@ -9,7 +9,10 @@ import type * as Rpc from "effect/rpc/Rpc";
 /** A key into the extension's own translation catalogs. */
 export type ExtensionMessageKey = string;
 
-/** Looks `key` up in the current locale's catalog, then English, then returns the key itself. */
+/**
+ * Looks `key` up in the current locale's catalog, then English, then returns the key itself.
+ * `{name}` placeholders take `values[name]`; there are no plural forms (pick keys yourself).
+ */
 export type ExtensionTranslate = (
   key: ExtensionMessageKey,
   values?: Readonly<Record<string, string | number>>,
@@ -149,6 +152,8 @@ export interface ExtensionCommandStore<P, A, E> extends ExtensionStore<{
 export interface ExtensionHost {
   /** The environment the extension's RPCs go to: the primary one. Null while there is none. */
   readonly environmentId: string | null;
+  /** The app's current locale code (`en`, `pt-BR`, …), for `Intl` formatting and plural rules. */
+  readonly locale: string;
   readonly t: ExtensionTranslate;
   readonly navigation: ExtensionNavigation;
   readonly query: <R extends Rpc.Any>(
@@ -177,6 +182,10 @@ export function useExtensionHost(): ExtensionHost {
 
 export function useExtensionTranslation(): ExtensionTranslate {
   return useExtensionHost().t;
+}
+
+export function useExtensionLocale(): string {
+  return useExtensionHost().locale;
 }
 
 export function useExtensionNavigation(): ExtensionNavigation {
