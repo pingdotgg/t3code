@@ -1871,7 +1871,11 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       let initializations = 0;
       const vibe = yield* openFakeVibe((method) => {
         if (method === "initialize") initializations++;
-        if (method === "session/history/list") return { result: { items: history } };
+        if (method === "session/history/list") {
+          // A child that swallowed the rewind answers nothing more.
+          if (rewinds === initializations && mode !== "malformed reply") return { noReply: true };
+          return { result: { items: history } };
+        }
         if (method === "session/rewind") {
           rewinds++;
           if (mode !== "unapplied") history.pop();
@@ -1904,7 +1908,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         });
       }
       expect(rewinds).toBe(1);
-      expect(initializations).toBe(mode === "applied before disconnect" ? 2 : 1);
+      expect(initializations).toBe(mode === "malformed reply" ? 1 : 2);
     }),
   );
 

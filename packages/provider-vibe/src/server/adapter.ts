@@ -2368,11 +2368,15 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         let retainedHistory = historyEntries.slice(0, anchor);
         if (rewind !== undefined && Option.isNone(nativeState)) {
           // A missing or malformed acknowledgement does not tell us whether Vibe removed the anchor.
-          if (rewind._tag === "Failure") {
-            yield* retireConnection(connection);
-          }
-          const recovery = yield* (
+          const lostReply =
             rewind._tag === "Failure"
+              ? protocolError(rewind.failure)
+              : Option.isNone(rewind.success)
+                ? adapterError("Vibe did not answer the rewind in time.")
+                : undefined;
+          if (lostReply) yield* retireConnection(connection);
+          const recovery = yield* (
+            lostReply
               ? Effect.scoped(
                   spawnClient().pipe(
                     Effect.flatMap((client) => readAllHistoryEntries(nativeSessionId, client)),
@@ -2402,9 +2406,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             return yield* rollbackError(failure);
           }
           retainedHistory = actual;
-          if (rewind._tag === "Failure") {
-            yield* Deferred.fail(termination, protocolError(rewind.failure));
-          }
+          if (lostReply) yield* Deferred.fail(termination, lostReply);
         }
         if (nativeSessionId === sessionIdOf()) {
           if (nextInput >= 0) {

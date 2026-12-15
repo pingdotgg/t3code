@@ -13,9 +13,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import { runOrchestratorV2Scenario } from "./OrchestratorScenario.ts";
-import { layerWithRegistry } from "./ProviderReplayHarness.ts";
-import { materializeFixtureInput, projectionFor } from "./fixtures/shared.ts";
+import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";
+import { layerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { materializeFixtureInput, projectionFor } from "../testkit/fixtures/shared.ts";
 const decodeVibeSettings = Schema.decodeSync(VibeSettings);
 const driver = ProviderDriverKind.make("vibe");
 const instanceId = ProviderInstanceId.make("vibe");
@@ -29,7 +29,7 @@ it.effect(
         .makeTempDirectoryScoped({ prefix: "t3-vibe-replay-" })
         .pipe(Effect.orDie);
       const transcript = yield* fs.readFileString(
-        `${import.meta.dirname}/fixtures/provider_thread_resume/vibe_transcript.ndjson`,
+        `${import.meta.dirname}/../testkit/fixtures/provider_thread_resume/vibe_transcript.ndjson`,
       );
       // Recorded against Vibe 3.2.1 with a local model and an isolated Vibe home.
       const binaryPath = writeFakeCli({
