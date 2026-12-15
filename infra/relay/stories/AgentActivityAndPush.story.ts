@@ -433,6 +433,13 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.ok(),
         Story.drainApns(),
         Story.drainFcm(),
+        Story.expect("English card carries no translated text", ({ ctx }) => {
+          const updates = requestsTo(ctx.http.apnsRequests, "la-locale");
+          expect(updates.length).toBeGreaterThan(0);
+          for (const update of updates) {
+            expect(JSON.parse(update.aps["content-state"].props)).not.toHaveProperty("text");
+          }
+        }),
         Story.External.clearRecorded("apns"),
         Story.External.clearRecorded("fcm"),
 
