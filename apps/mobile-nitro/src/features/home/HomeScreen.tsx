@@ -101,6 +101,7 @@ import {
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
@@ -1532,7 +1533,17 @@ function ChatsContent() {
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
-  const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
+  // Signing in adds the account's environments after a relay round trip; until then the list is
+  // loading, not empty.
+  const discovering = useAtomValue(
+    relayEnvironmentDiscovery.stateValueAtom,
+    (state) => !workspaceState.hasConnections && state.refreshing,
+  );
+  const emptyState = deriveHomeEmptyState(
+    discovering ? { ...workspaceState, isLoadingConnections: true } : workspaceState,
+    projects.length,
+    m,
+  );
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     if (deletingSelection) return false;
