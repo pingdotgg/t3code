@@ -1502,7 +1502,6 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         );
       const update = f.stacks.update(f.cwd, {
         includeLatestBase: mode !== "keep",
-        ...(mode === "squash" ? { mergedBranches: ["a"] } : {}),
       });
       if (mode === "abort") {
         yield* update.pipe(Effect.flip);

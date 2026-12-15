@@ -6334,9 +6334,10 @@ export const make = Effect.gen(function* () {
         );
         return name;
       }, Effect.scoped);
-      const firstRetained = input.branches
-        ? status.layers.findIndex((layer) => input.branches!.includes(layer.branch))
-        : 0;
+      const firstRetained =
+        (input.action === "adopt" || input.action === "edit") && input.branches
+          ? status.layers.findIndex((layer) => input.branches!.includes(layer.branch))
+          : 0;
       const removedParents = firstRetained > 0 ? status.layers.slice(0, firstRetained) : [];
       const mergedParents = yield* Effect.forEach(removedParents, (layer) =>
         branchPullRequest({ cwd: input.cwd, branch: layer.branch }).pipe(
@@ -6357,39 +6358,6 @@ export const make = Effect.gen(function* () {
                     cwd: input.cwd,
                     operation: "manageStack",
                     detail: "Could not generate a branch name for this layer.",
-                    cause,
-                  }),
-            ),
-          ),
-        (branch, headSha, base) =>
-          Effect.gen(function* () {
-            yield* trackReport({
-              label: `Checking merge status of ${branch}...`,
-              steps: stackSteps,
-            });
-            const pr = yield* branchPullRequest({ cwd: input.cwd, branch }, { refresh: true });
-            if (pr?.state !== "merged" || pr.baseRef !== base) return false;
-            if (!pr.headSha) {
-              const provider = yield* sourceControlProvider(input.cwd);
-              const detail = yield* provider.getChangeRequest({
-                cwd: input.cwd,
-                reference: pr.url,
-              });
-              return (
-                detail.state === "merged" &&
-                detail.baseRefName === base &&
-                detail.headSha === headSha
-              );
-            }
-            return pr.state === "merged" && pr.baseRef === base && pr.headSha === headSha;
-          }).pipe(
-            Effect.mapError((cause) =>
-              isGitManagerError(cause)
-                ? cause
-                : new GitManagerError({
-                    cwd: input.cwd,
-                    operation: "manageStack",
-                    detail: "Could not verify a merged stack branch. No branches were deleted.",
                     cause,
                   }),
             ),

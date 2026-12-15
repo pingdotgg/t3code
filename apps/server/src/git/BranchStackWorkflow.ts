@@ -48,13 +48,7 @@ type Stack = typeof StackState.Type;
 type Operation = typeof Journal.Type;
 type NameLayer = (base: string, tip: string) => Effect.Effect<string, GitManagerError>;
 type AfterPush = (cwd: string, branch: string) => Effect.Effect<void, GitManagerError>;
-type IsMerged = (
-  branch: string,
-  headSha: string,
-  base: string,
-) => Effect.Effect<boolean, GitManagerError>;
 interface UpdateOptions {
-  readonly isMerged?: IsMerged;
   readonly stack?: Stack;
   readonly publishThrough?: string;
   readonly includeLatestBase?: boolean | undefined;
@@ -1263,11 +1257,10 @@ export const make = Effect.gen(function* () {
           `+refs/heads/${ref.slice(slash + 1)}:${saved.baseRef}`,
         ]);
       }
-      const mergedBranches = [
-        ...(publishing || options.includeLatestBase ? (options.mergedBranches ?? []) : []),
-      ];
+      const mergedBranches = [...(publishing ? (options.mergedBranches ?? []) : [])];
       const deletedBranches: Record<string, string> = {};
       if (!publishing && options.includeLatestBase) {
+        const baseTree = yield* text(cwd, ["rev-parse", "--verify", `${saved.baseRef}^{tree}`]);
         for (const layer of saved.layers) {
           const ref = yield* git(
             cwd,
@@ -1276,11 +1269,11 @@ export const make = Effect.gen(function* () {
           );
           if (ref.exitCode !== 0) break;
           const sha = ref.stdout.trim();
-          const merged =
-            mergedBranches.includes(layer.branch) ||
-            (yield* isAncestor(cwd, sha, saved.baseRef)) ||
-            (options.isMerged ? yield* options.isMerged(layer.branch, sha, saved.base) : false);
-          if (!merged) break;
+          if (!(yield* isAncestor(cwd, sha, saved.baseRef))) {
+            // A squash or rebase merge can contain every change without containing the old tip.
+            const merge = yield* git(cwd, ["merge-tree", "--write-tree", saved.baseRef, sha], true);
+            if (merge.exitCode !== 0 || merge.stdout.trim() !== baseTree) break;
+          }
           mergedBranches.push(layer.branch);
           deletedBranches[layer.branch] = sha;
         }
@@ -1537,7 +1530,6 @@ export const make = Effect.gen(function* () {
       afterPush?: AfterPush,
       onProgress?: ProgressReporter,
       nameLayer?: NameLayer,
-      isMerged?: IsMerged,
     ) {
       const { cwd } = input;
       if (input.splitPoints && input.action !== "adopt" && input.action !== "edit")
@@ -1668,7 +1660,6 @@ export const make = Effect.gen(function* () {
         return yield* update(cwd, {
           includeLatestBase: input.includeLatestBase,
           mergedBranches,
-          ...(isMerged ? { isMerged } : {}),
           ...(afterPush ? { afterPush } : {}),
           ...(onProgress ? { onProgress } : {}),
         });
@@ -1966,7 +1957,6 @@ export const make = Effect.gen(function* () {
       _afterPush?: AfterPush,
       _onProgress?: ProgressReporter,
       _nameLayer?: NameLayer,
-      _isMerged?: IsMerged,
     ) =>
       effect.pipe(
         Effect.mapError((cause) =>
