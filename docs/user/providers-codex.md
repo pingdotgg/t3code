@@ -31,7 +31,7 @@ CODEX_HOME=~/.codex_personal codex login
 
 - Both instances must share the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
 - The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
-- Plugins installed from your ChatGPT account stay with that account. Plugins from a local marketplace are shared; one installed while T3 Code is running reaches the other accounts the next time each of them starts a session.
+- Plugins installed from your ChatGPT account stay with that account. Plugins from a local marketplace are shared. After adding a new marketplace, restart T3 Code before installing from it through a shadow account, or the plugin stays with that account until the next restart.
 - Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.

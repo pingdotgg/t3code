@@ -266,11 +266,21 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       () =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
           const { sharedHome, homeA, homeB, setUp, plugin } = yield* makeAccountHomes();
+          yield* writeTextFile(
+            path.join(sharedHome, "config.toml"),
+            '[marketplaces.localtest]\nsource = "/tmp/localtest"\n',
+          );
           yield* setUp("a");
-          yield* setUp("b");
+          // The first install into a configured marketplace reaches the others without A's setup.
           yield* writeTextFile(plugin(homeA, "localtest", "sample"), "sample");
           yield* setUp("b");
+          for (const home of [sharedHome, homeB]) {
+            expect(yield* fileSystem.readFileString(plugin(home, "localtest", "sample"))).toBe(
+              "sample",
+            );
+          }
           yield* writeTextFile(plugin(sharedHome, "localtest", "second"), "second");
           yield* writeTextFile(plugin(homeB, "other", "third"), "third");
 

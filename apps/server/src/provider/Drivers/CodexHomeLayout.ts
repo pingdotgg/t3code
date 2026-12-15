@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
+import { parse as parseToml } from "smol-toml";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -642,6 +643,32 @@ const linkShadowHome = Effect.fn("CodexHomeLayout.linkShadowHome")(function* (
     directory: "plugins",
     privateNames: SHADOW_PRIVATE_PLUGIN_ENTRIES,
   });
+  // Codex creates a marketplace's cache on the first install. Creating it in the shared home
+  // first means that install lands there through the link instead of staying in one shadow.
+  const configuredMarketplaces = yield* fileSystem
+    .readFileString(path.join(layout.sharedHomePath, "config.toml"))
+    .pipe(
+      Effect.flatMap((text) =>
+        Effect.try({
+          try: () => parseToml(text).marketplaces,
+          catch: () => "invalid-config" as const,
+        }),
+      ),
+      Effect.map((tables) =>
+        typeof tables === "object" && tables !== null && !Array.isArray(tables)
+          ? Object.keys(tables)
+          : [],
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+  yield* Effect.forEach(
+    configuredMarketplaces,
+    (name) =>
+      /^[a-zA-Z0-9_-]+$/.test(name) && !ACCOUNT_PLUGIN_MARKETPLACES.has(name.toLowerCase())
+        ? makeDirectory(path.join(layout.sharedHomePath, "plugins", "cache", name))
+        : Effect.void,
+    { discard: true },
+  );
   yield* sharePluginEntries({
     ...context,
     directory: path.join("plugins", "cache"),
