@@ -547,29 +547,28 @@ export const DesktopNetworkAccessRows = Html.component({
           : Settings.Row(h, {
               id: "tailscale-https",
               title: m(msg("Tailscale HTTPS")),
+              // Serve stays on while Tailscale is offline, so the switch can still turn it off.
               description:
-                tailscale === null
-                  ? access.exposure.mode !== "network-accessible" &&
-                    !access.exposure.tailscaleServeEnabled
-                    ? m(msg("Turn on Network access to detect Tailscale."))
-                    : m(msg("Start Tailscale to set up HTTPS access through MagicDNS."))
-                  : tailscale.status === "available"
-                    ? tailscale.httpBaseUrl
-                    : m(
-                        msg(
-                          "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.",
-                        ),
-                      ),
-              control:
-                tailscale === null
-                  ? undefined
-                  : Switch(h, {
-                      checked: tailscale.status === "available",
-                      disabled: busy,
-                      label: m(msg("Enable Tailscale HTTPS")),
-                      onCheckedChange: (enabled) =>
-                        DesktopNetworkAccessRowsMessage.ToggledTailscaleHttps({ enabled }),
-                    }),
+                tailscale?.status === "available"
+                  ? tailscale.httpBaseUrl
+                  : access.exposure.tailscaleServeEnabled
+                    ? m(msg("Not connected"))
+                    : tailscale !== null
+                      ? m(
+                          msg(
+                            "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.",
+                          ),
+                        )
+                      : access.exposure.mode !== "network-accessible"
+                        ? m(msg("Turn on Network access to detect Tailscale."))
+                        : m(msg("Start Tailscale to set up HTTPS access through MagicDNS.")),
+              control: Switch(h, {
+                checked: access.exposure.tailscaleServeEnabled,
+                disabled: busy || (!access.exposure.tailscaleServeEnabled && tailscale === null),
+                label: m(msg("Enable Tailscale HTTPS")),
+                onCheckedChange: (enabled) =>
+                  DesktopNetworkAccessRowsMessage.ToggledTailscaleHttps({ enabled }),
+              }),
             }),
         tailscaleSetup === null || tailscale === null
           ? null

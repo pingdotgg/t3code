@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { SnapShotDesktopSettings } from "./components/desktop/snapshot/SnapShotDesktopSettings.ts";
+import { DesktopNetworkAccessRows } from "./components/settings/DesktopNetworkAccessRows.ts";
 import * as SnapShots from "./services/desktop/SnapShots.ts";
 import { DesktopUpdateSettingsRows } from "./components/desktop/updates/DesktopUpdateSettingsRows.ts";
 import { SidebarUpdatePill } from "./components/desktop/updates/SidebarUpdatePill.ts";
@@ -254,3 +255,49 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
     ),
   );
 });
+
+const NetworkAccessHarness = Html.component({
+  name: "NetworkAccessHarness",
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [DesktopNetworkAccessRows(h, {})] }),
+    }),
+});
+
+it.effect(
+  "Tailscale HTTPS stays on, and can turn off, while Tailscale is offline, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(NetworkAccessHarness, {});
+      yield* play.expect(Locator.text("Not connected")).toExist();
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Tailscale HTTPS" }))
+        .toHaveAttribute("aria-checked", "true");
+      yield* play.click(HtmlLocator.role("switch", { name: "Enable Tailscale HTTPS" }));
+      yield* play.expect(Locator.text("Disable Tailscale HTTPS?")).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/settings/connections" },
+          DesktopHost.layerFor(
+            DesktopHostFixtures.fakeDesktopBridge({
+              getServerExposureState: async () => ({
+                mode: "network-accessible",
+                endpointUrl: "http://192.168.1.4:3773",
+                advertisedHost: "192.168.1.4",
+                tailscaleServeEnabled: true,
+                tailscaleServePort: 443,
+              }),
+              getAdvertisedEndpoints: async () => [],
+            }),
+          ),
+        ),
+      ),
+    ),
+);
