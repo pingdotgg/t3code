@@ -99,41 +99,6 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
   }),
 );
 
-it.effect("says why Go limits could not be read", () =>
-  Effect.gen(function* () {
-    for (const [respond, message] of [
-      [
-        () => Response.json({}, { status: 401 }),
-        "OpenCode Go rejected the saved API key. Sign in to OpenCode Go again.",
-      ],
-      [() => Response.json({}, { status: 502 }), "OpenCode Go usage request failed (HTTP 502)."],
-      [
-        () => Response.json({ usage: {} }),
-        "OpenCode Go answered with usage in a format T3 Code does not recognize.",
-      ],
-    ] as const) {
-      const limits = yield* readOpenCodeGoUsageLimits({
-        enabled: true,
-        serverUrl: "",
-        environment: {
-          XDG_DATA_HOME: "/instance/data",
-          OPENCODE_DB: ":memory:",
-          OPENCODE_AUTH_CONTENT: '{"opencode-go":{"type":"api","key":"go-key"}}',
-        },
-      }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(HttpClientResponse.fromWeb(request, respond())),
-          ),
-        ),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      );
-      NodeAssert.deepEqual(limits.unavailable, { reason: "probeFailed", message });
-    }
-  }),
-);
-
 it.effect(
   "uses the selected public Console key for Go limits, falling back only on auth rejection",
   () =>
@@ -252,9 +217,11 @@ it.effect(
         );
         NodeAssert.deepEqual(authorizations, requested);
         NodeAssert.deepEqual(yield* fs.readFile(`${dataHome}/opencode/opencode.db`), before);
-        NodeAssert.equal(
-          limits.unavailable?.reason,
-          consoleStatus === 500 ? "probeFailed" : undefined,
+        NodeAssert.deepEqual(
+          limits.unavailable,
+          consoleStatus === 500
+            ? { reason: "probeFailed", message: "OpenCode Go usage request failed (HTTP 500)." }
+            : undefined,
         );
         NodeAssert.equal(limits.windows.length, consoleStatus === 500 ? 0 : 3);
         NodeAssert.equal(

@@ -151,15 +151,17 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
     }
     // A valid Zen key can exist without a Go subscription.
     if (response.status === 403) return unsupported;
-    if (response.status === 401)
-      return failed("OpenCode Go rejected the saved API key. Sign in to OpenCode Go again.");
     if (response.status < 200 || response.status >= 300)
-      return failed(`OpenCode Go usage request failed (HTTP ${response.status}).`);
+      return failed(
+        `OpenCode Go usage request failed (HTTP ${response.status}).${
+          response.status === 401 ? " Check the OpenCode Go API key." : ""
+        }`,
+      );
     const decoded = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(response).pipe(
       Effect.option,
     );
     if (Option.isNone(decoded))
-      return failed("OpenCode Go answered with usage in a format T3 Code does not recognize.");
+      return failed("T3 Code could not read the OpenCode Go usage response.");
     const body = decoded.value;
     const windows: ServerProviderUsageWindow[] = [
       {
@@ -201,10 +203,12 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
       Effect.succeed(
         failed(
           Cause.isTimeoutError(error)
-            ? "OpenCode Go did not answer the usage request within 5 seconds."
+            ? "The OpenCode Go usage check timed out after 5 seconds."
             : error._tag === "HttpClientError"
               ? "Could not reach OpenCode Go to read usage."
-              : "Could not read OpenCode's saved credentials (auth.json).",
+              : `Could not read OpenCode credentials (${
+                  input.environment.OPENCODE_AUTH_CONTENT ? "OPENCODE_AUTH_CONTENT" : "auth.json"
+                }).`,
         ),
       ),
     ),
