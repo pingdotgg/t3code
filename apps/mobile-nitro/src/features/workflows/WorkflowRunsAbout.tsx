@@ -17,9 +17,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { WorkflowChip, workflowToneColor } from "./WorkflowStepCard.tsx";
 
 // Compared by value, so a presentations push that changes no server keeps the same list.
-const workflowServersAtom = Atom.map(environmentPresentations.presentationsAtom, (presentations) =>
-  [...presentations]
-    .filter(([, presentation]) => presentation.serverConfig?.settings.workflowsEnabled === true)
+const workflowServersAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)]
+    .filter(
+      ([id]) =>
+        get(environmentPresentations.serverConfigsAtom).get(id)?.settings.workflowsEnabled === true,
+    )
     .map(([environmentId]) => environmentId),
 ).pipe(Atom.withEquality<ReadonlyArray<EnvironmentId>>(Equal.equals));
 
