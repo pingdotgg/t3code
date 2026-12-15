@@ -2813,11 +2813,14 @@ export const layer: Layer.Layer<
         const hasFullSummary = effectiveHandoffs.some(
           (handoff) => handoff.strategy === "full_thread_summary",
         );
-        const targetNativeId = targetThread.nativeThreadRef?.nativeId;
+        // Native IDs are only unique within one provider thread.
+        const deliveredToTarget = (handoff: OrchestrationV2ContextHandoff) =>
+          handoff.toProviderThreadId === targetThread.id &&
+          handoff.delivery !== undefined &&
+          handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
         return activeSideChatHandoffs.find(
           (handoff) =>
-            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) &&
-            (targetNativeId === undefined || handoff.delivery?.nativeThreadId !== targetNativeId),
+            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
       const carriesPendingContext =

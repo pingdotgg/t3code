@@ -63,7 +63,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
 
 // Second local ACP agent that reports whether the switched prompt contains the inherited parent
-// reply, the side chat reply, and the side-chat framing note.
+// reply, the side chat reply, and the side-chat framing note. Its session IDs collide with the
+// fork agent's, as two independent agents' IDs may.
 const TARGET_ACP = `
 import { createInterface } from "node:readline";
 
@@ -90,12 +91,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       authMethods: [],
     });
   } else if (method === "session/new") {
-    const sessionId = "target-" + (++nextSession);
+    const sessionId = "fork-" + (++nextSession);
     respond(id, { sessionId, configOptions: [modelOption] });
   } else if (method === "session/set_config_option") {
     respond(id, { configOptions: [modelOption] });
   } else if (method === "session/prompt") {
-    const sessionId = params?.sessionId ?? "target-1";
+    const sessionId = params?.sessionId ?? "fork-1";
     const text = (params?.prompt ?? [])
       .map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : ""))
       .join("\\n");
