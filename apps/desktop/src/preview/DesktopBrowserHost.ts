@@ -610,13 +610,15 @@ export const make = Effect.gen(function* () {
       owner?: string,
     ) => {
       const navigation = tab.navigation;
-      // Input can wait for host composition while the page or the requesting session changes.
+      // A press can wait for host composition while the document or the requesting session
+      // changes. Its release still belongs to the delivered press, so only presses check the page.
+      const press = params["type"] === "mousePressed" || params["type"] === "touchStart";
       const checkInput = () => {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
         if (
           method.startsWith("Input.") &&
           (tab.relay !== relay ||
-            tab.navigation !== navigation ||
+            (press && tab.navigation !== navigation) ||
             (owner !== undefined && detachedOwners.has(owner)))
         ) {
           throw new Error(
@@ -931,7 +933,7 @@ export const make = Effect.gen(function* () {
       },
       onNavigationStarted: (event) => {
         if (!event.isMainFrame) return;
-        tab.navigation++;
+        if (!event.isSameDocument) tab.navigation++;
         if (tab.leave === null) return;
         if (tab.leave.state === "blocked") {
           if (event.isSameDocument) return;

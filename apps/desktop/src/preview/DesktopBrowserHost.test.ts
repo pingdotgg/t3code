@@ -1022,38 +1022,53 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("drops a pending press if the guest navigates during host composition", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      const started = Promise.withResolvers<void>();
-      const finished = Promise.withResolvers<void>();
-      Object.assign(debuggee.tab.webContents, {
-        hostWebContents: {
-          isDestroyed: () => false,
-          executeJavaScript: () => {
-            started.resolve();
-            return finished.promise;
+  it.effect.each([
+    { isSameDocument: false, delivered: [] },
+    { isSameDocument: true, delivered: ["Input.dispatchMouseEvent"] },
+  ])(
+    "drops a pending press only if the guest leaves its document during host composition, same document: $isSameDocument",
+    ({ isSameDocument, delivered }) =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const dispatched: Array<string> = [];
+        const debuggee = makeDebuggee({
+          answer: (method) => {
+            if (!method.startsWith("Input.")) return undefined;
+            dispatched.push(method);
+            return {};
           },
-        },
-      });
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const message = {
-        id: 1,
-        method: "Input.dispatchMouseEvent",
-        sessionId: "t3-preview-page",
-        params: { type: "mousePressed" },
-      };
-      yield* host.handleCommandLine(
-        encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
-      );
-      yield* Effect.promise(() => started.promise);
-      debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true });
-      finished.resolve();
-      expect(yield* Queue.take(replies)).toBe(1);
-      expect(debuggee.methods).toEqual([]);
-    }).pipe(Effect.scoped),
+        });
+        const started = Promise.withResolvers<void>();
+        const finished = Promise.withResolvers<void>();
+        Object.assign(debuggee.tab.webContents, {
+          hostWebContents: {
+            isDestroyed: () => false,
+            executeJavaScript: () => {
+              started.resolve();
+              return finished.promise;
+            },
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        const message = {
+          id: 1,
+          method: "Input.dispatchMouseEvent",
+          sessionId: "t3-preview-page",
+          params: { type: "mousePressed" },
+        };
+        yield* host.handleCommandLine(
+          encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
+        );
+        yield* Effect.promise(() => started.promise);
+        debuggee.tab.webContents.emit("did-start-navigation", {
+          isMainFrame: true,
+          isSameDocument,
+        });
+        finished.resolve();
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(dispatched).toEqual(delivered);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("relays no input to a guest while the person at its window annotates it", () =>
