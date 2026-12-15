@@ -342,8 +342,8 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy does not expand ~, so a ~/ entry loads nothing.
-        yield* writeSkill(
+        // agy >= 1.5.30 expands a leading ~/ to the home folder.
+        const tildePath = yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
         );
@@ -401,6 +401,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           },
           { name: "linter", path: inheritedPath, scope: "user", enabled: true },
           { name: "release", path: releasePath, scope: "project", enabled: true },
+          { name: "tilde", path: tildePath, scope: "user", enabled: true },
           {
             name: "yagni",
             description: "Keep it simple.",
