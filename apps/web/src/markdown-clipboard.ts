@@ -1,7 +1,7 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
-import { markdownMathRanges } from "./markdown/wordsHast";
+import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
@@ -316,8 +316,19 @@ function escapeProse(text: string): string {
 const sameWebUrl = (label: string, href: string) =>
   /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
-const autolinksBare = (label: string, href: string) =>
-  /^https?:/i.test(href) ? sameWebUrl(label, href) : label === href;
+function autolinksBare(label: string, href: string, following: () => string): boolean {
+  if (!/^https?:/i.test(href)) return label === href;
+  if (!sameWebUrl(label, href)) return false;
+  // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
+  // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
+  const suffix = /^[^ \t\r\n</]*\/?/.exec(following())?.[0];
+  if (!suffix) return true;
+  const [paragraph] = markdownTree(label + suffix, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return (
+    link?.type === "element" && link.tagName === "a" && link.position?.end.offset === label.length
+  );
+}
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
@@ -387,7 +398,7 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     const href = destinations.get(node);
     if (href === undefined || start === undefined) continue;
     const label = plain.slice(start, end);
-    if (autolinksBare(label, href)) continue;
+    if (autolinksBare(label, href, () => plain.slice(end))) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     parts.push(
       prefix,
@@ -439,17 +450,23 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
-  if (bare && /^https?:/i.test(href)) {
-    let next = anchor.nextSibling;
-    while (next && (next.nodeType === Node.COMMENT_NODE || next.nodeType === Node.TEXT_NODE)) {
-      const token = serializeNode(next, inTableCell);
-      // GFM can absorb a following escape into a bare web URL.
-      if (token.startsWith("\\")) return markdownAnchor(label, href, inTableCell);
-      if (token) break;
-      next = next.nextSibling;
-    }
-  }
+  const bare =
+    !/&#?[A-Za-z0-9]+;/.test(href) &&
+    autolinksBare(shown, href, () => {
+      let after = "";
+      let node: Node = anchor;
+      for (;;) {
+        // Chat wraps a link and its punctuation in a span, leaving the rest of "?q" outside it.
+        while (!node.nextSibling && node.parentElement?.tagName === "SPAN")
+          node = node.parentElement;
+        const next = node.nextSibling;
+        if (!next || (next.nodeType !== Node.COMMENT_NODE && next.nodeType !== Node.TEXT_NODE))
+          return after;
+        after += serializeNode(next, inTableCell);
+        if (/[ \t\r\n</]/.test(after)) return after;
+        node = next;
+      }
+    });
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
@@ -469,20 +486,27 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 // `<li>a<ul>` puts one right after text, with no line break between them, and
 // `<dl><dt>a</dt><dd>b</dd>` puts each definition right after its term.
 const LINE_START_TAGS = new Set([
+  "ARTICLE",
   "BLOCKQUOTE",
   "DD",
+  "DIV",
   "DL",
   "DT",
   "HR",
   "OL",
   "P",
   "PRE",
+  "SECTION",
   "TABLE",
   "UL",
 ]);
 const startsLine = (node: Node) =>
   node.nodeType === Node.ELEMENT_NODE &&
-  (LINE_START_TAGS.has(node.nodeName) || /^H[1-6]$/.test(node.nodeName));
+  (LINE_START_TAGS.has(node.nodeName) ||
+    /^H[1-6]$/.test(node.nodeName) ||
+    // Chat tables and highlighted code render inside wrappers, not as a bare TABLE or PRE.
+    (node as Element).hasAttribute("data-language") ||
+    (node as Element).classList.contains("chat-markdown-table-container"));
 
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
@@ -712,6 +736,7 @@ const WIDE_GRAPHEME =
 let graphemes: Intl.Segmenter | undefined;
 
 function monospaceWidth(text: string): number {
+  if (/^[ -~]*$/.test(text)) return text.length;
   graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   let width = 0;
   for (const { segment } of graphemes.segment(text)) width += WIDE_GRAPHEME.test(segment) ? 2 : 1;
@@ -834,6 +859,7 @@ const HTML_CELL_BLOCK_TAGS = new Set([
   "H4",
   "H5",
   "H6",
+  "HR",
   "LI",
   "OL",
   "P",

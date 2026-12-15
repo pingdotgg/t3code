@@ -145,6 +145,8 @@ function OpenContentSearchDialog(props: {
   }
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupMatches(visibleMatches);
+  // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
+  const lineNumberWidth = `max(2.5rem, ${Math.max(0, ...visibleMatches.map((match) => String(match.lineNumber).length))}ch)`;
   const matchCounts = new Map<string, number>();
   for (const { path } of matches) {
     matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
@@ -315,7 +317,10 @@ function OpenContentSearchDialog(props: {
                       }}
                       onClick={() => openMatch(match)}
                     >
-                      <span className="w-10 shrink-0 text-right tabular-nums text-muted-foreground/70">
+                      <span
+                        className="shrink-0 text-right tabular-nums text-muted-foreground/70"
+                        style={{ width: lineNumberWidth }}
+                      >
                         {match.lineNumber}
                       </span>
                       <span className="min-w-0 flex-1 truncate whitespace-pre">

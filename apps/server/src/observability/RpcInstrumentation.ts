@@ -189,6 +189,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pullRequestsLabelCandidates]: "pull-requests",
   [WS_METHODS.pullRequestsSetLabels]: "pull-requests",
   [WS_METHODS.issuesList]: "issues",
+  [WS_METHODS.issuesSummaries]: "issues",
   [WS_METHODS.issuesDetail]: "issues",
   [WS_METHODS.issuesComments]: "issues",
   [WS_METHODS.issuesTemplates]: "issues",
@@ -331,24 +332,44 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
   "t3/server/RpcInstrumentation",
 ) {}
 
+const MAX_USER_AGENT_LENGTH = 256;
+
 /**
  * Annotates RpcServer's `ws.rpc.<method>` request span rather than opening its own. Methods in
- * `RPC_METHODS_WITH_TRACING_DISABLED` keep that span but trace nothing the call runs.
+ * `RPC_METHODS_WITH_TRACING_DISABLED` keep that span but trace nothing the call runs. Built once
+ * per socket so every call's span names the client that sent it.
  */
-export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
-  const method = rpc._tag;
-  const measured = effect.pipe(
-    withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
-  );
+export const makeRpcInstrumentationLayer = (client: {
+  readonly userAgent: string | undefined;
+  readonly surface: string | undefined;
+}) => {
+  const connectionAttributes = {
+    ...(client.userAgent
+      ? { "user_agent.original": client.userAgent.slice(0, MAX_USER_AGENT_LENGTH) }
+      : {}),
+    ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
+  };
+  return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+    const method = rpc._tag;
+    const measured = effect.pipe(
+      withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
+    );
 
-  if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
-    return measured.pipe(Effect.provideService(References.TracerEnabled, false));
-  }
-  return Effect.andThen(
-    Effect.annotateCurrentSpan({
-      "rpc.method": method,
-      "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
-    }),
-    measured,
-  );
+    if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
+      return measured.pipe(Effect.provideService(References.TracerEnabled, false));
+    }
+    return Effect.andThen(
+      Effect.annotateCurrentSpan({
+        ...connectionAttributes,
+        "rpc.method": method,
+        "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
+      }),
+      measured,
+    );
+  });
+};
+
+export const rpcInstrumentationLayer = makeRpcInstrumentationLayer({
+  userAgent: undefined,
+  surface: undefined,
 });

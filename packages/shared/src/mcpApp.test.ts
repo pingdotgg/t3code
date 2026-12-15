@@ -97,6 +97,59 @@ describe("injectMcpAppDocumentBootstrap", () => {
     expect(delivered).toEqual(["hello"]);
     expect(closes).toBe(1);
   });
+
+  it("relays host messages from window.parent where MessageEventInit rejects a cross-origin source", () => {
+    const html = injectMcpAppDocumentBootstrap("<p>App</p>", "document-proof");
+    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+    const listeners = new Map<string, (event: Event) => void>();
+    const delivered: Array<{ data: unknown; source: unknown }> = [];
+    const port = {
+      onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
+      postMessage: () => {},
+      close: () => {},
+    };
+    const parent = { postMessage: () => {} };
+    const window = {
+      parent,
+      addEventListener: () => {},
+      dispatchEvent: (event: { data: unknown; source: unknown }) => delivered.push(event),
+    };
+    NodeVM.runInNewContext(script, {
+      Event,
+      // Firefox: the sandboxed frame's parent is a cross-origin WindowProxy, which this init rejects.
+      MessageEvent: class {
+        readonly data: unknown;
+        readonly source: unknown;
+        constructor(_type: string, init: { data: unknown; source?: unknown }) {
+          if (init.source !== undefined && init.source !== null && init.source !== window) {
+            throw new TypeError(
+              "MessageEvent constructor: 'source' member of MessageEventInit could not be converted to any of: WindowProxy, MessagePort, ServiceWorker.",
+            );
+          }
+          this.data = init.data;
+          this.source = init.source ?? null;
+        }
+      },
+      MessageChannel: class {
+        port1 = port;
+        port2 = {};
+      },
+      window,
+      document: {
+        currentScript: { remove: () => {} },
+        addEventListener: (type: string, listener: (event: Event) => void) =>
+          listeners.set(type, listener),
+        dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
+      },
+    });
+
+    port.onmessage!({ data: { message: { jsonrpc: "2.0", id: "init", result: {} } } });
+
+    expect(delivered.map((event) => event.data)).toEqual([
+      { jsonrpc: "2.0", id: "init", result: {} },
+    ]);
+    expect(delivered[0]?.source).toBe(parent);
+  });
 });
 
 describe("readMcpAppCsp", () => {

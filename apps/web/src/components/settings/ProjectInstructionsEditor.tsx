@@ -3,7 +3,7 @@ import {
   MAX_PROJECT_INSTRUCTIONS_LENGTH,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -19,6 +19,7 @@ export function ProjectInstructionsEditor({
   instructions,
 }: ScopedProjectRef & { instructions: string }) {
   const gt = useGT();
+  const m = useMessages();
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [draft, setDraft] = useState<string | null>(null);
@@ -35,7 +36,7 @@ export function ProjectInstructionsEditor({
     });
     setSaving(false);
     if (result._tag === "Failure") {
-      reportProjectFailure(gt`Could not save settings`, result);
+      reportProjectFailure(gt`Could not save settings`, result, m);
       return;
     }
     setDraft(null);

@@ -47,7 +47,7 @@ function answer(path: string): string {
       },
       {
         id: 8,
-        body: "closed",
+        body: "unassigned @theo",
         author: { username: "theo" },
         created_at: "2026-07-03T00:00:00Z",
         system: true,
@@ -77,6 +77,14 @@ function answer(path: string): string {
         user: { username: "theo" },
         label: { name: "bug" },
       },
+    ]);
+  }
+  if (path.startsWith("projects/acme%2Fweb/issues/42/resource_state_events")) {
+    const event = { user: { username: "theo" }, resource_type: "Issue" };
+    return encode([
+      { ...event, id: 4, state: "closed", created_at: "2026-07-01T02:00:00Z" },
+      { ...event, id: 5, state: "reopened", created_at: "2026-07-01T03:00:00Z" },
+      { ...event, id: 6, state: "closed", created_at: "2026-07-03T00:00:00Z" },
     ]);
   }
   if (path.startsWith("projects/acme%2Fweb/issues/42/closed_by")) {
@@ -144,13 +152,17 @@ function tracker(
   onExecute: (
     args: ReadonlyArray<string>,
     input: { readonly host?: string | undefined; readonly stdin?: string },
-  ) => string,
+  ) => string | ReturnType<typeof TestSourceControlHost.processOutput>,
 ) {
   return GitLabIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(GitLabCli.GitLabCli)({
-        execute: (input) =>
-          Effect.succeed(TestSourceControlHost.processOutput(onExecute(input.args, input))),
+        execute: (input) => {
+          const output = onExecute(input.args, input);
+          return Effect.succeed(
+            typeof output === "string" ? TestSourceControlHost.processOutput(output) : output,
+          );
+        },
       }),
     ),
   );
@@ -209,9 +221,12 @@ describe("GitLabIssueTracker", () => {
           reactions: [{ content: "thumbs-up", count: 2, actors: ["theo"], viewerHasReacted: true }],
         },
       ]);
-      // System notes become events; label notes are dropped in favour of the label events.
+      // System notes become events; labels and state changes come from their own events.
       expect(issue.events.map((event) => [event.kind, event.detail])).toEqual([
         ["labeled", "bug"],
+        ["closed", null],
+        ["reopened", null],
+        ["unassigned", "theo"],
         ["closed", null],
         ["referenced", "merge request api!51"],
       ]);
@@ -228,6 +243,65 @@ describe("GitLabIssueTracker", () => {
         [50, true, false],
         [51, false, true],
       ]);
+    }),
+  );
+
+  it.effect("keeps issue state transitions from later resource event pages", () =>
+    Effect.gen(function* () {
+      const visited: Array<string> = [];
+      const api = yield* tracker((args) => {
+        const path = args[1]!;
+        if (!path.includes("/resource_state_events?")) return answer(path);
+        visited.push(path);
+        const next = path.endsWith("&page=1") ? "2" : "";
+        const event = next
+          ? { id: 4, state: "closed", created_at: "2026-07-01T02:00:00Z" }
+          : { id: 5, state: "reopened", created_at: "2026-07-01T03:00:00Z" };
+        const body = encode([event]);
+        return args.includes("--include")
+          ? `HTTP/2 200\r\nX-Next-Page: ${next}\r\n\r\n${body}`
+          : body;
+      });
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        key: "42",
+      });
+      expect(
+        issue.events.filter((event) => event.id.startsWith("state-")).map((event) => event.kind),
+      ).toEqual(["closed", "reopened"]);
+      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+    }),
+  );
+
+  it.effect("counts raw state events when pagination headers are missing", () =>
+    Effect.gen(function* () {
+      const visited: Array<string> = [];
+      const api = yield* tracker((args) => {
+        const path = args[1]!;
+        if (!path.includes("/resource_state_events?")) return answer(path);
+        visited.push(path);
+        return path.endsWith("&page=1")
+          ? encode(
+              Array.from({ length: 100 }, (_, id) => ({
+                id,
+                state: "unknown",
+                created_at: "2026-07-01T00:00:00Z",
+              })),
+            )
+          : encode([{ id: 101, state: "reopened", created_at: "2026-07-02T00:00:00Z" }]);
+      });
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        key: "42",
+      });
+      expect(
+        issue.events.filter((event) => event.id.startsWith("state-")).map((event) => event.id),
+      ).toEqual(["state-101"]);
+      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
     }),
   );
 
@@ -273,6 +347,63 @@ describe("GitLabIssueTracker", () => {
       // A host that ignores with_labels_details still sends names, which keep their chips.
       expect(page.items[0]?.labels).toEqual([{ name: "bug", color: null }]);
       expect(page.nextCursor).toBe("4");
+    }),
+  );
+
+  it.effect.each([
+    { reason: "only the batch is too large", limit: 512, expected: ["8474", "8475", "8476"] },
+    { reason: "one issue is too large on its own", limit: 256, expected: ["8475", "8476"] },
+  ])("recovers linked issue summaries when $reason", ({ limit, expected }) =>
+    Effect.gen(function* () {
+      // Captured from gitlab-org/cli. Only the middle issue exceeds 256 bytes on its own.
+      const rows = [
+        {
+          iid: 8476,
+          title: "Avoid write contention when writing to keyring",
+          web_url: "https://gitlab.com/gitlab-org/cli/-/work_items/8476",
+          state: "closed",
+          created_at: "2026-07-28T19:14:39.974Z",
+          updated_at: "2026-11-11T00:08:10.978Z",
+        },
+        {
+          iid: 8474,
+          title:
+            "glab api silently drops gh-style key[subkey] bracket keys instead of nesting or erroring",
+          web_url: "https://gitlab.com/gitlab-org/cli/-/work_items/8474",
+          state: "closed",
+          created_at: "2026-07-27T02:10:09.951Z",
+          updated_at: "2026-09-15T12:29:41.046Z",
+        },
+        {
+          iid: 8475,
+          title: "Bulk Git repositories update/pull",
+          web_url: "https://gitlab.com/gitlab-org/cli/-/work_items/8475",
+          state: "opened",
+          created_at: "2026-07-28T15:14:47.516Z",
+          updated_at: "2026-10-29T13:53:51.211Z",
+        },
+      ];
+      const seen = new Set<string>();
+      const api = yield* tracker((args) => {
+        const keys = new URLSearchParams(args[1]!.split("?")[1]).getAll("iids[]");
+        if (seen.size === 0) expect(keys).toHaveLength(rows.length);
+        // Fail immediately if a truncated singleton is retried.
+        const batch = keys.join(",");
+        expect(seen.has(batch)).toBe(false);
+        seen.add(batch);
+        const bytes = Buffer.from(encode(rows.filter((row) => keys.includes(String(row.iid)))));
+        return {
+          ...TestSourceControlHost.processOutput(bytes.subarray(0, limit).toString()),
+          stdoutTruncated: bytes.length > limit,
+        };
+      });
+      const summaries = yield* api.getIssueSummaries!({
+        cwd: "/w",
+        host: "gitlab.com",
+        scope: "gitlab-org/cli",
+        keys: rows.map((row) => String(row.iid)),
+      });
+      expect(summaries.map((issue) => issue.key).sort()).toEqual(expected);
     }),
   );
 

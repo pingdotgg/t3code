@@ -6,12 +6,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { projectEnvironment } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -25,6 +24,7 @@ export function OpenProjectCoordinatorButton({
   projects: readonly EnvironmentProject[];
 }) {
   const gt = useGT();
+  const m = useMessages();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const allowed = useEnvironmentsWithScope(projects, AuthOrchestrationOperateScope);
   const available = projects.filter(

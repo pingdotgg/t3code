@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./adapterContract": {
+      "types": "./src/adapterContract.ts",
+      "import": "./src/adapterContract.ts"
+    },
+    "./adapterHarness": {
+      "types": "./src/adapterHarness.ts",
+      "import": "./src/adapterHarness.ts"
+    },
     "./fakeCli": {
       "types": "./src/fakeCli.ts",
       "import": "./src/fakeCli.ts"

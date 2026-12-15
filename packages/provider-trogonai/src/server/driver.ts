@@ -26,8 +26,8 @@ import {
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
   TROGONAI_DRIVER_KIND,
-  TrogonAiAdapterV2Driver,
-  type TrogonAiAdapterV2DriverEnv,
+  TrogonAiAdapterDriver,
+  type TrogonAiAdapterDriverEnv,
 } from "./adapter.ts";
 import { buildInitialTrogonAiProviderSnapshot, checkTrogonAiProviderStatus } from "./status.ts";
 
@@ -60,7 +60,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type TrogonAiDriverEnv =
-  | TrogonAiAdapterV2DriverEnv
+  | TrogonAiAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | ProviderHost.ProviderHost;
@@ -126,7 +126,7 @@ export const TrogonAiDriver: ProviderDriver<TrogonAiSettings, TrogonAiDriverEnv>
       ),
     );
 
-    const orchestrationAdapter = yield* TrogonAiAdapterV2Driver.create({
+    const orchestrationAdapter = yield* TrogonAiAdapterDriver.create({
       instanceId,
       displayName,
       accentColor,

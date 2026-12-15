@@ -14,24 +14,25 @@ import {
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as SqlClient from "effect/sql/SqlClient";
+
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
+import { makePersistenceLayers, makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 
 const threadId = ThreadId.make("thread:control-reads");
 const providerThreadId = ProviderThreadId.make("provider-thread:control-reads");
@@ -193,216 +194,260 @@ function fixtureEvents(now: DateTime.Utc): ReadonlyArray<OrchestrationV2DomainEv
   ];
 }
 
-const storageCases = [
-  {
-    storage: "sqlite" as const,
-    storeLayer: ProjectionStore.layer.pipe(
-      Layer.provide(NodeCrypto.layerDigest),
-      Layer.provideMerge(SqlitePersistence.layerMemory),
-    ),
-  },
-];
+const { layerAll: layerPersistence } = makePersistenceLayers();
 
-it.effect.each(storageCases)(
-  "$storage: finds the active root turn without an attempt reverse link",
-  ({ storeLayer }) =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const events = fixtureEvents(now).map((event) =>
-        event.type === "run-attempt.created"
-          ? { ...event, payload: { ...event.payload, providerTurnId: null } }
-          : event,
-      );
-      yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
-      const running = yield* store.getRunningTurnContext(threadId);
-      assert.equal(running.providerTurn?.id, providerTurnId);
-      const turnEvent = events.find((event) => event.type === "provider-turn.updated")!;
-      yield* store.apply({
-        ...turnEvent,
-        payload: { ...turnEvent.payload, status: "completed", completedAt: now },
-      });
-      assert.isUndefined((yield* store.getRunningTurnContext(threadId)).providerTurn);
-    }).pipe(Effect.provide(storeLayer)),
+function makeControlSession(
+  now: DateTime.Utc,
+  calls: Array<string>,
+): ProviderAdapter.ProviderAdapterSessionRuntime {
+  const unsupported = () => Effect.die("Unexpected session call in ProjectionControlReads");
+  return {
+    instanceId: providerInstanceId,
+    driver,
+    providerSessionId,
+    providerSession: makeProviderSession(providerSessionId, now, { status: "ready" }),
+    events: Stream.empty,
+    ensureThread: unsupported,
+    resumeThread: unsupported,
+    startTurn: unsupported,
+    steerTurn: (input) =>
+      Effect.sync(() => {
+        assert.equal(input.runId, runId);
+        calls.push(input.message.text);
+      }),
+    interruptTurn: () =>
+      Effect.sync(() => {
+        calls.push("interrupt");
+      }),
+    respondToRuntimeRequest: () =>
+      Effect.sync(() => {
+        calls.push("reply");
+      }),
+    unloadThread: () => Effect.void,
+    readThreadSnapshot: unsupported,
+    rollbackThread: unsupported,
+    forkThread: unsupported,
+  };
+}
+
+it.effect("finds the active root turn without an attempt reverse link", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const events = fixtureEvents(now).map((event) =>
+      event.type === "run-attempt.created"
+        ? { ...event, payload: { ...event.payload, providerTurnId: null } }
+        : event,
+    );
+    yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
+    const running = yield* store.getRunningTurnContext(threadId);
+    assert.equal(running.providerTurn?.id, providerTurnId);
+    const turnEvent = events.find((event) => event.type === "provider-turn.updated")!;
+    yield* store.apply({
+      ...turnEvent,
+      payload: { ...turnEvent.payload, status: "completed", completedAt: now },
+    });
+    assert.isUndefined((yield* store.getRunningTurnContext(threadId)).providerTurn);
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
-it.effect.each(storageCases)(
-  "$storage: controls and replies read only their exact durable targets",
-  ({ storage, storeLayer }) =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const events = fixtureEvents(now);
-      yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
-      if (storage === "sqlite") {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO orchestration_v2_projection_messages
-        (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-        VALUES ('message:unrelated-obsolete', ${threadId}, ${runId}, ${nodeId}, 'assistant', 0,
-          ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":"transcript"}')`;
-        assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
-        const queryPlan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND node_id = ${nodeId}
-            AND type IN ('approval_request', 'user_input_request')
-            AND json_extract(payload_json, '$.requestId') = ${requestId}
-          ORDER BY ordinal ASC LIMIT 1`;
-        assert.isTrue(queryPlan.some((row) => row.detail.includes("turn_items_node_ordinal_idx")));
-      }
-      const running = yield* store.getRunningTurnContext(threadId);
-      assert.equal(running.run?.id, runId);
-      assert.equal(running.providerThread?.id, providerThreadId);
-      assert.equal(running.providerTurn?.id, providerTurnId);
-      const providerContext = yield* store.getThreadProviderContext(threadId, providerInstanceId);
-      assert.equal(providerContext.thread.id, threadId);
-      assert.deepEqual(
-        providerContext.providerThreads.map((thread) => thread.id),
-        [providerThreadId],
-      );
-      const responseContext = yield* store.getRuntimeResponseContext(threadId, requestId);
-      assert.equal(responseContext.request?.id, requestId);
-      const target = { providerThreadId, providerTurnId, attemptId, messageId };
-      const context = yield* store.getProviderControlContext(threadId, target);
-      assert.equal(context.providerThread?.id, providerThreadId);
-      assert.equal(context.providerTurn?.id, providerTurnId);
-      assert.equal(context.attempt?.id, attemptId);
-      assert.equal(context.message?.text, "Use the smaller fix.");
-      assert.equal(context.run?.id, runId);
-      assert.equal((yield* store.getRuntimeRequest(threadId, requestId))?.status, "resolved");
-      assert.isUndefined(
-        yield* store.getRuntimeRequest(threadId, RuntimeRequestId.make("request:missing")),
-      );
-      const absent = yield* store.getProviderControlContext(threadId, {
-        providerThreadId: ProviderThreadId.make("provider-thread:missing"),
-        providerTurnId: ProviderTurnId.make("provider-turn:missing"),
-      });
-      assert.isUndefined(absent.providerThread);
-      assert.isUndefined(absent.providerTurn);
-      const missingThread = yield* store
-        .getRuntimeRequest(ThreadId.make("thread:missing"), requestId)
-        .pipe(Effect.flip);
-      assert.instanceOf(missingThread, ProjectionStore.ProjectionStoreThreadNotFoundError);
 
-      const calls: string[] = [];
-      const layerSessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-        get: () =>
-          Effect.succeedSome({
-            interruptTurn: () =>
-              Effect.sync(() => {
-                calls.push("interrupt");
-              }),
-            steerTurn: (input: {
-              message: {
-                text: string;
-              };
-              runId: RunId;
-            }) =>
-              Effect.sync(() => {
-                assert.equal(input.runId, runId);
-                calls.push(input.message.text);
-              }),
-            respondToRuntimeRequest: () =>
-              Effect.sync(() => {
-                calls.push("reply");
-              }),
-          } as never),
-      });
-      // Each pull is announced, so a second pull proves Stop judged the first event.
-      const pulls = yield* Queue.unbounded<void>();
-      const committed = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
-      const layerEvents = Layer.mock(EventSink.EventSinkV2)({
-        latestSequence: () => Effect.succeed(0),
-        stream: () =>
-          Stream.fromEffectRepeat(
-            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(committed))),
+it.effect("controls and replies read only their exact durable targets", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const events = fixtureEvents(now);
+    yield* eventSink.write({ events });
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('message:unrelated-obsolete', ${threadId}, ${runId}, ${nodeId}, 'assistant', 0,
+        ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":"transcript"}')`;
+    assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
+    const queryPlan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN
+      SELECT payload_json FROM orchestration_v2_projection_turn_items
+      WHERE thread_id = ${threadId} AND node_id = ${nodeId}
+        AND type IN ('approval_request', 'user_input_request')
+        AND json_extract(payload_json, '$.requestId') = ${requestId}
+      ORDER BY ordinal ASC LIMIT 1`;
+    assert.isTrue(queryPlan.some((row) => row.detail.includes("turn_items_node_ordinal_idx")));
+
+    const running = yield* store.getRunningTurnContext(threadId);
+    assert.equal(running.run?.id, runId);
+    assert.equal(running.providerThread?.id, providerThreadId);
+    assert.equal(running.providerTurn?.id, providerTurnId);
+    const providerContext = yield* store.getThreadProviderContext(threadId, providerInstanceId);
+    assert.equal(providerContext.thread.id, threadId);
+    assert.deepEqual(
+      providerContext.providerThreads.map((thread) => thread.id),
+      [providerThreadId],
+    );
+    const responseContext = yield* store.getRuntimeResponseContext(threadId, requestId);
+    assert.equal(responseContext.request?.id, requestId);
+    const target = { providerThreadId, providerTurnId, attemptId, messageId };
+    const context = yield* store.getProviderControlContext(threadId, target);
+    assert.equal(context.providerThread?.id, providerThreadId);
+    assert.equal(context.providerTurn?.id, providerTurnId);
+    assert.equal(context.attempt?.id, attemptId);
+    assert.equal(context.message?.text, "Use the smaller fix.");
+    assert.equal(context.run?.id, runId);
+    assert.equal((yield* store.getRuntimeRequest(threadId, requestId))?.status, "resolved");
+    assert.isUndefined(
+      yield* store.getRuntimeRequest(threadId, RuntimeRequestId.make("request:missing")),
+    );
+    const absent = yield* store.getProviderControlContext(threadId, {
+      providerThreadId: ProviderThreadId.make("provider-thread:missing"),
+      providerTurnId: ProviderTurnId.make("provider-turn:missing"),
+    });
+    assert.isUndefined(absent.providerThread);
+    assert.isUndefined(absent.providerTurn);
+    const missingThread = yield* store
+      .getRuntimeRequest(ThreadId.make("thread:missing"), requestId)
+      .pipe(Effect.flip);
+    assert.instanceOf(missingThread, ProjectionStore.ProjectionStoreThreadNotFoundError);
+
+    const calls: string[] = [];
+    const controlSession = makeControlSession(now, calls);
+    const layerSessions = Layer.succeed(
+      ProviderSessionManager.ProviderSessionManagerV2,
+      ProviderSessionManager.ProviderSessionManagerV2.of({
+        shutdown: Effect.void,
+        checkCompatible: () => Effect.void,
+        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+        get: () => Effect.succeedSome(controlSession),
+        isLive: () => Effect.succeed(true),
+        close: () => Effect.void,
+        closeInstance: () => Effect.void,
+        release: () => Effect.void,
+        detach: () => Effect.void,
+        otherWorkingThreads: () => Effect.succeed([]),
+        releaseUnlessBusy: () => Effect.succeed(true),
+        forgetLoadedProviderThread: () => Effect.void,
+        holdForTurnStart: (_input, effect) => effect,
+        subscribePromptSuggestion: () => Stream.empty,
+      }),
+    );
+    // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
+    const pulls = yield* Queue.unbounded<void>();
+    const layerEvents = Layer.succeed(
+      EventSink.EventSinkV2,
+      EventSink.EventSinkV2.of({
+        ...eventSink,
+        stream: (input) =>
+          Stream.unwrap(
+            Effect.map(
+              Stream.toQueue(eventSink.stream(input), { capacity: "unbounded" }),
+              (queue) =>
+                Stream.fromEffectRepeat(
+                  Queue.offer(pulls, undefined).pipe(
+                    Effect.andThen(Queue.take(queue)),
+                    Effect.catchIf(Cause.isDone, () => Effect.never),
+                  ),
+                ),
+            ),
           ),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      const reply = yield* RuntimeRequestService.RuntimeRequestServiceV2;
+      const interrupt = control.interrupt({
+        threadId,
+        providerThreadId,
+        providerTurnId,
+        providerSessionId,
       });
-      yield* Effect.gen(function* () {
-        const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
-        const reply = yield* RuntimeRequestService.RuntimeRequestServiceV2;
-        const interrupt = control.interrupt({
-          threadId,
-          providerThreadId,
-          providerTurnId,
-          providerSessionId,
-        });
-        // The provider never reports the turn settled, so Stop returns at the bound.
-        const unconfirmed = yield* Effect.forkChild(interrupt);
-        yield* Queue.take(pulls);
-        yield* TestClock.adjust("2 seconds");
-        yield* Fiber.join(unconfirmed);
-        yield* control.steer({
-          threadId,
-          providerThreadId,
-          providerTurnId,
-          providerSessionId,
-          messageId,
-        });
-        yield* reply.respond({ threadId, providerSessionId, requestId, decision: "accept" });
-        assert.deepEqual(calls, ["interrupt", "Use the smaller fix.", "reply"]);
-        const wrongSession = ProviderSessionId.make("session:wrong");
-        assert.equal(
-          (yield* Effect.exit(
-            control.interrupt({
-              threadId,
-              providerThreadId,
-              providerTurnId,
-              providerSessionId: wrongSession,
-            }),
-          ))._tag,
-          "Failure",
-        );
-        assert.equal(
-          (yield* Effect.exit(
-            reply.respond({
-              threadId,
-              providerSessionId: wrongSession,
-              requestId,
-              decision: "accept",
-            }),
-          ))._tag,
-          "Failure",
-        );
-        assert.lengthOf(calls, 3);
-        const confirmed = yield* Effect.forkChild(interrupt);
-        yield* Queue.take(pulls);
-        const ingest = (sequence: number, event: OrchestrationV2DomainEvent) =>
-          store
-            .apply(event)
-            .pipe(Effect.andThen(Queue.offer(committed, { sequence, commandId: null, event })));
-        yield* ingest(1, {
-          id: EventId.make("control:turn-completed"),
-          type: "provider-turn.updated",
-          threadId,
-          occurredAt: now,
-          payload: { ...context.providerTurn!, status: "completed", completedAt: now },
-        });
-        // A settled provider turn is not enough; Stop waits for its attempt to finalize.
-        yield* Queue.take(pulls);
-        assert.isUndefined(confirmed.pollUnsafe());
-        yield* ingest(2, {
-          id: EventId.make("control:attempt-completed"),
-          type: "run-attempt.updated",
-          threadId,
-          occurredAt: now,
-          payload: { ...context.attempt!, status: "completed", completedAt: now },
-        });
-        yield* Fiber.join(confirmed);
-        yield* interrupt;
-        assert.deepEqual(calls, [
-          "interrupt",
-          "Use the smaller fix.",
-          "reply",
-          "interrupt",
-          "interrupt",
-        ]);
-      }).pipe(
-        Effect.provide(
-          Layer.merge(ProviderTurnControlService.layer, RuntimeRequestService.layer).pipe(
-            Layer.provide(
-              Layer.mergeAll(layerSessions, layerEvents, McpAppModelContext.layerEmpty),
+      // The provider never reports the turn settled, so Stop returns at the bound.
+      const unconfirmed = yield* Effect.forkChild(interrupt);
+      yield* Queue.take(pulls);
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(unconfirmed);
+      yield* control.steer({
+        threadId,
+        providerThreadId,
+        providerTurnId,
+        providerSessionId,
+        messageId,
+      });
+      yield* reply.respond({ threadId, providerSessionId, requestId, decision: "accept" });
+      assert.deepEqual(calls, ["interrupt", "Use the smaller fix.", "reply"]);
+      const wrongSession = ProviderSessionId.make("session:wrong");
+      assert.equal(
+        (yield* Effect.exit(
+          control.interrupt({
+            threadId,
+            providerThreadId,
+            providerTurnId,
+            providerSessionId: wrongSession,
+          }),
+        ))._tag,
+        "Failure",
+      );
+      assert.equal(
+        (yield* Effect.exit(
+          reply.respond({
+            threadId,
+            providerSessionId: wrongSession,
+            requestId,
+            decision: "accept",
+          }),
+        ))._tag,
+        "Failure",
+      );
+      assert.lengthOf(calls, 3);
+      const confirmed = yield* Effect.forkChild(interrupt);
+      yield* Queue.take(pulls);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("control:turn-completed"),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...context.providerTurn!, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      // A settled provider turn is not enough; Stop must pull again rather than finishing early.
+      const outcome = yield* Effect.raceFirst(
+        Queue.take(pulls).pipe(Effect.as("kept-waiting" as const)),
+        Fiber.await(confirmed).pipe(Effect.as("finished-early" as const)),
+      );
+      assert.equal(outcome, "kept-waiting");
+      assert.isUndefined(confirmed.pollUnsafe());
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("control:attempt-completed"),
+            type: "run-attempt.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...context.attempt!, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* Fiber.join(confirmed);
+      yield* interrupt;
+      assert.deepEqual(calls, [
+        "interrupt",
+        "Use the smaller fix.",
+        "reply",
+        "interrupt",
+        "interrupt",
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(ProviderTurnControlService.layer, RuntimeRequestService.layer).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+              layerSessions,
+              layerEvents,
+              McpAppModelContext.layerEmpty,
             ),
           ),
         ),
-      );
-    }).pipe(Effect.provide(Layer.merge(storeLayer, SqlitePersistence.layerMemory))),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );

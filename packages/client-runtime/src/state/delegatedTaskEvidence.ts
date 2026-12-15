@@ -5,7 +5,7 @@ import type {
   OrchestrationV2DelegatedTaskActivityState,
   OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
@@ -82,7 +82,7 @@ function formatMinutes(durationMs: number, resolve: M): string {
 export function delegatedTaskRecencyText(
   evidence: DelegatedTaskEvidence,
   nowMs: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const elapsedMs = Math.max(0, nowMs - (evidence.lastProgressAtMs ?? evidence.sinceMs));
   if (evidence.state !== "quiet" && elapsedMs < RECENT_ACTIVITY_MS) {
@@ -96,7 +96,7 @@ export function delegatedTaskRecencyText(
 
 export function delegatedTaskStateText(
   evidence: DelegatedTaskEvidence,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (evidence.state === "active") return resolve(msg({ context: "task activity" })`Active`);
   if (evidence.state === "quiet") return resolve(msg({ context: "task activity" })`Quiet`);
@@ -134,7 +134,7 @@ export function delegatedTaskStallOptions(currentMinutes: number | null): Readon
     : [...STALL_THRESHOLD_PRESET_MINUTES, currentMinutes].sort((a, b) => a - b);
 }
 
-export function delegatedTaskStallOptionLabel(minutes: number, resolve: M = mFallback): string {
+export function delegatedTaskStallOptionLabel(minutes: number, resolve: M = mSource): string {
   return minutes === 0
     ? resolve(msg({ context: "delegated task alert threshold" })`Off`)
     : resolve(msg`${{ minutes }} minutes`);

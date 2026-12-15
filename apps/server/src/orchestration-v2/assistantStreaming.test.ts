@@ -32,7 +32,7 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       createdAt,
       updatedAt: createdAt,
     },
-  }) satisfies ProviderAdapter.ProviderAdapterV2Event;
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
 it("only flags completed agent file comments outside code examples", () => {
   const annotation =
     '::code-comment{title="Missing guard" body="Check the value" file="src/app.ts" start=12}';
@@ -60,7 +60,7 @@ it.each([
   assert.equal(hasAgentReviewComment(snapshot("review", text, false)), expected);
 });
 
-const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
+const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
 const paragraphCases: ReadonlyArray<{

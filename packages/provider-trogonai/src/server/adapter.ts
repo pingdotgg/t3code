@@ -12,10 +12,10 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
@@ -43,28 +43,28 @@ export { TROGONAI_DRIVER_KIND } from "./acpSupport.ts";
  * HTTP and SSE. Its steering and fork requests are `_libtrogonai/*` extensions
  * T3 does not send, so those stay off.
  */
-const TrogonAiProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+const TrogonAiProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-export interface TrogonAiAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface TrogonAiAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: TrogonAiSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+  readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
   /** Replaces the `trogonai-agent acp` launch (replay tests). The session setup still applies. */
   readonly makeRuntime?: (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
@@ -73,10 +73,10 @@ export interface TrogonAiAdapterV2Options {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
-function makeTrogonAiAcpAdapterFlavor(options: TrogonAiAdapterV2Options): AcpAdapterV2Flavor {
+function makeTrogonAiAcpAdapterFlavor(options: TrogonAiAdapterOptions): AcpAdapterFlavor {
   const makeRuntime =
     options.makeRuntime ??
-    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterV2RuntimeInput) =>
+    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterRuntimeInput) =>
       makeTrogonAiAcpRuntime({
         ...input,
         settings: options.settings,
@@ -85,7 +85,7 @@ function makeTrogonAiAcpAdapterFlavor(options: TrogonAiAdapterV2Options): AcpAda
   return {
     driver: TROGONAI_DRIVER_KIND,
     runtimeHarness: "TrogonAI",
-    capabilities: TrogonAiProviderCapabilitiesV2,
+    capabilities: TrogonAiProviderCapabilities,
     makeRuntime,
     applyModelSelection: ({ runtime, modelSelection }) =>
       applyTrogonAiModelSelection(runtime, modelSelection),
@@ -96,10 +96,10 @@ function makeTrogonAiAcpAdapterFlavor(options: TrogonAiAdapterV2Options): AcpAda
   };
 }
 
-export const makeTrogonAiAdapterV2 = Effect.fn("makeTrogonAiAdapterV2")(function* (
-  options: TrogonAiAdapterV2Options,
+export const makeTrogonAiAdapter = Effect.fn("makeTrogonAiAdapter")(function* (
+  options: TrogonAiAdapterOptions,
 ) {
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeTrogonAiAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -108,7 +108,7 @@ export const makeTrogonAiAdapterV2 = Effect.fn("makeTrogonAiAdapterV2")(function
   });
 });
 
-export type TrogonAiAdapterV2DriverEnv =
+export type TrogonAiAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -118,17 +118,17 @@ export type TrogonAiAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const TrogonAiAdapterV2Driver: ProviderAdapterDriver<
+export const TrogonAiAdapterDriver: ProviderAdapterDriver<
   TrogonAiSettings,
-  TrogonAiAdapterV2DriverEnv
+  TrogonAiAdapterDriverEnv
 > = {
-  create: Effect.fn("TrogonAiAdapterV2Driver.create")(
+  create: Effect.fn("TrogonAiAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<TrogonAiSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeTrogonAiAdapterV2({
+      return yield* makeTrogonAiAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

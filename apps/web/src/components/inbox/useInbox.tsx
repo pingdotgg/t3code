@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   createContext,
   useContext,
@@ -121,6 +121,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   );
   const openProject = useAtomCommand(pullRequestEnvironment.inboxOpen);
   const gt = useGT();
+  const m = useMessages();
   const [settings, updateSettings] = usePreferences();
   const [history, updateHistory] = useLocalStorage("t3.inbox.history", {}, InboxHistory);
   const [queued, setQueued] = useLocalStorage("t3.inbox.deferred", [], deviceQueue);
@@ -288,7 +289,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
     });
     if (result._tag === "Success")
       setOpenedProjects((old) => new Map(old).set(item.environmentId, result.value));
-    else setFailure(formatEnvironmentQueryError(result.cause));
+    else setFailure(formatEnvironmentQueryError(result.cause, m));
   }
   const markDone = useAtomCommand(pullRequestEnvironment.inboxDone);
   const manageOutbox = useAtomCommand(pullRequestEnvironment.inboxOutbox);
@@ -365,7 +366,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
     });
     setActing(false);
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause));
+      setFailure(formatEnvironmentQueryError(result.cause, m));
       return;
     }
     if (action === "discard") restore(expectedAccountId, entry);
@@ -434,7 +435,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
         return next;
       });
       if (result._tag === "Failure") {
-        setFailure(formatEnvironmentQueryError(result.cause));
+        setFailure(formatEnvironmentQueryError(result.cause, m));
         return;
       }
     }

@@ -103,9 +103,8 @@ function classify(input: {
 }): GitHubRequestPolicy.GitHubAnswer<GitHubRestResponse> {
   const { status, headers, body } = input.answer;
   const meta = { status, headers };
-  if (GitHubRequestPolicy.isRateLimited({ status, headers, body })) {
-    return { _tag: "RateLimited", ...meta };
-  }
+  const limit = GitHubRequestPolicy.rateLimitTag({ status, headers, body });
+  if (limit) return { _tag: limit, ...meta };
   if (status === 401) return { _tag: "Unauthorized", ...meta };
   if (status === 404) return { _tag: "NotFound", ...meta };
   if ((status >= 200 && status < 300) || (status === 304 && input.acceptNotModified)) {

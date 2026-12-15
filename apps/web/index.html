@@ -447,11 +447,56 @@
 
       #boot-shell-progress {
         position: absolute;
-        top: 100%;
-        width: min(360px, 80vw);
+        top: calc(100% + 8px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        width: min(280px, 80vw);
         text-align: center;
         font: 13px system-ui;
-        opacity: 0.7;
+      }
+
+      #boot-shell-progress[hidden] {
+        display: none;
+      }
+
+      #boot-shell-progress-title {
+        margin: 0;
+        font-weight: 500;
+      }
+
+      #boot-shell-progress-track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 12%, transparent);
+      }
+
+      #boot-shell-progress-track > div {
+        position: absolute;
+        inset: 0 auto 0 0;
+        border-radius: inherit;
+        background: currentColor;
+        transition: width 400ms ease-out;
+      }
+
+      #boot-shell-progress-step {
+        opacity: 0.3;
+      }
+
+      #boot-shell-progress-meta,
+      #boot-shell-progress-hint {
+        margin: 0;
+        opacity: 0.6;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #boot-shell-progress-hint {
+        font-size: 12px;
+        line-height: 1.4;
       }
 
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
@@ -697,25 +742,68 @@
       <div id="boot-shell">
         <div id="boot-shell-card" aria-label="__T3CODE_BOOT_APP_NAME__ splash screen">
           <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="__T3CODE_BOOT_APP_NAME__" />
-          <p id="boot-shell-progress" role="status" aria-live="polite"></p>
+          <div id="boot-shell-progress" hidden>
+            <p id="boot-shell-progress-title">Finishing update</p>
+            <div id="boot-shell-progress-track" aria-hidden="true">
+              <div id="boot-shell-progress-step"></div>
+              <div id="boot-shell-progress-done"></div>
+            </div>
+            <p id="boot-shell-progress-meta">
+              <span id="boot-shell-progress-count" role="status"></span
+              ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
+            </p>
+            <p id="boot-shell-progress-hint" hidden>
+              This step can take a while with a lot of chat history. __T3CODE_BOOT_APP_NAME__ opens
+              when it's done.
+            </p>
+          </div>
         </div>
       </div>
     </div>
     <script>
-      const migrationLabel = document.getElementById("boot-shell-progress");
+      const migrationPanel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
-      if (readMigrationProgress && migrationLabel) {
-        const updateMigrationProgress = async () => {
-          if (!migrationLabel.isConnected) return;
-          try {
-            const progress = await readMigrationProgress();
-            migrationLabel.textContent = progress
-              ? `Upgrading database (${progress.current} of ${progress.total})`
-              : "";
-          } catch {
-            migrationLabel.textContent = "";
+      if (readMigrationProgress && migrationPanel) {
+        const byId = (id) => document.getElementById(`boot-shell-progress-${id}`);
+        const [done, step, count, elapsedLabel, hint] = [
+          "done",
+          "step",
+          "count",
+          "elapsed",
+          "hint",
+        ].map(byId);
+        // The step clock shows a long migration is still working, not stuck.
+        let stepKey = "";
+        let stepStartedAt = 0;
+        const formatElapsed = (ms) => {
+          const seconds = Math.floor(ms / 1000);
+          return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        };
+        const render = (progress) => {
+          migrationPanel.hidden = !progress;
+          if (!progress) return;
+          const key = `${progress.current}/${progress.total}`;
+          if (key !== stepKey) {
+            stepKey = key;
+            stepStartedAt = Date.now();
           }
-          if (migrationLabel.isConnected) setTimeout(updateMigrationProgress, 1000);
+          const elapsed = Date.now() - stepStartedAt;
+          done.style.width = `${((progress.current - 1) / progress.total) * 100}%`;
+          step.style.width = `${(progress.current / progress.total) * 100}%`;
+          // Only the step count is live; announcing the clock would interrupt every second.
+          const countText = `Step ${progress.current} of ${progress.total}`;
+          if (count.textContent !== countText) count.textContent = countText;
+          elapsedLabel.textContent = elapsed >= 3000 ? ` · ${formatElapsed(elapsed)}` : "";
+          hint.hidden = !progress.long && elapsed < 15000;
+        };
+        const updateMigrationProgress = async () => {
+          if (!migrationPanel.isConnected) return;
+          try {
+            render(await readMigrationProgress());
+          } catch {
+            render(null);
+          }
+          if (migrationPanel.isConnected) setTimeout(updateMigrationProgress, 1000);
         };
         void updateMigrationProgress();
       }

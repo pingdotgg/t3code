@@ -3,7 +3,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
   applyTrogonAiModelSelection,
@@ -24,7 +24,7 @@ const editRequest = {
 describe("TrogonAI session modes", () => {
   it("runs each T3 runtime mode as the harness mode of the same meaning", () => {
     const policy = (runtimeMode: "approval-required" | "auto" | "full-access") =>
-      ProviderAdapterV2RuntimePolicy.make({ runtimeMode, interactionMode: "default", cwd: "/w" });
+      ProviderAdapterRuntimePolicy.make({ runtimeMode, interactionMode: "default", cwd: "/w" });
     assert.equal(trogonAiSessionModeForPolicy(policy("approval-required")), "ask");
     assert.equal(trogonAiSessionModeForPolicy(policy("auto")), "auto");
     assert.equal(trogonAiSessionModeForPolicy(policy("full-access")), "full-access");
@@ -42,7 +42,7 @@ describe("TrogonAI session modes", () => {
     ] as const) {
       assert.equal(
         trogonAiSessionModeForPolicy(
-          ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...confined }),
+          ProviderAdapterRuntimePolicy.make({ ...fullAccess, ...confined }),
         ),
         "ask",
       );
@@ -54,7 +54,7 @@ describe("TrogonAI session modes", () => {
   it("sends every Auto prompt to the user", () => {
     assert.equal(
       trogonAiPermissionDisposition(
-        ProviderAdapterV2RuntimePolicy.make({
+        ProviderAdapterRuntimePolicy.make({
           runtimeMode: "auto",
           interactionMode: "default",
           cwd: "/w",

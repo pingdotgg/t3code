@@ -1,9 +1,15 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import projectCoordinatorWorkers from "./ForkMigrations/003_ProjectCoordinatorWorkers.ts";
-import { hasPendingMigrations, runMigrations, type RunMigrationsOptions } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrations,
+  runMigrations,
+  type RunMigrationsOptions,
+} from "./Migrations.ts";
 
 // Fork-only schema lives in its own ledger so fork and upstream migration ids never collide.
 const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
@@ -304,8 +310,42 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
   });
 });
 
+/**
+ * Upstream's history check rejects legacy fork ids sitting in its ledger, so every check made
+ * before `repairStaleForkMigrations` goes through here. Stale rows report "nothing recorded",
+ * which makes callers migrate, and the repair runs first in `runAllMigrations`.
+ */
+export const checkForkAwareMigrations = Effect.fn("checkForkAwareMigrations")(function* (
+  throughId?: number,
+) {
+  if ((yield* findStaleRows()).length > 0) return { latest: 0, preview: false };
+  return yield* checkMigrations(throughId);
+});
+
+export const checkForkAwareDatabaseFile = Effect.fn("checkForkAwareDatabaseFile")(function* (
+  filename: string,
+  options?: {
+    readonly writerWorker?: boolean;
+    readonly sqliteClientLayer?: typeof NodeSqliteClient.layer;
+  },
+) {
+  const clientLayer = options?.sqliteClientLayer ?? NodeSqliteClient.layer;
+  yield* checkForkAwareMigrations().pipe(
+    Effect.provide(
+      clientLayer({
+        ...(options?.writerWorker === undefined ? {} : { writerWorker: options.writerWorker }),
+        filename,
+        readonly: true,
+      }),
+    ),
+  );
+});
+
 export const hasPendingAnyMigrations = Effect.fn("hasPendingAnyMigrations")(function* () {
-  return (yield* hasPendingMigrations()) || (yield* hasPendingForkMigrations());
+  return (
+    (yield* checkForkAwareMigrations()).latest < BUILD_MIGRATION_HEAD ||
+    (yield* hasPendingForkMigrations())
+  );
 });
 
 /** Every startup path calls this instead of upstream's `runMigrations`. */

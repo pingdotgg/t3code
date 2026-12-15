@@ -138,7 +138,9 @@ export function ComposerPermissionsSection(props: {
           const items = Array.from(
             event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
           );
-          const index = items.findIndex((item) => item === document.activeElement);
+          const index = items.findIndex(
+            (item) => item === event.currentTarget.ownerDocument.activeElement,
+          );
           const next = items[index + (event.key === "ArrowRight" ? 1 : -1)];
           if (index < 0 || !next) return;
           event.preventDefault();
