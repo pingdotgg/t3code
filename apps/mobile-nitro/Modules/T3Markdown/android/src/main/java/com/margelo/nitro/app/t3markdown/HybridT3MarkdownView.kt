@@ -1514,15 +1514,18 @@ private constructor(
       sb.append(label)
       val iconStart = label.indexOfFirst { !it.isWhitespace() }
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
-      if (icon != null && iconStart >= 0 && !hasRightToLeft(label)) {
+      val drawIcon = icon != null && iconStart >= 0 && !hasRightToLeft(label)
+      // Keep underline off only when an icon span provides the non-color cue (pills returned above).
+      val underline = style.linkUnderline && !drawIcon
+      if (drawIcon && icon != null) {
         sb.setSpan(
-          MarkdownLinkIconSpan(icon, variant?.iconTint, color, style.linkUnderline),
+          MarkdownLinkIconSpan(icon, variant?.iconTint, color, underline),
           start + iconStart,
           start + iconRunEnd(label, iconStart, style.bodyFontSize * context.density),
           EXCLUSIVE,
         )
       }
-      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+      sb.setSpan(MarkdownLinkSpan(url, color, underline), start, sb.length, EXCLUSIVE)
     }
 
     /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */
@@ -2190,7 +2193,7 @@ internal class TaskCheckboxSpan(
  */
 internal class MarkdownImageSpan(
   val url: String,
-  private val alt: String,
+  val alt: String,
   private val bitmap: Bitmap?,
   val block: Boolean,
   private val maxHeightPx: Float,
