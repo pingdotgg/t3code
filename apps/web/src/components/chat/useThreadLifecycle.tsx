@@ -738,14 +738,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     "thread.toggleRead": ({ event }) => {
       if (
         activeThreadRef === null ||
-        eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+        eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
       ) {
         return false;
       }
       const thread = readThreadShell(activeThreadRef);
       if (
         !thread ||
+        (thread.lastVisitedAt !== undefined &&
+          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
         !canMarkLatestRunUnread(thread.latestRun) ||
         !threadRuntimeCanArchive(thread.runtime) ||
         thread.source.latestRunQuiet === true
