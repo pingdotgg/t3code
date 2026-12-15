@@ -7,8 +7,8 @@ import {
   ANDROID_PLAY_STORE_URL,
   GITHUB_REPOSITORY_URL,
   IOS_APP_STORE_URL,
-  MARKETING_STATS,
 } from "../lib/site";
+import { MARKETING_STATS } from "../lib/stats";
 import { type JsonLd, jsonLdGraph, organizationJsonLd, websiteJsonLd } from "../lib/seo";
 import { messagesFor } from "../i18n";
 import {
@@ -46,7 +46,7 @@ const {
 const currentLocale = localeInfo(locale);
 const homeHref = localizedHref(locale, "/");
 const downloadHref = localizedHref(locale, "/download");
-// English-only pages still declare themselves, so every page carries hreflang and x-default.
+// English-only pages still declare themselves, so every indexable page carries hreflang and x-default.
 const alternates = localizedPath
   ? LOCALES.map((entry) => ({
       hreflang: entry.code,
@@ -73,6 +73,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script is:inline>
+      document.documentElement.classList.add("js");
+    </script>
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonicalUrl} />}
     <meta property="og:type" content="website" />
@@ -95,8 +98,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     <link rel="icon" type="image/png" href="/favicon-16x16.png" sizes="16x16" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
-    {alternates.map((entry) => <link rel="alternate" hreflang={entry.hreflang} href={entry.href} />)}
-    <link rel="alternate" hreflang="x-default" href={defaultAlternate.href} />
+    {!noindex && (
+      <>
+        {alternates.map((entry) => <link rel="alternate" hreflang={entry.hreflang} href={entry.href} />)}
+        <link rel="alternate" hreflang="x-default" href={defaultAlternate.href} />
+      </>
+    )}
     <title>{title}</title>
     <script is:inline type="application/ld+json" set:html={structuredData} />
   </head>
@@ -142,6 +149,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                 </ul>
               </details>
             )}
+            <a class="nav-link" href="/docs">{t.docs}</a>
+            <a class="nav-link" href="https://app.t3.codes">{t.webApp}</a>
             <a class="nav-link" href={downloadHref}>{t.download}</a>
             <a
               class="nav-stars"
@@ -186,6 +195,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
           <div class="footer-links">
             <a href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="https://discord.gg/jn4EGJjrvv" target="_blank" rel="noopener noreferrer">Discord</a>
+            <a href="/docs">{t.docs}</a>
             <a href={downloadHref}>{t.download}</a>
             <a href={IOS_APP_STORE_URL} target="_blank" rel="noopener noreferrer">{t.iosApp}</a>
             <a href={ANDROID_PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">{t.androidApp}</a>
@@ -641,14 +651,41 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   }
 
   @media (max-width: 820px) {
+    /* The apps disable page scripts in Legal, but WKWebView can still report scripting support. */
+    html:not(.js) .legal-document-page .nav {
+      display: none;
+    }
+
     .nav-inner,
     .footer-inner {
       padding-left: 20px;
       padding-right: 20px;
     }
 
-    .legal-document-page .nav {
+    .nav-inner {
+      gap: 8px;
+    }
+
+    .nav-right {
+      gap: 0;
+      flex-basis: 248px;
+      justify-content: space-between;
+    }
+
+    .nav-link,
+    .nav-stars {
+      padding: 0 5px;
+      line-height: 34px;
+    }
+
+    .nav-lang-current,
+    .nav-lang-chevron {
       display: none;
+    }
+
+    .nav-lang-trigger {
+      height: 34px;
+      padding: 0 8px;
     }
 
     /* The trigger sits near the left on narrow screens, so the menu opens rightward. */
@@ -676,26 +713,25 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     }
   }
 
-  @media (max-width: 420px) {
-    .nav-inner {
-      gap: 12px;
-    }
-
-    .nav-lang-current,
-    .nav-lang-chevron {
+  @media (max-width: 600px) {
+    .nav-stars {
       display: none;
     }
+  }
 
-    .nav-lang-trigger {
-      height: 34px;
-      padding: 0 8px;
+  @media (max-width: 420px) {
+    .nav-inner {
+      padding-inline: 12px;
     }
 
-    .nav-stars {
-      height: 34px;
-      gap: 6px;
-      padding: 0 12px;
+    .nav-link {
       font-size: 12px;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .nav-brand-name {
+      display: none;
     }
   }
 </style>

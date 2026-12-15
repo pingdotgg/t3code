@@ -90,6 +90,28 @@ const emptyQueryResult = Buffer.concat([
   readyForQuery
 ])
 
+const textRowResult = (name: string, value: Buffer): Buffer =>
+  Buffer.concat([
+    backendMessage("1", Buffer.alloc(0)),
+    backendMessage("2", Buffer.alloc(0)),
+    backendMessage(
+      "T",
+      Buffer.concat([
+        int16(1),
+        Buffer.from(`${name}\0`),
+        int32(0),
+        int16(0),
+        int32(25),
+        int16(-1),
+        int32(-1),
+        int16(1)
+      ])
+    ),
+    backendMessage("D", Buffer.concat([int16(1), int32(value.length), value])),
+    backendMessage("C", Buffer.from("SELECT 1\0")),
+    readyForQuery
+  ])
+
 const frontendTags = (message: Buffer): ReadonlyArray<string> => {
   const tags: Array<string> = []
   let offset = 0
@@ -349,29 +371,7 @@ describe("PgConnection in-process server", () => {
   it.effect("accepts backend messages over the default limit when configured", () =>
     Effect.gen(function*() {
       const fieldSize = 16 * 1024 * 1024
-      const field = Buffer.alloc(fieldSize, 0x78)
-      const rowDescription = backendMessage(
-        "T",
-        Buffer.concat([
-          int16(1),
-          Buffer.from("big\0"),
-          int32(0),
-          int16(0),
-          int32(25),
-          int16(-1),
-          int32(-1),
-          int16(1)
-        ])
-      )
-      const dataRow = backendMessage("D", Buffer.concat([int16(1), int32(field.length), field]))
-      const result = Buffer.concat([
-        backendMessage("1", Buffer.alloc(0)),
-        backendMessage("2", Buffer.alloc(0)),
-        rowDescription,
-        dataRow,
-        backendMessage("C", Buffer.from("SELECT 1\0")),
-        readyForQuery
-      ])
+      const result = textRowResult("big", Buffer.alloc(fieldSize, 0x78))
       let writes = 0
       const socket: Duplex = new Duplex({
         read() {},
@@ -434,6 +434,159 @@ describe("PgConnection in-process server", () => {
       assert.deepStrictEqual(frontendTags(writes[1]), ["P", "B", "D", "E", "S", "P", "B", "D", "E", "S"])
     }))
 
+  describe("batch", () => {
+    const makeScripted = (reply: (write: Buffer) => Buffer) => {
+      const writes: Array<Buffer> = []
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          const message = Buffer.from(chunk)
+          writes.push(message)
+          queueMicrotask(() =>
+            socket.push(
+              writes.length === 1 ? Buffer.concat([authenticationOk, backendKeyData, readyForQuery]) : reply(message)
+            )
+          )
+          callback()
+        }
+      })
+      return { socket, writes }
+    }
+
+    const column = (name: string, oid: number) =>
+      backendMessage(
+        "T",
+        Buffer.concat([
+          int16(1),
+          Buffer.from(`${name}\0`),
+          int32(0),
+          int16(0),
+          int32(oid),
+          int16(-1),
+          int32(-1),
+          int16(1)
+        ])
+      )
+    const statementResult = (description: Buffer, value: Buffer) =>
+      Buffer.concat([
+        backendMessage("1", Buffer.alloc(0)),
+        backendMessage("2", Buffer.alloc(0)),
+        description,
+        backendMessage("D", Buffer.concat([int16(1), int32(value.length), value])),
+        backendMessage("C", Buffer.from("SELECT 1\0"))
+      ])
+
+    it.effect("sends every statement unnamed in one write closed by a single Sync", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() =>
+          Buffer.concat([
+            statementResult(column("org", 25), Buffer.from("acme")),
+            statementResult(column("n", 23), int32(7)),
+            readyForQuery
+          ])
+        )
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+        const results = yield* connection.batch([
+          { sql: "SELECT set_config('app.org', $1, true) AS org", params: ["acme"] },
+          { sql: "SELECT 7::int4 AS n" }
+        ])
+
+        assert.strictEqual(writes.length, 2)
+        assert.deepStrictEqual(frontendTags(writes[1]), ["P", "B", "D", "E", "P", "B", "D", "E", "S"])
+        assert.deepStrictEqual(frontendPreparedNames(writes[1]), ["", ""])
+        assert.deepStrictEqual(results.map((result) => result.rows), [[{ org: "acme" }], [{ n: 7 }]])
+      }))
+
+    it.effect("is never retried", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted((write) =>
+          frontendTags(write).length === 5 ? emptyQueryResult : Buffer.concat([
+            backendMessage("1", Buffer.alloc(0)),
+            errorResponse([["S", "ERROR"], ["C", "0A000"], ["M", "not supported"]]),
+            readyForQuery
+          ])
+        )
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+        yield* connection.query("SELECT 1")
+
+        const error = yield* Effect.flip(connection.batch([{ sql: "SELECT 1" }, { sql: "SELECT 1" }]))
+
+        assert.propertyVal(error.reason.cause, "code", "0A000")
+        assert.strictEqual(writes.length, 3)
+      }))
+
+    it.effect("returns no results without writing for an empty batch", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() => emptyQueryResult)
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+        assert.deepStrictEqual(yield* connection.batch([]), [])
+        assert.strictEqual(writes.length, 1)
+      }))
+
+    it.live("drains an interrupted batch whose statements return different column types", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() =>
+          writes.length === 2 ? statementResult(column("n", 23), int32(7)) : emptyQueryResult
+        )
+        // A cancel opens its own stream; give it one that goes nowhere.
+        let streams = 0
+        const connection = yield* PgConnection.make({
+          username: "test",
+          stream: () =>
+            streams++ === 0 ? socket : new Duplex({ read() {}, write: (_chunk, _encoding, callback) => callback() })
+        })
+
+        const batch = yield* Effect.forkChild(
+          connection.batch([{ sql: "SELECT 7::int4 AS n" }, { sql: "SELECT 'x'::text AS t" }])
+        )
+        // Let the first statement's int4 result arrive before interrupting.
+        yield* Effect.sleep("5 millis")
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(batch))
+        yield* Effect.yieldNow
+        // The second statement's text result arrives while the batch drains.
+        socket.push(Buffer.concat([statementResult(column("t", 25), Buffer.from("x")), readyForQuery]))
+        yield* Fiber.join(interrupting)
+
+        assert.deepStrictEqual((yield* connection.query("SELECT 1")).rows, [])
+      }))
+
+    it.effect("drains subsequent statements after a row decode failure", () =>
+      Effect.gen(function*() {
+        const { socket } = makeScripted(() =>
+          Buffer.concat([
+            statementResult(column("n", 23), Buffer.from([0, 1])),
+            statementResult(column("t", 25), Buffer.from("x")),
+            readyForQuery,
+            statementResult(column("m", 23), int32(7)),
+            readyForQuery
+          ])
+        )
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+        const [error, following] = yield* Effect.all([
+          Effect.flip(connection.batch([{ sql: "SELECT 1::int4 AS n" }, { sql: "SELECT 'x'::text AS t" }])),
+          connection.query("SELECT 7::int4 AS m")
+        ], { concurrency: "unbounded" })
+
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.deepStrictEqual(following.rows, [{ m: 7 }])
+      }))
+
+    it.effect("returns no results when a statement list is cleared before execution", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() => readyForQuery)
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+        const statements: Array<PgConnection.BatchStatement> = [{ sql: "SELECT 1" }]
+        const batch = connection.batch(statements)
+        statements.length = 0
+
+        assert.deepStrictEqual(yield* batch, [])
+        assert.strictEqual(writes.length, 1)
+      }))
+  })
+
   it.effect("uses distinct prepared statement names across connections", () =>
     Effect.gen(function*() {
       const writes: Array<Array<Buffer>> = []
@@ -469,6 +622,35 @@ describe("PgConnection in-process server", () => {
       assert.notStrictEqual(firstName[0], secondName[0])
     }))
 
+  it.effect("does not collide text and binary prepared cache keys on embedded NUL", () =>
+    Effect.gen(function*() {
+      const writes: Array<Buffer> = []
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          writes.push(Buffer.from(chunk))
+          queueMicrotask(() => {
+            socket.push(
+              writes.length === 1
+                ? Buffer.concat([authenticationOk, backendKeyData, readyForQuery])
+                : emptyQueryResult
+            )
+          })
+          callback()
+        }
+      })
+
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+      yield* connection.queryTextValues("SELECT 1")
+      yield* connection.query("SELECT 1\u0000text")
+
+      const textNames = frontendPreparedNames(writes[1])
+      const binaryNames = frontendPreparedNames(writes[2])
+      assert.strictEqual(textNames.length, 1)
+      assert.strictEqual(binaryNames.length, 1)
+      assert.notStrictEqual(textNames[0], binaryNames[0])
+    }))
+
   it.effect("reuses a prepared name after a pending pipeline query is interrupted", () =>
     Effect.gen(function*() {
       const writes: Array<Buffer> = []
@@ -502,7 +684,58 @@ describe("PgConnection in-process server", () => {
       assert.match(names[0], /^effect_[0-9a-f]{16}_1$/)
     }))
 
-  it.effect("ends a custom stream after writing Terminate", () =>
+  it.effect("bounds pipelineInFlight while multiplexed queries keep the pipeline nonempty", () =>
+    Effect.gen(function*() {
+      const total = 300
+      const queryResult = (id: number): Buffer => textRowResult("id", Buffer.from(String(id)))
+
+      let writes = 0
+      let received = 0
+      let replied = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          writes++
+          if (writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          } else {
+            received += frontendTags(chunk).filter((tag) => tag === "S").length
+            const toReply = received - replied - 1
+            if (toReply > 0) {
+              const replies = Array.from({ length: toReply }, () => queryResult(replied++))
+              queueMicrotask(() => socket.push(Buffer.concat(replies)))
+            }
+          }
+          callback()
+        }
+      })
+
+      const connection = yield* PgConnection.make({
+        username: "test",
+        stream: () => socket,
+        multiplex: true,
+        prepare: false
+      })
+      const internals = connection as unknown as { readonly pipelineInFlight: ReadonlyArray<unknown> }
+      let maxPipelineInFlight = 0
+
+      let pending = yield* Effect.forkChild(connection.query("SELECT 1"), { startImmediately: true })
+      for (let i = 1; i < total; i++) {
+        const next = yield* Effect.forkChild(connection.query("SELECT 1"), { startImmediately: true })
+        const result = yield* Fiber.join(pending)
+        assert.deepStrictEqual(result.rows, [{ id: String(i - 1) }])
+        maxPipelineInFlight = Math.max(maxPipelineInFlight, internals.pipelineInFlight.length)
+        pending = next
+      }
+
+      socket.push(queryResult(replied++))
+      const last = yield* Fiber.join(pending)
+      assert.deepStrictEqual(last.rows, [{ id: String(total - 1) }])
+      assert.strictEqual(internals.pipelineInFlight.length, 0)
+      assert.isAtMost(maxPipelineInFlight, 256)
+    }))
+
+  it.live("ends and destroys a custom stream after writing Terminate", () =>
     Effect.gen(function*() {
       const writes: Array<Buffer> = []
       const socket: Duplex = new Duplex({
@@ -516,11 +749,15 @@ describe("PgConnection in-process server", () => {
         }
       })
 
+      yield* Effect.addFinalizer(() => Effect.sync(() => socket.destroy()))
+      const closed = new Promise<void>((resolve) => socket.once("close", resolve))
       yield* Effect.scoped(PgConnection.make({ username: "test", stream: () => socket }))
+      const close = yield* Effect.promise(() => closed).pipe(Effect.timeoutOption("500 millis"))
 
       assert.strictEqual(writes.at(-1)?.toString("hex"), "5800000004")
       assert.isTrue(socket.writableEnded)
-      assert.isFalse(socket.destroyed)
+      assert.isTrue(socket.destroyed)
+      assert.isTrue(Option.isSome(close))
     }))
 
   it.live.each(["statement", "stream"] as const)(
@@ -987,6 +1224,59 @@ describe("PgConnection in-process server", () => {
 
       assert.strictEqual(message.toString("hex"), "5800000004")
     })))
+
+  it.live("destroys the socket after Terminate when the peer withholds FIN", () =>
+    Effect.gen(function*() {
+      let signalTerminate!: (message: Buffer) => void
+      const terminated = new Promise<Buffer>((resolve) => {
+        signalTerminate = resolve
+      })
+      const sockets: Array<Net.Socket> = []
+      const { port } = yield* withTcpServer((socket) => {
+        socket.allowHalfOpen = true
+        sockets.push(socket)
+        consumeFrontend(socket, (tag, message) => {
+          if (tag === undefined) {
+            socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
+          } else if (tag === "X") {
+            signalTerminate(message)
+          }
+        })
+      })
+      // Destroy both ends even when the assertion fails, before closing the server.
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const socket of sockets) socket.destroy()
+        })
+      )
+      const original = Net.connect
+      let client!: Net.Socket
+      let closed!: Promise<void>
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(Net, "connect").mockImplementation(
+            ((options: Net.NetConnectOpts) => {
+              const socket = original(options)
+              if ("port" in options && options.port === port) {
+                client = socket
+                sockets.push(socket)
+                closed = new Promise<void>((resolve) => socket.once("close", resolve))
+              }
+              return socket
+            }) as typeof Net.connect
+          )
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore())
+      )
+
+      yield* Effect.scoped(PgConnection.make({ host: "127.0.0.1", port, username: "test" }))
+      const message = yield* Effect.promise(() => terminated).pipe(Effect.timeout("2 seconds"))
+      assert.strictEqual(message.toString("hex"), "5800000004")
+      // Stay below the backstop: a successful flush must retire the socket promptly.
+      const close = yield* Effect.promise(() => closed).pipe(Effect.timeoutOption("500 millis"))
+      assert.isTrue(Option.isSome(close), "client socket did not close after flushing Terminate")
+      assert.isTrue(client.destroyed)
+    }), { concurrent: false })
 
   it.live("authenticates with a cleartext password request", () =>
     Effect.scoped(Effect.gen(function*() {
