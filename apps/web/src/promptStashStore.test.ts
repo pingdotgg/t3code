@@ -183,9 +183,9 @@ describe("promptStashStore", () => {
       expect(syncEntry("encoding-image")?.pendingImageCount).toBe(1);
 
       vi.resetModules();
-      const secondTab = await import("./promptStashStore");
+      const { usePromptStashStore: lateTab } = await import("./promptStashStore");
       // This tab opened after the write, while the writer still owns the image lock.
-      expect(secondTab.usePromptStashStore.getState().entries[0]?.pendingImageCount).toBe(1);
+      expect(lateTab.getState().entries[0]?.pendingImageCount).toBe(1);
       const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
       thisTab.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
         sourceImageIds: finalized.map((image) => image.id),
@@ -193,7 +193,14 @@ describe("promptStashStore", () => {
         droppedImageNames: [],
         unreadableImageNames: [],
       });
-      secondTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "second-tab-new" }));
+
+      // Queue behind the new tab's lock request before any storage event or write can refresh it.
+      await navigator.locks.request(`${PROMPT_STASH_STORAGE_KEY}:encoding-image`, () => undefined);
+      const savedImage = { pendingImageCount: 0, attachments: finalized };
+      expect(lateTab.getState().entries[0]).toMatchObject(savedImage);
+
+      // The already-open tab still has a stale copy when it makes its own write.
+      liveTab.getState().stashEntry(makeEntry({ id: "second-tab-new" }));
       const afterFinalization = JSON.parse(
         sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string,
       );
@@ -203,10 +210,7 @@ describe("promptStashStore", () => {
         )?.attachments,
       ).toEqual(finalized);
 
-      expect(syncEntry("encoding-image")).toMatchObject({
-        pendingImageCount: 0,
-        attachments: finalized,
-      });
+      expect(syncEntry("encoding-image")).toMatchObject(savedImage);
 
       thisTab.usePromptStashStore.getState().stashEntry({
         ...makeEntry({
