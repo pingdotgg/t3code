@@ -637,7 +637,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
     ) {
       if (publishPause !== undefined && publishPause.url !== relayConfig.url) {
-        publishPause.threads.delete(threadId);
         yield* resumePublishing(publishPause);
       }
       yield* resetPublishedConnection;
@@ -753,10 +752,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (snapshot.state === null && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
     if (!requiresConfirmation) publishConfirmDeadlines.delete(threadId);
     if (terminal) heldOutcomeRunIds.set(threadId, threadShell?.latestRunId ?? null);
-    else if (snapshot.state !== null) heldOutcomeRunIds.delete(threadId);
+    else if (snapshot.state !== null && !(hasHeldOutcome && snapshot.subagentWait !== null)) {
+      heldOutcomeRunIds.delete(threadId);
+    }
     if (publishPause !== undefined) {
       publishPause.threads.add(threadId);
-      return;
+      if (!requiresConfirmation || publishConfirmDeadlines.has(threadId)) return;
     }
     if (requiresConfirmation) {
       const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -798,6 +799,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           : null;
       if (unsettled?.state?.phase === "completed" || unsettled?.state?.phase === "failed") {
         const outcome = unsettled.state;
+        yield* setPendingRemoval(threadId, true);
         yield* publishState({
           projectId: unsettled.projectId,
           state: outcome,
@@ -946,6 +948,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   });
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
+    publishPause?.threads.delete(threadId);
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
       const timer = retry.timer;

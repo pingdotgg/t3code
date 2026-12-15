@@ -1028,8 +1028,6 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications.length, 2);
         yield* TestClock.adjust("1 second");
         yield* relay.drain;
-        yield* TestClock.adjust("5 seconds");
-        yield* relay.drain;
         assert.equal(publications.at(-1)?.state?.phase, status);
         yield* TestClock.adjust("5 seconds");
         yield* relay.drain;
