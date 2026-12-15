@@ -66,14 +66,35 @@ const ToolGlob = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
 });
 
 /**
+ * How a Personal bot uses its owner's MCP gateway (Settings → MCP servers): `inherit` attaches every
+ * enabled server, later ones too, minus `exclude`. They act with the owner's credentials, so only
+ * owner-started turns and routines get them unless `shareWithOthers`. Deny globs still win.
+ */
+export const BotOwnerGateway = Schema.Struct({
+  inherit: Schema.Boolean,
+  exclude: Schema.Array(TrimmedNonEmptyString),
+  shareWithOthers: Schema.Boolean,
+});
+export type BotOwnerGateway = typeof BotOwnerGateway.Type;
+
+/** A bot with no stored choice, new or created before the setting existed, inherits it. */
+export const DEFAULT_BOT_OWNER_GATEWAY: BotOwnerGateway = {
+  inherit: true,
+  exclude: [],
+  shareWithOthers: false,
+};
+
+/**
  * What a bot's turns may use. A tool runs only when an `allow` glob matches it and no `deny` glob
- * does, so a new tool is denied until a glob allows it. MCP servers outside `mcpServers` are not
- * attached at all.
+ * does, so a new tool is denied until a glob allows it. MCP servers outside `mcpServers`, and
+ * outside the owner's gateway when `ownerGateway` inherits it, are not attached at all.
  */
 export const BotToolPolicy = Schema.Struct({
   mcpServers: Schema.Array(TrimmedNonEmptyString),
   allow: Schema.Array(ToolGlob),
   deny: Schema.Array(ToolGlob),
+  /** Left out means `DEFAULT_BOT_OWNER_GATEWAY`. */
+  ownerGateway: Schema.optionalKey(BotOwnerGateway),
 });
 export type BotToolPolicy = typeof BotToolPolicy.Type;
 

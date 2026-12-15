@@ -9928,7 +9928,7 @@
     ", som inte är ansluten."
   ],
   "66029954dc3532cb": "MCP-servrar",
-  "5a251f94f1de5e97": "Servrar som inte står här kopplas inte in",
+  "3eea6d3e94684c6d": "Ansluts utöver din MCP-gateway, bara med verktygen som tillåts ovan",
   "44eb68873f9a9dfe": "Teambotar kan inte använda lokala MCP-servrar om inte en organisationsadministratör tillåter det.",
   "7d18906752214fc4": "Använd en gateway",
   "87f675585aa3c65e": "Servernamn",
@@ -10171,6 +10171,27 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Använder din MCP-gateway (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " server"],
+        "other": [["count"], " servrar"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Använd din MCP-gateway",
+  "5da9c06e4285aeb5": ["Utelämna ", ["serverName"]],
+  "807eac01b049e427": ["Ta med ", ["serverName"]],
+  "b1ad640c0a406947": "Låt andra än mig använda mina MCP-verktyg via den här boten",
+  "0abd66dc5d4f4af9": "Teambotar använder inte din MCP-gateway. De når andra system bara via sin egen gateway.",
+  "2824f1ddadc215af": "Dina servrar från Inställningar → MCP-servrar, med alla sina verktyg. Servrar du lägger till senare ingår. Klicka på en server för att utelämna den.",
+  "7be98b9ee17a635d": "Du har inte lagt till några MCP-servrar än.",
+  "33b135da94fe3441": "Låt andra än mig använda mina MCP-verktyg via den här boten",
+  "7156a3566179b6ae": "De här verktygen agerar med dina egna konton. När det är av kan bara samtal du startar, och dina rutiner, använda dem.",
   "24b2ae212a759825": "Intervallet måste vara minst 1 minut.",
   "5f96fdd99c8cf3f9": "Ange tiden som HH:MM (24-timmarsformat).",
   "b50f971f593355a5": "Välj giltigt datum och klockslag.",

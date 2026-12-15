@@ -38,7 +38,12 @@ import { BOT_CHARACTERS } from "./botAvatar.logic";
 import { buildBotRouteParams } from "./botPresentation";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { toastManager } from "../ui/toast";
-import { botToolState, botUpsertInput, type BotDraft } from "./botEditor.logic";
+import {
+  botToolState,
+  botUpsertInput,
+  ownerGatewayServers,
+  type BotDraft,
+} from "./botEditor.logic";
 import { BotEditorSections } from "./BotEditorSections";
 
 function newBotDraft(initial: BotDraft): BotDraft {
@@ -154,6 +159,7 @@ export function BotEditorForm({
       ),
     ]),
   ).toSorted();
+  const gatewayServers = ownerGatewayServers(settings, selectedProject?.id ?? null);
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
@@ -378,6 +384,7 @@ export function BotEditorForm({
           projects={projects}
           selectedProject={selectedProject}
           configuredMcpNames={configuredMcpNames}
+          ownerGatewayServers={gatewayServers}
         />
       )}
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border/70 pt-5">

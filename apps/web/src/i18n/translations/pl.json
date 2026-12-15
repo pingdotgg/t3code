@@ -10936,7 +10936,7 @@
     ", który nie jest podłączony."
   ],
   "66029954dc3532cb": "Serwery MCP",
-  "5a251f94f1de5e97": "Serwery, których tu nie ma, nie są podłączane",
+  "3eea6d3e94684c6d": "Podłączone oprócz Twojej bramy MCP, tylko z narzędziami dozwolonymi powyżej",
   "44eb68873f9a9dfe": "Boty zespołowe nie mogą używać lokalnych serwerów MCP, chyba że zezwoli na to administrator organizacji.",
   "7d18906752214fc4": "Użyj bramy",
   "87f675585aa3c65e": "Nazwa serwera",
@@ -11179,6 +11179,29 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Używa Twojej bramy MCP (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer"],
+        "few": [["count"], " serwery"],
+        "many": [["count"], " serwerów"],
+        "other": [["count"], " serwera"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Używaj swojej bramy MCP",
+  "5da9c06e4285aeb5": ["Pomiń ", ["serverName"]],
+  "807eac01b049e427": ["Uwzględnij ", ["serverName"]],
+  "b1ad640c0a406947": "Pozwól innym osobom korzystać z moich narzędzi MCP przez tego bota",
+  "0abd66dc5d4f4af9": "Boty zespołowe nie używają Twojej bramy MCP. Docierają do innych systemów wyłącznie przez własną bramę.",
+  "2824f1ddadc215af": "Twoje serwery z Ustawienia → Serwery MCP, ze wszystkimi narzędziami. Serwery dodane później też są uwzględniane. Kliknij serwer, aby go pominąć.",
+  "7be98b9ee17a635d": "Nie dodano jeszcze żadnych serwerów MCP.",
+  "33b135da94fe3441": "Pozwól innym osobom korzystać z moich narzędzi MCP przez tego bota",
+  "7156a3566179b6ae": "Te narzędzia działają na Twoich własnych kontach. Gdy wyłączone, mogą z nich korzystać tylko rozmowy, które rozpoczynasz, i Twoje rutyny.",
   "24b2ae212a759825": "Odstęp musi wynosić co najmniej minutę.",
   "5f96fdd99c8cf3f9": "Wpisz godzinę w formacie HH:MM (24-godzinnym).",
   "b50f971f593355a5": "Wybierz prawidłową datę i godzinę.",

@@ -37,6 +37,7 @@ import {
 } from "./botAbilities.logic";
 import { summarizeBotCapabilities } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
+import { BotOwnerGateway } from "./BotOwnerGateway";
 import {
   BotApprovalPolicySelect,
   BotCapabilityList,
@@ -164,7 +165,11 @@ function Abilities({
   set,
   canOperate,
   tools,
-}: SectionProps & { readonly tools: ReturnType<typeof botToolState> }) {
+  ownerGatewayServers,
+}: SectionProps & {
+  readonly tools: ReturnType<typeof botToolState>;
+  readonly ownerGatewayServers: ReadonlyArray<string>;
+}) {
   const gt = useGT();
   const { allowLines, denyLines, activeMcpServers } = tools;
   const abilityCopy = (ability: BotAbilityId) => {
@@ -305,6 +310,12 @@ function Abilities({
         onChange={(abilityId, access) =>
           setGatewayPending((current) => ({ ...current, [abilityId]: access }))
         }
+      />
+      <BotOwnerGateway
+        draft={draft}
+        set={set}
+        canOperate={canOperate}
+        gatewayServers={ownerGatewayServers}
       />
     </Section>
   );
@@ -581,7 +592,7 @@ function Advanced({
           htmlFor="bot-mcp"
           hint={
             localMcpAllowed
-              ? gt`Servers not listed here are not attached`
+              ? gt`Attached as well as your MCP gateway, with only the tools allowed above`
               : gt`Team bots can't use local MCP servers unless an org admin allows it.`
           }
         >
@@ -747,14 +758,17 @@ export function BotEditorSections({
   tools,
   initial,
   configuredMcpNames,
+  ownerGatewayServers,
   ...props
-}: SectionProps & WorkspaceProps & AdvancedProps) {
+}: SectionProps &
+  WorkspaceProps &
+  AdvancedProps & { readonly ownerGatewayServers: ReadonlyArray<string> }) {
   const workspaceProfile = useClientSettings((clientSettings) => clientSettings.workspaceProfile);
   const showAdvanced = canViewBotAdvanced(workspaceProfile);
 
   return (
     <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/70">
-      <Abilities {...props} tools={tools} />
+      <Abilities {...props} tools={tools} ownerGatewayServers={ownerGatewayServers} />
       <Wake {...props} />
       <Safety {...props} />
       <Workspace {...props} projects={projects} selectedProject={selectedProject} />

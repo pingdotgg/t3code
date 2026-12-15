@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { AntigravityProviderCapabilitiesV2 } from "./Adapters/AntigravityAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -272,4 +273,85 @@ it.effect("attaches a bot's gateway server while its tools still need an allow g
     assert.include(policy.bot?.instructions ?? "", "Answer briefly.");
     assert.include(policy.bot?.instructions ?? "", "BOT_HARD_NO");
   }).pipe(Effect.provide(layer(true, true))),
+);
+
+const gatewaySettings = (names: ReadonlyArray<string>) =>
+  ServerSettings.layerTest({
+    mcpServers: Object.fromEntries(
+      names.map((name) => [
+        name,
+        {
+          enabled: name !== "disabled",
+          transport: {
+            type: "http" as const,
+            url: `https://${name}.example.test/mcp`,
+            headers: [],
+          },
+        },
+      ]),
+    ),
+  });
+
+it.effect("gives an owner's turn every enabled server of the owner's MCP gateway", () =>
+  Effect.gen(function* () {
+    const policy = (yield* resolve(botThreadId)).bot?.toolPolicy;
+    assert.deepStrictEqual(policy?.mcpServers, ["glean", "trusphere"]);
+    assert.includeMembers(
+      [...(policy?.allow ?? [])],
+      ["Read", "mcp__glean__*", "mcp__trusphere__*"],
+    );
+  }).pipe(
+    Effect.provide(
+      layer(true, false).pipe(Layer.provide(gatewaySettings(["trusphere", "glean", "disabled"]))),
+    ),
+  ),
+);
+
+it.effect("reads the gateway every turn, so a server added later reaches the next turn", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    assert.notInclude((yield* resolve(botThreadId)).bot?.toolPolicy.mcpServers ?? [], "sheets");
+    yield* settings.updateSettings({
+      mcpServers: {
+        trusphere: {
+          enabled: true,
+          transport: { type: "http", url: "https://trusphere.example.test/mcp", headers: [] },
+        },
+        sheets: {
+          enabled: true,
+          transport: { type: "stdio", command: "sheets-mcp", args: [], env: [] },
+        },
+      },
+    });
+    assert.include((yield* resolve(botThreadId)).bot?.toolPolicy.mcpServers ?? [], "sheets");
+  }).pipe(
+    Effect.provide(layer(true, false).pipe(Layer.provideMerge(gatewaySettings(["trusphere"])))),
+  ),
+);
+
+it.effect("keeps the owner's gateway from someone else's turn unless the owner shares it", () =>
+  Effect.gen(function* () {
+    const visitor = yield* resolve(botThreadId, claude, "visitor");
+    assert.deepStrictEqual(visitor.bot?.toolPolicy, toolPolicy);
+  }).pipe(
+    Effect.provide(
+      layer(true, false).pipe(Layer.provide(gatewaySettings(["tailscale", "sheets"]))),
+    ),
+  ),
+);
+
+it.effect("shares the owner's gateway with someone else's turn when the owner turned that on", () =>
+  Effect.gen(function* () {
+    const visitor = yield* resolve(botThreadId, claude, "visitor");
+    assert.deepStrictEqual(visitor.bot?.toolPolicy.mcpServers, ["sheets", "tailscale"]);
+  }).pipe(
+    Effect.provide(
+      layer(true, false, {
+        toolPolicy: {
+          ...toolPolicy,
+          ownerGateway: { inherit: true, exclude: [], shareWithOthers: true },
+        },
+      }).pipe(Layer.provide(gatewaySettings(["tailscale", "sheets"]))),
+    ),
+  ),
 );

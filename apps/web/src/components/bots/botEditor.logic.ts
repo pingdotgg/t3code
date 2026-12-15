@@ -10,7 +10,10 @@ import type {
   ModelSelection,
   ProjectId,
   RuntimeMode,
+  ServerSettings,
 } from "@t3tools/contracts";
+import { DEFAULT_BOT_OWNER_GATEWAY } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import { botLocalMcpAllowed, checkBotGlobs, DEFAULT_BOT_ALLOW_GLOBS } from "./botAbilities.logic";
 
@@ -66,6 +69,12 @@ export interface BotDraft {
   readonly allow: string;
   readonly deny: string;
   readonly mcpServers: string;
+  /** Attach the owner's MCP gateway (Settings → MCP servers), servers added later included. */
+  readonly ownerGatewayInherit: boolean;
+  /** Gateway servers the bot never gets. */
+  readonly ownerGatewayExclude: ReadonlyArray<string>;
+  /** Let turns other people start use the owner's gateway servers too. */
+  readonly ownerGatewayShare: boolean;
   readonly wakeMentions: boolean;
   readonly wakeDirectMessages: boolean;
   readonly wakeRoutines: boolean;
@@ -150,6 +159,9 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   allow: DEFAULT_BOT_ALLOW_GLOBS.join("\n"),
   deny: "",
   mcpServers: "",
+  ownerGatewayInherit: DEFAULT_BOT_OWNER_GATEWAY.inherit,
+  ownerGatewayExclude: DEFAULT_BOT_OWNER_GATEWAY.exclude,
+  ownerGatewayShare: DEFAULT_BOT_OWNER_GATEWAY.shareWithOthers,
   wakeMentions: true,
   wakeDirectMessages: true,
   wakeRoutines: true,
@@ -175,6 +187,9 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   allow: bot.toolPolicy.allow.join("\n"),
   deny: bot.toolPolicy.deny.join("\n"),
   mcpServers: bot.toolPolicy.mcpServers.join(", "),
+  ownerGatewayInherit: (bot.toolPolicy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY).inherit,
+  ownerGatewayExclude: (bot.toolPolicy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY).exclude,
+  ownerGatewayShare: (bot.toolPolicy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY).shareWithOthers,
   wakeMentions: bot.wake.mentions,
   wakeDirectMessages: bot.wake.directMessages,
   wakeRoutines: bot.wake.routines,
@@ -214,6 +229,11 @@ export function botUpsertInput(
       mcpServers: splitList(draft.mcpServers),
       allow: splitLines(draft.allow),
       deny: splitLines(draft.deny),
+      ownerGateway: {
+        inherit: draft.ownerGatewayInherit,
+        exclude: [...new Set(draft.ownerGatewayExclude)].toSorted(),
+        shareWithOthers: draft.ownerGatewayShare,
+      },
     },
     wake: {
       mentions: draft.wakeMentions,
@@ -259,3 +279,39 @@ export function botToolState(draft: BotDraft) {
       globsValid && !localMcpBlocked && (draft.gateway === null || gatewayComplete(draft.gateway)),
   };
 }
+
+/** T3's own server, which every bot already has under its own rules. */
+const T3_MCP_SERVER_NAME = "t3-code";
+
+/**
+ * The owner's MCP gateway as a bot in `projectId` would get it: every enabled server in Settings →
+ * MCP servers, the project's overrides applied, the same list the server attaches.
+ */
+export function ownerGatewayServers(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+): Array<string> {
+  return Object.entries(resolveProjectSettings(settings, projectId).settings.mcpServers)
+    .filter(([name, server]) => server.enabled && name !== T3_MCP_SERVER_NAME)
+    .map(([name]) => name)
+    .toSorted((left, right) => left.localeCompare(right));
+}
+
+/** Which gateway servers the draft's bot gets, and which it leaves out. */
+export function ownerGatewayState(draft: BotDraft, gatewayServers: ReadonlyArray<string>) {
+  const excluded = new Set(draft.ownerGatewayExclude);
+  const included = draft.ownerGatewayInherit
+    ? gatewayServers.filter((name) => !excluded.has(name))
+    : [];
+  return { included, available: draft.kind === "personal" };
+}
+
+/** Includes or excludes one gateway server. */
+export const toggleOwnerGatewayServer = (
+  draft: BotDraft,
+  name: string,
+): Pick<BotDraft, "ownerGatewayExclude"> => ({
+  ownerGatewayExclude: draft.ownerGatewayExclude.includes(name)
+    ? draft.ownerGatewayExclude.filter((entry) => entry !== name)
+    : [...draft.ownerGatewayExclude, name],
+});

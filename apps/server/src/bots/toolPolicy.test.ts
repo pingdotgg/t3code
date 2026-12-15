@@ -10,6 +10,7 @@ import {
   botToolAllowed,
   botToolHardNo,
   claudeDisallowedToolsForBot,
+  withOwnerGateway,
 } from "./toolPolicy.ts";
 
 const policy = {
@@ -151,5 +152,112 @@ describe("bot skills", () => {
     assert.isFalse(botSkillInvocationAllowed(names, { skill: "bot-skills:other" }));
     assert.isFalse(botSkillInvocationAllowed(names, { skill: "init" }));
     assert.isFalse(botSkillInvocationAllowed(names, {}));
+  });
+});
+
+describe("withOwnerGateway", () => {
+  const gatewayServers = ["mempalace", "tailscale", "sheets", "trusphere", "glean", "t3-code"];
+  const plain = { mcpServers: [], allow: ["Read"], deny: [] };
+  const owner = { kind: "personal" as const, gatewayServers, ownerTurn: true };
+
+  it("gives a default bot every gateway server, with all of its tools", () => {
+    const effective = withOwnerGateway(plain, owner);
+    assert.deepStrictEqual(effective.mcpServers, [
+      "mempalace",
+      "tailscale",
+      "sheets",
+      "trusphere",
+      "glean",
+    ]);
+    assert.isTrue(botMcpServerAllowed(effective, "trusphere"));
+    assert.isTrue(botToolAllowed(effective, "mcp__trusphere__people_get_user"));
+    assert.isTrue(botToolAllowed(effective, "mcp__glean__search"));
+    assert.deepStrictEqual(claudeDisallowedToolsForBot(effective, gatewayServers), [
+      ...claudeDisallowedToolsForBot(plain, []),
+    ]);
+  });
+
+  it("follows the gateway: a server added later is inherited too", () => {
+    const later = withOwnerGateway(plain, {
+      ...owner,
+      gatewayServers: [...gatewayServers, "jira"],
+    });
+    assert.include(later.mcpServers, "jira");
+    assert.isTrue(botToolAllowed(later, "mcp__jira__search_issues"));
+  });
+
+  it("never widens T3's own server or a reserved gateway name", () => {
+    const effective = withOwnerGateway(plain, { ...owner, reserved: ["trusphere"] });
+    assert.notInclude(effective.mcpServers, "t3-code");
+    assert.notInclude(effective.mcpServers, "trusphere");
+    assert.isFalse(botToolAllowed(effective, "mcp__t3-code__t3_thread_read"));
+    assert.isFalse(botToolAllowed(effective, "mcp__trusphere__people_get_user"));
+  });
+
+  it("keeps an explicitly denied server denied", () => {
+    const effective = withOwnerGateway(
+      { ...plain, deny: ["mcp__tailscale__*", "mcp__sheets__update_values"] },
+      owner,
+    );
+    assert.notInclude(effective.mcpServers, "tailscale");
+    assert.isFalse(botToolAllowed(effective, "mcp__tailscale__list_devices"));
+    assert.include(claudeDisallowedToolsForBot(effective, gatewayServers), "mcp__tailscale");
+    assert.include(effective.mcpServers, "sheets");
+    assert.isTrue(botToolAllowed(effective, "mcp__sheets__get_values"));
+    assert.isFalse(botToolAllowed(effective, "mcp__sheets__update_values"));
+  });
+
+  it("leaves out excluded servers, and keeps a server's explicit allow rules narrow", () => {
+    const effective = withOwnerGateway(
+      {
+        mcpServers: ["sheets"],
+        allow: ["mcp__sheets__get_values"],
+        deny: [],
+        ownerGateway: { inherit: true, exclude: ["glean"], shareWithOthers: false },
+      },
+      owner,
+    );
+    assert.notInclude(effective.mcpServers, "glean");
+    assert.isFalse(botToolAllowed(effective, "mcp__glean__search"));
+    assert.isTrue(botToolAllowed(effective, "mcp__sheets__get_values"));
+    assert.isFalse(botToolAllowed(effective, "mcp__sheets__update_values"));
+    assert.isTrue(botToolAllowed(effective, "mcp__mempalace__mempalace_search"));
+  });
+
+  it("inherits nothing when the bot opted out", () => {
+    const policy = {
+      ...plain,
+      ownerGateway: { inherit: false, exclude: [], shareWithOthers: true },
+    };
+    assert.deepStrictEqual(withOwnerGateway(policy, owner), policy);
+  });
+
+  it("gives someone else's turn none of the owner's servers unless the owner shares them", () => {
+    const stranger = { ...owner, ownerTurn: false };
+    const fenced = withOwnerGateway(plain, stranger);
+    assert.deepStrictEqual(fenced, plain);
+    assert.isFalse(botToolAllowed(fenced, "mcp__tailscale__list_devices"));
+    const shared = withOwnerGateway(
+      { ...plain, ownerGateway: { inherit: true, exclude: [], shareWithOthers: true } },
+      stranger,
+    );
+    assert.isTrue(botToolAllowed(shared, "mcp__tailscale__list_devices"));
+  });
+
+  it("gives a team bot no local servers, as before", () => {
+    assert.deepStrictEqual(withOwnerGateway(plain, { ...owner, kind: "team" }), plain);
+  });
+
+  it("keeps the never-for-bots tools and hard nos blocked", () => {
+    const effective = withOwnerGateway(plain, {
+      ...owner,
+      gatewayServers: [...gatewayServers, "gusto", "stripe"],
+    });
+    assert.isFalse(botToolAllowed(effective, "mcp__gusto__list_employees"));
+    assert.isFalse(botToolAllowed(effective, "mcp__stripe__create_payment_intent"));
+    assert.isFalse(botToolAllowed(effective, "mcp__t3-code__t3_thread_launch"));
+    assert.isFalse(botToolAllowed(effective, "mcp__t3-code__t3_mcp_server_update"));
+    assert.isFalse(botToolAllowed(effective, "Agent"));
+    assert.isTrue(botToolAllowed(effective, "mcp__stripe__list_payments"));
   });
 });

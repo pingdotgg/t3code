@@ -10009,7 +10009,7 @@
     ", que não está conectado."
   ],
   "66029954dc3532cb": "Servidores MCP",
-  "5a251f94f1de5e97": "Servidores que não estão na lista não são conectados",
+  "3eea6d3e94684c6d": "Conectados além do seu gateway MCP, só com as ferramentas permitidas acima",
   "44eb68873f9a9dfe": "Bots da equipe não podem usar servidores MCP locais, a menos que um administrador da organização permita.",
   "7d18906752214fc4": "Usar um gateway",
   "87f675585aa3c65e": "Nome do servidor",
@@ -10252,6 +10252,27 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Usa seu gateway MCP (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor"],
+        "other": [["count"], " servidores"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Usar seu gateway MCP",
+  "5da9c06e4285aeb5": ["Deixar de fora ", ["serverName"]],
+  "807eac01b049e427": ["Incluir ", ["serverName"]],
+  "b1ad640c0a406947": "Permitir que outras pessoas usem minhas ferramentas MCP por meio deste bot",
+  "0abd66dc5d4f4af9": "Bots de equipe não usam seu gateway MCP. Eles acessam outros sistemas apenas pelo próprio gateway.",
+  "2824f1ddadc215af": "Seus servidores em Configurações → Servidores MCP, com todas as ferramentas. Servidores adicionados depois também entram. Clique em um servidor para deixá-lo de fora.",
+  "7be98b9ee17a635d": "Você ainda não adicionou nenhum servidor MCP.",
+  "33b135da94fe3441": "Permitir que outras pessoas usem minhas ferramentas MCP por meio deste bot",
+  "7156a3566179b6ae": "Essas ferramentas agem com suas próprias contas. Desativado, só as conversas que você inicia e suas rotinas podem usá-las.",
   "24b2ae212a759825": "O intervalo mínimo é de 1 minuto.",
   "5f96fdd99c8cf3f9": "Insira a hora no formato HH:MM (24 horas).",
   "b50f971f593355a5": "Escolha uma data e hora válidas.",

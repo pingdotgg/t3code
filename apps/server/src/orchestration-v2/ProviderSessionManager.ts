@@ -5,6 +5,7 @@ import {
   CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
+  type BotToolPolicy,
   type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
@@ -567,6 +568,12 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      /**
+       * Each bot thread's tool policy for its current turn, as the runtime policy resolved it for
+       * that turn's asker (the owner's MCP gateway included or not). A session prepared before any
+       * turn gets the bot's stored policy, which inherits nothing.
+       */
+      const botTurnToolPolicies = new Map<ThreadId, BotToolPolicy>();
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -593,7 +600,7 @@ export const layerWithOptions = (
                   resolveBotAgentTools(
                     settings,
                     thread.projectId,
-                    bot.toolPolicy,
+                    botTurnToolPolicies.get(threadId) ?? bot.toolPolicy,
                     bot.gateway === undefined ? undefined : { name: bot.gateway.name },
                   ),
                 ),
@@ -794,6 +801,30 @@ export const layerWithOptions = (
                 botGateway.value.tokenExpired(threadId, server),
             };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
+      /**
+       * A live bot session re-reads its tools every turn: a server added to the owner's gateway
+       * since the session started reaches it, and one this turn's asker may not use leaves it.
+       */
+      const refreshBotSessionTools = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
+        mcpPrepareLock.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const live = yield* mcpSessions.read(threadId);
+            if (live === undefined) return;
+            const access = yield* agentAccessSettings(threadId);
+            if (!("bot" in access) || access.bot !== true) return;
+            yield* mcpSessions.set({
+              ...live,
+              tools: yield* routeThroughGateway(
+                threadId,
+                providerInstanceId,
+                live,
+                access.tools,
+                access.botTurnServer,
+              ),
+            });
+          }),
+        );
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -3543,6 +3574,8 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              if (input.runtimePolicy.bot === undefined) botTurnToolPolicies.delete(input.threadId);
+              else botTurnToolPolicies.set(input.threadId, input.runtimePolicy.bot.toolPolicy);
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3579,6 +3612,9 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                   providerInstanceId: existing.runtime.instanceId,
                 });
+                if (attached && input.runtimePolicy.bot !== undefined) {
+                  yield* refreshBotSessionTools(input.threadId, existing.runtime.instanceId);
+                }
                 yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
               }

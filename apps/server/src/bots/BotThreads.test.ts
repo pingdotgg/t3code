@@ -212,3 +212,39 @@ it("only an owner-started chain may change a personal bot's routines", () => {
   assert.isFalse(BotThreads.ownerStarted({ channel: "slack", id: "owner", displayName: "Owner" }));
   assert.isFalse(BotThreads.ownerStarted({ channel: "agent", id: "thread:x", displayName: "x" }));
 });
+
+it("gives the owner's MCP gateway only to turns the owner started, or the owner's routines", () => {
+  const owner = BotThreads.T3_OWNER_ASKER;
+  assert.isTrue(BotThreads.ownerGatewayTurn(owner));
+  assert.isTrue(BotThreads.ownerGatewayTurn(BotThreads.AUTOMATED_OWNER_ASKER));
+  assert.isTrue(
+    BotThreads.ownerGatewayTurn({
+      channel: "team-relay",
+      id: "p1",
+      displayName: "Owner",
+      verifiedOwnerDm: true,
+    }),
+  );
+  assert.isTrue(
+    BotThreads.ownerGatewayTurn({
+      channel: BotThreads.BOT_CHANNEL,
+      id: BotThreads.formatBotAskerId("bot:chief", 1),
+      displayName: "Chief of Staff",
+      ownerRooted: true,
+    }),
+  );
+  // A stranger over Messaging, an unmarked bot, or another channel's "owner" is someone else.
+  assert.isFalse(
+    BotThreads.ownerGatewayTurn({ channel: "team-relay", id: "p2", displayName: "Visitor" }),
+  );
+  assert.isFalse(
+    BotThreads.ownerGatewayTurn({
+      channel: BotThreads.BOT_CHANNEL,
+      id: "owner",
+      displayName: "T3 Code user",
+    }),
+  );
+  assert.isFalse(
+    BotThreads.ownerGatewayTurn({ channel: "slack", id: "owner", displayName: "Owner" }),
+  );
+});
