@@ -9,6 +9,8 @@ import {
   endThreadContextDrag,
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
+import { navigateToTarget } from "../splitView/navigateToTarget";
+import { dropSplitDrag, endSplitDrag, moveSplitDrag } from "../splitView/splitDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
@@ -92,7 +94,13 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
+import {
+  type AnyRouter,
+  type HistoryState,
+  useMatches,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -186,6 +194,7 @@ import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
+  type ThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
@@ -1075,6 +1084,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
+  const navigate = useNavigate();
+  const navigateSplitTarget = (target: ThreadRouteTarget) =>
+    void navigateToTarget(navigate, target);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1947,6 +1959,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scroll = dragScrollRef.current;
     dragScrollRef.current = null;
     endThreadContextDrag();
+    endSplitDrag();
     showFolderMoveTarget(null);
     if (started) {
       listMotionRef.current?.release(scroll && !scroll.outside ? scroll.labelHeight : 0);
@@ -2045,6 +2058,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const folderMove = contextDrag ? null : resolveFolderMove(point);
     showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
+      endSplitDrag();
       if (scroll?.outside) {
         scroll.outside = false;
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
@@ -2068,6 +2082,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
     moveThreadContextDragGhost(point, { title, count: threads.length });
+    const [only] = threads;
+    if (threads.length === 1 && only) moveSplitDrag(point, { kind: "thread", threadRef: only });
+    else endSplitDrag();
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
@@ -2083,7 +2100,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
-    dropThreadContext(point, contextDragThreads());
+    const threads = contextDragThreads();
+    const [only] = threads;
+    if (
+      threads.length === 1 &&
+      only &&
+      dropSplitDrag(
+        point,
+        { kind: "thread", threadRef: only },
+        { onNew: () => Promise.resolve(null), navigate: navigateSplitTarget },
+      )
+    ) {
+      endSplitDrag();
+      return true;
+    }
+    dropThreadContext(point, threads);
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
@@ -3601,6 +3632,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const createSplitNewThread = async () => {
+    let created: { draftId: DraftId } | null = null;
+    const record: typeof handleNewThread = async (projectRef, options) => {
+      const result = await handleNewThread(projectRef, options);
+      created = result;
+      return result;
+    };
+    const scopedProjectRef = resolveScopedNewThreadProjectRef({
+      shiftKey: false,
+      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
+    });
+    if (scopedProjectRef) await record(scopedProjectRef);
+    else {
+      await startNewThreadFromContext({
+        activeDraftThread: newThreadContext.activeDraftThread,
+        activeThread: newThreadContext.activeThread ?? undefined,
+        defaultProjectRef: newThreadContext.defaultProjectRef,
+        handleNewThread: record,
+      });
+    }
+    return created;
+  };
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3642,6 +3697,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              splitNewDrag={{ onNew: createSplitNewThread, navigate: navigateSplitTarget }}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}

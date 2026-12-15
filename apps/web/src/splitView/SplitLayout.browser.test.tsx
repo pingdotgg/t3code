@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { dropThreadContext, THREAD_CONTEXT_DROP_EVENT } from "~/components/chat/threadContextDrag";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -23,6 +24,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 import { EMPTY_LAYOUT, paneCount, type SplitLayout } from "./splitLayout";
+import { dropSplitDrag } from "./splitDrag";
 import { useSplitViewStore } from "./splitViewStore";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -311,4 +313,62 @@ it("two panes do not both handle a paste or a global shortcut", async () => {
     expect(paneElement("pane-0")?.contains(document.activeElement)).toBe(true),
   );
   expect(paneElement("pane-1")?.contains(document.activeElement)).toBe(false);
+});
+
+it("dragging a sidebar thread to a pane's right edge opens it in a new column", async () => {
+  const { app } = await openSplit({
+    threads: [...twoThreads(), threadWithHistory("thread-c", 1)],
+    layout: twoPaneLayout(),
+    route: pathOf("thread-a"),
+  });
+  await using _app = app;
+  await vi.waitFor(() => expect(editorIn("pane-1")).not.toBeNull());
+
+  // Without app CSS the panes stack, so bring the pane's middle into the viewport.
+  paneElement("pane-1")!.scrollIntoView({ block: "center" });
+  const rect = paneElement("pane-1")!.getBoundingClientRect();
+  const point = { x: rect.right - 4, y: Math.min(rect.top + rect.height / 2, innerHeight / 2) };
+  const navigate = vi.fn();
+  const item = {
+    kind: "thread",
+    threadRef: scopeThreadRef(ENVIRONMENT_ID, "thread-c" as never),
+  } as const;
+  const handled = dropSplitDrag(point, item, { onNew: () => Promise.resolve(null), navigate });
+
+  expect(handled).toBe(true);
+  expect(paneCount(useSplitViewStore.getState().layout)).toBe(3);
+  expect(navigate).toHaveBeenCalledWith(server("thread-c"));
+  await vi.waitFor(() => expect(document.querySelectorAll("[data-split-pane]")).toHaveLength(3));
+});
+
+it("dropping on a composer attaches context, no new pane", async () => {
+  const { app } = await openSplit({
+    threads: twoThreads(),
+    layout: twoPaneLayout(),
+    route: pathOf("thread-a"),
+  });
+  await using _app = app;
+  await vi.waitFor(() => expect(editorIn("pane-1")).not.toBeNull());
+
+  const composer = paneElement("pane-1")!.querySelector<HTMLElement>("[data-thread-context-drop]");
+  expect(composer).not.toBeNull();
+  const received = vi.fn();
+  composer!.scrollIntoView({ block: "center" });
+  composer!.addEventListener(THREAD_CONTEXT_DROP_EVENT, received);
+  const rect = composer!.getBoundingClientRect();
+  const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, "thread-a" as never);
+  const navigate = vi.fn();
+
+  const split = dropSplitDrag(
+    point,
+    { kind: "thread", threadRef },
+    { onNew: () => Promise.resolve(null), navigate },
+  );
+  expect(split).toBe(false);
+  expect(dropThreadContext(point, [threadRef])).toBe(true);
+
+  expect(received).toHaveBeenCalledTimes(1);
+  expect(navigate).not.toHaveBeenCalled();
+  expect(paneCount(useSplitViewStore.getState().layout)).toBe(2);
 });
