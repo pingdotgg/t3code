@@ -97,14 +97,16 @@ function foldPdfFindCharacters(text: string) {
     .replace(/[\u201c-\u201f]/g, '"');
 }
 
-// A line wrap between ideographs or kana doesn't add a word space. Only drop the
-// synthetic newline, never a space in the document itself.
+// Chinese and Japanese text has no word spaces, so a line end between ideographs or kana joins
+// them, as pdf.js's own find does. A space the document itself holds still counts.
 const CJK = /[\p{Ideographic}\u3040-\u30ff]/u;
 const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
 
 /**
- * Lowercased search text with line wraps and end-of-line hyphens folded as in
- * pdfFindIncludes. Each entry in owner maps a UTF-16 code unit back to its run.
+ * Lowercased search text with each whitespace run, line ends included, read as one space, except a
+ * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
+ * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the run it came
+ * from.
  */
 function pdfFindText(runs: readonly string[]) {
   const chars = runs.flatMap((run, index) =>
