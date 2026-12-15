@@ -132,6 +132,7 @@ describe("extractTerminalLinks", () => {
     'error: "something went wrong"',
     'error: "something went wrong."',
     "see README.md, Node.js v22 on 127.0.0.1:3000",
+    "  notes.txt 3:10  saved",
     "README.md(42,7): see details",
     "main.cs(42,7): error CS1002: expected semicolon",
     "Connecting to api.example.com:443...",
@@ -611,6 +612,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
+    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13:10"],
+    ["  _mix.sass 1:19  m()", "_mix.sass", "1:19"],
   ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
