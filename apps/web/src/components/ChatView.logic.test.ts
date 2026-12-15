@@ -17,6 +17,7 @@ import {
   deriveThreadPendingBackgroundTasks,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
+  reconcileMountedTerminalThreadIds,
 } from "./ChatView.logic";
 import {
   deriveProactiveSubagentsKey,
@@ -1188,5 +1189,19 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("reconcileMountedTerminalThreadIds", () => {
+  it("keeps no hidden thread's drawer when none may stay mounted", () => {
+    expect(
+      reconcileMountedTerminalThreadIds({
+        currentThreadIds: ["a", "b"],
+        openThreadIds: ["a", "b", "c"],
+        activeThreadId: "c",
+        activeThreadTerminalOpen: true,
+        maxHiddenThreadCount: 0,
+      }),
+    ).toEqual(["c"]);
   });
 });

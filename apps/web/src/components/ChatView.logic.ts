@@ -652,7 +652,7 @@ export function reconcileMountedTerminalThreadIds(input: {
   );
   const nextThreadIds =
     hiddenThreadIds.length > maxHiddenThreadCount
-      ? hiddenThreadIds.slice(-maxHiddenThreadCount)
+      ? hiddenThreadIds.slice(hiddenThreadIds.length - maxHiddenThreadCount)
       : hiddenThreadIds;
 
   if (

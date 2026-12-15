@@ -12,7 +12,12 @@ import { AppRoot } from "~/AppRoot";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { isMacPlatform } from "~/lib/utils";
+import {
+  selectThreadPanelOpen,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   flattenSplitPanes,
@@ -117,6 +122,78 @@ it("shows a second thread beside the main one, keeps typing in its column, and s
   await expect.element(mainEditor).not.toBeInTheDocument();
   await expect.element(sideEditor).toBeVisible();
   expect(useSplitViewStore.getState().columns).toHaveLength(1);
+});
+
+it("gives a thread in a split pane its own details card, terminal and right panel", async () => {
+  await page.viewport(2200, 900);
+  using _environment = installFakeEnvironment([main, side]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  resetSplitViewStoreForTests();
+  useSplitViewStore.getState().syncFromRoute({
+    kind: "thread",
+    environmentId: ENVIRONMENT_ID,
+    threadId: main.id,
+  });
+  useSplitViewStore.getState().openBeside({
+    kind: "thread",
+    environmentId: ENVIRONMENT_ID,
+    threadId: side.id,
+  });
+  useSplitViewStore.getState().focusPane(useSplitViewStore.getState().columns[0]!.panes[0]!.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const sideRef = scopeThreadRef(ENVIRONMENT_ID, side.id);
+  const rightPanelOpen = (ref: typeof mainRef) =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
+  // A narrow pane shows the details card as a popover instead of beside the chat.
+  const details = (ref: typeof mainRef) =>
+    (["inline", "popover"] as const).map((presentation) =>
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        ref,
+        presentation,
+      ),
+    );
+
+  const sideEditor = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
+  await expect.element(sideEditor).toBeVisible();
+  const sidePane = screen.container.querySelectorAll<HTMLElement>("[data-workspace-pane]")[1]!;
+  expect(sidePane.contains(sideEditor.element())).toBe(true);
+  const inSidePane = (name: string) =>
+    expect.poll(() => sidePane.querySelector(`[aria-label="${name}"]`)).not.toBeNull();
+  await inSidePane("Toggle thread details panel");
+  await inSidePane("Toggle terminal drawer");
+  await inSidePane("Toggle right panel");
+
+  // Each control acts on its own pane's thread only.
+  const sideDetailsBefore = details(sideRef);
+  const mainDetailsBefore = details(mainRef);
+  await userEvent.click(
+    sidePane.querySelector<HTMLElement>('[aria-label="Toggle thread details panel"]')!,
+  );
+  await expect.poll(() => details(sideRef)).not.toEqual(sideDetailsBefore);
+  expect(details(mainRef)).toEqual(mainDetailsBefore);
+  await userEvent.keyboard("{Escape}");
+
+  await userEvent.click(sidePane.querySelector<HTMLElement>('[aria-label="Toggle right panel"]')!);
+  await expect.poll(() => rightPanelOpen(sideRef)).toBe(true);
+  expect(rightPanelOpen(mainRef)).toBe(false);
+  await expect.poll(() => sidePane.querySelector("[data-right-panel-tabbar]")).not.toBeNull();
+
+  // The panel shortcut acts on the focused pane.
+  await userEvent.click(sideEditor);
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Alt>}b{/Alt}{/${mod}}`);
+  await expect.poll(() => rightPanelOpen(sideRef)).toBe(false);
+  expect(rightPanelOpen(mainRef)).toBe(false);
 });
 
 /**

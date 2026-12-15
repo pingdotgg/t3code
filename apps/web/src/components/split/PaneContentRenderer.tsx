@@ -1,34 +1,16 @@
 import { ExtensionRouteView } from "../../extensions/ExtensionRouteView";
-import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { teamRelayConversationKey } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
 import { lazy, Suspense } from "react";
 
-import { ComposerHandleContext } from "../../composerHandleContext";
-import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { useQuietThreadShell } from "../../state/entities";
-import { environmentUnreachableAtom } from "../../state/presentation";
-import { useEnvironmentShellStatus } from "../../state/shell";
-import { environmentThreadShells, useEnvironmentThread } from "../../state/threads";
-import {
-  isThreadRouteSnapshotAuthoritative,
-  resolveThreadRouteRenderState,
-} from "../../threadRoutes";
 import { BotComputerPage } from "../bots/BotComputerTab";
 import { BotHubPage } from "../bots/BotHubPage";
 import { BotCreatePage } from "../bots/BotsWorkspace";
-import ChatView from "../ChatView";
-import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { CommsEmbeddedHost, OrgBotsPage } from "../comms/CommsPage";
 import { CommsBotsTab, CommsComplianceTab, CommsOrgTab, CommsPeopleTab } from "../comms/CommsTabs";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { TeamRelayChat } from "../teamRelay/TeamRelayChatPage";
-import { ThreadRouteView, useOpenThreadFamily } from "../ThreadRouteView";
-import { Button } from "../ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+import { ThreadRouteView } from "../ThreadRouteView";
 import { Skeleton } from "../ui/skeleton";
 import { EmbeddedSettingsPane } from "./EmbeddedSettingsPane";
 import type { PaneTarget } from "./paneTargets";
@@ -43,122 +25,6 @@ const UsagePage = lazy(() => import("../usage/UsagePage").then((m) => ({ default
 const WorkflowsPage = lazy(() =>
   import("../workflows/WorkflowsPage").then((m) => ({ default: m.WorkflowsPage })),
 );
-
-function SecondaryThreadPaneBody({
-  target,
-  onPromoteToPrimary,
-  onGoBack,
-  canGoBack,
-  onClose,
-}: {
-  readonly target: Extract<PaneTarget, { kind: "thread" }>;
-  readonly onPromoteToPrimary: () => void;
-  readonly onGoBack: () => void;
-  readonly canGoBack: boolean;
-  readonly onClose: () => void;
-}) {
-  const gt = useGT();
-  const threadRef = scopeThreadRef(target.environmentId, target.threadId);
-  const shell = useQuietThreadShell(threadRef);
-  const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
-    useEnvironmentShellStatus(threadRef.environmentId),
-  );
-  const unreachable = useAtomValue(environmentUnreachableAtom(threadRef.environmentId));
-  const unlistedDetail = useEnvironmentThread(
-    shell === null ? threadRef.environmentId : null,
-    shell === null ? threadRef.threadId : null,
-  );
-  useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const renderState = resolveThreadRouteRenderState({
-    bootstrapComplete,
-    serverThreadExists: shell !== null,
-    serverThreadDeleted: shell?.deletedAt != null,
-    unlistedThreadDetail: unlistedDetail,
-    draftThreadExists: false,
-    environmentUnreachable: unreachable,
-  });
-  const hidden = hiddenKeys.has(threadKey(threadRef));
-
-  if (renderState === "unreachable") {
-    return (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyTitle>
-            <T>Environment offline</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>This thread is on an environment this app is not connected to.</T>
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button render={<Link to="/settings/connections" />} size="sm">
-              {gt`Choose environment`}
-            </Button>
-            <Button size="sm" variant="outline" onClick={onClose}>
-              <T>Close pane</T>
-            </Button>
-          </div>
-        </EmptyContent>
-      </Empty>
-    );
-  }
-
-  if (renderState === "missing" || hidden) {
-    return (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyTitle>
-            <T>Thread unavailable</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>This thread is no longer available.</T>
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <div className="flex items-center gap-2">
-            {canGoBack ? (
-              <Button size="sm" variant="outline" onClick={onGoBack}>
-                <T>Back</T>
-              </Button>
-            ) : null}
-            <Button size="sm" variant="outline" onClick={onClose}>
-              <T>Close pane</T>
-            </Button>
-          </div>
-        </EmptyContent>
-      </Empty>
-    );
-  }
-
-  if (renderState === "loading" && shell === null) {
-    return (
-      <p className="p-4 text-sm text-muted-foreground" role="status">
-        {gt`Loading the thread…`}
-      </p>
-    );
-  }
-
-  const panel: SideChatParentPanel = {
-    hostRef: threadRef,
-    openToolDiff: onPromoteToPrimary,
-    runShellCommand: onPromoteToPrimary,
-  };
-
-  return (
-    <BackgroundThreadContext value>
-      <ComposerHandleContext value={null}>
-        <ChatView
-          environmentId={threadRef.environmentId}
-          threadId={threadRef.threadId}
-          routeKind="server"
-          embedded={panel}
-        />
-      </ComposerHandleContext>
-    </BackgroundThreadContext>
-  );
-}
 
 function PaneLoadingFallback() {
   return (
@@ -175,21 +41,17 @@ function PaneLoadingFallback() {
  */
 export function PaneContentRenderer({
   target,
-  isPrimaryCodePane,
   isSplit,
   background,
   onNavigateInPane,
-  onPromoteToPrimary,
   onGoBack,
   canGoBack,
   onClose,
 }: {
   readonly target: PaneTarget;
-  readonly isPrimaryCodePane: boolean;
   readonly isSplit: boolean;
   readonly background: boolean;
   readonly onNavigateInPane: (next: PaneTarget) => void;
-  readonly onPromoteToPrimary: () => void;
   readonly onGoBack: () => void;
   readonly canGoBack: boolean;
   readonly onClose: () => void;
@@ -197,29 +59,18 @@ export function PaneContentRenderer({
   const fallbackRelayEnvId = useTeamRelayChatEnvironmentId();
 
   switch (target.kind) {
-    case "thread": {
-      if (isPrimaryCodePane) {
-        return (
-          <ThreadRouteView
-            target={{
-              kind: "server",
-              threadRef: scopeThreadRef(target.environmentId, target.threadId),
-            }}
-            background={background}
-            hosted
-          />
-        );
-      }
+    // Every thread pane is a full thread view, so its details card and panels stay a click away.
+    case "thread":
       return (
-        <SecondaryThreadPaneBody
-          target={target}
-          onPromoteToPrimary={onPromoteToPrimary}
-          onGoBack={onGoBack}
-          canGoBack={canGoBack}
-          onClose={onClose}
+        <ThreadRouteView
+          target={{
+            kind: "server",
+            threadRef: scopeThreadRef(target.environmentId, target.threadId),
+          }}
+          background={background}
+          hosted
         />
       );
-    }
 
     case "draft":
       return (

@@ -23,6 +23,8 @@ import {
 interface ChatTerminalDrawersProps {
   readonly activeThreadKey: string | null;
   readonly activeTerminalOpen: boolean;
+  /** Another split pane may show those threads, and one terminal must not mount twice. */
+  readonly keepHiddenThreads: boolean;
   readonly composerHeight: number;
   readonly launchContext: PersistentTerminalLaunchContext | null;
   readonly splitShortcutLabel: string | undefined;
@@ -73,7 +75,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     openThreadIds: existingOpenTerminalThreadKeys,
     activeThreadId: activeThreadKey,
     activeThreadTerminalOpen: activeTerminalDrawerPresence.present,
-    maxHiddenThreadCount: MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
+    maxHiddenThreadCount: props.keepHiddenThreads ? MAX_HIDDEN_MOUNTED_TERMINAL_THREADS : 0,
   });
   if (
     reconciledMountedTerminalThreadKeys.length !== mountedTerminalThreadKeys.length ||
