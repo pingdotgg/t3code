@@ -35,6 +35,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { McpClientAuthenticator } from "../mcp/McpClientAuthenticator.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -175,8 +176,8 @@ const serve = Effect.gen(function* () {
       Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
       Layer.provide(
         Layer.succeed(
-          McpHttpServer.McpClientAuthenticator,
-          McpHttpServer.McpClientAuthenticator.of({
+          McpClientAuthenticator,
+          McpClientAuthenticator.of({
             authenticate: (request) => {
               const token = parseBearerToken(request);
               return Effect.succeed(

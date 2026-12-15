@@ -62,6 +62,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import { McpClientAuthenticator } from "./McpClientAuthenticator.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -1018,7 +1019,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.succeedContext(registryContext)),
         Layer.provide(
-          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+          Layer.succeed(McpClientAuthenticator, {
             authenticate: (request) =>
               Effect.succeed(
                 request.headers.authorization === `Bearer ${clientToken}` ? clientScope : undefined,
@@ -1257,7 +1258,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
         Layer.provide(layerSessionRegistry),
         // Signs in the way an OAuth client such as a hosted ChatGPT app does.
         Layer.provide(
-          Layer.succeed(McpHttpServer.McpClientAuthenticator)({
+          Layer.succeed(McpClientAuthenticator)({
             authenticate: (request) =>
               Effect.succeed(
                 request.headers.authorization === `Bearer ${token}` ? scope : undefined,
@@ -1374,7 +1375,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         ),
         Layer.provide(Layer.succeedContext(registryContext)),
         Layer.provide(
-          Layer.succeed(McpHttpServer.McpClientAuthenticator)({
+          Layer.succeed(McpClientAuthenticator)({
             authenticate: (request) =>
               Effect.succeed(
                 request.headers.authorization === "Bearer cliToken" ? cliScope : undefined,
@@ -1663,7 +1664,7 @@ it.effect(
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
           Layer.provide(layerSessionRegistry),
           Layer.provide(
-            Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            Layer.succeed(McpClientAuthenticator, {
               authenticate: (request) =>
                 Effect.succeed(
                   request.headers.authorization === `Bearer ${clientToken}`
