@@ -19,6 +19,25 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE INDEX artifacts_series ON artifacts (thread_id, kind, series) WHERE series IS NOT NULL
   `;
+  // Step 3 joined those by their names. They part, and what is left goes by when it was made.
+  yield* sql`
+    DELETE FROM artifact_versions
+    WHERE number IN (SELECT number FROM artifacts WHERE series IS NULL)
+  `;
+  yield* sql`
+    DELETE FROM artifact_versions
+    WHERE first IN (SELECT first FROM artifact_versions GROUP BY first HAVING COUNT(*) = 1)
+  `;
+  yield* sql`
+    UPDATE artifact_versions SET version = (
+      SELECT COUNT(*)
+      FROM artifact_versions w
+      JOIN artifacts b ON b.number = w.number
+      JOIN artifacts a ON a.number = artifact_versions.number
+      WHERE w.first = artifact_versions.first
+        AND (b.made_at < a.made_at OR (b.made_at = a.made_at AND b.number <= a.number))
+    )
+  `;
 
   // A page reflows at another width, so a pin on it says the width it was placed at.
   yield* sql`ALTER TABLE artifact_comments ADD COLUMN spot_width INTEGER`;

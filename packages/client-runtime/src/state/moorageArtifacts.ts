@@ -19,11 +19,12 @@ import {
 
 /** The changes so far: the lists' revision, and when each single artifact last changed alone. */
 interface Seen {
+  /** Which subscription saw them: a change of one artifact made while away is not sent again. */
+  readonly subscription: number;
   readonly revision: number;
   readonly count: number;
   readonly artifacts: ReadonlyMap<number, number>;
 }
-const NOTHING_SEEN: Seen = { revision: 0, count: 0, artifacts: new Map() };
 
 /**
  * The artifacts an environment keeps. Use them only where the environment's
@@ -32,6 +33,7 @@ const NOTHING_SEEN: Seen = { revision: 0, count: 0, artifacts: new Map() };
 export function createMoorageArtifactsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  let subscriptions = 0;
   // Folded, so that no change of one artifact is lost when several arrive at once.
   const changes = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:moorage-artifacts:changes",
@@ -39,12 +41,17 @@ export function createMoorageArtifactsEnvironmentAtoms<R, E>(
     transform: (stream) =>
       stream.pipe(
         Stream.scan(
-          (): Seen => NOTHING_SEEN,
+          (): Seen => ({
+            subscription: ++subscriptions,
+            revision: 0,
+            count: 0,
+            artifacts: new Map(),
+          }),
           (seen, change): Seen => {
             const count = seen.count + 1;
             const artifacts = new Map(seen.artifacts);
             for (const number of change.artifacts ?? []) artifacts.set(number, count);
-            return { revision: change.revision, count, artifacts };
+            return { ...seen, revision: change.revision, count, artifacts };
           },
         ),
         Stream.drop(1),
@@ -62,11 +69,15 @@ export function createMoorageArtifactsEnvironmentAtoms<R, E>(
   const changedRevision = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => seenOf(environmentId, get, (seen) => seen.revision)),
   );
-  /** Moves when the lists change, or when this artifact alone did. */
+  /** Moves when the lists change, when this artifact alone did, and on subscribing again. */
   const changedArtifact = Atom.family((key: string) => {
     const [environmentId, number] = JSON.parse(key) as [EnvironmentId, number];
     return Atom.make((get) =>
-      seenOf(environmentId, get, (seen) => `${seen.revision}:${seen.artifacts.get(number) ?? 0}`),
+      seenOf(
+        environmentId,
+        get,
+        (seen) => `${seen.subscription}:${seen.revision}:${seen.artifacts.get(number) ?? 0}`,
+      ),
     );
   });
 

@@ -344,7 +344,10 @@ const make: Effect.Effect<
           `;
           return {
             value,
-            change: { revision: yield* listRevision, artifacts: rows.map((row) => row.value) },
+            change: {
+              revision: yield* listRevision,
+              artifacts: rows.map((row) => row.value).toSorted((a, b) => a - b),
+            },
           };
         }),
       )
