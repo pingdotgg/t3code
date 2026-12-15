@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
@@ -1415,7 +1416,7 @@ export const make = Effect.gen(function* () {
         SELECT thread_id, environment_id FROM workflow_steps
         WHERE run_id = ${runId} AND thread_id IS NOT NULL
         ORDER BY started_at DESC, rowid DESC LIMIT 1
-      `.pipe(Effect.orDie);
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
       const row = rows[0];
       return row === undefined
         ? null
