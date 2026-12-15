@@ -330,6 +330,7 @@ function McpServerRows({
   const { targets } = useSettingsScope();
   const projectServers = projectMcpServers(
     targets.filter((target) => target.environmentId === environmentId && target.projectId !== null),
+    configs,
   );
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),

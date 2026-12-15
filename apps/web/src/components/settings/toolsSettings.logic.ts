@@ -8,6 +8,7 @@ import {
   type McpServerTransport,
 } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
+import * as Equal from "effect/Equal";
 
 import type { ScopedSettingsTarget } from "./scopedSettings";
 
@@ -57,6 +58,7 @@ export interface ProjectMcpServer {
 /** The gateway reports environment sign-ins. Only scoped settings know what each checkout gets. */
 export function projectMcpServers(
   targets: readonly Pick<ScopedSettingsTarget, "settings" | "projectId">[],
+  environment: Readonly<Record<string, McpServerConfig>>,
 ): ReadonlyMap<string, ProjectMcpServer> {
   const names = new Set(targets.flatMap(({ settings }) => Object.keys(settings.mcpServers)));
   const servers = new Map<string, ProjectMcpServer>();
@@ -67,6 +69,11 @@ export function projectMcpServers(
         projectId === null ? undefined : settings.projectSettingsOverrides[projectId]?.mcpServers;
       return entries && Object.hasOwn(entries, name) ? entries[name] : undefined;
     });
+    const environmentTransport = configOf(environment, name)?.transport;
+    const replaced = overrides.map(
+      (entry) =>
+        entry?.transport !== undefined && !Equal.equals(entry.transport, environmentTransport),
+    );
     const first = configs[0];
     const summaries = new Set(
       configs.map((config) => config && mcpServerTransportSummary(config.transport)),
@@ -81,9 +88,9 @@ export function projectMcpServers(
         : overrides.some(Boolean)
           ? "mixed"
           : "environment",
-      projectTransport: overrides.some((entry) => entry?.transport !== undefined),
+      projectTransport: replaced.some(Boolean),
       usesEnvironmentTransport: configs.some(
-        (config, index) => config?.enabled && overrides[index]?.transport === undefined,
+        (config, index) => config?.enabled && !replaced[index],
       ),
       summary: first && summaries.size === 1 ? mcpServerTransportSummary(first.transport) : null,
       command: first?.transport.type === "stdio",

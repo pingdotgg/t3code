@@ -51,16 +51,23 @@ describe("projectMcpServers", () => {
     mcpServers: { notes: { enabled: false, transport }, files: saved },
     projectSettingsOverrides: {
       [one]: { mcpServers: { notes: { enabled: true } } },
-      [two]: { mcpServers: { notes: { enabled: true, transport: local } } },
+      [two]: {
+        mcpServers: {
+          notes: { enabled: true, transport: local },
+          files: { enabled: true, transport: { ...transport, headers: [] } },
+        },
+      },
     },
   };
   const target = (projectId: ProjectId) => ({
     projectId,
     settings: resolveProjectSettings(settings, projectId).settings,
   });
+  const serversFor = (...projects: ProjectId[]) =>
+    projectMcpServers(projects.map(target), settings.mcpServers);
 
   it("shows the project's own state, not the environment's", () => {
-    const servers = projectMcpServers([target(one)]);
+    const servers = serversFor(one);
     expect(servers.get("notes")).toMatchObject({
       enabled: true,
       source: "project",
@@ -68,17 +75,22 @@ describe("projectMcpServers", () => {
       usesEnvironmentTransport: true,
     });
     expect(servers.get("files")).toMatchObject({ enabled: true, source: "environment" });
+    expect(serversFor(two).get("files")).toMatchObject({
+      source: "project",
+      projectTransport: false,
+      usesEnvironmentTransport: true,
+    });
   });
 
   it("keeps the environment address in use while one checkout replaces it", () => {
-    expect(projectMcpServers([target(one), target(two)]).get("notes")).toMatchObject({
+    expect(serversFor(one, two).get("notes")).toMatchObject({
       enabled: true,
       source: "project",
       projectTransport: true,
       usesEnvironmentTransport: true,
       summary: null,
     });
-    expect(projectMcpServers([target(two)]).get("notes")).toMatchObject({
+    expect(serversFor(two).get("notes")).toMatchObject({
       projectTransport: true,
       usesEnvironmentTransport: false,
     });
@@ -88,11 +100,7 @@ describe("projectMcpServers", () => {
       signIn: "unreachable",
     } as const;
     const noteFor = (...projects: ProjectId[]) =>
-      projectMcpServerNote(
-        unreachable,
-        undefined,
-        projectMcpServers(projects.map(target)).get("notes"),
-      );
+      projectMcpServerNote(unreachable, undefined, serversFor(...projects).get("notes"));
     expect(noteFor(one, two)).toMatchObject({ kind: "unreachable" });
     expect(noteFor(two)).toBeNull();
   });
