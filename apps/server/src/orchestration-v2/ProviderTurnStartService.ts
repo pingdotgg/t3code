@@ -1382,7 +1382,7 @@ export const layer: Layer.Layer<
               });
               return;
             }
-            yield* startWithWorkspaceLease({ ...input, launchSlot: undefined });
+            yield* startWithWorkspaceLease(input);
           }),
         };
       }
@@ -3484,6 +3484,7 @@ export const layer: Layer.Layer<
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
                 run.activeAttemptId,
                 input.launchSlot,
+                run.modelSelection.model,
               );
             }
           }
@@ -3516,7 +3517,9 @@ export const layer: Layer.Layer<
                   : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
               );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
-            yield* providerTurn.worktreeSetup;
+            // Close the admission scope before setup. The resumed start must
+            // honor any new pressure that arrived while the script ran.
+            return providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.
@@ -3534,6 +3537,7 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.flatMap((setup) => setup ?? Effect.void),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>

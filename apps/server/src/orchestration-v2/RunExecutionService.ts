@@ -2035,6 +2035,9 @@ export const layer: Layer.Layer<
                   input.run.providerInstanceId,
                   stored.payload,
                   "rateLimited" in event && event.rateLimited === true,
+                  "modelCooldown" in event && event.modelCooldown
+                    ? { ...event.modelCooldown, model: input.run.modelSelection.model }
+                    : undefined,
                 );
               }
             }

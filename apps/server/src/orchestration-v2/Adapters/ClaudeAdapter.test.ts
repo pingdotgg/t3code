@@ -5671,6 +5671,17 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         row.seconds > 0 || row.proxy ? "usage_limit" : "provider_error",
       );
       if (row.seconds > 0) {
+        if (row.proxy) {
+          assert.equal(terminal.modelCooldown?.resetAt, terminal.failure.resetAt);
+          assert.equal(
+            terminal.modelCooldown?.accountResetAt,
+            row.sdkResetSeconds
+              ? DateTime.formatIso(
+                  DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.sdkResetSeconds * 1000),
+                )
+              : null,
+          );
+        }
         assert.equal(
           terminal.failure.resetAt,
           DateTime.formatIso(
