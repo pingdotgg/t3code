@@ -49,6 +49,19 @@ for (const extension of [
   setCustomExtension(extension, "xml");
 }
 
+// Variants of formats Highlights lexes, which Pierre maps to no language.
+for (const extension of ["geojson", "topojson", "webmanifest", "har"]) {
+  setCustomExtension(extension, "json");
+}
+setCustomExtension("ndjson", "jsonl");
+setCustomExtension("psql", "sql");
+setCustomExtension("pgsql", "sql");
+setCustomExtension("sbt", "scala");
+setCustomExtension("wast", "wasm");
+setCustomExtension("tscn", "gdresource");
+setCustomExtension("c3", "c3");
+setCustomExtension("c3i", "c3");
+
 // Extensions are matched case-sensitively, so MAIN.PY or DATA.JSON would show as plain text.
 const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap() };
 for (const [extension, language] of Object.entries(knownExtensions)) {
