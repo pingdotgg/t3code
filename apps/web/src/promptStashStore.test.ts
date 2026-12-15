@@ -165,10 +165,18 @@ describe("promptStashStore", () => {
         "other-tab",
       ]);
 
+      vi.resetModules();
+      const { usePromptStashStore: liveTab } = await import("./promptStashStore");
+      const observed = () =>
+        liveTab.getState().entries.find((entry) => entry.id === "encoding-image");
       thisTab.usePromptStashStore.getState().stashEntry({
         ...makeEntry({ id: "encoding-image" }),
         pendingImageCount: 1,
       });
+      // A tab that was already open must wait for the image, then adopt the finished entry.
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      expect(observed()?.pendingImageCount).toBe(1);
+
       vi.resetModules();
       const secondTab = await import("./promptStashStore");
       const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
@@ -187,6 +195,9 @@ describe("promptStashStore", () => {
           (entry: PromptStashEntry) => entry.id === "encoding-image",
         )?.attachments,
       ).toEqual(finalized);
+
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      expect(observed()).toMatchObject({ pendingImageCount: 0, attachments: finalized });
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

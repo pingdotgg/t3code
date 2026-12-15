@@ -95,6 +95,9 @@ function resolveBaseStorage(): { storage: StateStorage; durable: boolean } {
 
 const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStorage();
 
+// A pending count can come from another tab. Only keep our own in-flight
+// entries over storage updates so other tabs can pick up the finished images.
+const locallyEncodingEntries = new WeakSet<PromptStashEntry>();
 const unpersistedFinalizedEntryIds = new Set<string>();
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
@@ -152,13 +155,13 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
     const local = memoryById.get(entry.id);
     if (
       local &&
-      (local.pendingImageCount ||
+      (locallyEncodingEntries.has(local) ||
         entry.pendingImageCount ||
         unpersistedFinalizedEntryIds.has(entry.id))
     ) {
       return local;
     }
-    return clearOrphanedPendingImages(entry);
+    return entry;
   });
 }
 
@@ -200,6 +203,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!written) {
       return { full: false, written: false, durable: false };
     }
+    if (entry.pendingImageCount) locallyEncodingEntries.add(entry);
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
   },
