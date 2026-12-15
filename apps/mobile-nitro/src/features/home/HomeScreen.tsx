@@ -4,17 +4,21 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
-  getThreadListV2OrderedSection,
+  buildThreadListItems,
+  buildThreadListRowItems,
+  getThreadListOrderedSection,
+  resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingsEqual,
   threadListInboxReturns,
-  threadListV2LayoutTime,
+  threadListLayoutTime,
   type ProjectFolderDot,
-  type ThreadListV2ProjectFolders,
-  type ThreadListV2ThreadListItem,
+  type ThreadListGroupHeading,
+  type ThreadListProjectFolders,
+  type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
+import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
@@ -99,6 +103,11 @@ import {
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
@@ -160,6 +169,7 @@ import {
   SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
+  ThreadGroupHeader,
 } from "./ThreadListParts.tsx";
 import {
   rememberActiveThreadSearch,
@@ -189,8 +199,15 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
+  group: {
+    readonly heading: ThreadListGroupHeading;
+    readonly sharedWakeLabelText: string | undefined;
+    readonly canEdit: boolean;
+    readonly sidebarPane: boolean;
+    readonly onToggle: () => void;
+  };
   thread: ThreadRowData;
-  threadFolder: ThreadRowData;
+  threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
     readonly task: PendingTask;
@@ -224,6 +241,7 @@ type Rows = {
   };
   showMore: {
     readonly hiddenCount: number;
+    readonly state: "loading" | "failed" | undefined;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
@@ -239,8 +257,9 @@ const SHELF_PREFERENCE = {
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
+  group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
-  threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
+  threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
@@ -269,6 +288,7 @@ const chatRenderers: ListRenderers<Rows> = {
   showMore: ({ item }) => (
     <ShowMoreRow
       hiddenCount={item.data.hiddenCount}
+      state={item.data.state}
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
     />
@@ -307,12 +327,12 @@ function measureChatRows(
     return ({ item, index }: { item: ListItem<Rows, K>; index: number }) => (
       <View
         ref={(view) => {
-          if (view === null) {
-            views.delete(item.key);
-          } else {
-            views.set(item.key, view);
-            schedule();
-          }
+          if (view === null) return;
+          views.set(item.key, view);
+          schedule();
+          return () => {
+            if (views.get(item.key) === view) views.delete(item.key);
+          };
         }}
       >
         {chatRenderers[type]({ item, index })}
@@ -322,8 +342,9 @@ function measureChatRows(
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
     chips: measured("chips"),
+    group: measured("group"),
     thread: measured("thread"),
-    threadFolder: measured("threadFolder"),
+    threadGroup: measured("threadGroup"),
     threadSlim: measured("threadSlim"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
@@ -346,11 +367,23 @@ function measureChatRows(
 const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowData }) =>
   threadRowsEqual(left.data, right.data);
 
+function threadRowCellType(
+  item: ThreadListThreadRow["item"],
+): "thread" | "threadGroup" | "threadSlim" {
+  if (item.outline !== undefined) return "threadGroup";
+  return item.variant === "slim" ? "threadSlim" : "thread";
+}
+
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
+  group: (left, right) =>
+    threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
+    left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
+    left.data.canEdit === right.data.canEdit &&
+    left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
-  threadFolder: sameThreadRow,
+  threadGroup: sameThreadRow,
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
@@ -378,6 +411,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
@@ -766,7 +800,7 @@ function ChatsContent() {
   }
 
   const now = useThreadListNow(threads);
-  const layoutTime = threadListV2LayoutTime({ threads, now, searchQuery: query });
+  const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
@@ -786,7 +820,7 @@ function ChatsContent() {
         groups: toProjectFolderGroups(scopes, projectScope !== null),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
-      } satisfies ThreadListV2ProjectFolders,
+      } satisfies ThreadListProjectFolders,
     };
   }, [
     boringSidebarEnabled,
@@ -823,7 +857,7 @@ function ChatsContent() {
           reorderableEnvironmentIds:
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
-          ordered: getThreadListV2OrderedSection({
+          ordered: getThreadListOrderedSection({
             threads,
             section,
             pendingOrder,
@@ -848,10 +882,47 @@ function ChatsContent() {
     threadListWorkingShelfExpanded: workingShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
+    threadListToggledGroups,
   } = preferences;
+  const toggledGroupKeys = useMemo(
+    () => new Set(threadListToggledGroups),
+    [threadListToggledGroups],
+  );
+  // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
+  const olderSettledScopes = useMemo(
+    () =>
+      resolveOlderSettledScopes({
+        environmentIds:
+          environmentFilter === "all" ? [...settlementEnvironmentIds] : [environmentFilter],
+        projectRefs,
+      }),
+    [environmentFilter, projectRefs, settlementEnvironmentIds],
+  );
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: olderSettledScopes,
+    expanded: settledShelfExpanded,
+    // A search lists only matches, so the shelf would page forever; loaded pages stay.
+    visibleCount: searchQuery.length === 0 ? settledVisibleCount : 0,
+  });
+  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  const unloadedSettledCount = useMemo(
+    () =>
+      countUnloadedSettled(
+        threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            olderSettledScopes.some(
+              (scope) =>
+                scope.environmentId === thread.environmentId &&
+                (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+            ),
+        ),
+      ),
+    [countUnloadedSettled, threads, olderSettledScopes],
+  );
   const layout = useMemo(
     () =>
-      buildThreadListV2Items({
+      buildThreadListItems({
         pendingOrder,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
@@ -874,6 +945,9 @@ function ChatsContent() {
         snoozedShelfExpanded,
         settledShelfExpanded,
         selectedThreadKey,
+        toggledGroupKeys,
+        isListedSettled,
+        unloadedSettledCount,
       }),
     [
       pendingOrder,
@@ -895,7 +969,14 @@ function ChatsContent() {
       inbox,
       snoozedShelfExpanded,
       settledShelfExpanded,
+      toggledGroupKeys,
+      isListedSettled,
+      unloadedSettledCount,
     ],
+  );
+  const olderSettledFailed = useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    layout.listedSettledThreads,
   );
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
@@ -914,7 +995,7 @@ function ChatsContent() {
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(
     () =>
-      buildThreadListV2ListItems({
+      buildThreadListRowItems({
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
@@ -930,6 +1011,7 @@ function ChatsContent() {
         snoozeLabelNow,
         snoozeEnvironmentIds,
         moveAvailability,
+        groupHeadings: layout.groupHeadings,
         resolve: m,
       }),
     [
@@ -946,7 +1028,7 @@ function ChatsContent() {
   );
 
   const visibleThreads = useMemo(
-    () => items.flatMap((item) => (item.type === "v2-thread" ? [item.item.thread] : [])),
+    () => items.flatMap((item) => (item.type === "list-thread" ? [item.item.thread] : [])),
     [items],
   );
   const visibleKeys = useMemo(() => visibleThreads.map(threadSelectionKey), [visibleThreads]);
@@ -1093,7 +1175,7 @@ function ChatsContent() {
   );
   const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
   const contextFor = useCallback(
-    (item: ThreadListV2ThreadListItem): ThreadRowContext => {
+    (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
@@ -1126,6 +1208,7 @@ function ChatsContent() {
           ? searchMatches.get(matchKey)
           : undefined,
         searchQuery: rowSearchQuery,
+        threadSwipes: preferences.threadSwipes,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1153,6 +1236,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       threadRowLayout,
+      preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,
       selectedThreadKeys,
@@ -1171,6 +1255,15 @@ function ChatsContent() {
     if (!next.delete(folderKey)) next.add(folderKey);
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
+  const toggleThreadGroup = useCallback((heading: ThreadListGroupHeading) => {
+    void savePreferences({
+      threadListToggledGroups: toggleThreadGroupCollapse(
+        readPreferences().threadListToggledGroups,
+        heading.section,
+        heading.group.id,
+      ),
+    });
+  }, []);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1183,9 +1276,18 @@ function ChatsContent() {
     selectNewChatProject(project.environmentId, project.id);
     openNewChatWithDraft();
   }, []);
+  const olderSettledState = olderSettledShelf.loading
+    ? "loading"
+    : olderSettledFailed
+      ? "failed"
+      : undefined;
+  const retryOlderSettled = olderSettledShelf.retry;
   const showMoreSettled = useCallback(
-    () => setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
-    [],
+    () =>
+      showMoreOlderSettled({ retry: retryOlderSettled }, olderSettledFailed, () =>
+        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
+      ),
+    [retryOlderSettled, olderSettledFailed],
   );
 
   const selectedEnvironmentLabel =
@@ -1238,6 +1340,7 @@ function ChatsContent() {
   const canFit =
     items.length * SHELF_MIN_HEIGHT < listHeight &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
     [canFit, rows, listHeight, width],
@@ -1306,19 +1409,28 @@ function ChatsContent() {
     const listRows: ListItem<Rows>[] = [];
     let includesThread = false;
     for (const entry of items) {
-      if (entry.type === "v2-thread") {
+      if (entry.type === "list-thread") {
         includesThread = true;
         listRows.push({
-          type:
-            entry.item.variant === "card"
-              ? "thread"
-              : entry.item.variant === "folder"
-                ? "threadFolder"
-                : "threadSlim",
+          type: threadRowCellType(entry.item),
           key: entry.key,
           data: { item: entry, context: contextFor(entry) },
         });
-      } else if (entry.type === "v2-pending") {
+      } else if (entry.type === "list-group") {
+        listRows.push({
+          type: "group",
+          key: entry.key,
+          data: {
+            heading: entry.heading,
+            sharedWakeLabelText: entry.sharedWakeLabelText,
+            canEdit: entry.heading.environmentIds.every(
+              (id) => operateScopes.get(id)?.canOperate === true,
+            ),
+            sidebarPane: inSidebar,
+            onToggle: () => toggleThreadGroup(entry.heading),
+          },
+        });
+      } else if (entry.type === "list-pending") {
         const environmentId = entry.pendingTask.environmentId;
         listRows.push({
           type: "pending",
@@ -1335,7 +1447,7 @@ function ChatsContent() {
             ),
           },
         });
-      } else if (entry.type === "v2-project-folder") {
+      } else if (entry.type === "list-project-folder") {
         const scope = folderScopeByKey.get(entry.folderKey);
         if (scope === undefined) continue;
         const targetProject = resolveProjectFolderNewThreadProject({
@@ -1361,7 +1473,7 @@ function ChatsContent() {
               : {}),
           },
         });
-      } else if (entry.type === "v2-project-folder-more") {
+      } else if (entry.type === "list-project-folder-more") {
         listRows.push({
           type: "projectFolderMore",
           key: entry.key,
@@ -1373,9 +1485,9 @@ function ChatsContent() {
         });
       } else {
         const kind: ShelfKind =
-          entry.type === "v2-working-shelf"
+          entry.type === "list-working-shelf"
             ? "working"
-            : entry.type === "v2-snoozed-shelf"
+            : entry.type === "list-snoozed-shelf"
               ? "snoozed"
               : "settled";
         listRows.push({
@@ -1401,7 +1513,12 @@ function ChatsContent() {
       listRows.push({
         type: "showMore",
         key: "show-more",
-        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
+        data: {
+          hiddenCount: hiddenSettledCount,
+          state: olderSettledState,
+          onPress: showMoreSettled,
+          sidebarPane: inSidebar,
+        },
       });
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
@@ -1449,6 +1566,7 @@ function ChatsContent() {
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
+    toggleThreadGroup,
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
@@ -1456,6 +1574,7 @@ function ChatsContent() {
     emptyDetail,
     settledShelfExpanded,
     hiddenSettledCount,
+    olderSettledState,
     showMoreSettled,
     rows,
     inSidebar,
@@ -1484,7 +1603,7 @@ function ChatsContent() {
     let index = threadJumpIndex(command);
     if (index < 0) return false;
     for (const entry of items) {
-      if (entry.type !== "v2-thread") continue;
+      if (entry.type !== "list-thread") continue;
       if (index-- === 0) {
         if (selectionMode) cancelSelection();
         rememberActiveThreadSearch();

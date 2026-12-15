@@ -1,5 +1,5 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
+import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -38,12 +38,13 @@ const UNLINKED_TYPES = new Set([
  */
 export function nativePullRequestMarkdown(
   markdown: string,
-  autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null,
+  autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
-  if (autolinks === null && !githubEmoji) return unchanged;
+  const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
+  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.

@@ -2,7 +2,7 @@ import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
@@ -104,6 +104,7 @@ export function markdownStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
+  windowsDrivePaths?: boolean,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -115,11 +116,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant);
+    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -130,6 +131,7 @@ function buildStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
+  windowsDrivePaths?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -297,7 +299,7 @@ function buildStyleJson(
   const flat: Record<string, unknown> = {
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
-    inlineCodeLinkPattern: INLINE_CODE_FILE_LINK_REGEX.source,
+    inlineCodeLinkPattern: inlineCodeFileLinkRegexFor(windowsDrivePaths).source,
     labels: {
       openLink: resolve(msg("Open link")),
       copyLink: resolve(msg("Copy link")),

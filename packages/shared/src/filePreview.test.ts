@@ -61,6 +61,15 @@ describe("workspace file previews", () => {
       "archive",
     );
   });
+  it("previews a .woff font that Chromium labels application/font-woff", () => {
+    expect(filePreviewKind({ name: "Inter.woff", mimeType: "application/font-woff" })).toBe("font");
+    expect(
+      filePreviewKind(
+        { name: "Inter.woff", mimeType: "application/font-woff" },
+        { richDocuments: false },
+      ),
+    ).toBe("unsupported");
+  });
   it.each([
     [
       "quarterly-report.DOCX",
@@ -149,6 +158,10 @@ describe("attachment preview classification", () => {
     [".npmignore", "", "text"],
     [".npmrc", "", "text"],
     [".prettierrc", "application/octet-stream", "text"],
+    [".bash_profile", "application/octet-stream", "text"],
+    [".zshenv", "", "text"],
+    [".bash_logout", "", "text"],
+    [".zlogout", "application/octet-stream", "text"],
     ["Containerfile", "", "text"],
     ["Jenkinsfile", "application/octet-stream", "text"],
     ["Procfile", "", "text"],
@@ -156,9 +169,17 @@ describe("attachment preview classification", () => {
     ["go.sum", "", "text"],
     ["tracker.mod", "audio/x-mod", "audio"],
     ["Vagrantfile", "application/octet-stream", "text"],
+    ["deploy.rake", "", "text"],
+    ["t3code.gemspec", "application/octet-stream", "text"],
+    ["Widget.podspec", "", "text"],
     ["LICENSE-MIT", "", "text"],
     ["LICENCE", "", "text"],
     ["COPYING", "application/octet-stream", "text"],
+    ["NOTICE", "", "text"],
+    ["AUTHORS", "application/octet-stream", "text"],
+    ["CONTRIBUTORS", "", "text"],
+    ["CHANGELOG", "", "text"],
+    ["NOTICE.doc", "application/octet-stream", "unsupported"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],

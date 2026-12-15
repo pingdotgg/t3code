@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { FileDiffMetadata } from "@pierre/diffs";
@@ -31,11 +31,14 @@ export function ReviewGuideExcerpt({
   const messages = useMessages();
   const { nativeReviewDiffStyle, codeWordBreak } = useAppearanceCodeSurface();
   const { themeAppearance } = useAppearancePreferences();
+  const locale = useLocale();
   const slice = excerptPatch(file, excerpt);
   const data = (() => {
-    const parsed = buildNativeReviewDiffData(
-      buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
-    );
+    const parsed = buildNativeReviewDiffData({
+      parsedDiff: buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
+      locale,
+      resolve: messages,
+    });
     return {
       ...parsed,
       rows: parsed.rows.filter((row) => row.kind !== "file" && row.kind !== "hunk"),

@@ -272,6 +272,8 @@ function settingsSections(input: {
           icon: "text.alignleft",
           title: m(msg("Thread rows")),
           terms: [
+            msg("Swipe actions"),
+            msg("Full swipe"),
             msg({ context: "settings search keyword" })`thread list`,
             msg({ context: "settings search keyword" })`customize`,
             msg({ context: "settings search keyword" })`layout`,
@@ -348,6 +350,7 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
