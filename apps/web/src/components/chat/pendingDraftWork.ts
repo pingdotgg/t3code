@@ -1,3 +1,5 @@
+import { invalidatePendingSubmit } from "./preparingComposerImages";
+
 // Count per draft so overlapping pastes cannot release each other and strand chips.
 class PendingDraftWork {
   private readonly counts = new Map<string, number>();
@@ -13,6 +15,18 @@ class PendingDraftWork {
     else {
       this.counts.delete(draftKey);
       for (const finish of this.waiters.get(draftKey) ?? []) finish();
+    }
+  }
+
+  async stageAttachment(draftKey: string, stage: () => Promise<boolean>) {
+    this.begin(draftKey);
+    let staged = false;
+    try {
+      staged = await stage();
+      return staged;
+    } finally {
+      if (!staged) invalidatePendingSubmit(draftKey);
+      this.end(draftKey);
     }
   }
 

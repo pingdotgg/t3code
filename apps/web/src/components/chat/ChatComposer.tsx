@@ -3281,7 +3281,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </button>
           ),
           dismissLabel: gt`Cancel reply`,
-          onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
+          ...(!speechInput.freezesEditor && {
+            onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
+          }),
         },
       ]
     : [];
@@ -3563,40 +3565,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : { insertedCount: 0, failedEntries: entries };
     }
     cancelHeldComposerSend(options.originTargetKey);
-    pendingDraftWork.begin(options.originTargetKey);
-    return Promise.all(entries.map((entry) => resolveBackendPath(entry.path, target)))
-      .then((converted) => {
-        if (
-          !composerMountedRef.current ||
-          attachmentTargetKeyRef.current !== options.originTargetKey
-        ) {
-          return draftLeft;
-        }
-        const paths = converted.filter((path): path is string => path !== null);
-        const failedEntries = entries.filter((_, index) => converted[index] === null);
-        if (paths.length === 0) return { insertedCount: 0, failedEntries };
-        const selection = promptRef.current === promptBeforeConvert ? initialSelection : undefined;
-        const inserted = commitLocalFileFallbackPathsStable(paths, {
-          originTargetKey: options.originTargetKey,
-          ...(selection === undefined ? {} : { selection }),
-          ...(options.focus === undefined ? {} : { focus: options.focus }),
-        });
-        return inserted
-          ? { insertedCount: paths.length, failedEntries }
-          : { insertedCount: 0, failedEntries: entries };
-      })
-      .then((result) => {
-        if (
-          result.insertedCount + result.failedEntries.filter((entry) => entry.file).length <
-          entries.length
-        ) {
-          invalidatePendingSubmit(options.originTargetKey);
-        }
-        return result;
-      })
-      .finally(() => {
-        pendingDraftWork.end(options.originTargetKey);
-      });
+    const converted = await Promise.all(
+      entries.map((entry) => resolveBackendPath(entry.path, target)),
+    );
+    if (!composerMountedRef.current || attachmentTargetKeyRef.current !== options.originTargetKey) {
+      return draftLeft;
+    }
+    const paths = converted.filter((path): path is string => path !== null);
+    const failedEntries = entries.filter((_, index) => converted[index] === null);
+    if (paths.length === 0) return { insertedCount: 0, failedEntries };
+    const selection = promptRef.current === promptBeforeConvert ? initialSelection : undefined;
+    const inserted = commitLocalFileFallbackPathsStable(paths, {
+      originTargetKey: options.originTargetKey,
+      ...(selection === undefined ? {} : { selection }),
+      ...(options.focus === undefined ? {} : { focus: options.focus }),
+    });
+    return inserted
+      ? { insertedCount: paths.length, failedEntries }
+      : { insertedCount: 0, failedEntries: entries };
   };
   const insertLocalFileFallbackPathsStable = useStableCallback(insertLocalFileFallbackPaths);
 
@@ -3706,13 +3692,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) => {
       if (speechInput.freezesEditor || attachmentTargetKeyRef.current !== draftKey) return;
       // Hold send until every conversion lands, or the folder misses the message.
-      pendingDraftWork.begin(draftKey);
-      void insertComposerFolders(folders, target, draftKey)
-        .catch(() => false)
-        .then((inserted) => {
-          if (!inserted) invalidatePendingSubmit(draftKey);
-          pendingDraftWork.end(draftKey);
-        });
+      void pendingDraftWork.stageAttachment(draftKey, () =>
+        insertComposerFolders(folders, target, draftKey).catch(() => false),
+      );
     },
   );
 
@@ -4135,9 +4117,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (speechInput.freezesEditor || !composerBelongsToThread(threadRef)) return null;
         // The caller can upload instead, so the backend must be known to share this disk.
         if (resolveFolderTarget(false) === "remote") return Promise.resolve(false);
-        return insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
-          originTargetKey: attachmentTargetKeyRef.current,
-        }).then(({ insertedCount }) => insertedCount > 0);
+        const draftKey = attachmentTargetKeyRef.current;
+        return pendingDraftWork.stageAttachment(draftKey, async () => {
+          const result = await insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
+            originTargetKey: draftKey,
+          });
+          return result.insertedCount > 0;
+        });
       },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>
@@ -4176,7 +4162,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ),
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
-        if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
+        if (speechInput.freezesEditor || pendingUserInputs.length > 0 || projectSelectionRequired)
+          return false;
         setComposerDraftReplyTo(composerDraftTarget, response);
         focusComposer();
         return true;
@@ -4277,7 +4264,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
       },
       addTerminalContext: (selection: TerminalContextSelection) => {
-        if (!activeThread) return;
+        if (speechInput.freezesEditor || !activeThread) return;
         // Answers are plain text, so a terminal excerpt cannot ride along with one. Writing it
         // to the thread draft instead would hide it until the question closes.
         if (activePendingProgress) {
