@@ -1,9 +1,16 @@
-import * as AlchemyAxiom from "@alchemy.run/axiom";
 import * as Axiom from "@distilled.cloud/axiom";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+
+// The stack lets provider credentials through by this tag; @alchemy.run/axiom does not add it as
+// the Cloudflare, AWS and GitHub packages do, so the Axiom providers' Credentials would not type.
+declare module "@distilled.cloud/axiom/Credentials" {
+  interface Credentials {
+    readonly kind: "Credentials";
+  }
+}
 
 export interface DeployAnnotationInput {
   readonly stage: string;
@@ -19,8 +26,7 @@ export interface DeployAnnotationInput {
 export const AnnotateDeploy = Alchemy.Action(
   "AnnotateDeploy",
   Effect.gen(function* () {
-    // The stack only hands Axiom credentials to resources, so resolve them here as they do.
-    const create = yield* Axiom.createAnnotation.pipe(Effect.provide(AlchemyAxiom.providers()));
+    const create = yield* Axiom.createAnnotation;
     const sha = yield* Config.String("GITHUB_SHA").pipe(Config.option);
     const repository = yield* Config.String("GITHUB_REPOSITORY").pipe(Config.option);
     return Effect.fn(function* (input: DeployAnnotationInput) {
