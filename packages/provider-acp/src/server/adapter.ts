@@ -11680,9 +11680,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               driver,
               toolCallIds: [...released],
             });
-            // A running turn lists what is still awaited when it finalizes.
             const active = yield* Ref.get(activeTurn);
-            if (active !== null && !active.finalized) continue;
             const owners = yield* Ref.get(detachedUnawaitedTools);
             const nativeThreadIds = new Set(
               [...released].flatMap((toolCallId) => {
@@ -11691,6 +11689,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }),
             );
             for (const nativeThreadId of nativeThreadIds) {
+              // A running turn on this thread lists what is still awaited when it finalizes.
+              if (
+                active !== null &&
+                !active.finalized &&
+                active.nativeThreadId === nativeThreadId
+              ) {
+                continue;
+              }
               const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(
                 nativeThreadId,
               );
