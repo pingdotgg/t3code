@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import {
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
+  T3_MCP_WORK_TOOLS_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
@@ -73,9 +74,13 @@ describe("pi T3 MCP injection", () => {
         launchArgs: [],
         environment: {},
         extensionPath: "/tmp/extension.ts",
-        mcpSession: { ...mcpSession, capabilities: new Set(preview ? ["preview" as const] : []) },
+        mcpSession: {
+          ...mcpSession,
+          capabilities: new Set(preview ? (["preview", "work"] as const) : []),
+        },
       });
       assert.equal(gated.env[T3_MCP_BROWSER_TOOLS_ENV], preview ? "1" : "0");
+      assert.equal(gated.env[T3_MCP_WORK_TOOLS_ENV], preview ? "1" : "0");
     }
     assert.equal(launch.env[T3_PI_RUNTIME_MODE_ENV], "approval-required");
     assert.equal(launch.env[T3_PI_MCP_EXTENSION_PATH_ENV], "/tmp/cache/pi-t3-mcp-extension.ts");
