@@ -80,6 +80,7 @@ export function SidebarUpdateCapsule({
   run,
   current,
   local,
+  releaseNotes,
   icon,
   onRestart,
 }: {
@@ -87,6 +88,7 @@ export function SidebarUpdateCapsule({
   /** Every server as it is now, to rebuild the retry of a row restored after a relaunch. */
   readonly current: ReadonlyArray<UpdateEverythingMachine>;
   readonly local: UpdateRunLocalState;
+  readonly releaseNotes: ReactNode;
   readonly icon: ReactNode;
   readonly onRestart?: () => Promise<void>;
 }) {
@@ -125,7 +127,12 @@ export function SidebarUpdateCapsule({
   };
 
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open, details) => {
+        // Keep hover dismissal active if the download finishes while the notes are open.
+        if (open && details.reason === "trigger-hover" && !releaseNotes) details.cancel();
+      }}
+    >
       <div
         className={cn(
           "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none",
@@ -137,6 +144,8 @@ export function SidebarUpdateCapsule({
         )}
       >
         <PopoverTrigger
+          openOnHover
+          closeDelay={150}
           render={
             <button
               type="button"
@@ -184,9 +193,13 @@ export function SidebarUpdateCapsule({
           {restartSeconds !== null ? m(msg`${{ seconds: restartSeconds }}s`) : icon}
         </span>
       </div>
-      <PopoverPopup side="top" align="end" padding="compact" width="sm">
-        <div className="flex flex-col gap-1 text-xs">
-          {run.localVersion !== null ? (
+      <PopoverPopup side="top" align="end" padding="compact" width={releaseNotes ? "lg" : "sm"}>
+        <div className="flex max-h-[calc(var(--available-height)-1rem-2px)] flex-col gap-1 text-xs">
+          {releaseNotes ? (
+            <div className="-mx-1 flex min-h-0 flex-col not-last:border-b not-last:pb-1">
+              {releaseNotes}
+            </div>
+          ) : run.localVersion !== null ? (
             <div className="flex items-center justify-between gap-3">
               <span>
                 <T>This app</T>
