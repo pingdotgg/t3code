@@ -403,7 +403,7 @@ export function UsageLimitsSection({
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly order: LimitOrder | undefined;
-  readonly onOrderChange: (order: LimitOrder) => void;
+  readonly onOrderChange: (update: (current: LimitOrder) => LimitOrder) => void;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly now: number;
 }) {

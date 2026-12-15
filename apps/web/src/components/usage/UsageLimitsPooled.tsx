@@ -908,7 +908,7 @@ export function UsageLimitsPooled({
   now,
 }: {
   readonly order: LimitOrder | undefined;
-  readonly onOrderChange: (order: LimitOrder) => void;
+  readonly onOrderChange: (update: (current: LimitOrder) => LimitOrder) => void;
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
 }) {
@@ -926,13 +926,15 @@ export function UsageLimitsPooled({
   const drivers = pools.map((pool) => pool.driver);
   const move = (from: number, to: number) => {
     if (from < 0 || from >= drivers.length || to < 0 || to >= drivers.length || from === to) return;
-    const moved = arrayMove(drivers, from, to).values();
-    const all = [...new Set([...order.drivers, ...drivers])];
-    onOrderChange({
-      sort: "manual",
-      drivers: all.map((driver) =>
-        drivers.includes(driver) ? (moved.next().value ?? driver) : driver,
-      ),
+    onOrderChange((current) => {
+      const moved = arrayMove(drivers, from, to).values();
+      const all = [...new Set([...current.drivers, ...drivers])];
+      return {
+        sort: "manual",
+        drivers: all.map((driver) =>
+          drivers.includes(driver) ? (moved.next().value ?? driver) : driver,
+        ),
+      };
     });
   };
   const options = {
@@ -965,7 +967,7 @@ export function UsageLimitsPooled({
             <Select<LimitOrder["sort"]>
               value={order.sort}
               onValueChange={(sort) => {
-                if (sort) onOrderChange({ ...order, sort });
+                if (sort) onOrderChange((current) => ({ ...current, sort }));
               }}
             >
               <SelectTrigger size="compact" variant="ghost" aria-label={gt`Sort by`}>

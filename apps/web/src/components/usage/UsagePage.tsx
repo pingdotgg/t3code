@@ -559,11 +559,16 @@ export function UsagePage() {
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
                 order={preferences.limitOrder}
-                onOrderChange={(limitOrder) => {
+                onOrderChange={(update) => {
+                  const current = readUsagePagePreferences();
+                  const limitOrder = update(
+                    current.limitOrder ?? preferences.limitOrder ?? { sort: "manual", drivers: [] },
+                  );
                   if (limitOrder.sort === "soonest" || limitOrder.sort === "latest") {
                     setLimitsNow(Date.now());
                   }
-                  updatePreferences({ limitOrder });
+                  setPreferences({ ...preferences, limitOrder });
+                  saveUsagePagePreferences({ ...current, limitOrder });
                 }}
               />
             ) : shown === null ? (
