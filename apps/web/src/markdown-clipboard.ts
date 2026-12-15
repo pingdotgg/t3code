@@ -1275,6 +1275,14 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     const cells = container.querySelectorAll("th, td");
     if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
+  // Copied without its table, a cell's checkbox would be skipped instead of copied as its marker.
+  const ancestorElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  if (!ancestorElement?.closest("table") || container.querySelector(":scope > table")) return;
+  for (const box of container.querySelectorAll(
+    'input[type="checkbox"]:not(li > input, li > p > input)',
+  )) {
+    box.setAttribute("data-markdown-copy", checkboxMarker(box));
+  }
 }
 
 export function chatMarkdownClipboardPayload(
