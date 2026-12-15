@@ -46,7 +46,6 @@ export interface HeldIssuePage {
   readonly rereading: IssueListResult | null;
 }
 
-/** Jira's routing host is shared by Cloud and self-hosted accounts. */
 export function issueTrackerHostLabel(
   tracker: Pick<IssueTrackerSummary, "tracker" | "host">,
 ): string {

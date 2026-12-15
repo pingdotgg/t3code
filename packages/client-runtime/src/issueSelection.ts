@@ -128,11 +128,10 @@ export function toggleIssueAssignee(
     if (held) return new Map();
     return new Map([[candidate.id, { item: candidate, selected: true }]]);
   }
-  // Clear only the person we saw. A refresh may assign somebody else before close.
-  const [current] = detail.assignees;
-  if (!current) return new Map();
-  const id = current.id ?? current.login;
-  return new Map([[id, { item: { ...current, id }, selected: false }]]);
+  const [assigneeAtClear] = detail.assignees;
+  if (!assigneeAtClear) return new Map();
+  const id = assigneeAtClear.id ?? assigneeAtClear.login;
+  return new Map([[id, { item: { ...assigneeAtClear, id }, selected: false }]]);
 }
 
 export function issueAssigneesAfterPicks(

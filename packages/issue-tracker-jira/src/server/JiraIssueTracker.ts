@@ -28,8 +28,7 @@ import * as JiraApi from "./JiraApi.ts";
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
-  // The tracker identity is shared by all its accounts; each credential has its own site.
-  host: "atlassian.net",
+  host: JiraApi.CLOUD_DOMAIN,
   scopeNoun: "project",
   credential: {
     label: "API token",
@@ -53,12 +52,11 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   },
 };
 
-/** The configured base URL is the workspace, including a Data Center port and context path. */
 function parseJiraIssueUrl(url: URL) {
   if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
     return null;
   }
-  const cloud = url.protocol === "https:" && url.hostname.endsWith(`.${DESCRIPTOR.host}`);
+  const cloud = url.protocol === "https:" && url.hostname.endsWith(`.${JiraApi.CLOUD_DOMAIN}`);
   const match = /^(.*)\/browse\/([^/]+)\/?$/u.exec(url.pathname);
   const context = match?.[1] ?? "";
   const key =
@@ -114,7 +112,6 @@ const toState = (status: JiraApi.JiraStatus): IssueState => ({
   name: status.name,
 });
 
-/** Keep the display name in the UI and carry the write identity separately on assignees. */
 function toActor(user: JiraApi.JiraUser): IssueActor {
   return {
     ...(user.accountType === "app" ? { isBot: true } : {}),

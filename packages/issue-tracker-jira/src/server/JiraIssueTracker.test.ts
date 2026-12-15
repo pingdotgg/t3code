@@ -1209,7 +1209,7 @@ describe("JiraIssueTracker", () => {
       }),
   );
 
-  it.effect("cancels PUT on a different site and uses a refreshed token on the same site", () =>
+  it.effect("allows a refreshed token only for the same Jira site and account", () =>
     Effect.gen(function* () {
       let stored = DATA_CENTER;
       let next: IssueTrackerCredential = {
@@ -1218,6 +1218,10 @@ describe("JiraIssueTracker", () => {
       };
       const { tracker, requests } = fakeJira(
         {
+          "GET /jira/rest/api/2/myself": ({ authorization }) =>
+            authorization === "Bearer other"
+              ? { name: "another", key: "JIRAUSER20000", displayName: DC_USER.displayName }
+              : DC_USER,
           "GET /jira/rest/api/2/issue/ENG-1": ({ query }) => {
             expect(query.get("fields")).toBe("description");
             expect(query.has("expand")).toBe(false);
@@ -1235,6 +1239,15 @@ describe("JiraIssueTracker", () => {
         detail: expect.stringContaining("site changed"),
       });
       expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+      stored = DATA_CENTER;
+      next = { ...DATA_CENTER, token: "other" };
+      const switched = yield* Effect.result(api.update(update));
+      expect(requests.some(({ method }) => method === "PUT")).toBe(false);
+      expect(switched).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: "failed", detail: expect.stringContaining("account changed") },
+      });
+
       stored = DATA_CENTER;
       next = { ...DATA_CENTER, token: "refreshed" };
       yield* api.update(update);

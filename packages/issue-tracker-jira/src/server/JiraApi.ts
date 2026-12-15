@@ -26,6 +26,7 @@ import { hasUnwritableContent, markdownToAdf } from "./adf.ts";
 
 export const KIND = IssueTrackerKind.make("jira");
 export const DATA_CENTER = "data-center";
+export const CLOUD_DOMAIN = "atlassian.net";
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
@@ -243,7 +244,7 @@ export const fail = (
  */
 function siteOrigin(site: string): string | null {
   const trimmed = site.trim();
-  const named = /^[a-z0-9-]+$/i.test(trimmed) ? `${trimmed}.atlassian.net` : trimmed;
+  const named = /^[a-z0-9-]+$/i.test(trimmed) ? `${trimmed}.${CLOUD_DOMAIN}` : trimmed;
   const url = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(named) ? named : `https://${named}`);
   return url === null || url.protocol !== "https:" || !url.hostname.includes(".")
     ? null
@@ -836,6 +837,21 @@ export const make = Effect.gen(function* () {
           "failed",
           "The connected Jira site changed. Reload the issue before updating it.",
         );
+      }
+      if (
+        current.token !== site.token ||
+        (current.mode === "cloud" && site.mode === "cloud" && current.email !== site.email)
+      ) {
+        const [before, after] = yield* Effect.all([myself(site), myself(current)], {
+          concurrency: 2,
+        });
+        if (before.accountId !== after.accountId) {
+          return yield* fail(
+            "updateIssue",
+            "failed",
+            "The connected Jira account changed. Reload the issue before updating it.",
+          );
+        }
       }
       return yield* send("updateIssue", Schema.Void, {
         method: "PUT",

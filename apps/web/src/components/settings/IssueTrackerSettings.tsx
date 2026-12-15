@@ -481,7 +481,6 @@ function CredentialFieldRows({
   );
 }
 
-/** A credential for another account of the tracker, kept beside this one. */
 function AddAccountRow({
   tracker,
   failure,

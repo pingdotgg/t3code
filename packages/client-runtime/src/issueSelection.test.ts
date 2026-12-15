@@ -55,7 +55,6 @@ describe("issue picker picks", () => {
     expect(issueWriteAfterPicks(null, issueAssigneeIds(detail), ["alex.b"])).toEqual(["alex.a"]);
     const cleared = toggleIssueAssignee(detail, draft, alexB);
     expect(issueAssigneesAfterPicks(detail, cleared)).toEqual([]);
-    // A refresh while the picker was open can reveal a different assignment.
     const third = person("Casey", "casey");
     const refreshed = { ...detail, assignees: [third] };
     expect(issueAssigneesAfterPicks(refreshed, cleared)).toBeNull();
