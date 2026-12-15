@@ -61,43 +61,61 @@ export type DataProjectIconPickerMessage = typeof DataProjectIconPickerMessage.T
 export const DataProjectIconPickerEvents = UiSchema.TaggedEnum({
   Picked: { icon: ProjectIconOverride },
   Cancelled: {},
+  /** An inline picker's draft changed: its icon, or null while the draft is not a valid one. */
+  Changed: { icon: Schema.NullOr(ProjectIconOverride) },
 });
 
-export const DataProjectIconPicker = Html.component({
+const DataProjectIconPickerDef = Html.component({
   name: "DataProjectIconPicker",
   props: Schema.Struct({
     projectName: Schema.String,
     current: Schema.NullOr(ProjectIconOverride),
     /** A thread group's icon: the title names no project. */
     forGroup: Schema.optional(Schema.Boolean),
+    /**
+     * apps/web's ProjectIconPicker: the panes alone, inside another dialog, reporting each draft
+     * change instead of saving.
+     */
+    inline: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({ draft: IconDraft }),
   message: DataProjectIconPickerMessage,
   reads: { i18n: I18n },
   events: DataProjectIconPickerEvents,
-}).make({
+});
+
+/** The draft changes; an inline picker reports the icon it now makes. */
+const drafted = (change: (draft: IconDraft) => IconDraft) =>
+  DataProjectIconPickerDef.update(($) => {
+    const draft = change($.model.draft);
+    const step = $.evolve({ draft });
+    return $.props.inline === true
+      ? step.emit(DataProjectIconPickerEvents.Changed({ icon: iconFromDraft(draft) }))
+      : step;
+  });
+
+export const DataProjectIconPicker = DataProjectIconPickerDef.make({
   // The dialog mounts per open, so the draft starts from `current` each time.
   init: ($) => ({ draft: iconDraftFor($.props.projectName, $.props.current) }),
   update: {
-    SelectedKind: ($, { kind }) => $.evolve({ draft: (draft) => ({ ...draft, kind }) }),
+    SelectedKind: ($, { kind }) => $.combine(drafted((draft) => ({ ...draft, kind }))),
     UpdatedIconQuery: ($, { value }) =>
       $.evolve({ draft: (draft) => ({ ...draft, query: value }) }),
-    PickedLucideIcon: ($, { name }) => $.evolve({ draft: (draft) => ({ ...draft, name }) }),
+    PickedLucideIcon: ($, { name }) => $.combine(drafted((draft) => ({ ...draft, name }))),
     PickedEmoji: ($, { emoji }) =>
-      $.evolve({ draft: (draft) => ({ ...draft, emoji, pickedEmoji: emoji, customEmoji: "" }) }),
+      $.combine(drafted((draft) => ({ ...draft, emoji, pickedEmoji: emoji, customEmoji: "" }))),
     UpdatedCustomEmoji: ($, { value }) => {
       const emoji = firstEmoji(value);
-      return $.evolve({
-        draft: (draft) => ({
+      return $.combine(
+        drafted((draft) => ({
           ...draft,
           customEmoji: value,
           emoji: value.trim() ? (emoji ?? draft.emoji) : draft.pickedEmoji,
-        }),
-      });
+        })),
+      );
     },
-    UpdatedLetters: ($, { value }) =>
-      $.evolve({ draft: (draft) => ({ ...draft, letters: value }) }),
-    PickedColor: ($, { color }) => $.evolve({ draft: (draft) => ({ ...draft, color }) }),
+    UpdatedLetters: ($, { value }) => $.combine(drafted((draft) => ({ ...draft, letters: value }))),
+    PickedColor: ($, { color }) => $.combine(drafted((draft) => ({ ...draft, color }))),
     PressedSave: ($) => {
       const icon = iconFromDraft($.model.draft);
       return icon === null ? $.model : $.emit(DataProjectIconPickerEvents.Picked({ icon }));
@@ -142,6 +160,112 @@ export const DataProjectIconPicker = Html.component({
         ),
     );
     const automatic = projectBadge({ title: h.props.projectName, projectIcon: null });
+    const panes = [
+      SegmentedControl(h, {
+        key: "icon-kind",
+        label: m(msg("Icon type")),
+        value: draft.kind,
+        options: [
+          { value: "lucide", label: m(msg("Icons")) },
+          { value: "emoji", label: m(msg("Emoji")) },
+          { value: "monogram", label: m(msg("Monogram")) },
+        ],
+        onChange: (kind) => DataProjectIconPickerMessage.SelectedKind({ kind }),
+      }),
+      draft.kind !== "emoji" ? colorPicker : null,
+      draft.kind === "lucide"
+        ? [
+            Input(h, {
+              value: draft.query,
+              onUpdate: (value) => DataProjectIconPickerMessage.UpdatedIconQuery({ value }),
+            })
+              .attr("type", "text")
+              .attr("role", "searchbox")
+              .attr("aria-label", m(msg("Search Lucide icons")))
+              .attr("placeholder", m(msg("Search all Lucide icons"))),
+            h.div.class("h-64 overflow-y-auto").children(
+              shown.length === 0
+                ? h.p
+                    .class("py-8 text-center text-sm text-muted-foreground")
+                    .children(m(msg("No icons found.")))
+                : h.div.class("grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10").children(
+                    shown.map((name) =>
+                      PlainButton(h, {
+                        onPress: DataProjectIconPickerMessage.PickedLucideIcon({
+                          name,
+                        }),
+                      })
+                        .key(name)
+                        .attr("aria-label", iconLabel(name))
+                        .attr("aria-pressed", draft.name === name ? "true" : "false")
+                        .class(PICKER_BUTTON, PROJECT_ICON_COLOR_CLASSES[draft.color])
+                        .children(LucideIcon(h, name, 20)),
+                    ),
+                  ),
+            ),
+          ]
+        : draft.kind === "monogram"
+          ? h.div.class("flex items-center gap-4 py-2").children(
+              ProjectIcon(h, {
+                title: h.props.projectName,
+                size: 48,
+                icon: {
+                  kind: "monogram",
+                  text: validMonogram ? monogram : automatic.text,
+                  color: draft.color,
+                },
+              }),
+              h.div.class("flex-1 space-y-2").children(
+                h.label
+                  .attr("for", "project-monogram")
+                  .class("text-sm font-medium")
+                  .children(m(msg("Letters"))),
+                Input(h, {
+                  value: draft.letters,
+                  invalid: !validMonogram,
+                  onUpdate: (value) => DataProjectIconPickerMessage.UpdatedLetters({ value }),
+                })
+                  .attr("id", "project-monogram")
+                  .attr("aria-describedby", "project-monogram-hint")
+                  .attr("autocomplete", "off"),
+                h.p
+                  .attr("id", "project-monogram-hint")
+                  .class("text-xs text-muted-foreground")
+                  .children(m(msg("One or two letters or numbers."))),
+              ),
+            )
+          : [
+              h.div.class("max-h-64 overflow-y-auto").children(
+                h.div.class("grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10").children(
+                  PROJECT_EMOJIS.map((option) =>
+                    PlainButton(h, {
+                      onPress: DataProjectIconPickerMessage.PickedEmoji({
+                        emoji: option.emoji,
+                      }),
+                    })
+                      .key(option.emoji)
+                      .attr("aria-label", m(option.label))
+                      .attr("aria-pressed", draft.emoji === option.emoji ? "true" : "false")
+                      .class(PICKER_BUTTON, "text-xl")
+                      .children(option.emoji),
+                  ),
+                ),
+              ),
+              h.div.children(
+                h.div
+                  .class("mb-2 text-xs font-medium text-muted-foreground")
+                  .children(m(msg("Or paste any emoji"))),
+                Input(h, {
+                  value: draft.customEmoji,
+                  invalid: invalidCustomEmoji(draft),
+                  onUpdate: (value) => DataProjectIconPickerMessage.UpdatedCustomEmoji({ value }),
+                })
+                  .attr("aria-label", m(msg("Custom emoji")))
+                  .attr("placeholder", m(msg("Paste an emoji"))),
+              ),
+            ],
+    ];
+    if (h.props.inline === true) return h.div.class("space-y-4").children(...panes);
     return Dialog.Root(h, {
       key: "project-icon-picker",
       props: { open: true },
@@ -158,117 +282,7 @@ export const DataProjectIconPicker = Html.component({
             ),
             Dialog.Panel(h)
               .class("flex min-h-0 flex-col")
-              .children(
-                SegmentedControl(h, {
-                  key: "icon-kind",
-                  label: m(msg("Icon type")),
-                  value: draft.kind,
-                  options: [
-                    { value: "lucide", label: m(msg("Icons")) },
-                    { value: "emoji", label: m(msg("Emoji")) },
-                    { value: "monogram", label: m(msg("Monogram")) },
-                  ],
-                  onChange: (kind) => DataProjectIconPickerMessage.SelectedKind({ kind }),
-                }),
-                draft.kind !== "emoji" ? colorPicker : null,
-                draft.kind === "lucide"
-                  ? [
-                      Input(h, {
-                        value: draft.query,
-                        onUpdate: (value) =>
-                          DataProjectIconPickerMessage.UpdatedIconQuery({ value }),
-                      })
-                        .attr("type", "text")
-                        .attr("role", "searchbox")
-                        .attr("aria-label", m(msg("Search Lucide icons")))
-                        .attr("placeholder", m(msg("Search all Lucide icons"))),
-                      h.div.class("h-64 overflow-y-auto").children(
-                        shown.length === 0
-                          ? h.p
-                              .class("py-8 text-center text-sm text-muted-foreground")
-                              .children(m(msg("No icons found.")))
-                          : h.div.class("grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10").children(
-                              shown.map((name) =>
-                                PlainButton(h, {
-                                  onPress: DataProjectIconPickerMessage.PickedLucideIcon({
-                                    name,
-                                  }),
-                                })
-                                  .key(name)
-                                  .attr("aria-label", iconLabel(name))
-                                  .attr("aria-pressed", draft.name === name ? "true" : "false")
-                                  .class(PICKER_BUTTON, PROJECT_ICON_COLOR_CLASSES[draft.color])
-                                  .children(LucideIcon(h, name, 20)),
-                              ),
-                            ),
-                      ),
-                    ]
-                  : draft.kind === "monogram"
-                    ? h.div.class("flex items-center gap-4 py-2").children(
-                        ProjectIcon(h, {
-                          title: h.props.projectName,
-                          size: 48,
-                          icon: {
-                            kind: "monogram",
-                            text: validMonogram ? monogram : automatic.text,
-                            color: draft.color,
-                          },
-                        }),
-                        h.div.class("flex-1 space-y-2").children(
-                          h.label
-                            .attr("for", "project-monogram")
-                            .class("text-sm font-medium")
-                            .children(m(msg("Letters"))),
-                          Input(h, {
-                            value: draft.letters,
-                            invalid: !validMonogram,
-                            onUpdate: (value) =>
-                              DataProjectIconPickerMessage.UpdatedLetters({ value }),
-                          })
-                            .attr("id", "project-monogram")
-                            .attr("aria-describedby", "project-monogram-hint")
-                            .attr("autocomplete", "off"),
-                          h.p
-                            .attr("id", "project-monogram-hint")
-                            .class("text-xs text-muted-foreground")
-                            .children(m(msg("One or two letters or numbers."))),
-                        ),
-                      )
-                    : [
-                        h.div.class("max-h-64 overflow-y-auto").children(
-                          h.div.class("grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10").children(
-                            PROJECT_EMOJIS.map((option) =>
-                              PlainButton(h, {
-                                onPress: DataProjectIconPickerMessage.PickedEmoji({
-                                  emoji: option.emoji,
-                                }),
-                              })
-                                .key(option.emoji)
-                                .attr("aria-label", m(option.label))
-                                .attr(
-                                  "aria-pressed",
-                                  draft.emoji === option.emoji ? "true" : "false",
-                                )
-                                .class(PICKER_BUTTON, "text-xl")
-                                .children(option.emoji),
-                            ),
-                          ),
-                        ),
-                        h.div.children(
-                          h.div
-                            .class("mb-2 text-xs font-medium text-muted-foreground")
-                            .children(m(msg("Or paste any emoji"))),
-                          Input(h, {
-                            value: draft.customEmoji,
-                            invalid: invalidCustomEmoji(draft),
-                            onUpdate: (value) =>
-                              DataProjectIconPickerMessage.UpdatedCustomEmoji({ value }),
-                          })
-                            .attr("aria-label", m(msg("Custom emoji")))
-                            .attr("placeholder", m(msg("Paste an emoji"))),
-                        ),
-                      ],
-              ),
+              .children(...panes),
             Dialog.Footer(h).children(
               Button(h, {
                 variant: "outline",

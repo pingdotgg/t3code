@@ -414,6 +414,7 @@ export function ProjectDetail(
           onEmit: {
             Picked: ({ icon }) => ProjectsSettingsMessage.PickedIcon({ icon }),
             Cancelled: () => ProjectsSettingsMessage.CancelledIconPicker(),
+            Changed: () => undefined,
           },
         })
       : null,

@@ -1039,25 +1039,21 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({
         groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, name: value }),
       }),
-    PressedChooseGroupIcon: ($) =>
+    ChangedGroupIcon: ($, { icon }) =>
       $.evolve({
-        groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, pickingIcon: true }),
-      }),
-    PickedGroupIcon: ($, { icon }) =>
-      $.evolve({
-        groupDialog: (dialog) =>
-          dialog == null ? dialog : { ...dialog, icon, pickingIcon: false },
-      }),
-    CancelledGroupIconPicker: ($) =>
-      $.evolve({
-        groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, pickingIcon: false }),
+        groupDialog: (dialog) => {
+          if (dialog == null) return dialog;
+          if (icon !== null) return { ...dialog, icon, iconInvalid: false };
+          const { icon: _invalid, ...rest } = dialog;
+          return { ...rest, iconInvalid: true };
+        },
       }),
     PressedRemoveGroupIcon: ($) =>
       $.evolve({
         groupDialog: (dialog) => {
           if (dialog == null) return dialog;
           const { icon: _removed, ...rest } = dialog;
-          return rest;
+          return { ...rest, iconInvalid: false };
         },
       }),
     SubmittedGroupDialog: ($, { group }) => $.combine(submittedGroupDialog(group)),

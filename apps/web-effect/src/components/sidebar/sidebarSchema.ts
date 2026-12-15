@@ -272,8 +272,8 @@ export const SidebarModel = Schema.Struct({
         name: Schema.String,
         /** Edit group's icon, which a rename keeps; none without one. */
         icon: Schema.optional(ProjectIconOverride),
-        /** Edit group's icon picker is open over the dialog. */
-        pickingIcon: Schema.optional(Schema.Boolean),
+        /** Edit group's icon draft makes no valid icon yet, which holds back Save. */
+        iconInvalid: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -437,9 +437,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
   UpdatedGroupName: { value: Schema.String },
-  PressedChooseGroupIcon: {},
-  PickedGroupIcon: { icon: ProjectIconOverride },
-  CancelledGroupIconPicker: {},
+  /** Edit group's inline picker: its icon, or null while the draft is not a valid one. */
+  ChangedGroupIcon: { icon: Schema.NullOr(ProjectIconOverride) },
   PressedRemoveGroupIcon: {},
   ReceivedGroupRequest: { threads: Schema.Array(ScopedThreadRef) },
   /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */

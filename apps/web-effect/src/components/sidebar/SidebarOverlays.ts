@@ -1008,28 +1008,31 @@ export function ThreadGroupDialog(
     dialog.kind === "add"
       ? groups.filter((group) => group.name.toLowerCase().includes(name.toLowerCase()))
       : [];
+  // apps/web's ThreadGroupIconEditor: the picker sits in the dialog and keeps its own draft.
   const picker =
-    dialog.kind === "rename" && dialog.pickingIcon === true
+    dialog.kind === "rename"
       ? DataProjectIconPicker(h, {
           key: "thread-group-icon",
           props: {
-            projectName: name || (dialog.group?.name ?? ""),
+            projectName: dialog.group?.name ?? "",
             current: dialog.icon ?? null,
             forGroup: true,
+            inline: true,
           },
           onEmit: {
-            Picked: ({ icon }) => SidebarMessage.PickedGroupIcon({ icon }),
-            Cancelled: () => SidebarMessage.CancelledGroupIconPicker(),
+            Changed: ({ icon }) => SidebarMessage.ChangedGroupIcon({ icon }),
+            Picked: () => undefined,
+            Cancelled: () => undefined,
           },
         })
       : null;
-  const root = Dialog.Root(h, {
+  return Dialog.Root(h, {
     key: "thread-group",
     props: { open: true },
     onEmit: Dialog.events(h, { onClose: () => SidebarMessage.ClosedGroupDialog() }),
     view: (parts) =>
       Dialog.Content(h, parts, {
-        size: "md",
+        size: dialog.kind === "rename" ? "xl" : "md",
         children: [
           h.form
             .class("flex min-h-0 flex-col")
@@ -1062,7 +1065,10 @@ export function ThreadGroupDialog(
                       .attr("dir", "auto")
                       .attr("placeholder", m(msg("Group name")))
                       .attr("maxlength", "80"),
-                dialog.kind === "rename" && GroupIconPreview(h, m, dialog, memberCount),
+                dialog.kind === "rename" &&
+                  h.div
+                    .class("mt-4 space-y-4")
+                    .children(GroupIconPreview(h, m, dialog, memberCount), picker),
                 joinable.length > 0 &&
                   h.div.class("mt-3 flex flex-col").children(
                     joinable.map((group) =>
@@ -1096,7 +1102,7 @@ export function ThreadGroupDialog(
                 }).children(m(msg("Cancel"))),
                 Button(h, {
                   size: "sm",
-                  disabled: !removing && name === "",
+                  disabled: !removing && (name === "" || dialog.iconInvalid === true),
                   element: h.button.attr("type", "submit"),
                 }).children(
                   removing
@@ -1112,7 +1118,6 @@ export function ThreadGroupDialog(
         ],
       }),
   });
-  return [root, picker];
 }
 
 /** apps/web ThreadGroupIconEditor's preview: the heading as it will show, and its icon actions. */
@@ -1123,22 +1128,15 @@ function GroupIconPreview(
   memberCount: number,
 ) {
   const shownName = dialog.name.trim() || (dialog.group?.name ?? "");
-  return h.div.class("mt-4 space-y-1.5").children(
+  return h.div.class("space-y-1.5").children(
     h.div.class("flex h-6 items-center justify-between gap-2").children(
       h.span.class("text-sm font-medium").children(m(msg("Preview"))),
-      h.span.class("flex items-center gap-1").children(
-        dialog.icon !== undefined &&
-          Button(h, {
-            variant: "ghost-destructive",
-            size: "xs",
-            onPress: SidebarMessage.PressedRemoveGroupIcon(),
-          }).children(m(msg("Remove icon"))),
+      dialog.icon !== undefined &&
         Button(h, {
-          variant: "outline",
+          variant: "ghost-destructive",
           size: "xs",
-          onPress: SidebarMessage.PressedChooseGroupIcon(),
-        }).children(m(msg("Choose icon"))),
-      ),
+          onPress: SidebarMessage.PressedRemoveGroupIcon(),
+        }).children(m(msg("Remove icon"))),
     ),
     h.div
       .attr("aria-hidden", "true")

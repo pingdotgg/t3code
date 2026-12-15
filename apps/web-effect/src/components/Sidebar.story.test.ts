@@ -952,13 +952,18 @@ describe("Sidebar", () => {
       ),
     });
     const picked = { kind: "emoji", emoji: "🚀" } as const;
-    edit()
-      .send(SidebarMessage.PressedChooseGroupIcon())
-      .send(SidebarMessage.PickedGroupIcon({ icon: picked }));
+    edit().send(SidebarMessage.ChangedGroupIcon({ icon: picked }));
     assert.deepStrictEqual(
       (submitted() as { operations: ReadonlyArray<{ group: unknown }> }).operations[0]?.group,
       { id: "g1", name: "Launch", icon: picked },
     );
+    // An icon draft that makes no icon, such as an empty monogram, holds back Save.
+    edit()
+      .send(SidebarMessage.ChangedGroupIcon({ icon: null }))
+      .send(SidebarMessage.SubmittedGroupDialog({}));
+    assert.strictEqual(s.current.pending.length, 0);
+    assert.isNotNull(s.current.model.groupDialog);
+    s.send(SidebarMessage.ClosedGroupDialog());
     edit().send(SidebarMessage.PressedRemoveGroupIcon());
     assert.deepStrictEqual(
       (submitted() as { operations: ReadonlyArray<{ group: unknown }> }).operations[0]?.group,

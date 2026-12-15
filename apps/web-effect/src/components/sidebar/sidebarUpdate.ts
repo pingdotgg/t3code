@@ -1294,7 +1294,12 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
     const close = { groupDialog: null };
     if (dialog.kind !== "add") {
       const group = dialog.group;
-      if (group === null || (dialog.kind === "rename" && name === "")) return $.model;
+      if (
+        group === null ||
+        (dialog.kind === "rename" && (name === "" || dialog.iconInvalid === true))
+      ) {
+        return $.model;
+      }
       const target =
         dialog.kind === "rename"
           ? { id: group.id, name, ...(dialog.icon === undefined ? {} : { icon: dialog.icon }) }
