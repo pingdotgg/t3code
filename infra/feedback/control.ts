@@ -57,11 +57,12 @@ export async function workflow(request: Request, report: boolean) {
     job.event_name !== (report ? "workflow_run" : "workflow_dispatch") ||
     job.run_attempt !== "1" ||
     typeof job.run_id !== "string" ||
-    !/^\d+$/.test(job.run_id)
+    !/^\d+$/.test(job.run_id) ||
+    !isSha(job.sha)
   ) {
     throw refused(403, "A trusted feedback workflow on main is required.");
   }
-  return job.run_id;
+  return { id: job.run_id, sha: job.sha };
 }
 
 export const isSha = (id: unknown): id is string =>
@@ -94,8 +95,8 @@ export interface Run {
   outputs?: Record<string, string>;
 }
 
-async function profileRequest(token: string, path: string, body?: object) {
-  const response = await fetch(`${control}/v1/profiles/${profile}/runs${path}`, {
+async function profileRequest(token: string, path: string, body?: object, target = profile) {
+  const response = await fetch(`${control}/v1/profiles/${target}/runs${path}`, {
     method: body ? "POST" : "GET",
     redirect: "manual",
     signal: AbortSignal.timeout(15000),
@@ -105,6 +106,12 @@ async function profileRequest(token: string, path: string, body?: object) {
   if (response.status === 429) throw refused(429, "The sandbox queue is full.");
   if (!response.ok) throw refused(response.status, "Could not reach the feedback profile.");
   return response;
+}
+
+// Only the locked dispatcher has GitHub egress. Its fixed command takes no arguments.
+export async function dispatchWorkflow(token: string, key: string) {
+  const response = await profileRequest(token, "", { key, input: {} }, "t3-feedback-dispatch");
+  await response.body?.cancel();
 }
 
 export async function lookupRun(token: string, key: string) {

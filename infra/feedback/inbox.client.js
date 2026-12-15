@@ -36,22 +36,25 @@ if (inbox) {
   }
   localize(document);
 
-  const searchIndex = new Map(
-    rows.map((row) => {
-      const link = row.querySelector("a");
-      return [
-        row,
-        [
-          link.textContent,
-          row.querySelector(".submitter")?.textContent,
-          link.pathname.split("/").pop(),
-          row.dataset.commit,
-        ]
-          .join(" ")
-          .toLowerCase(),
-      ];
-    }),
-  );
+  function indexRows() {
+    return new Map(
+      rows.map((row) => {
+        const link = row.querySelector("a");
+        return [
+          row,
+          [
+            link.textContent,
+            row.querySelector(".submitter")?.textContent,
+            link.pathname.split("/").pop(),
+            row.dataset.commit,
+          ]
+            .join(" ")
+            .toLowerCase(),
+        ];
+      }),
+    );
+  }
+  let searchIndex = indexRows();
   const emptyText = {
     open: ["You’re all caught up", "New feedback will appear here."],
     review: ["No changes need review", "Verified changes appear here when they’re ready."],
@@ -64,8 +67,6 @@ if (inbox) {
     }
     inbox.querySelector(".refresh").href = inboxUrl();
     inbox.querySelector(".test-info").hidden = section !== "tests";
-    const dispatchBanner = inbox.querySelector(".dispatch-banner");
-    if (dispatchBanner) dispatchBanner.hidden = section !== "open";
     const word = query.value.trim().toLowerCase();
     const filtering = Boolean(word || platform.value);
     let count = 0;
@@ -135,36 +136,6 @@ if (inbox) {
     order();
   });
 
-  function bindCopyButtons(container) {
-    for (const button of container.querySelectorAll("[data-copy-text]")) {
-      button.addEventListener("click", async () => {
-        const text = button.dataset.copyText;
-        if (!text) return;
-        const label = button.getAttribute("aria-label") || "Copy";
-        try {
-          await navigator.clipboard.writeText(text);
-          button.setAttribute("aria-label", "Copied");
-          button.title = "Copied";
-          const toast = dialog.open ? dialog.querySelector(".toast") : null;
-          if (toast) {
-            toast.textContent = "Command copied";
-            toast.hidden = false;
-            setTimeout(() => {
-              toast.hidden = true;
-            }, 2200);
-          }
-          setTimeout(() => {
-            button.setAttribute("aria-label", label);
-            button.title = "Copy command";
-          }, 1800);
-        } catch {
-          button.title = "Select and copy the command";
-        }
-      });
-    }
-  }
-  bindCopyButtons(inbox);
-
   function closeOnBackdrop(modal) {
     modal.addEventListener("click", (event) => {
       if (event.target !== modal) return;
@@ -179,7 +150,6 @@ if (inbox) {
     });
   }
   function showRequest() {
-    bindCopyButtons(dialog);
     const close = dialog.querySelector("[data-close]");
     close.addEventListener("click", (event) => {
       event.preventDefault();
@@ -205,35 +175,37 @@ if (inbox) {
       back.addEventListener("click", () => confirm.close());
       confirm.querySelector("[data-preview]")?.addEventListener("click", () => confirm.close());
       const decline = confirm.querySelector('[value="decline"]');
-      const approve = confirm.querySelector('[value="publish"],[data-preview]');
+      const preview = confirm.querySelector("[data-preview]");
       for (const button of dialog.querySelectorAll("[data-action]")) {
         button.addEventListener("click", () => {
-          const action = button.dataset.action;
-          const rejecting = action === "decline";
+          const rejecting = button.dataset.action === "decline";
           confirm.querySelector("h2").textContent = rejecting
             ? decline.textContent + "?"
-            : action === "preview"
-              ? "Approval preview"
-              : "Approve for main?";
-          confirm.querySelector('[data-choice="approve"]').hidden = rejecting;
+            : "Approval preview";
+          if (preview) {
+            confirm.querySelector('[data-choice="approve"]').hidden = rejecting;
+            preview.hidden = rejecting;
+          }
           confirm.querySelector('[data-choice="decline"]').hidden = !rejecting;
           decline.hidden = !rejecting;
-          approve.hidden = rejecting;
-          back.hidden = action === "preview";
+          back.hidden = !rejecting;
           confirm.showModal();
-          (back.hidden ? approve : back).focus();
+          (rejecting ? back : preview).focus();
         });
       }
-      confirm.querySelector("form").addEventListener("submit", (event) => {
-        if (!event.submitter || event.submitter.hidden || confirm.hasAttribute("aria-busy")) {
+    }
+    for (const form of dialog.querySelectorAll("form")) {
+      form.addEventListener("submit", (event) => {
+        if (!event.submitter || event.submitter.hidden || dialog.hasAttribute("aria-busy")) {
           event.preventDefault();
           return;
         }
-        confirm.setAttribute("aria-busy", "true");
-        event.submitter.textContent = "Saving…";
+        dialog.setAttribute("aria-busy", "true");
+        event.submitter.textContent =
+          event.submitter.value === "publish" ? "Approving…" : "Saving…";
       });
     }
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     close.focus();
   }
 
@@ -295,5 +267,73 @@ if (inbox) {
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) location.reload();
   });
+  let refreshing = false;
+  async function refreshProgress() {
+    const panel = dialog.querySelector(".panel-head");
+    if (
+      document.hidden ||
+      refreshing ||
+      body.hasAttribute("aria-busy") ||
+      dialog.hasAttribute("aria-busy")
+    )
+      return;
+    if (
+      panel
+        ? !panel.hasAttribute("data-waiting")
+        : !rows.some((row) =>
+            ["queued", "working", "verifying", "publishing"].includes(row.dataset.status),
+          )
+    )
+      return;
+    const path = location.pathname;
+    refreshing = true;
+    try {
+      const response = await fetch(path + "?since=" + inbox.dataset.version, {
+        redirect: "error",
+        cache: "no-store",
+      });
+      if (response.status === 204 || !response.ok) return;
+      const updated = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (location.pathname !== path || panel !== dialog.querySelector(".panel-head")) return;
+      const list = updated.querySelector("#inbox");
+      if (!list) {
+        location.reload();
+        return;
+      }
+      inbox.dataset.version = list.dataset.version;
+      for (const tab of sections) {
+        tab.querySelector("span").textContent = list.querySelector(
+          `[data-section="${tab.dataset.section}"] span`,
+        ).textContent;
+      }
+      rows.splice(0, rows.length, ...list.querySelectorAll("tbody tr"));
+      searchIndex = indexRows();
+      localize(list);
+      const oldPage = page;
+      order();
+      if (oldPage > 0) {
+        page = oldPage;
+        render();
+        if (!rows.some((row) => !row.hidden)) firstPage();
+      }
+      const replacement = updated.querySelector("#request");
+      if (
+        panel &&
+        replacement.querySelector(".panel-head")?.dataset.updated !== panel.dataset.updated
+      ) {
+        const scroll = dialog.querySelector(".scroll").scrollTop;
+        dialog.replaceChildren(...replacement.childNodes);
+        localize(dialog);
+        showRequest();
+        dialog.querySelector(".scroll").scrollTop = scroll;
+      }
+    } catch {
+      // A temporary outage should leave the current diff readable.
+    } finally {
+      refreshing = false;
+    }
+  }
+  setInterval(refreshProgress, 10000);
+  document.addEventListener("visibilitychange", refreshProgress);
   if (dialog.hasAttribute("data-active")) showRequest();
 }

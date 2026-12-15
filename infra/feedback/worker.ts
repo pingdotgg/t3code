@@ -8,6 +8,9 @@ import {
 } from "@t3tools/contracts/feedbackFix";
 import {
   account,
+  dispatchWorkflow,
+  reviewAccess,
+  runSummary,
   isSha,
   lookupRun,
   mainHead,
@@ -17,15 +20,7 @@ import {
   runRequest,
   workflow,
 } from "./control.ts";
-import {
-  clientMetadata,
-  completeLogin,
-  currentApproval,
-  fromReview,
-  leave,
-  reviewer,
-  signIn,
-} from "./review.ts";
+import { clientMetadata, fromReview, ReviewSessions, signIn } from "./review.ts";
 import { inboxPage, reviewError, signInPage, type InboxRow } from "./inbox.ts";
 import styles from "./inbox.css";
 import icon from "../../apps/web/public/favicon-32x32.png";
@@ -36,6 +31,8 @@ import {
   decide,
   finish,
   progress,
+  recheck,
+  registerCandidate,
   receipt,
   smokeAccount,
   submission,
@@ -47,6 +44,7 @@ interface Bindings {
   FEEDBACK: DurableObjectNamespace<Feedback>;
   CONNECT: { feedbackUsername(account: string): Promise<string | null> };
   SBX_RUN_KEY: string;
+  SBX_DISPATCH_KEY: string;
   SESSION_KEY: string;
   GROK_HOOK?: string;
   GROK_KEY?: string;
@@ -85,7 +83,8 @@ export default {
     if (request.method === "GET") {
       if (url.pathname === "/" || url.pathname === "/review/")
         return Response.redirect(FEEDBACK_ORIGIN + "/review", 302);
-      if (url.pathname === "/oauth/client.json") return clientMetadata();
+      if (url.pathname === "/oauth/review.json") return clientMetadata();
+      if (url.pathname === "/oauth/client.json") return clientMetadata(true);
       if (url.pathname === "/favicon.ico")
         return new Response(icon, {
           headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" },
@@ -104,7 +103,7 @@ export default {
     const submit = url.pathname === "/feedback";
     if (submit && request.method === "OPTIONS")
       return new Response(null, { status: 204, headers: cors });
-    const ready = !!(env.SBX_RUN_KEY && env.SESSION_KEY);
+    const ready = !!(env.SBX_RUN_KEY && env.SBX_DISPATCH_KEY && env.SESSION_KEY);
     if (url.pathname === "/health") return json({ ready }, ready ? 200 : 503);
     if (!ready) return json({ error: "Feedback is unavailable." }, 503);
     let response: Response;
@@ -113,9 +112,6 @@ export default {
         const max = url.pathname === "/ci/candidate" ? 65536 : 16384;
         const size = Number(request.headers.get("content-length") ?? "NaN");
         if (!(size >= 0 && size <= max)) throw refused(413, "Invalid request size.");
-      }
-      if (url.pathname === "/oauth/callback" && request.method === "GET") {
-        return await completeLogin(request, env.SESSION_KEY);
       }
       const inbox = env.FEEDBACK.getByName("inbox");
       if (url.pathname === "/dispatch" && request.method === "GET")
@@ -128,52 +124,22 @@ export default {
       } else if (url.pathname.startsWith("/ci/")) {
         const event = url.pathname.slice(4);
         const run = await workflow(request, event === "finish");
-        response = await inbox.ci(event, run, await body(request));
+        response = await inbox.ci(event, run.id, run.sha, await body(request));
+      } else if (url.pathname === "/oauth/callback" && request.method === "GET") {
+        response = await inbox.review(request, "", "callback");
       } else {
         const match = paths.exec(url.pathname);
         if (!match) return json({ error: "Not found." }, 404);
         const run = match[1] ?? "";
         if (match[2] === "login") return await signIn(request, run, env.SESSION_KEY);
-        if (match[2] === "logout") {
-          fromReview(request);
-          return leave();
-        }
-        const viewing = request.method === "GET";
-        if (!viewing) fromReview(request);
-        const reviewerSession = await reviewer(request, env.SESSION_KEY);
-        if (!reviewerSession) {
-          if (viewing) return signInPage(run);
-          throw refused(403, "Open the review again.");
-        }
-        const allowed = await reviewerSession.access();
-        if (!allowed) {
-          if (viewing) return signInPage(run, true);
-          throw refused(403, "Your account cannot review this change.");
-        }
-        if (viewing) {
-          const summary = run ? await reviewerSession.summary(run) : "";
-          return await inbox.view(
-            run,
-            reviewerSession.csrf,
-            url.searchParams.has("panel"),
-            summary,
-          );
-        }
-        if (!run) throw refused(404, "No such request.");
-        const data = await request.formData();
-        if (data.get("csrf") !== reviewerSession.csrf) throw refused(403, "Open the review again.");
-        const action = String(data.get("decision"));
-        const commit = String(data.get("commit"));
-        const proof = action === "publish" ? await reviewerSession.approvalFor(run, commit) : null;
-        response = await inbox.decision(run, commit, action, proof);
-        if (response.ok) return Response.redirect(FEEDBACK_ORIGIN + "/review/" + run, 303);
+        response = await inbox.review(request, run, match[2] === "logout" ? "logout" : "review");
       }
     } catch (error) {
       response = failure(error);
     }
     if (!submit) {
       if (
-        !response.ok &&
+        response.status >= 400 &&
         request.headers.get("accept")?.includes("text/html") &&
         (url.pathname === "/oauth/callback" || paths.test(url.pathname))
       ) {
@@ -209,6 +175,7 @@ const actionsUrl = "https://github.com/colechristini/t3code/actions/workflows/fe
 
 export class Feedback extends DurableObject<Bindings> {
   private readonly sql = this.ctx.storage.sql;
+  private readonly sessions = new ReviewSessions(this.sql, this.env.SESSION_KEY);
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
@@ -233,6 +200,12 @@ export class Feedback extends DurableObject<Bindings> {
         .some((row) => row.name === "username")
     )
       this.sql.exec("ALTER TABLE jobs ADD COLUMN username TEXT");
+    // Existing proposals from before automatic dispatch have no alarm.
+    const waiting = this.sql.exec(
+      "UPDATE jobs SET next=? WHERE state IN ('verifying','publishing') AND lease IS NULL AND next IS NULL",
+      Date.now(),
+    );
+    if (waiting.rowsWritten) this.ctx.waitUntil(this.wake());
     const missing = this.sql
       .exec<{ account: string }>(
         "SELECT DISTINCT account FROM jobs WHERE username IS NULL AND account<>? AND created>? LIMIT 10",
@@ -262,6 +235,11 @@ export class Feedback extends DurableObject<Bindings> {
   }
 
   private save(job: Job, next: number | null = null) {
+    if (!job.lease && (job.status === "verifying" || job.status === "publishing")) {
+      next ??= Date.now();
+      if (job.status === "publishing" && job.approvalExpires)
+        next = Math.min(next, job.approvalExpires);
+    }
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
         `INSERT INTO jobs(id,account,request,created,run,lease,state,next,data)
@@ -353,7 +331,76 @@ export class Feedback extends DurableObject<Bindings> {
     }
   }
 
-  async view(run: string, csrf: string, panel: boolean, summary: string) {
+  async review(request: Request, run: string, route: "callback" | "logout" | "review") {
+    try {
+      if (route === "callback") return await this.sessions.completeLogin(request);
+      if (route === "logout") {
+        fromReview(request);
+        return await this.sessions.leave(request);
+      }
+      const viewing = request.method === "GET";
+      if (!viewing) fromReview(request);
+      const reviewer = await this.sessions.reviewer(request);
+      if (!reviewer) {
+        if (viewing) return signInPage(run);
+        throw refused(403, "Open the review again.");
+      }
+      if (!(await reviewAccess(reviewer.token))) {
+        if (viewing) return signInPage(run, true);
+        throw refused(403, "Your account cannot review this change.");
+      }
+      if (viewing) {
+        const since = new URL(request.url).searchParams.get("since");
+        if (since) {
+          const latest = this.sql
+            .exec<{ version: string }>(
+              "SELECT count(*) || '-' || coalesce(max(json_extract(data, '$.updated')), 0) AS version FROM jobs",
+            )
+            .one().version;
+          if (since === latest)
+            return new Response(null, {
+              status: 204,
+              headers: { "cache-control": "private, no-store" },
+            });
+        }
+        const summary = run ? await runSummary(reviewer.token, run) : "";
+        const response = this.view(
+          run,
+          reviewer.csrf,
+          new URL(request.url).searchParams.has("panel"),
+          summary,
+        );
+        response.headers.set("set-cookie", reviewer.cookie);
+        return response;
+      }
+      if (!run) throw refused(404, "No such request.");
+      const data = await request.formData();
+      if (data.get("csrf") !== reviewer.csrf) throw refused(403, "Open the review again.");
+      const action = String(data.get("decision"));
+      const commit = String(data.get("commit"));
+      const head = action === "publish" ? await mainHead() : "";
+      const job = this.find("run", run);
+      if (!job) throw refused(404, "No such request.");
+      const result = decide(job, commit, action, head);
+      if (action === "publish") {
+        const approval = await this.sessions.approvalFor(job, reviewer.id);
+        const latest = this.find("run", run);
+        if (
+          latest?.status !== "review" ||
+          latest.commitId !== commit ||
+          latest.verifiedRun !== job.verifiedRun
+        )
+          throw refused(409, "This revision is no longer awaiting review.");
+        this.save({ ...result, ...approval });
+      } else this.save(result);
+      await this.wake();
+      return Response.redirect(FEEDBACK_ORIGIN + "/review/" + run, 303);
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  private view(run: string, csrf: string, panel: boolean, summary: string) {
     const job = run ? (this.find("run", run) ?? this.find("id", run)) : null;
     const username = job
       ? this.sql
@@ -375,28 +422,6 @@ export class Feedback extends DurableObject<Bindings> {
     return inboxPage(rows, job, csrf, { panel, username, summary, missing: !!run && !job });
   }
 
-  async decision(
-    run: string,
-    commit: string,
-    action: string,
-    approval: { proof: string; expiresAt: number } | null,
-  ) {
-    try {
-      const head = action === "publish" ? await mainHead() : "";
-      const job = this.find("run", run);
-      if (!job) throw refused(404, "No such request.");
-      const result = decide(job, commit, action, head);
-      if (result.status === "publishing") {
-        if (!approval) throw refused(403, "A current approval is required.");
-        this.save({ ...result, approval: approval.proof }, approval.expiresAt);
-      } else this.save(result);
-      await this.wake();
-      return json({ status: result.status });
-    } catch (error) {
-      return failure(error);
-    }
-  }
-
   async pending() {
     return (
       this.sql
@@ -407,7 +432,7 @@ export class Feedback extends DurableObject<Bindings> {
     );
   }
 
-  async ci(event: string, workflowId: string, data: Record<string, unknown>) {
+  async ci(event: string, workflowId: string, workflowBase: string, data: Record<string, unknown>) {
     try {
       if (event === "smoke") {
         const result = await this.manage(smokeAccount, {
@@ -453,22 +478,28 @@ export class Feedback extends DurableObject<Bindings> {
           await this.wake();
           return json({ action: "idle" });
         }
-        this.save({ ...job, lease: workflowId, updated: Date.now() }, Date.now() + 45 * 60000);
+        // The signed workflow SHA is the exact checkout the trusted runner will use.
+        const claimed = job.base === workflowBase ? job : recheck(job, workflowBase);
+        this.save({ ...claimed, lease: workflowId, updated: Date.now() }, Date.now() + 45 * 60000);
         await this.wake();
-        return json({ action: job.status === "verifying" ? "verify" : "publish" });
+        return json({ action: claimed.status === "verifying" ? "verify" : "publish" });
       }
       const job = this.find("lease", workflowId);
       if (!job || !job.run || !jobId(job.run)) throw refused(409, "No job assigned.");
       if (event === "input") {
         if (job.status === "publishing") {
-          const stillAllowed = await currentApproval(job, this.env.SESSION_KEY);
+          const stillAllowed = await this.sessions.currentApproval(job);
           const head = await mainHead();
           if (this.find("id", job.id)?.lease !== workflowId) throw refused(409, "Lease closed.");
-          if (!stillAllowed || head !== job.base) {
+          if (!stillAllowed || head !== job.base || (job.approvalExpires ?? 0) <= Date.now()) {
             this.save(
               head !== job.base
-                ? transition(job, "stale", "Main changed. Submit again for a fresh review.")
-                : transition(job, "review", "Approval expired. Review the revision again."),
+                ? recheck(job, head)
+                : transition(
+                    job,
+                    "review",
+                    "Approval expired or access changed. Review the change again.",
+                  ),
             );
             await this.wake();
             throw refused(409, "A current approval is required.");
@@ -494,7 +525,7 @@ export class Feedback extends DurableObject<Bindings> {
         new TextEncoder().encode(data.patch).length <= 24000 &&
         !/[\u202a-\u202e\u2066-\u2069]/u.test(data.patch)
       ) {
-        this.save({ ...job, commitId: data.commit, patch: data.patch }, Date.now() + 45 * 60000);
+        this.save(registerCandidate(job, data.commit, data.patch), Date.now() + 45 * 60000);
         return json({ accepted: true });
       }
       throw refused(409, "This candidate is no longer eligible.");
@@ -511,9 +542,25 @@ export class Feedback extends DurableObject<Bindings> {
         this.save(finish(job, job.lease, false, head));
       return;
     }
-    if (job.status === "publishing") {
-      // An unclaimed approval expires even if no GitHub dispatcher is online.
-      this.save(transition(job, "review", "Approval expired. Review the revision again."));
+    if (job.status === "verifying" || job.status === "publishing") {
+      if (job.status === "publishing" && (!job.approval || (job.approvalExpires ?? 0) <= now)) {
+        this.save(transition(job, "review", "Approval expired. Review the change again."));
+        return;
+      }
+      if (job.attempts >= 5) {
+        this.save(
+          transition(
+            job,
+            "failed",
+            "GitHub did not start the checks. Retry when the workflow is available.",
+          ),
+        );
+        return;
+      }
+      // Schedule recovery before the network call. A claim always supersedes this timer.
+      const retry = Math.min(30 * 60000, 120000 * 2 ** job.attempts);
+      this.save({ ...job, attempts: job.attempts + 1 }, now + retry);
+      await dispatchWorkflow(this.env.SBX_DISPATCH_KEY, notificationId(job) + "." + job.attempts);
       return;
     }
     const invoke = (path: string, body?: object) => runRequest(this.env.SBX_RUN_KEY, path, body);
@@ -603,6 +650,7 @@ export class Feedback extends DurableObject<Bindings> {
 
   override async alarm() {
     const now = Date.now();
+    this.sessions.prune();
     this.sql.exec("DELETE FROM jobs WHERE created<?", now - 7 * day);
     this.sql.exec("DELETE FROM events WHERE created<?", now - 7 * day);
     this.sql.exec("DELETE FROM claims WHERE created<?", now - 7 * day);

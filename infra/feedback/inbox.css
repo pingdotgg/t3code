@@ -322,59 +322,6 @@
     font-size: 13px;
     margin-bottom: 16px;
   }
-  .dispatch-banner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px 20px;
-    margin-bottom: 16px;
-    padding: 14px 18px;
-    background: color-mix(in srgb, var(--blue) 6%, var(--paper));
-    border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
-    border-radius: 12px;
-  }
-  .dispatch-copy {
-    flex: 1 1 320px;
-    min-width: 0;
-  }
-  .dispatch-copy strong {
-    display: block;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-  .dispatch-copy p {
-    margin-top: 3px;
-    font-size: 13px;
-  }
-  .dispatch-actions,
-  .next-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .cmd {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    max-width: 100%;
-    padding: 2px 4px 2px 10px;
-    border-radius: 8px;
-    background: var(--paper);
-    border: 1px solid var(--line);
-  }
-  .cmd code {
-    font-size: 12px;
-    color: var(--fg);
-    overflow-x: auto;
-    white-space: nowrap;
-  }
-  .cmd button {
-    min-height: 28px;
-    padding: 4px 6px;
-  }
   .list {
     background: var(--paper);
     border: 1px solid var(--line);
@@ -648,8 +595,7 @@
   }
   .writeup,
   .progress,
-  .manual,
-  .next-step {
+  .merge-note {
     margin: 16px 0;
   }
   .steps {
@@ -689,34 +635,12 @@
     border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
     background: color-mix(in srgb, var(--danger) 8%, transparent);
   }
-  .next-step {
-    padding: 14px 16px;
-    border-radius: 10px;
-    border: 1px solid color-mix(in srgb, var(--blue) 30%, var(--line));
-    background: color-mix(in srgb, var(--blue) 6%, var(--subtle));
+  .merge-note {
     font-size: 13px;
-  }
-  .next-step.ready {
-    border-color: color-mix(in srgb, var(--warn) 38%, var(--line));
-    background: color-mix(in srgb, var(--warn) 8%, var(--subtle));
-  }
-  .next-step h4 {
-    color: var(--fg);
-    margin-bottom: 5px;
-  }
-  .next-step p {
     color: var(--muted);
   }
-  .next-step b,
-  .next-step code {
+  .merge-note strong {
     color: var(--fg);
-  }
-  .next-step .next-actions {
-    margin-top: 12px;
-  }
-  .next-step .sub {
-    margin-top: 10px;
-    font-size: 12px;
   }
   .writeup p {
     margin-top: 5px;
@@ -743,7 +667,6 @@
     justify-content: space-between;
   }
   .progress,
-  .manual,
   .notice {
     font-size: 13px;
   }
@@ -1077,6 +1000,13 @@
     }
     .request {
       font-size: 16px;
+    }
+    .steps {
+      gap: 4px;
+    }
+    .step {
+      font-size: 11px;
+      padding: 4px 6px;
     }
     .actions {
       padding: 13px 16px;

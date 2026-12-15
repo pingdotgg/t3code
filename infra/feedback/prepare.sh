@@ -6,7 +6,11 @@ cd /work/t3code
 base=$(jq -er '.base | strings | select(test("^[0-9a-f]{40}$"))' "$SBX_INPUT")
 jq -e '(.text | type == "string" and length > 0 and length <= 2000) and
   (.platform | IN("web","desktop","ios","android","nitro"))' "$SBX_INPUT" >/dev/null
-test "$(git rev-parse HEAD)" = "$base"
+# Main may advance between submission and the fresh clone. Only use the cloned main tip.
+if [ "$(git rev-parse HEAD)" != "$base" ]; then
+  base=$(git rev-parse refs/remotes/origin/main)
+  test "$(git rev-parse HEAD)" = "$base"
+fi
 test -z "$(git status --porcelain)"
 test -z "${GITHUB_TOKEN:-}${GH_TOKEN:-}${AWS_SECRET_ACCESS_KEY:-}${AWS_SESSION_TOKEN:-}"
 test ! -f "$HOME/.git-credentials"

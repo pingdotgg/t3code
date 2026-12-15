@@ -1,6 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { repo } from "./control.ts";
-import { smokeAccount, type Job, type Status } from "./state.ts";
+import { canRetryChecks, smokeAccount, type Job, type Status } from "./state.ts";
 
 export type InboxRow = Pick<
   Job,
@@ -32,8 +32,6 @@ const states = {
 } satisfies Record<Status, string>;
 const sections = { open: "Open", review: "Needs review", closed: "Closed", tests: "Tests" };
 const github = `https://github.com/${repo}`;
-const workflow = github + "/actions/workflows/feedback.yml";
-const dispatchCommand = `gh workflow run feedback.yml --repo ${repo} --ref main`;
 const escape = (value: string) =>
   value
     .replaceAll("&", "&amp;")
@@ -71,13 +69,13 @@ const platform = (name: Job["platform"]) =>
 function badge(state: Status, test: boolean, claimed: boolean) {
   let label: string = states[state];
   if (test && state === "review") label = "Test passed";
-  if (!claimed && state === "verifying") label = "Needs checks";
+  if (!claimed && state === "verifying") label = "Checks queued";
   if (!claimed && state === "publishing") label = "Approved";
   return `<span class="badge ${state}${test ? " test" : ""}">${label}</span>`;
 }
 function statusHint(state: Status, test: boolean, claimed: boolean) {
-  if (state === "verifying") return claimed ? "GitHub checks running" : "Run GitHub checks";
-  if (state === "publishing") return claimed ? "Publishing to main" : "Run publish workflow";
+  if (state === "verifying") return claimed ? "GitHub checks running" : "Starting automatically";
+  if (state === "publishing") return claimed ? "Merging into main" : "Merge queued";
   if (state === "review") return test ? "Deployment check passed" : "Approve or decline";
   if (state === "queued") return "Waiting for sandbox";
   if (state === "working") return "Sandbox writing patch";
@@ -161,40 +159,12 @@ function group(row: InboxRow) {
 function tableRow(row: InboxRow) {
   const test = !!row.smoke;
   const claimed = !!row.claimed;
-  return `<tr data-group="${group(row)}" data-platform="${row.platform}" data-updated="${row.updated}" data-commit="${row.commitId ?? ""}">
+  return `<tr data-status="${row.status}" data-group="${group(row)}" data-platform="${row.platform}" data-updated="${row.updated}" data-commit="${row.commitId ?? ""}">
     <td class="subject"><a href="/review/${row.ref}" aria-haspopup="dialog"><span dir="auto">${feedbackText(row.text, test)}</span></a>
       <div class="byline">${test ? "" : row.username ? submitter(row.username) : "<span>Name unavailable</span>"}<code>${row.ref.slice(0, 8)}</code></div></td>
     <td class="status-cell">${badge(row.status, test, claimed)}<span class="hint">${statusHint(row.status, test, claimed)}</span></td><td>${platform(row.platform)}</td>
     <td class="date">${time(row.updated)}</td><td class="chevron">${icon("next")}</td>
   </tr>`;
-}
-
-function dispatchBanner(rows: InboxRow[]) {
-  let checks = 0;
-  let publish = 0;
-  for (const row of rows) {
-    if (row.smoke || row.claimed) continue;
-    if (row.status === "verifying") checks++;
-    else if (row.status === "publishing") publish++;
-  }
-  const total = checks + publish;
-  if (!total) return "";
-  const heading =
-    checks && publish
-      ? `${total} requests waiting for GitHub Actions`
-      : checks
-        ? `${checks} ${checks === 1 ? "request needs" : "requests need"} GitHub checks`
-        : `${publish} approved ${publish === 1 ? "request is" : "requests are"} waiting to publish`;
-  const detail = checks
-    ? "The sandbox finished preparing a patch, and independent checks haven’t started yet. Open a request to preview the patch, or trigger the workflow on main (no automatic dispatcher has claimed it)."
-    : "An approved change is waiting for the publish workflow to push it to main. Approvals expire after 10 minutes.";
-  return `<section class="dispatch-banner" aria-label="Workflow action needed">
-    <div class="dispatch-copy"><strong>${heading}</strong><p>${detail}</p></div>
-    <div class="dispatch-actions">
-      <a class="button primary" target="_blank" rel="noreferrer" href="${workflow}">Run S3 feedback on GitHub${icon("external")}</a>
-      <div class="cmd"><code>${dispatchCommand}</code><button type="button" class="ghost" data-copy-text="${dispatchCommand}" aria-label="Copy workflow command" title="Copy command">${icon("copy")}</button></div>
-    </div>
-  </section>`;
 }
 
 function table(rows: InboxRow[], selected: string) {
@@ -210,7 +180,7 @@ function table(rows: InboxRow[], selected: string) {
   return `<header class="bar"><div class="wrap">${brand}<span class="crumb">/</span>Maintainers
       <form method="post" action="/review/logout"><button class="ghost">${icon("exit")}Sign out</button></form>
     </div></header>
-    <main class="wrap" id="inbox" data-start="${start}">
+    <main class="wrap" id="inbox" data-start="${start}" data-version="${rows.length}-${Math.max(0, ...rows.map((row) => row.updated))}">
       <div class="title"><h1>Feedback</h1><span class="period">Last 7 days</span>
       <a class="button refresh" href="/review" aria-label="Refresh feedback" title="Refresh feedback">${icon("refresh")}<span>Refresh</span></a></div>
       <nav aria-label="Feedback views">${Object.entries(sections)
@@ -227,7 +197,6 @@ function table(rows: InboxRow[], selected: string) {
           .join("")}</select>${icon("down")}</label>
       </div>
       <p class="test-info" hidden>${icon("test")}Deployment checks can’t publish to main.</p>
-      ${dispatchBanner(rows)}
       <div class="list"><table aria-label="Feedback requests">
         <thead><tr><th scope="col">Request</th><th scope="col">Status</th><th scope="col">Platform</th>
         <th scope="col" aria-sort="descending"><button id="sort">Updated ${icon("arrow")}</button></th><th aria-label="Open"></th></tr></thead>
@@ -280,40 +249,40 @@ function pipeline(job: Job) {
       const s = job.status;
       if (s === "queued" || s === "working") {
         return [
-          [s === "working" ? "active" : "waiting", "1. Sandbox fix"],
-          ["todo", "2. GitHub checks"],
+          [s === "working" ? "active" : "waiting", "1. Sandbox"],
+          ["todo", "2. Checks"],
           ["todo", "3. Review"],
           ["todo", "4. On main"],
         ];
       }
       if (s === "verifying") {
         return [
-          ["done", "1. Sandbox fix"],
-          [job.lease ? "active" : "waiting", "2. GitHub checks"],
-          ["todo", "3. Review"],
+          ["done", "1. Sandbox"],
+          [job.lease ? "active" : "waiting", "2. Checks"],
+          job.approval ? ["done", "3. Approved"] : ["todo", "3. Review"],
           ["todo", "4. On main"],
         ];
       }
       if (s === "review") {
         return [
-          ["done", "1. Sandbox fix"],
-          ["done", "2. GitHub checks"],
+          ["done", "1. Sandbox"],
+          ["done", "2. Checks"],
           ["waiting", "3. Review"],
           ["todo", "4. On main"],
         ];
       }
       if (s === "publishing") {
         return [
-          ["done", "1. Sandbox fix"],
-          ["done", "2. GitHub checks"],
+          ["done", "1. Sandbox"],
+          ["done", "2. Checks"],
           ["done", "3. Review"],
           [job.lease ? "active" : "waiting", "4. On main"],
         ];
       }
       if (s === "published") {
         return [
-          ["done", "1. Sandbox fix"],
-          ["done", "2. GitHub checks"],
+          ["done", "1. Sandbox"],
+          ["done", "2. Checks"],
           ["done", "3. Review"],
           ["done", "4. On main"],
         ];
@@ -322,8 +291,8 @@ function pipeline(job: Job) {
         !!job.run && (!!job.patch || !!job.verifiedRun || s === "declined" || s === "stale");
       const checksDone = !!job.verifiedRun;
       return [
-        [sandboxDone ? "done" : "stopped", "1. Sandbox fix"],
-        [checksDone ? "done" : sandboxDone ? "stopped" : "todo", "2. GitHub checks"],
+        [sandboxDone ? "done" : "stopped", "1. Sandbox"],
+        [checksDone ? "done" : sandboxDone ? "stopped" : "todo", "2. Checks"],
         [s === "declined" ? "stopped" : checksDone ? "stopped" : "todo", "3. Review"],
         ["todo", "4. On main"],
       ];
@@ -333,67 +302,51 @@ function pipeline(job: Job) {
     .join("")}</ol>`;
 }
 
-function nextStep(job: Job, test: boolean) {
-  if (job.status === "verifying" && !job.lease) {
-    return `<div class="next-step">
-      <h4>Action needed: run independent checks</h4>
-      <p>The private sandbox prepared a patch, but it can’t be approved until the <b>S3 feedback</b> GitHub Actions workflow builds and verifies it into a candidate commit. No automatic dispatcher (<code>T3CODE_FEEDBACK_DISPATCH=1</code>) has claimed it yet.</p>
-      <div class="next-actions">
-        <a class="button primary" target="_blank" rel="noreferrer" href="${workflow}">Run S3 feedback on GitHub${icon("external")}</a>
-        <div class="cmd"><code>${dispatchCommand}</code><button type="button" class="ghost" data-copy-text="${dispatchCommand}" aria-label="Copy workflow command" title="Copy command">${icon("copy")}</button></div>
-      </div>
-      <p class="sub">Run on branch <b>main</b> with the deployment check off. Once checks pass, this request moves to <b>Needs review</b> with Approve / Decline buttons.</p>
-    </div>`;
-  }
-  if (job.status === "publishing" && !job.lease) {
-    return `<div class="next-step">
-      <h4>Action needed: run publish workflow</h4>
-      <p>This verified commit is approved for <b>main</b> and waiting for the <b>S3 feedback</b> workflow to fast-forward push it. Approval expires after 10 minutes.</p>
-      <div class="next-actions">
-        <a class="button primary" target="_blank" rel="noreferrer" href="${workflow}">Run S3 feedback on GitHub${icon("external")}</a>
-        <div class="cmd"><code>${dispatchCommand}</code><button type="button" class="ghost" data-copy-text="${dispatchCommand}" aria-label="Copy workflow command" title="Copy command">${icon("copy")}</button></div>
-      </div>
-    </div>`;
-  }
-  if (job.status === "review" && !test) {
-    return `<div class="next-step ready">
-      <h4>Ready for your decision</h4>
-      <p>Independent checks passed on <code>${(job.commitId ?? "").slice(0, 12)}</code>. Inspect the diff below, then click <b>Approve for main</b> or <b>Decline</b>.</p>
-    </div>`;
-  }
-  return "";
-}
-
 function decisions(job: Job, csrf: string, test: boolean) {
+  if (canRetryChecks(job)) {
+    return `<form class="actions" method="post" action="/review/${job.run}">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="commit" value="${job.updated}">
+      <button type="submit" name="decision" value="retry">${icon("refresh")}Retry checks</button></form>`;
+  }
   if (job.status !== "review" || !job.commitId || !job.verifiedRun || !job.run) return "";
-  return `<div class="actions">
+  const fields = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="commit" value="${job.commitId}">`;
+  return `<form class="actions" method="post" action="/review/${job.run}">
+    ${fields}
     <button type="button" data-action="decline">${test ? "Dismiss test" : "Decline"}</button>
-    <button type="button" class="primary" data-action="${test ? "preview" : "publish"}">${icon(test ? "test" : "check")}${test ? "Preview approval" : "Approve for main"}</button>
-    </div>
+    ${
+      test
+        ? `<button type="button" class="primary" data-action="preview">${icon("test")}Preview approval</button>`
+        : `<button type="submit" name="decision" value="publish" class="primary">${icon("check")}Approve &amp; Merge</button>`
+    }
+    </form>
     <dialog class="confirm" aria-labelledby="confirmation-title">
      <form method="post" action="/review/${job.run}">
-      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="commit" value="${job.commitId}">
+      ${fields}
       <h2 id="confirmation-title"></h2>
       <div data-choice="decline" hidden><p>${test ? "This closes the deployment test without publishing it." : "This closes the request and discards the proposed change. This decision is final."}</p></div>
-      <div data-choice="approve" hidden>
-        <p>${test ? "This is a deployment test. You can inspect the approval, but it can’t change main." : "The workflow can publish only this verified commit, and only if main still matches its base. Approval expires in ten minutes."}</p>
+      ${
+        test
+          ? `<div data-choice="approve" hidden>
+        <p>This is a deployment test. It can’t change main.</p>
         <div class="revision">${icon("branch")}<strong>main</strong><span>←</span><code>${job.commitId.slice(0, 12)}</code></div>
-      </div>
+      </div>`
+          : ""
+      }
       <div class="buttons"><button type="button" data-back>Back</button>
       <button type="submit" name="decision" value="decline" class="danger" hidden>${test ? "Dismiss test" : "Decline change"}</button>
-      ${test ? '<button type="button" data-preview class="primary" hidden>Done</button>' : '<button type="submit" name="decision" value="publish" class="primary" hidden>Confirm approval</button>'}</div>
+      ${test ? '<button type="button" data-preview class="primary" hidden>Done</button>' : ""}</div>
      </form>
     </dialog>`;
 }
 
 function panelContent(job: Job, csrf: string, summary: string, username: string | null) {
   const test = job.account === smokeAccount;
-  const waiting = job.status === "verifying" || job.status === "publishing";
+  const waiting = ["queued", "working", "verifying", "publishing"].includes(job.status);
   const checked = !!(job.commitId && job.verifiedRun);
   const title = test ? "Deployment test" : "Feedback request";
   const ref = job.run ?? job.id;
   const writeup = escape(summary).replace(/\x60([^\x60\n]+)\x60/g, "<code>$1</code>");
-  return `<div class="panel-head"><h2 id="panel-title">${title}</h2><code>${ref.slice(0, 8)}</code>
+  return `<div class="panel-head" data-status="${job.status}" data-updated="${job.updated}"${waiting ? " data-waiting" : ""}><h2 id="panel-title">${title}</h2><code>${ref.slice(0, 8)}</code>
      <button type="button" class="ghost" data-copy aria-label="Copy link" title="Copy link">${icon("copy")}</button>
      <a class="button ghost" href="/review" data-close aria-label="Close request">${icon("close")}</a></div>
     <div class="scroll">
@@ -404,14 +357,14 @@ function panelContent(job: Job, csrf: string, summary: string, username: string 
       </div>
       ${pipeline(job)}
       ${test ? `<p class="notice">${icon("test")}Deployment check. This change cannot be published.</p>` : ""}
-      ${nextStep(job, test)}
       ${summary ? `<div class="writeup"><h4>Sandbox summary</h4><p dir="auto">${writeup}</p></div>` : ""}
-      <div class="progress"><p>${escape(job.note)}</p>
+      <div class="progress" role="status"><p>${escape(job.lease && job.status === "verifying" && !job.approval ? "Running independent checks on main." : job.note)}</p>
         ${job.lease ? link(`${github}/actions/runs/${job.lease}`, "View running workflow") : ""}
         ${job.verifiedRun ? link(`${github}/actions/runs/${job.verifiedRun}`, "View independent checks") : ""}
         ${job.status === "published" && job.commitId ? link(`${github}/commit/${job.commitId}`, "View commit") : ""}
       </div>
-      ${waiting || job.status === "working" || job.status === "queued" ? `<a class="button" href="/review/${ref}">${icon("refresh")}Refresh status</a>` : ""}
+      ${job.status === "review" && !test ? '<p class="merge-note">Approval covers this exact diff. If <strong>main</strong> changes, checks run again.</p>' : ""}
+      ${waiting ? `<a class="out" href="/review/${ref}" data-refresh>${icon("refresh")}Refresh status</a>` : ""}
       ${job.patch ? diff(job.patch, checked) : ""}
       <details class="details"><summary>${icon("next")}Technical details</summary><dl>
         <dt>Repository</dt><dd>${repo}</dd>

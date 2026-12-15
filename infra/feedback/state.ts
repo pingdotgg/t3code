@@ -23,6 +23,8 @@ export interface Job {
   commitId: string | null;
   verifiedRun: string | null;
   approval: string | null;
+  approvalExpires?: number | null;
+  changedAfterApproval?: boolean;
   lease: string | null;
   sent: boolean;
   notificationId?: string;
@@ -65,7 +67,7 @@ export function submission(account: string, data: Submission, base: string, now:
 }
 
 export function transition(job: Job, status: Status, note: string): Job {
-  const keepPatch = status === "verifying" || status === "review" || status === "publishing";
+  const keepPatch = ["verifying", "review", "publishing", "failed"].includes(status);
   return {
     ...job,
     status,
@@ -73,6 +75,7 @@ export function transition(job: Job, status: Status, note: string): Job {
     updated: Date.now(),
     attempts: 0,
     approval: null,
+    approvalExpires: null,
     sent: !job.run || status === "queued" || status === "working",
     notificationId: crypto.randomUUID(),
     patch: keepPatch ? job.patch : "",
@@ -93,7 +96,7 @@ export function progress(job: Job, result: Run): Job {
   return transition(
     { ...job, patch },
     "verifying",
-    "The sandbox finished. Independent checks are pending.",
+    "The sandbox finished. Independent checks will start automatically.",
   );
 }
 
@@ -110,37 +113,89 @@ export function cancel(job: Job): Job {
   );
 }
 
+export function canRetryChecks(job: Job) {
+  return job.status === "failed" && !job.verifiedRun && !!job.run && !!job.patch;
+}
+
 export function decide(job: Job, commit: string, action: string, current: string): Job {
+  if (action === "retry" && canRetryChecks(job) && commit === String(job.updated)) {
+    return transition({ ...job, commitId: null }, "verifying", "Running independent checks again.");
+  }
   if (job.status !== "review" || !job.verifiedRun || !isSha(commit) || job.commitId !== commit) {
     throw refused(409, "This revision is no longer awaiting review.");
   }
   if (action === "decline") return transition(job, "declined", "Declined in review.");
   if (job.account === smokeAccount) throw refused(403, "Deployment checks cannot publish.");
   if (action !== "publish") throw refused(400, "Choose a decision.");
-  if (current !== job.base)
-    return transition(job, "stale", "Main changed. Submit again for a fresh review.");
-  return transition(job, "publishing", "Approved for main. Publication is pending.");
+  if (current !== job.base) return recheck(job, current);
+  return transition(job, "publishing", "Approved. Merging the verified change into main.");
+}
+
+export function recheck(job: Job, base: string): Job {
+  if (!isSha(base) || !job.patch) throw refused(409, "A patch and a valid base are required.");
+  return {
+    ...transition(job, "verifying", "Main changed. Reapplying the patch and running checks again."),
+    base,
+    commitId: null,
+    verifiedRun: null,
+    approval: job.approval,
+    approvalExpires: job.approvalExpires ?? null,
+  };
+}
+
+export function registerCandidate(job: Job, commit: string, patch: string): Job {
+  const changed = !!job.approval && job.patch !== patch;
+  return {
+    ...job,
+    commitId: commit,
+    patch,
+    ...(changed ? { approval: null, approvalExpires: null, changedAfterApproval: true } : {}),
+  };
 }
 
 export function finish(job: Job, run: string, success: boolean, current: string): Job {
   if (job.lease !== run) throw refused(409, "Workflow does not own this change.");
-  if (job.status === "publishing" && job.commitId === current && job.verifiedRun) {
+  // The trusted publish step reads back the pushed SHA. Main can advance again
+  // between that read and the separate workflow_run notification.
+  if (
+    job.status === "publishing" &&
+    job.commitId &&
+    job.verifiedRun &&
+    (job.commitId === current || (job.approval && success && job.base !== current))
+  ) {
     return transition(job, "published", "On main.");
   }
-  if (job.base !== current)
-    return transition(job, "stale", "Main changed. Submit again for a fresh review.");
+  if (job.base !== current) return recheck(job, current);
   if (job.status === "verifying" && success && isSha(job.commitId) && job.patch) {
+    if (job.approval && job.account !== smokeAccount && (job.approvalExpires ?? 0) > Date.now()) {
+      return {
+        ...transition(
+          job,
+          "publishing",
+          "The approved patch passed checks on the latest main. Merging now.",
+        ),
+        verifiedRun: run,
+        approval: job.approval,
+        approvalExpires: job.approvalExpires ?? null,
+      };
+    }
     return transition(
-      { ...job, verifiedRun: run },
+      { ...job, verifiedRun: run, changedAfterApproval: false },
       "review",
-      "The exact candidate passed independent checks.",
+      job.changedAfterApproval
+        ? "The diff changed on the latest main. Review the new version before merging."
+        : job.approval
+          ? "The approval expired during checks. Review this version again."
+          : "Independent checks passed.",
     );
   }
   return transition(
     job,
     "failed",
     job.status === "verifying"
-      ? "Independent checks failed."
+      ? job.commitId
+        ? "Independent checks failed. The change has not been merged."
+        : "The patch could not be verified on the latest main. It may conflict with recent changes."
       : "Publication could not be confirmed.",
   );
 }
