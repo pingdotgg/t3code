@@ -13,27 +13,45 @@ import { useUiStateStore } from "../uiStateStore";
  */
 export function startThreadVisitedMigration(registry: AtomRegistry.AtomRegistry): () => void {
   const migratedThreadKeys = new Set<string>();
-  const migrate = (refs: ReadonlyArray<ScopedThreadRef>) => {
-    for (const ref of refs) {
-      const threadKey = scopedThreadKey(ref);
-      if (migratedThreadKeys.has(threadKey)) continue;
-      migratedThreadKeys.add(threadKey);
-      const local = useUiStateStore.getState().threadLastVisitedAtById[threadKey];
-      if (!local) continue;
-      const localMs = Date.parse(local);
-      if (!Number.isFinite(localMs)) continue;
-      const thread = registry.get(environmentThreadShells.quietThreadShellAtom(ref));
-      // An established server watermark may be deliberately older after Mark unread.
-      if (!thread || thread.lastVisitedAt !== null) continue;
-      void runAtomCommand(
-        registry,
-        threadEnvironment.visit,
-        { environmentId: ref.environmentId, input: { threadId: ref.threadId, visitedAt: local } },
-        { reportFailure: false },
-      );
+  const pendingUnsubs = new Map<string, () => void>();
+  const migrateRef = (ref: ScopedThreadRef) => {
+    const threadKey = scopedThreadKey(ref);
+    if (migratedThreadKeys.has(threadKey)) return;
+    const local = useUiStateStore.getState().threadLastVisitedAtById[threadKey];
+    if (!local) return;
+    const localMs = Date.parse(local);
+    if (!Number.isFinite(localMs)) return;
+    const shellAtom = environmentThreadShells.quietThreadShellAtom(ref);
+    const thread = registry.get(shellAtom);
+    if (thread?.lastVisitedAt === undefined) {
+      if (!pendingUnsubs.has(threadKey)) {
+        pendingUnsubs.set(
+          threadKey,
+          registry.subscribe(shellAtom, () => migrateRef(ref)),
+        );
+      }
+      return;
     }
+    pendingUnsubs.get(threadKey)?.();
+    pendingUnsubs.delete(threadKey);
+    migratedThreadKeys.add(threadKey);
+    // An established server watermark may be deliberately older after Mark unread.
+    if (thread.lastVisitedAt !== null) return;
+    void runAtomCommand(
+      registry,
+      threadEnvironment.visit,
+      { environmentId: ref.environmentId, input: { threadId: ref.threadId, visitedAt: local } },
+      { reportFailure: false },
+    );
   };
-  return registry.subscribe(environmentThreadShells.threadRefsAtom, migrate, {
-    immediate: true,
-  });
+  const unsubRefs = registry.subscribe(
+    environmentThreadShells.threadRefsAtom,
+    (refs) => refs.forEach(migrateRef),
+    { immediate: true },
+  );
+  return () => {
+    unsubRefs();
+    pendingUnsubs.forEach((unsub) => unsub());
+    pendingUnsubs.clear();
+  };
 }
