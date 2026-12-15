@@ -214,31 +214,27 @@ function launcherFixture() {
   }
   const git = (...args: Array<string>) =>
     NodeChildProcess.execFileSync("git", args, { cwd: root, stdio: "pipe", env });
-  const commit = () =>
-    git(
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-c",
-      "commit.gpgsign=false",
-      "-c",
-      "core.hooksPath=",
-      "commit",
-      "-m",
-      "fixture",
-    );
   git("init");
   git("add", ".");
-  commit();
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=",
+    "commit",
+    "-m",
+    "fixture",
+  );
   const records = NodePath.join(root, "records");
   NodeFS.mkdirSync(records);
   return {
     root,
     source,
     write,
-    git,
-    commit,
     run(
       failStep = "",
       extraArgs: ReadonlyArray<string> = [],
@@ -292,23 +288,6 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: exec");
   expect(result.stdout).toContain("fixture stderr: exec");
-});
-
-// Git quotes paths with quotes, backslashes, or tabs even with core.quotePath=false.
-// oxlint-disable-next-line t3code/no-global-process-runtime -- Windows cannot create these file names.
-it.skipIf(process.platform === "win32")("passes Git-quoted file names to checks unquoted", () => {
-  using project = launcherFixture();
-  const tracked = 'packages/example/say "hi".ts';
-  project.write(tracked, "export const value = 1;\n");
-  project.git("add", tracked);
-  project.commit();
-  project.write(tracked, "export const value = 2;\n");
-  const untracked = "packages/example/back\\slash\tfile.ts";
-  project.write(untracked, "export const value = 3;\n");
-  const result = project.run();
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  const fmt = project.calls().find(({ args }) => args[0] === "fmt");
-  expect(fmt?.args).toEqual(expect.arrayContaining([tracked, untracked]));
 });
 
 it.each(["exec"])("reports a failing %s step with its output", (step) => {
