@@ -1,5 +1,6 @@
 import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { AppRoute } from "../../routes.ts";
 import {
   AgentSessionScanResult,
   AgentSessionSource,
@@ -151,6 +152,8 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   /** The computer's stored project choices, from a visit cut short. */
   ReadImportSelection: { selection: Schema.NullOr(WelcomeImportSelection) },
   PressedStart: {},
+  /** Settings opened the page to import projects; Back or Escape returns there. */
+  PressedBackToSettings: {},
   /** The import ran: what it brought, kept for a second Start, and what it could not. */
   FinishedImport: {
     progress: WelcomeImportProgress,
@@ -687,6 +690,15 @@ export const WelcomeView = Html.component({
         );
         return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
       },
+      PressedBackToSettings: ($) =>
+        $.model.finishing || !$.model.reviewingProjects
+          ? $.model
+          : $.run(
+              Router.replace(
+                AppRoute,
+                AppRoute.SettingsSection({ params: { section: "projects" } }),
+              ).pipe(Command.asNoop),
+            ),
       PressedStart: ($) => {
         // While the projects are hidden, starting skips them.
         const projectsOpen =
@@ -801,6 +813,13 @@ export const WelcomeView = Html.component({
         ).run(DeclineNavigation.make({})),
     },
     subscriptions: ({ model }) => [
+      // On the document, after popups and the sign-in terminal, which take Escape first.
+      model.reviewingProjects &&
+        HtmlSubscription.onDocument("keydown", (press) =>
+          press.key === "Escape" && !press.defaultPrevented && !press.composing
+            ? WelcomeMessage.PressedBackToSettings()
+            : undefined,
+        ),
       // apps/web's useBlocker while setup finishes. No unload warning: Electron cancels a quit
       // silently when unload is blocked, and a later visit resumes the import.
       model.finishing &&
@@ -1173,6 +1192,13 @@ export const WelcomeView = Html.component({
                           .class("text-sm text-muted-foreground/60")
                           .children(m(msg("Projects · after your first agent is ready"))),
                     h.div.class("flex items-center gap-3").children(
+                      model.reviewingProjects
+                        ? InlineButton(h, {
+                            tone: "muted",
+                            disabled: starting,
+                            onPress: WelcomeMessage.PressedBackToSettings(),
+                          }).children(m(msg({ context: "verb, leaves without importing" })`Back`))
+                        : null,
                       agentReady
                         ? null
                         : InlineButton(h, {

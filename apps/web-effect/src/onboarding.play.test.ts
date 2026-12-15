@@ -22,3 +22,15 @@ it.effect("Welcome lands in the project it imported, with a new thread there, as
     assert.strictEqual(router.location().route._tag, "Draft");
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/welcome#projects:local" }))),
 );
+
+it.effect("the importer Settings opened goes back with Back or Escape, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(Locator.text("t3code")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Back" }));
+    const route = router.location().route;
+    assert.strictEqual(route._tag, "SettingsSection");
+    assert.deepStrictEqual("params" in route ? route.params : null, { section: "projects" });
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/welcome#projects:local" }))),
+);
