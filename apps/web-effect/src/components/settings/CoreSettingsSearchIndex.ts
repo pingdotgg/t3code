@@ -311,6 +311,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     ],
   },
   {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "labs",
+    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
+  },
+  {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
     to: "chat",

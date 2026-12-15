@@ -68,6 +68,8 @@ export const DataProjectIconPicker = Html.component({
   props: Schema.Struct({
     projectName: Schema.String,
     current: Schema.NullOr(ProjectIconOverride),
+    /** A thread group's icon: the title names no project. */
+    forGroup: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({ draft: IconDraft }),
   message: DataProjectIconPickerMessage,
@@ -149,7 +151,9 @@ export const DataProjectIconPicker = Html.component({
           resolve: m,
           children: [
             Dialog.Header(h).children(
-              Dialog.Title(h, dialog).children(m(msg("Choose project icon"))),
+              Dialog.Title(h, dialog).children(
+                h.props.forGroup === true ? m(msg("Choose icon")) : m(msg("Choose project icon")),
+              ),
               Dialog.Description(h, dialog).children(m(msg("Choose an icon, emoji, or monogram."))),
             ),
             Dialog.Panel(h)

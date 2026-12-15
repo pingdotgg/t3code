@@ -143,6 +143,16 @@ function LabsSettingsView(
             model.savingServer,
           ),
         }),
+        Settings.Row(h, {
+          id: "thread-group-tint",
+          title: settingTitle("thread-group-tint", m),
+          description: m(msg("Tint a thread group and its threads with the group's icon color.")),
+          control: Switch(h, {
+            checked: client.sidebarThreadGroupTint,
+            label: m(msg("Group color background")),
+            onToggle: setClient({ sidebarThreadGroupTint: !client.sidebarThreadGroupTint }),
+          }),
+        }),
         isElectron
           ? Settings.Row(h, {
               id: "thread-popout-windows",

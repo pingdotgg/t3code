@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EnvironmentIdentificationMode,
   IssueState,
+  ProjectIconOverride,
   ProjectId,
   ProviderInstanceId,
   ScopedProjectRef,
@@ -142,6 +143,8 @@ export const SidebarSettings = Schema.Struct({
   projectSortOrder: SidebarProjectSortOrder,
   /** The `fontSizeInterface` client setting: rem-sized rows need a wider minimum at larger sizes. */
   interfaceFontSize: Schema.Number,
+  /** The `sidebarThreadGroupTint` Labs setting: a group's color behind its heading and rows. */
+  groupTint: Schema.optional(Schema.Boolean),
 });
 export type SidebarSettings = typeof SidebarSettings.Type;
 
@@ -267,6 +270,10 @@ export const SidebarModel = Schema.Struct({
         threads: Schema.Array(ScopedThreadRef),
         group: Schema.NullOr(ThreadGroup),
         name: Schema.String,
+        /** Edit group's icon, which a rename keeps; none without one. */
+        icon: Schema.optional(ProjectIconOverride),
+        /** Edit group's icon picker is open over the dialog. */
+        pickingIcon: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -418,6 +425,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
   UpdatedGroupName: { value: Schema.String },
+  PressedChooseGroupIcon: {},
+  PickedGroupIcon: { icon: ProjectIconOverride },
+  CancelledGroupIconPicker: {},
+  PressedRemoveGroupIcon: {},
   ReceivedGroupRequest: { threads: Schema.Array(ScopedThreadRef) },
   /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */
   OpenedGroupMenu: {

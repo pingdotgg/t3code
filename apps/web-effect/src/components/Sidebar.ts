@@ -647,6 +647,7 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   rowLayout: settings.sidebarRowLayout,
   projectSortOrder: settings.sidebarProjectSortOrder,
   interfaceFontSize: settings.fontSizeInterface,
+  groupTint: settings.sidebarThreadGroupTint,
 });
 
 /** apps/web's SIDEBAR_COLLAPSE_DRAG_RATIO: let go below a quarter of the minimum, it closes. */
@@ -1023,6 +1024,27 @@ export const SidebarNoDeps = SidebarDef.make({
     UpdatedGroupName: ($, { value }) =>
       $.evolve({
         groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, name: value }),
+      }),
+    PressedChooseGroupIcon: ($) =>
+      $.evolve({
+        groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, pickingIcon: true }),
+      }),
+    PickedGroupIcon: ($, { icon }) =>
+      $.evolve({
+        groupDialog: (dialog) =>
+          dialog == null ? dialog : { ...dialog, icon, pickingIcon: false },
+      }),
+    CancelledGroupIconPicker: ($) =>
+      $.evolve({
+        groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, pickingIcon: false }),
+      }),
+    PressedRemoveGroupIcon: ($) =>
+      $.evolve({
+        groupDialog: (dialog) => {
+          if (dialog == null) return dialog;
+          const { icon: _removed, ...rest } = dialog;
+          return rest;
+        },
       }),
     SubmittedGroupDialog: ($, { group }) => $.combine(submittedGroupDialog(group)),
     ClosedGroupDialog: ($) => $.evolve({ groupDialog: null }),
@@ -2482,7 +2504,15 @@ export const SidebarNoDeps = SidebarDef.make({
           model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
           model.confirm !== null && ConfirmDialog(h, m, model.confirm),
           model.groupDialog != null &&
-            ThreadGroupDialog(h, m, model.groupDialog, listedGroups(ctx)),
+            ThreadGroupDialog(
+              h,
+              m,
+              model.groupDialog,
+              listedGroups(ctx),
+              ((id) => ctx.props.threads.filter((thread) => thread.group?.id === id).length)(
+                model.groupDialog.group?.id,
+              ),
+            ),
           model.customSnooze !== null &&
             CustomSnoozeDialog(h, {
               key: "custom-snooze",

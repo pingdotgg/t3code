@@ -37,10 +37,12 @@ import {
   Menu,
   Popover,
   PreviewCard,
+  ProjectIcon,
   Spinner,
   ContextMenu,
   VirtualList,
 } from "../../ui/index.ts";
+import { DataProjectIconPicker } from "../settings/DataProjectIconPicker.ts";
 
 import { Icons } from "../Icons.ts";
 import { SidebarIcons } from "./SidebarIcons.ts";
@@ -972,6 +974,8 @@ export function ThreadGroupDialog(
   m: M,
   dialog: NonNullable<SidebarModel["groupDialog"]>,
   groups: ReadonlyArray<ThreadGroup>,
+  /** Edit group's preview count: the group's loaded members. */
+  memberCount = 0,
 ) {
   const removing = dialog.kind === "dissolve";
   const name = dialog.name.trim();
@@ -981,7 +985,7 @@ export function ThreadGroupDialog(
       : undefined;
   const title =
     dialog.kind === "rename"
-      ? m(msg("Rename group"))
+      ? m(msg("Edit group"))
       : removing
         ? m(msg("Ungroup threads"))
         : m(msg("Add to group"));
@@ -990,7 +994,22 @@ export function ThreadGroupDialog(
     dialog.kind === "add"
       ? groups.filter((group) => group.name.toLowerCase().includes(name.toLowerCase()))
       : [];
-  return Dialog.Root(h, {
+  const picker =
+    dialog.kind === "rename" && dialog.pickingIcon === true
+      ? DataProjectIconPicker(h, {
+          key: "thread-group-icon",
+          props: {
+            projectName: name || (dialog.group?.name ?? ""),
+            current: dialog.icon ?? null,
+            forGroup: true,
+          },
+          onEmit: {
+            Picked: ({ icon }) => SidebarMessage.PickedGroupIcon({ icon }),
+            Cancelled: () => SidebarMessage.CancelledGroupIconPicker(),
+          },
+        })
+      : null;
+  const root = Dialog.Root(h, {
     key: "thread-group",
     props: { open: true },
     onEmit: Dialog.events(h, { onClose: () => SidebarMessage.ClosedGroupDialog() }),
@@ -1012,6 +1031,10 @@ export function ThreadGroupDialog(
                   Dialog.Description(h, parts).children(
                     m(msg("Threads stay in their current lists.")),
                   ),
+                dialog.kind === "rename" &&
+                  Dialog.Description(h, parts).children(
+                    m(msg("Change the group's name, icon, and color.")),
+                  ),
               ),
               Dialog.Panel(h).children(
                 removing
@@ -1025,6 +1048,7 @@ export function ThreadGroupDialog(
                       .attr("dir", "auto")
                       .attr("placeholder", m(msg("Group name")))
                       .attr("maxlength", "80"),
+                dialog.kind === "rename" && GroupIconPreview(h, m, dialog, memberCount),
                 joinable.length > 0 &&
                   h.div.class("mt-3 flex flex-col").children(
                     joinable.map((group) =>
@@ -1036,10 +1060,12 @@ export function ThreadGroupDialog(
                           "flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent",
                         )
                         .children(
-                          LucideIcon(h, ListTree, { size: 16 }).attr(
-                            "class",
-                            "size-4 shrink-0 text-muted-foreground",
-                          ),
+                          group.icon === undefined
+                            ? LucideIcon(h, ListTree, { size: 16 }).attr(
+                                "class",
+                                "size-4 shrink-0 text-muted-foreground",
+                              )
+                            : ProjectIcon(h, { title: group.name, icon: group.icon, size: 16 }),
                           h.span
                             .class("truncate")
                             .attr("dir", textDirection(group.name))
@@ -1072,6 +1098,52 @@ export function ThreadGroupDialog(
         ],
       }),
   });
+  return [root, picker];
+}
+
+/** apps/web ThreadGroupIconEditor's preview: the heading as it will show, and its icon actions. */
+function GroupIconPreview(
+  h: H,
+  m: M,
+  dialog: NonNullable<SidebarModel["groupDialog"]>,
+  memberCount: number,
+) {
+  const shownName = dialog.name.trim() || (dialog.group?.name ?? "");
+  return h.div.class("mt-4 space-y-1.5").children(
+    h.div.class("flex h-6 items-center justify-between gap-2").children(
+      h.span.class("text-sm font-medium").children(m(msg("Preview"))),
+      h.span.class("flex items-center gap-1").children(
+        dialog.icon !== undefined &&
+          Button(h, {
+            variant: "ghost-destructive",
+            size: "xs",
+            onPress: SidebarMessage.PressedRemoveGroupIcon(),
+          }).children(m(msg("Remove icon"))),
+        Button(h, {
+          variant: "outline",
+          size: "xs",
+          onPress: SidebarMessage.PressedChooseGroupIcon(),
+        }).children(m(msg("Choose icon"))),
+      ),
+    ),
+    h.div
+      .attr("aria-hidden", "true")
+      .class(
+        "flex h-9 items-center gap-2 rounded-lg border border-border/60 px-2 text-sm font-medium",
+      )
+      .children(
+        dialog.icon === undefined
+          ? null
+          : ProjectIcon(h, { title: shownName, icon: dialog.icon, size: 16 }),
+        h.span
+          .class("min-w-0 flex-1 truncate")
+          .attr("dir", textDirection(shownName))
+          .children(shownName),
+        h.span
+          .class("text-xs font-normal text-secondary-label tabular-nums")
+          .children(String(memberCount)),
+      ),
+  );
 }
 
 /** apps/web's SidebarDraftBlock: new-thread drafts the composer kept, as cards above the list. */

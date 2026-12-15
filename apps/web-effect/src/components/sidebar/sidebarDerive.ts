@@ -1,4 +1,4 @@
-import { type SectionEntry, sectionEntries } from "./sidebarGroups.ts";
+import { groupIconsOf, type SectionEntry, sectionEntries } from "./sidebarGroups.ts";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { folderExpanded, inProjectOrder } from "./appsWebSidebar.ts";
@@ -350,11 +350,12 @@ export function deriveSidebar(
     : [];
   const refOf = (thread: SidebarThread) => thread.ref;
   const collapsed = expanded.collapsedGroups ?? [];
+  const groupIcons = groupIconsOf(threads);
   const entriesOf = (
     rows: ReadonlyArray<SidebarThread>,
     section: SidebarSection,
-    loaded?: ReadonlyArray<SidebarThread>,
-  ) => sectionEntries(rows, section, collapsed, selected, loaded);
+    loaded: ReadonlyArray<SidebarThread> = rows,
+  ) => sectionEntries(rows, section, collapsed, selected, loaded, groupIcons);
   const entries = {
     pinned: entriesOf(partition.pinned, "pinned"),
     active: folders === null ? entriesOf(partition.active, "active") : [],

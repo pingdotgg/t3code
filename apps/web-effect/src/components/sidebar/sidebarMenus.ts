@@ -225,7 +225,7 @@ export function buildGroupHeadingMenuItems(
         },
     {
       id: "rename-group",
-      label: resolve(msg("Rename group")),
+      label: resolve(msg("Edit group")),
       icon: "pencil",
       disabled: !state.canEdit,
       separatorBefore: true,

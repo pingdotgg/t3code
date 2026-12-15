@@ -1,6 +1,11 @@
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef, ThreadGroup } from "@t3tools/contracts";
+import type {
+  ProjectIconColor,
+  ProjectIconOverride,
+  ScopedThreadRef,
+  ThreadGroup,
+} from "@t3tools/contracts";
 
 import { sameThreadRef } from "../../model.ts";
 import type { SidebarSection, SidebarThread } from "./sidebarLogic.ts";
@@ -53,10 +58,31 @@ export type SectionEntry =
       readonly outline: {
         readonly last: boolean;
         readonly active: boolean;
+        /** The group's icon color, which the group tint draws behind the row. */
+        readonly tint: ProjectIconColor | null;
         /** Its heading shows the wake time, so the row does not. */
         readonly sharedWake: boolean;
       } | null;
     };
+
+/** apps/web's groupIconColor: the color behind a group; an emoji or no icon has none. */
+export const groupIconColor = (icon: ProjectIconOverride | undefined): ProjectIconColor | null =>
+  icon !== undefined && icon.kind !== "emoji" ? icon.color : null;
+
+/**
+ * Each group's icon, from the first loaded member that has one: a member that joined from an
+ * older client may lack it, and a closed section still holds the icon its heading shows.
+ */
+export function groupIconsOf(
+  threads: ReadonlyArray<SidebarThread>,
+): ReadonlyMap<string, ProjectIconOverride> {
+  const icons = new Map<string, ProjectIconOverride>();
+  for (const thread of threads) {
+    const group = thread.group;
+    if (group?.icon !== undefined && !icons.has(group.id)) icons.set(group.id, group.icon);
+  }
+  return icons;
+}
 
 /**
  * A section's rows with each group's heading before its members. A collapsed group still shows
@@ -68,6 +94,7 @@ export function sectionEntries(
   collapsed: ReadonlyArray<string>,
   selected: ScopedThreadRef | null,
   loaded: ReadonlyArray<SidebarThread> = threads,
+  groupIcons: ReadonlyMap<string, ProjectIconOverride> = groupIconsOf(loaded),
 ): ReadonlyArray<SectionEntry> {
   const groups = threadGroups(threads);
   if (groups.size === 0) {
@@ -91,13 +118,15 @@ export function sectionEntries(
       section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
         ? wake
         : null;
+    const icon = groupIcons.get(group.id);
     if (!headed.has(group.id)) {
       headed.add(group.id);
+      const headingGroup = members[0]?.group ?? group;
       entries.push({
         _tag: "heading",
         id: `group:${section}:${group.id}`,
         section,
-        group: members[0]?.group ?? group,
+        group: icon === undefined ? headingGroup : { ...headingGroup, icon },
         members,
         collapsed: isCollapsed,
         active,
@@ -112,6 +141,7 @@ export function sectionEntries(
       outline: {
         last: isCollapsed || members.at(-1) === thread,
         active,
+        tint: groupIconColor(icon),
         sharedWake: sharedWakeAt !== null,
       },
     });

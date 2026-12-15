@@ -2,7 +2,7 @@ import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { collapseKey, sectionEntries, toggledCollapse } from "./sidebarGroups.ts";
+import { collapseKey, groupIconsOf, sectionEntries, toggledCollapse } from "./sidebarGroups.ts";
 import { partitionThreads, sidebarThreadOf } from "./sidebarLogic.ts";
 
 const group = { id: "g1", name: "Launch" };
@@ -96,4 +96,20 @@ it("a snoozed group's heading shows the wake time its members share, as apps/web
     false,
     false,
   ]);
+});
+
+it("a heading shows its group's icon from any loaded member and tints its rows by its color, as apps/web (#51385)", () => {
+  const icon = { kind: "lucide", name: "rocket", color: "blue" } as const;
+  const a = thread("a", { grouped: true });
+  const elsewhere = { ...thread("ccc"), group: { ...group, icon } };
+  const entries = sectionEntries([a], "active", [], null, [a], groupIconsOf([a, elsewhere]));
+  const heading = entries.find((entry) => entry._tag === "heading");
+  const member = entries.find((entry) => entry._tag === "thread");
+  assert.deepStrictEqual(heading?._tag === "heading" ? heading.group.icon : null, icon);
+  assert.strictEqual(member?._tag === "thread" ? member.outline?.tint : undefined, "blue");
+  const emoji = groupIconsOf([{ ...a, group: { ...group, icon: { kind: "emoji", emoji: "🚀" } } }]);
+  const plain = sectionEntries([a], "active", [], null, [a], emoji).find(
+    (entry) => entry._tag === "thread",
+  );
+  assert.isNull(plain?._tag === "thread" ? plain.outline?.tint : undefined);
 });

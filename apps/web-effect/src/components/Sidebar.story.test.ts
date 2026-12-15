@@ -887,6 +887,50 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("Edit group keeps a group's icon on rename, and picks or removes it, as apps/web (#51385)", () => {
+    const icon = { kind: "lucide", name: "rocket", color: "blue" } as const;
+    const group = { id: "g1", name: "Launch", icon };
+    const grouped = threads.slice(0, 2).map((row) => ({ ...row, group }));
+    const s = story({ ...props, threads: [...grouped, ...threads.slice(2)] }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    const edit = () =>
+      s
+        .send(SidebarMessage.OpenedGroupMenu({ groupId: "g1", section: "active", x: 10, y: 10 }))
+        .send(SidebarMessage.PressedMenuItem({ menuItemId: "rename-group" }));
+    const submitted = () => {
+      s.send(SidebarMessage.SubmittedGroupDialog({})).expectExact(RunSidebarOperations);
+      const operations = s.current.pending[0]?.command.args;
+      s.resolve(RunSidebarOperations, Component.noop);
+      return operations;
+    };
+    edit().send(SidebarMessage.UpdatedGroupName({ value: "Ship" }));
+    assert.deepStrictEqual(submitted(), {
+      operations: grouped.map((row) =>
+        SidebarOperation.SetThreadGroup({
+          thread: row.ref,
+          group: { id: "g1", name: "Ship", icon },
+          expectedGroup: group,
+        }),
+      ),
+    });
+    const picked = { kind: "emoji", emoji: "🚀" } as const;
+    edit()
+      .send(SidebarMessage.PressedChooseGroupIcon())
+      .send(SidebarMessage.PickedGroupIcon({ icon: picked }));
+    assert.deepStrictEqual(
+      (submitted() as { operations: ReadonlyArray<{ group: unknown }> }).operations[0]?.group,
+      { id: "g1", name: "Launch", icon: picked },
+    );
+    edit().send(SidebarMessage.PressedRemoveGroupIcon());
+    assert.deepStrictEqual(
+      (submitted() as { operations: ReadonlyArray<{ group: unknown }> }).operations[0]?.group,
+      { id: "g1", name: "Launch" },
+    );
+  });
+
   it("a row listed for a message match opens find on it, as apps/web", () => {
     const results = {
       matches: [

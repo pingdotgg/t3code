@@ -51,6 +51,7 @@ export {
   IDENTITY_TONE_CLASSES,
   PROJECT_ICON_BADGE_CLASSES,
   PROJECT_ICON_SWATCH_CLASSES,
+  PROJECT_ICON_TINT_CLASSES,
 } from "./palettes.ts";
 export { QrCode, qrCodeSvg, type QrCodeLevel } from "./QrCode.ts";
 export { NativeSelect, type NativeSelectOption } from "./NativeSelect.ts";

@@ -1,4 +1,4 @@
-import type { GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
+import { groupIconColor, type GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
@@ -45,6 +45,8 @@ import {
   LucideIcon,
   PlainButton,
   PreviewCard,
+  PROJECT_ICON_TINT_CLASSES,
+  ProjectIcon,
   Spinner,
   Tooltip,
 } from "../../ui/index.ts";
@@ -53,6 +55,7 @@ import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/s
 import {
   EnvironmentId,
   type IssueState,
+  type ProjectIconColor,
   type PullRequestSummary,
   ThreadId,
   type ScopedThreadRef,
@@ -1539,7 +1542,18 @@ export function SlimRow(
     .key(`${section}:${key}`)
     .attr("data-sidebar-section", section)
     .attr("data-outline-member", outline === null ? undefined : "")
-    .class("list-none", outline === null ? "" : "relative ps-5")
+    .class(
+      "list-none",
+      outline === null ? "" : "relative ps-5",
+      // A thread dragged on its own can land in another group, so it drops its tint.
+      outline?.tint && ctx.model.settings.groupTint === true && !view.dragged
+        ? [
+            "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
+            outline.last ? "before:rounded-b-md" : "",
+            PROJECT_ICON_TINT_CLASSES[outline.tint],
+          ].join(" ")
+        : "",
+    )
     .children(
       outline === null
         ? null
@@ -1723,6 +1737,7 @@ export interface OutlineRow {
   readonly last: boolean;
   readonly active: boolean;
   readonly sharedWake: boolean;
+  readonly tint?: ProjectIconColor | null;
 }
 
 /**
@@ -1743,6 +1758,7 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
   // apps/web: a heading drags its members with it, within Pinned or Active.
   const sortable = section === "pinned" || section === "active";
   const draggable = sortable && ctx.props.shortcutsDisabled !== true;
+  const tint = ctx.model.settings.groupTint === true ? groupIconColor(group.icon) : null;
   const li = h.li
     .key(`heading:${heading.id}`)
     .attr(
@@ -1751,6 +1767,13 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
     )
     .class(
       "group/heading relative flex h-9 shrink-0 list-none items-center pt-1",
+      tint !== null
+        ? [
+            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
+            collapsed ? "before:rounded-b-md" : "",
+            PROJECT_ICON_TINT_CLASSES[tint],
+          ].join(" ")
+        : "",
       dropLineOf(ctx, heading.id),
     );
   return (
@@ -1812,6 +1835,9 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
             h.span
               .class("inline-flex shrink-0 text-icon-muted", collapsed ? "-rotate-90" : "")
               .children(LucideIcon(h, ChevronDown, { size: 12 })),
+            group.icon === undefined
+              ? null
+              : ProjectIcon(h, { title: group.name, icon: group.icon, size: 16 }),
             h.span
               .class("min-w-0 flex-1 truncate")
               .attr("dir", textDirection(group.name))

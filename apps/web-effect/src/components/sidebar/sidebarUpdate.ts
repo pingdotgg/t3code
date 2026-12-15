@@ -1152,6 +1152,9 @@ const groupMenuAction = (heading: GroupHeading, menuItemId: string) =>
             threads: [],
             group: heading.group,
             name: menuItemId === "rename-group" ? heading.group.name : "",
+            ...(menuItemId === "rename-group" && heading.group.icon !== undefined
+              ? { icon: heading.group.icon }
+              : {}),
           },
         });
       default:
@@ -1284,7 +1287,10 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
     if (dialog.kind !== "add") {
       const group = dialog.group;
       if (group === null || (dialog.kind === "rename" && name === "")) return $.model;
-      const target = dialog.kind === "rename" ? { id: group.id, name } : null;
+      const target =
+        dialog.kind === "rename"
+          ? { id: group.id, name, ...(dialog.icon === undefined ? {} : { icon: dialog.icon }) }
+          : null;
       return $.evolve(close).run(
         ...operationsRun(
           groupMembersOf(ctx, group.id).map((thread) =>
