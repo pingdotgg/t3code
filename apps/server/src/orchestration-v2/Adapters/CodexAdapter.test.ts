@@ -2918,17 +2918,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       resumeError: "session saved is archived",
       failAt: "retry" as const,
     },
-  ])("$name", ({ resumeError, failAt }) =>
+    {
+      // regression: #56610 the unarchive succeeded, so the thread must be archived again
+      name: "archives again after an unarchived thread fails to resume",
+      resumeError: "session saved is archived",
+      retryError: "failed to load rollout",
+      failAt: "retry" as const,
+    },
+  ])("$name", ({ resumeError, retryError, failAt }) =>
     Effect.gen(function* () {
       let resumeAttempts = 0;
-      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
         scenario: `archived-resume-${failAt}`,
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
             if (method === "thread/resume") {
               resumeAttempts += 1;
               if (resumeAttempts === 1 || failAt === "retry") {
-                return Effect.fail(codexRpcError(method, -32600, resumeError));
+                return Effect.fail(
+                  codexRpcError(
+                    method,
+                    -32600,
+                    resumeAttempts === 1 ? resumeError : (retryError ?? resumeError),
+                  ),
+                );
               }
               return Effect.succeed({
                 thread: {
@@ -2945,6 +2958,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
+      const archive = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      if (failAt === "retry") yield* archive;
       if (failAt !== "none") {
         const error = yield* Effect.flip(thread.resume());
         assert.equal(error._tag, "ProviderAdapterResumeThreadError");
@@ -2957,6 +2975,13 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           controller.requests().filter((r) => r.method === "thread/unarchive").length,
           failAt === "resume" ? 0 : 1,
         );
+        if (failAt === "retry") {
+          yield* archive;
+          assert.equal(
+            controller.requests().filter((r) => r.method === "thread/archive").length,
+            2,
+          );
+        }
         return;
       }
       const resumed = yield* thread.resume();
