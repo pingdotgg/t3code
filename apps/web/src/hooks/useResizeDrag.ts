@@ -48,7 +48,9 @@ function createResizeDrag<T extends HTMLElement>() {
     const active = drag;
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
-    window.removeEventListener("blur", active.onBlur);
+    // The handle's own window: a thread pop-out is another one.
+    const doc = active.target.ownerDocument;
+    doc.defaultView?.removeEventListener("blur", active.onBlur);
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
@@ -57,8 +59,8 @@ function createResizeDrag<T extends HTMLElement>() {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
-    document.body.style.removeProperty("cursor");
-    document.body.style.removeProperty("user-select");
+    doc.body.style.removeProperty("cursor");
+    doc.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
     if (commit) active.session.finish(active.width, active.moved);
   };
@@ -92,7 +94,8 @@ function createResizeDrag<T extends HTMLElement>() {
       event.preventDefault();
       event.stopPropagation();
       const onBlur = () => finish(!session.cancelOnInterrupt);
-      window.addEventListener("blur", onBlur);
+      const doc = event.currentTarget.ownerDocument;
+      doc.defaultView?.addEventListener("blur", onBlur);
       drag = {
         session,
         target: event.currentTarget,
@@ -104,8 +107,8 @@ function createResizeDrag<T extends HTMLElement>() {
         frame: null,
         onBlur,
       };
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
+      doc.body.style.cursor = "col-resize";
+      doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;

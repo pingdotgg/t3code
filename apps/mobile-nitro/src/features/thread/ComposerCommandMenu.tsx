@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
+  dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
@@ -257,6 +258,7 @@ const PULL_REQUEST_STATE_LABELS = {
 /** `/`: apps/mobile's T3 and provider commands, then skills. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
@@ -289,17 +291,18 @@ function slashItems(input: {
     }
   };
   // Providers expand commands only at the start of a message, and T3's own run only there too.
-  if (input.trigger.rangeStart === 0 && input.local.sideChatUnavailableReason === null) {
+  if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
-  if (input.trigger.rangeStart === 0 && input.local.offersFreshSession) {
+  if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-  if (input.trigger.rangeStart === 0 && input.provider) {
+  if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
+      input.provider.driver,
     );
     for (const command of commands) {
       if (!command.name.toLowerCase().includes(query)) continue;
@@ -329,7 +332,7 @@ function slashItems(input: {
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return [...items, ...ranked];
+  return dedupeSlashMenuItems([...items, ...ranked]);
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
@@ -422,6 +425,7 @@ function modelItems(
     query,
     (option) => ({
       name: option.label,
+      slug: option.selection.model,
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
@@ -689,6 +693,7 @@ function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
@@ -760,6 +765,7 @@ function MenuPopover(props: {
     trigger.kind === "slash-command"
       ? slashItems({
           trigger,
+          atPromptStart: props.atPromptStart,
           provider: props.provider,
           cwd: props.cwd,
           hasThread: props.hasThread,
@@ -970,6 +976,8 @@ export const ComposerCommandMenu = memo(
     readonly draftKey: string;
     /** Null hides the popover. */
     readonly trigger: ComposerTrigger | null;
+    /** Whether only whitespace comes before the trigger in the draft. */
+    readonly atPromptStart: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
     /** Must keep its identity across renders. */
@@ -993,6 +1001,7 @@ export const ComposerCommandMenu = memo(
         threadRef={props.threadRef}
         draftKey={props.draftKey}
         trigger={props.trigger}
+        atPromptStart={props.atPromptStart}
         provider={provider}
         providers={providers}
         options={picks.options}
@@ -1008,6 +1017,7 @@ export const ComposerCommandMenu = memo(
   },
   (previous, next) =>
     previous.trigger === next.trigger &&
+    previous.atPromptStart === next.atPromptStart &&
     previous.hasThread === next.hasThread &&
     previous.onEdit === next.onEdit &&
     previous.draftKey === next.draftKey &&
