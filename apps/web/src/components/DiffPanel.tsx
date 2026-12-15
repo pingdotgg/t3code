@@ -351,10 +351,7 @@ export default function DiffPanel({
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
     (config) => config?.availableEditors,
   );
-  const onFileContextMenu = useFileContextMenuHandler(
-    activeThread?.environmentId ?? null,
-    activeCwd ?? undefined,
-  );
+  const onFileContextMenu = useFileContextMenuHandler(activeThread?.environmentId ?? null);
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeThread?.environmentId ?? null,
     availableEditors ?? [],
