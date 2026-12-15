@@ -500,6 +500,26 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps repeated spaces inside inline code", () => {
+    const code = (text: string) => new FakeElement("CODE").append(new FakeText(text));
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(
+          new FakeElement("TH").append(new FakeText("Case")),
+          new FakeElement("TH").append(new FakeText("Value")),
+        ),
+      ),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("A")), td(code('"a b"'))),
+        row(td(new FakeText("B")), td(code('"a  b"'))),
+      ),
+    );
+
+    expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
+      'Case,Value\nA,"""a b"""\nB,"""a  b"""',
+    );
+  });
+
   it("keeps a definition list's term and meaning apart in a copied cell", () => {
     // Raw HTML in chat renders a definition list inside the cell, one line per term and meaning.
     const rendered = markdownTree(
