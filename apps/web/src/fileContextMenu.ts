@@ -1,6 +1,11 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t3tools/contracts/editor";
+import {
+  buildRemoteOpenUrl,
+  EDITORS,
+  type EditorId,
+  isWorkspaceEditor,
+} from "@t3tools/contracts/editor";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
@@ -189,12 +194,11 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         : (action.slice("editor:".length) as EditorId);
     if (action === "open" && !capabilities.canOpenDefault) return;
     if (reveal && capabilities.revealLabel === undefined) return;
-    if (
-      action !== "open" &&
-      !reveal &&
-      !(await capabilitiesFor(target, absolutePath)).editorIds.includes(editor)
-    )
-      return;
+    // Only workspace editors depend on markers, so others skip the lookup.
+    const allowedEditors = isWorkspaceEditor(editor)
+      ? (await capabilitiesFor(target, absolutePath)).editorIds
+      : capabilities.editorIds;
+    if (action !== "open" && !reveal && !allowedEditors.includes(editor)) return;
 
     if (remoteHost !== null) {
       const url = buildRemoteOpenUrl({
