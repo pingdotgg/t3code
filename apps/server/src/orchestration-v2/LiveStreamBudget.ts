@@ -24,11 +24,11 @@ export interface RetainedLiveItem<A> {
   readonly serializedBytes: number;
 }
 
-// Escapes grow a string past its UTF-8 length: newlines double, control characters take six bytes.
+// Escapes grow a string past its UTF-8 length: newlines double, control characters and lone surrogates take six bytes.
 const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
 
 function jsonStringBytes(value: string): number {
-  return JSON_STRING_ESCAPE.test(value)
+  return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
     ? Buffer.byteLength(JSON.stringify(value))
     : 2 + Buffer.byteLength(value);
 }
