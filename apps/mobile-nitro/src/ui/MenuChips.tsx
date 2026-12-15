@@ -10,7 +10,8 @@ import {
   useEffect,
   useState,
 } from "react";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { Platform } from "nitro-ui-core";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
@@ -165,6 +166,15 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
   );
 }
 
+// iOS lays the row under its glass header, which brings its own spacing; Android's content card
+// starts right at the row, so it gets the same room above as below.
+const CHIP_ROW_LAYOUT = {
+  flex: undefined,
+  height: CHIP_HEIGHT,
+  marginTop: Platform.OS === "android" ? 12 : 2,
+  marginBottom: 10,
+};
+
 type ChipRows = {
   chip: { readonly chipKey: string; readonly gap: number };
 };
@@ -206,13 +216,14 @@ export function ChipRow(props: { readonly children: ReactNode; readonly inset?: 
   const nodes = new Map(entries.map(({ key, node }) => [key, node]));
   const keysSignature = entries.map(({ key }) => key).join("\0");
 
-  const [rows] = useState(() =>
-    createListDataSource<ChipRows>({
-      isContentEqualByType: {
-        chip: (left, right) =>
-          left.data.chipKey === right.data.chipKey && left.data.gap === right.data.gap,
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<ChipRows>({
+        isContentEqualByType: {
+          chip: (left, right) =>
+            left.data.chipKey === right.data.chipKey && left.data.gap === right.data.gap,
+        },
+      }),
   );
 
   // Only replace list items when chip keys/order change; content updates flow via context so
@@ -237,7 +248,7 @@ export function ChipRow(props: { readonly children: ReactNode; readonly inset?: 
         renderers={chipRenderers}
         estimatedItemSize={96}
         contentPadding={{ left: inset, right: inset }}
-        layout={{ flex: undefined, height: CHIP_HEIGHT, marginTop: 2, marginBottom: 10 }}
+        layout={CHIP_ROW_LAYOUT}
       />
     </ChipNodesContext.Provider>
   );

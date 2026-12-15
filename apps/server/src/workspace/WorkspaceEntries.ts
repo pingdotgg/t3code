@@ -163,6 +163,9 @@ const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 // A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
 // so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
+// Passive post-turn refreshes rescan live indexes; retire variants not searched recently
+// instead of rebuilding them after every turn for the full idle TTL.
+const PASSIVE_REFRESH_ACTIVE_WINDOW = Duration.minutes(2);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -196,6 +199,7 @@ export const make = Effect.gen(function* () {
   // from the last search, not the last refresh.
   const lastSearchedAt = new Map<string, number>();
   const indexIdleMillis = Duration.toMillis(WorkspaceSearchIndex.WORKSPACE_INDEX_IDLE_TTL);
+  const passiveRefreshActiveMillis = Duration.toMillis(PASSIVE_REFRESH_ACTIVE_WINDOW);
   const markSearched = (indexKey: string, now: number) => {
     // A record older than the timeout counts the same as none, so it can go.
     for (const [key, searchedAt] of lastSearchedAt) {
@@ -214,8 +218,12 @@ export const make = Effect.gen(function* () {
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
           continue;
         }
-        const searchedAt = lastSearchedAt.get(indexKey) ?? 0;
-        if ((yield* Clock.currentTimeMillis) - searchedAt >= indexIdleMillis) {
+        const searchedAt = lastSearchedAt.get(indexKey);
+        const idleLimitMillis = mode === "passive" ? passiveRefreshActiveMillis : indexIdleMillis;
+        if (
+          searchedAt === undefined ||
+          (yield* Clock.currentTimeMillis) - searchedAt >= idleLimitMillis
+        ) {
           lastSearchedAt.delete(indexKey);
           yield* workspaceSearchIndexes.invalidate(indexKey);
           continue;

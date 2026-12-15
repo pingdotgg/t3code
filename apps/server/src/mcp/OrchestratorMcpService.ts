@@ -342,7 +342,9 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
     lastRunStatus:
-      task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+      task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+        ? "running"
+        : task.lastRunStatus,
     ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}

@@ -1,0 +1,13 @@
+diff --git a/dist/getPublishPlan.mjs b/dist/getPublishPlan.mjs
+index bf32c09..2547e8c 100644
+--- a/dist/getPublishPlan.mjs
++++ b/dist/getPublishPlan.mjs
+@@ -62,7 +62,7 @@ function createPromiseQueue(concurrency) {
+ const npmRequestQueue = createPromiseQueue(40);
+ const npmPublishQueue = createPromiseQueue(10);
+ function isAlreadyPublishedError(message) {
+-	return message.includes("cannot publish over the previously published");
++	return message.includes("cannot publish over the previously published") || message.toLowerCase().includes("cannot publish over previously staged version");
+ }
+ function isStageConflictError(message) {
+ 	return message.includes("Cannot stage previously published version");

@@ -3527,6 +3527,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "806f44c2bf6a1aa6": "T3 Code-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -3715,6 +3717,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -8986,7 +8989,6 @@
   "8df2dbefb38f01e9": "Einstellung nicht gespeichert",
   "98fbae839ccbf26f": ["Konnte nicht auf ", ["label"], " gespeichert werden: ", ["error"]],
   "b17960a16cc445b4": "Das Speichern ist fehlgeschlagen. Verbinde dich neu und speichere erneut.",
-  "917a4fde1c0f4874": "Aktualisiere ältere Server, um diese Einstellung zu speichern.",
   "80d6f348b2263cd0": "Einstellung in einigen Umgebungen gespeichert",
   "e75521c17d51ef09": ["Gespeichert auf ", ["environments"], "."],
   "5ddd22b70b76ed3e": "In Seitenleiste öffnen",
@@ -10248,6 +10250,9 @@
     " Tokens"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "4e3942af3dfcf2dc": "Minikarte mit Systemaudio synchronisieren",
+  "73b77a70fe8f8de2": "Die sichtbare Minikarte reagiert automatisch auf alle Töne dieses Geräts, einschließlich Anrufen und Hinweisen. Zum Start ist Bildschirmzugriff erforderlich. Die Videoaufnahme stoppt sofort. Audio bleibt auf diesem Gerät und wird nie gespeichert.",
+  "823d3d690f50920d": "Die Synchronisierung mit Systemaudio konnte nicht gestartet werden. Überprüfe die Zugriffsrechte für Bildschirm und Systemaudio.",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
@@ -15443,6 +15448,7 @@
   "7b11edc242a29002": "Im Review",
   "5fdab46eb9ca236f": "Verfasst",
   "bfe64d19a9ab2aa8": "Merge-Bereitschaft",
+  "414c9ade40857df8": "Nummer",
   "b6edb2d330721604": "Wartet auf mich",
   "331f9006b4859f9c": "Neueste angezeigt",
   "982b7558f3bba684": "Älteste angezeigt",
@@ -17510,6 +17516,7 @@
   "7e162f5e585f704e": "Thread: Stoppen",
   "fc6b079f314157b8": "Thread: Vorheriger",
   "1c49865d3474a6fc": "Thread: Nächster",
+  "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
@@ -19161,6 +19168,8 @@
   "b885cead8901c361": "Fenstertitel für Screenreader",
   "6e01051c277edcf0": "Antwort-Streaming",
   "bcc780e6b128c078": "Update-Prüfungen für Anbieter",
+  "43ce31475247915b": "Anbieter-CLIs automatisch aktualisieren",
+  "f1dda22dd1fee9bf": "Neuere Anbieter-CLIs installieren, wenn kein Agent arbeitet. Erfordert Anbieter-Updateprüfungen; fixierte oder manuell installierte CLIs bleiben unverändert.",
   "57f49234792f5ab8": "Threads nach Neustarts fortsetzen",
   "786cf46a0c226dc5": "Hintergrundaktivität",
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
@@ -20739,6 +20748,7 @@
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
   "66029954dc3532cb": "MCP-Server",
   "c5f83d20a9dc96d6": "MCP-Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
   "7f29049c25857579": ["Abgemeldet von ", ["server"]],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
@@ -23577,5 +23587,141 @@
   "a20c235845dc6f7e": "Ideen und Status",
   "f98a3eced4876b0c": "Freizeit und Leben",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogramm"
+  "9f218771174cc38d": "Monogramm",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " T3-Feedbackbericht verfasst"],
+        "other": [["count"], " T3-Feedbackberichte verfasst"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu verfassen"],
+        "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu verfassen"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Feedback verfasst",
+        "declined": "Verfassen von T3-Feedback abgelehnt",
+        "failed": "T3-Feedback konnte nicht verfasst werden",
+        "inProgress": "T3-Feedback wird verfasst",
+        "other": "T3-Feedback wird verfasst",
+        "stopped": "Verfassen von T3-Feedback abgebrochen"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["T3-Tools ", ["count"], "-mal durchsucht"],
+        "other": ["T3-Tools ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Tools durchsucht",
+        "declined": "Durchsuchen von T3-Tools abgelehnt",
+        "failed": "T3-Tools konnten nicht durchsucht werden",
+        "inProgress": "T3-Tools werden durchsucht",
+        "other": "T3-Tools werden durchsucht",
+        "stopped": "Durchsuchen von T3-Tools abgebrochen"
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal gelöscht"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
+  "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
+  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
+  "6bfbb7478e35f0f6": "Wörterbuch",
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+  ]
 }

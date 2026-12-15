@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,15 +24,74 @@ export interface RetainedLiveItem<A> {
   readonly serializedBytes: number;
 }
 
+// Escapes grow a string past its UTF-8 length: newlines double, control characters and lone surrogates take six bytes.
+const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
+
+function jsonStringBytes(value: string): number {
+  return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
+    ? Buffer.byteLength(JSON.stringify(value))
+    : 2 + Buffer.byteLength(value);
+}
+
+const MAX_ESTIMATE_DEPTH = 32;
+
+function estimateJsonBytes(value: unknown, depth: number): number {
+  switch (typeof value) {
+    case "string":
+      return jsonStringBytes(value);
+    case "number":
+      return Number.isFinite(value) ? String(value).length : 4;
+    case "boolean":
+      return value ? 4 : 5;
+    case "object": {
+      if (value === null) return 4;
+      if (depth > MAX_ESTIMATE_DEPTH) return Buffer.byteLength(JSON.stringify(value) ?? "");
+      if (DateTime.isDateTime(value)) return 26;
+      if ("toJSON" in value && typeof value.toJSON === "function") {
+        return estimateJsonBytes(value.toJSON(), depth + 1);
+      }
+      if (Array.isArray(value)) {
+        let total = 2;
+        for (let index = 0; index < value.length; index++) {
+          if (index > 0) total += 1;
+          const entry: unknown = value[index];
+          total +=
+            entry === undefined || typeof entry === "function" || typeof entry === "symbol"
+              ? 4
+              : estimateJsonBytes(entry, depth + 1);
+        }
+        return total;
+      }
+      if (value instanceof Uint8Array) return 2 + value.byteLength * 2;
+      let total = 2;
+      let first = true;
+      const record = value as Record<string, unknown>;
+      for (const key in record) {
+        if (!Object.hasOwn(record, key)) continue;
+        const entry = record[key];
+        if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") {
+          continue;
+        }
+        if (!first) total += 1;
+        first = false;
+        total += jsonStringBytes(key) + 1 + estimateJsonBytes(entry, depth + 1);
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
+
 // Immutable events are shared across subscribers; cache sizes without retaining events or serialized copies.
 const serializedSizes = new WeakMap<object, number>();
 
-function serializedSize(value: object): number {
+export function estimateSerializedBytes(value: object): number {
   const cached = serializedSizes.get(value);
   if (cached !== undefined) {
     return cached;
   }
-  const bytes = Buffer.byteLength(JSON.stringify(value));
+  const bytes = estimateJsonBytes(value, 0);
   serializedSizes.set(value, bytes);
   return bytes;
 }
@@ -88,7 +148,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       if (failure) {
         return Effect.fail(failure);
       }
-      const serializedBytes = serializedSize(payload);
+      const serializedBytes = estimateSerializedBytes(payload);
       const nextItems = retained.size + 1;
       const nextSerializedBytes = retainedSerializedBytes + serializedBytes;
       if (nextItems > maxItems || nextSerializedBytes > maxSerializedBytes) {
@@ -111,7 +171,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       }
       const next = values.map((value) => ({
         value,
-        serializedBytes: serializedSize(payload(value)),
+        serializedBytes: estimateSerializedBytes(payload(value)),
       }));
       let nextItems = retained.size + next.length;
       let nextSerializedBytes =

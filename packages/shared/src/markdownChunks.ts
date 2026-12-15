@@ -782,6 +782,14 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
 
 function splitTableCells(line: string, math: boolean): string[] {
   const trimmed = line.replace(/^[ \t]+|(?<![ \t\r])[ \t\r]+$/g, "");
+  const cells =
+    trimmed.includes("\\") || (math && trimmed.includes("$"))
+      ? scanTableCells(trimmed, math)
+      : trimmed.split("|");
+  return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
+}
+
+function scanTableCells(trimmed: string, math: boolean): string[] {
   const cells: string[] = [];
   let cellStart = 0;
   const mathState: TableMathScanState = {
@@ -831,7 +839,7 @@ function splitTableCells(line: string, math: boolean): string[] {
     }
   }
   cells.push(trimmed.slice(cellStart));
-  return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
+  return cells;
 }
 
 function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<number, number> {

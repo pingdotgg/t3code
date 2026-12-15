@@ -2987,7 +2987,26 @@ it.effect("a step finds runs by their key, wakes everyone at a key, and cancels 
 
 it.effect("a withdrawn question ends unanswered, and its run goes on and can ask again", () =>
   Effect.gen(function* () {
-    const { boot } = yield* harness();
+    const looked = yield* Deferred.make<WorkflowStore.WorkflowStore["Service"]>();
+    const release = yield* Deferred.make<void>();
+    // Let the answer find the open question, then withdraw it before the answer can claim it.
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          waitAt: Effect.fnUntraced(function* (address) {
+            const wait = yield* real.waitAt(address);
+            if (wait?.name === "wanted" && (yield* Deferred.succeed(looked, real))) {
+              yield* Deferred.await(release);
+            }
+            return wait;
+          }),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -3003,8 +3022,15 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
           return [ended.result, run.runId] as const;
         });
         // A run withdraws it from a step; the step that asked records who and why.
+        const answer = yield* Effect.forkChild(
+          workflows.answer(runId, "wanted", { choice: "Yes" }),
+        );
+        const kept = yield* Deferred.await(looked);
         const [withdrawn, by] = yield* withdrawer("x1", "wanted");
         assert.equal(withdrawn, "withdrawn");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(answer);
+        assert.isUndefined(yield* kept.mailNext([{ runId, wait: "wanted" }]));
         yield* workflows.waitFor(runId, (run) => run.detail === "again");
         assert.deepStrictEqual(
           (yield* workflows.questions).map((question) => question.name),

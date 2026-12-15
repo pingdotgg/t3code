@@ -233,6 +233,8 @@ const make = Effect.gen(function* () {
       open(input, PEER_LINK_THREAD_STREAM_ROUTE, {
         ...(input.acceptCompactTurnItems === true ? { compactTurnItems: "1" } : {}),
         ...(input.acceptDedupedBodies === true ? { dedupeBodies: "1" } : {}),
+        ...(input.acceptTextDeltas === true ? { textDeltas: "1" } : {}),
+        ...(input.acceptCompactItemBodies === true ? { compactItemBodies: "1" } : {}),
         compactIds: "1",
       }).pipe(
         Effect.map(({ label, response }) =>

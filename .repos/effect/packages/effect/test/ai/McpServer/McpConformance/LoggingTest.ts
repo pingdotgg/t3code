@@ -487,7 +487,7 @@ export const statelessModernSuite = (
             const result = yield* test.decodeResult(response).pipe(
               Effect.flatMap((message) => Schema.decodeUnknownEffect(McpSchema.CallToolResult)(message.result))
             )
-            assert.deepStrictEqual(result.content, [{ type: "text", text: JSON.stringify(effectLevels[level]) }])
+            assert.deepStrictEqual(result.content, [{ type: "text", text: effectLevels[level] }])
           }), { concurrency: 1 }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging#log-levels

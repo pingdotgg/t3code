@@ -23,8 +23,8 @@ export interface ComposerEditorHandle {
   focus: () => void;
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
-  /** iOS: resolves once a native edit still in flight has reached `onChangeText`. */
-  flushPendingInput: () => Promise<void>;
+  /** False when a native paste still needs to deliver its payload before the draft can be read. */
+  flushPendingInput: () => Promise<boolean>;
 }
 
 export interface ComposerEditorProps {
@@ -69,6 +69,14 @@ export interface ComposerEditorProps {
    * (send, discard). Native edits the editor made before applying that reset are dropped.
    */
   readonly readResetGeneration?: () => number;
+  readonly dictationEdit?: {
+    readonly idFor: (value: string) => number | undefined;
+    readonly rebase: (event: {
+      value: string;
+      selection: ComposerEditorSelection;
+      dictationId?: number;
+    }) => { value: string; selection: ComposerEditorSelection } | undefined;
+  };
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
   readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
   /** iOS: change in pasted images still loading natively, +n on paste and -n once they settle. */

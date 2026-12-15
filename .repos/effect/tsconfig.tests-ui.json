@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  // The effect/ui tests, type tests and benchmarks, and those of the
+  // @effect/ui-* packages. With the rest of the tests in one program, tsc ran
+  // out of memory on the CI runners.
+  "extends": "./tsconfig.tests.json",
+  "references": [{ "path": "tsconfig.packages.json" }],
+  "include": [
+    "./packages/effect/test/ui/**/*.ts",
+    "./packages/effect/typetest/ui/**/*.ts",
+    "./packages/effect/benchmark/ui/**/*.ts",
+    "./packages/ui/*/vitest.*.ts",
+    "./packages/ui/*/test/**/*.ts",
+    "./packages/ui/*/test/**/*.json",
+    "./packages/ui/*/typetest/**/*.ts",
+    // The `virtual:effect/ui/document` types, which the Vite fixture's server entry uses.
+    "./packages/effect/src/ui/html/HtmlServerViteDocument.d.ts",
+    // The React Native modules @effect/ui-native's tests import, such as its asset registry.
+    "./packages/ui/native/src/internal/reactNative.d.ts"
+  ],
+  "exclude": ["**/node_modules/**", "**/dist/**"]
+}

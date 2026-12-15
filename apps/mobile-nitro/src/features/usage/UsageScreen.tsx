@@ -26,7 +26,7 @@ import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -344,7 +344,7 @@ export function UsageScreen() {
     }
   }
 
-  const [rows] = useState(() => createListDataSource<Blocks>());
+  const [rows] = useState(() => new ListDataSource<Blocks>());
   // The native List owns its rows outside React.
   useEffect(() => {
     rows.replaceData(

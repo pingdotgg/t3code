@@ -25,6 +25,10 @@ const registry = await vi.hoisted(async () =>
   (await import("effect/reactivity")).AtomRegistry.make(),
 );
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
   useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
@@ -419,17 +423,11 @@ describe("pull request list answers across a reload", () => {
   });
 
   it("names the environment whose list failed while the others' rows still show", () => {
-    listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
-    listAnswers.set(
-      remote,
-      Atom.make(
-        AsyncResult.failure(
-          Cause.fail(
-            new Error("Relay could not reach the environment endpoint (endpoint_request_failed)."),
-          ),
-        ),
-      ),
+    const failure = new Error(
+      "Relay could not reach the environment endpoint (endpoint_request_failed).",
     );
+    listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
+    listAnswers.set(remote, Atom.make(AsyncResult.failure(Cause.fail(failure))));
 
     const view = usePullRequestList([
       { environmentId: local, input },
@@ -439,7 +437,8 @@ describe("pull request list answers across a reload", () => {
     expect(view.data?.entries.map((row) => [row.environmentId, row.number])).toEqual([[local, 1]]);
     expect(view.error).toEqual({
       environmentId: remote,
-      message: "Relay could not reach the environment endpoint (endpoint_request_failed).",
+      message: failure.message,
+      failure,
     });
   });
 

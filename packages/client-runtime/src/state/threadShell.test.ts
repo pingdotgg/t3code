@@ -23,7 +23,11 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
-import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import {
+  childThreadInputsTitle,
+  createEnvironmentThreadShellAtoms,
+  quietThreadShellList,
+} from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
@@ -988,6 +992,93 @@ describe("v2 thread shell lists", () => {
       setThread({ ...stopped, title: "Renamed", updatedAt: at(4) }, 5);
       expect(harness.registry.get(quietAtom)?.updatedAt).toBe(DateTime.formatIso(at(4)));
       expect(harness.registry.get(quietAtom)).not.toBe(completed);
+    } finally {
+      dispose();
+      harness.registry.dispose();
+    }
+  });
+
+  it("starts a picker's own quiet list from current timestamps, then holds it through ticks", () => {
+    const harness = makeHarness();
+    const scheduled: Array<() => void> = [];
+    const registry = AtomRegistry.make({
+      scheduleTask: (task) => {
+        scheduled.push(task);
+        return () => {};
+      },
+    });
+    const runId = RunId.make("picker-run");
+    const running: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    const tick = (seconds: number) =>
+      registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: seconds,
+        threads: [{ ...running, updatedAt: at(seconds) }],
+      });
+    const updatedAt = (atom: Atom.Atom<ReadonlyArray<{ readonly updatedAt: string }>>) =>
+      registry.get(atom)[0]?.updatedAt;
+    tick(1);
+    const sidebar = registry.mount(harness.threads.quietThreadShellsAtom);
+    const picker = quietThreadShellList(harness.threads.visibleThreadShellsAtom);
+    try {
+      tick(2);
+      expect(updatedAt(harness.threads.quietThreadShellsAtom)).toBe(DateTime.formatIso(at(1)));
+
+      const closePicker = registry.mount(picker);
+      const opened = registry.get(picker);
+      expect(updatedAt(picker)).toBe(DateTime.formatIso(at(2)));
+      tick(3);
+      expect(registry.get(picker)).toBe(opened);
+      closePicker();
+      // Runs the scheduled removal, as the render between closing and reopening would.
+      for (const task of scheduled.splice(0)) task();
+
+      const reopen = registry.mount(picker);
+      expect(updatedAt(picker)).toBe(DateTime.formatIso(at(3)));
+      reopen();
+    } finally {
+      sidebar();
+      registry.dispose();
+    }
+  });
+
+  it("keeps a thread's workspace through runs and visits and follows a move", () => {
+    const harness = makeHarness();
+    const runId = RunId.make("workspace-run");
+    const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [thread],
+      });
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    setThread(v2ThreadShell, 1);
+    const workspaceAtom = harness.threads.threadWorkspaceAtom({
+      environmentId,
+      threadId: v2ThreadShell.id,
+    });
+    const dispose = harness.registry.mount(workspaceAtom);
+    try {
+      const first = harness.registry.get(workspaceAtom);
+      setThread({ ...v2ThreadShell, latestRunId: runId, activeRunId: runId, status: "running" }, 2);
+      setThread({ ...v2ThreadShell, status: "completed", updatedAt: at(1), itemCount: 9 }, 3);
+      setThread({ ...v2ThreadShell, status: "completed", lastVisitedAt: at(2) }, 4);
+      expect(harness.registry.get(workspaceAtom)).toBe(first);
+
+      const worktreePath = "/repo/.worktrees/moved";
+      setThread({ ...v2ThreadShell, worktreePath }, 5);
+      expect(harness.registry.get(workspaceAtom)).toEqual({
+        projectId: v2ThreadShell.projectId,
+        worktreePath,
+      });
     } finally {
       dispose();
       harness.registry.dispose();

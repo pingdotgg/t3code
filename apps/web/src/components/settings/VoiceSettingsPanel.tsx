@@ -1,6 +1,6 @@
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -435,7 +435,7 @@ function DictionaryEditor(props: {
       </div>
       {words.length > 0 ? (
         <ul
-          aria-label={`${label} entries`}
+          aria-label={gt`${{ label }} entries`}
           className="mt-2.5 flex flex-col gap-1.5 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:flex-wrap"
         >
           {words.map(({ term, aliases }) => (
@@ -673,6 +673,7 @@ function CleanupModelRow() {
 }
 
 function useVoiceModels(prepared: PreparedConnection | null) {
+  const m = useMessages();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared?.environmentId ?? null, AuthSettingsWriteScope);
   const [models, setModels] = useState<readonly EnvironmentSpeechModel[]>([]);
@@ -1596,22 +1597,25 @@ export function VoiceSettingsPanel() {
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : destinationValue === UNSET && localDefaultEnvironment
-                                ? localDefaultEnvironment.label
-                                : destination.offerFirstRunSetup
-                                  ? gt`Not set`
-                                  : gt`Off`}
-                        {destination.cloudProvider && (
-                          <span className="text-muted-foreground">
-                            {" via "}
-                            {chosenEnvironment?.label ?? gt`unavailable environment`}
-                          </span>
+                        {destination.device ? (
+                          appleSpeechLabel
+                        ) : destination.cloudProvider ? (
+                          <T>
+                            <Var>{CLOUD_SPEECH_LABELS[destination.cloudProvider]}</Var>
+                            <span className="text-muted-foreground">
+                              {" "}
+                              via{" "}
+                              <Var>{chosenEnvironment?.label ?? gt`unavailable environment`}</Var>
+                            </span>
+                          </T>
+                        ) : destination.environmentId ? (
+                          (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                        ) : destinationValue === UNSET && localDefaultEnvironment ? (
+                          localDefaultEnvironment.label
+                        ) : destination.offerFirstRunSetup ? (
+                          gt`Not set`
+                        ) : (
+                          gt`Off`
                         )}
                       </span>
                     </span>
@@ -1663,7 +1667,7 @@ export function VoiceSettingsPanel() {
                         <SelectItem
                           key={value}
                           value={value}
-                          aria-label={`${CLOUD_SPEECH_LABELS[provider]} via ${environment.label}`}
+                          aria-label={gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`}
                         >
                           <span className="flex items-center gap-2">
                             <CloudSpeechLogo provider={provider} />
@@ -1788,7 +1792,7 @@ export function VoiceSettingsPanel() {
         >
           <div className="mt-3 pb-2">
             <DictionaryEditor
-              label="dictionary"
+              label={gt`dictionary`}
               words={settings.speechCustomWords}
               onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
             />

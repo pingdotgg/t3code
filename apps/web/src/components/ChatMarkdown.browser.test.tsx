@@ -1080,6 +1080,91 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
+  it.each([
+    [
+      "> first quoted line\n>\n> second quoted line",
+      "first",
+      "second quoted line",
+      "> first quoted line\n>\n> second quoted line",
+    ],
+    [
+      "> - quoted item a\n> - quoted item b",
+      "item a",
+      "quoted item b",
+      "> - item a\n> - quoted item b",
+    ],
+    [
+      "> outer\n>\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "inner two",
+      "> > inner one\n> >\n> > inner two",
+    ],
+    ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
+    ["> [!NOTE]\n> - item a\n> - item b", "item a", "item b", "> [!NOTE]\n> - item a\n> - item b"],
+    [
+      "> [!NOTE]\n> first para\n>\n> second para",
+      "first",
+      "second para",
+      "> [!NOTE]\n> first para\n>\n> second para",
+    ],
+    [
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "two",
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+    ],
+    ["> - outer\n>   - child a\n>   - child b", "child a", "child b", "> - child a\n> - child b"],
+    [
+      "> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> [!NOTE]\n> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
+    [
+      "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
+      "child b",
+      "child c",
+      "> 2. child b\n> 3. child c",
+    ],
+    [
+      "> - outer\n>   - child a\n>   - child b",
+      "outer",
+      "child b",
+      "> outer\n> - child a\n> - child b",
+    ],
+  ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const start = texts.find((text) => text.data.includes(from))!;
+    const end = texts.find((text) => text.data.includes(to))!;
+    const range = document.createRange();
+    range.setStart(start, start.data.indexOf(from));
+    range.setEnd(end, end.data.indexOf(to) + to.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe(copy);
+    const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
+    expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
+  });
+
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
     const markdown = splitMarkdown(
@@ -1421,6 +1506,43 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it("keeps a checkbox cell the selection ends at", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("th, td");
+    const end = cells[3]!;
+    const range = document.createRange();
+    range.setStart(cells[0]!, 0);
+    range.setEnd(end, end.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
+    );
+  });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {
@@ -1506,6 +1628,53 @@ describe("ChatMarkdown inline code paths of another OS", () => {
     if (!chips.includes(windowsPath)) {
       expect(container.querySelector("code")?.textContent).toBe(windowsPath);
     }
+  });
+
+  // Prose drive paths link as a Markdown link to them does, through a file URL.
+  const windowsUrlPath = windowsPath.replaceAll("\\", "/");
+
+  it.each([
+    { host: "host-linux", chips: [posixPath] },
+    { host: "host-windows", chips: [windowsUrlPath, posixPath] },
+    { host: "host-older", chips: [windowsUrlPath, posixPath] },
+  ])("links prose paths on $host: $chips", async ({ host, chips }) => {
+    setup();
+    await using screen = await renderText(`See ${windowsPath} and ${posixPath}.`, {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    const { container } = screen;
+    await vi.waitFor(() =>
+      expect(
+        [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
+          chip.getAttribute("href"),
+        ),
+      ).toEqual(chips),
+    );
+    // An unlinked path still reads as written.
+    if (!chips.includes(windowsUrlPath)) {
+      expect(container.textContent).toContain(`See ${windowsPath} and`);
+    }
+  });
+
+  it.each([
+    // Unlinked `C:\…` code does not make a chip with the same name show its folder.
+    { host: "host-linux", labels: ["app.ts"] },
+    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+    { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+  ])("names chips on $host: $labels", async ({ host, labels }) => {
+    setup();
+    await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+          (chip) => chip.textContent,
+        ),
+      ).toEqual(labels),
+    );
   });
 });
 

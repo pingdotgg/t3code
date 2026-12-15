@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
   isManagedSettingPath,
   mcpServerTransportSummary,
   suggestMcpServerName,
@@ -12,6 +13,8 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
@@ -99,6 +102,7 @@ export function ToolsSettingsPanel() {
 
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const { scope, groups } = useSettingsScope();
   const navigate = useNavigate();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -118,8 +122,16 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             (member) => member.environmentId === environmentId && member.id === projectId,
           ),
       ) ?? [];
+  const rememberedApprovals =
+    settings?.codexMcpToolApprovals.filter(
+      ({ projectId }) =>
+        !projectScoped ||
+        scope.members.some(
+          (member) => member.environmentId === environmentId && member.id === projectId,
+        ),
+    ) ?? [];
   const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
-  if (failures.length) {
+  if (failures.length || rememberedApprovals.length) {
     for (const group of groups) {
       const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
       for (const { id, workspaceRoot } of local) {
@@ -142,6 +154,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   // Environment servers can only be edited under All projects.
   const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
   const editDisabledReason = !canManage
@@ -296,6 +309,59 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           editDisabledReason={editDisabledReason}
           onImport={servers.importServer}
         />
+      ) : null}
+      {rememberedApprovals.length > 0 ? (
+        <FoldedSettingsSection
+          id="remembered-tool-approvals"
+          title={m(T3_TOOLS_TITLE)}
+          summary={m(alwaysAllowedCount(rememberedApprovals.length))}
+        >
+          {rememberedApprovals.map((approval) => {
+            const checkout = checkouts.get(approval.projectId)?.label ?? approval.projectId;
+            const provider =
+              settings?.providerInstances[approval.instanceId]?.displayName ??
+              (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+            const detail = [checkout, provider].join(" · ");
+            return (
+              <SettingsRow
+                key={codexMcpToolApprovalKey(approval)}
+                title={approval.tool}
+                description={detail}
+                control={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!canWriteSettings}
+                    aria-label={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                    onClick={() =>
+                      void updateSettings({
+                        environmentId,
+                        input: { patch: { revokeCodexMcpToolApprovals: [approval] } },
+                      })
+                    }
+                  >
+                    <T>Revoke</T>
+                  </Button>
+                }
+              />
+            );
+          })}
+          <div className="flex justify-end px-3 py-2 sm:px-4">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canWriteSettings}
+              onClick={() =>
+                void updateSettings({
+                  environmentId,
+                  input: { patch: { revokeCodexMcpToolApprovals: rememberedApprovals } },
+                })
+              }
+            >
+              <T>Reset all</T>
+            </Button>
+          </div>
+        </FoldedSettingsSection>
       ) : null}
       {servers.dialog}
     </SettingsPageContainer>

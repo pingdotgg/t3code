@@ -1058,6 +1058,47 @@ describe("AnthropicLanguageModel", () => {
           fallback
         )
       }))
+
+    it.effect("exposes refusal stop details on the finish part", () =>
+      Effect.gen(function*() {
+        const stopDetails = { type: "refusal", category: "cyber", explanation: "Declined." } as const
+        const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
+          Layer.provide(Layer.succeed(
+            HttpClient.HttpClient,
+            makeHttpClient((request) =>
+              Effect.succeed(sseResponse(request, [
+                {
+                  type: "message_start",
+                  message: {
+                    id: "msg_test_1",
+                    type: "message",
+                    role: "assistant",
+                    model: "claude-sonnet-4-20250514",
+                    content: [],
+                    stop_reason: null,
+                    stop_sequence: null,
+                    usage: { input_tokens: 10, output_tokens: 0 }
+                  }
+                },
+                {
+                  type: "message_delta",
+                  delta: { stop_reason: "refusal", stop_sequence: null, stop_details: stopDetails },
+                  usage: { output_tokens: 1 }
+                },
+                { type: "message_stop" }
+              ]))
+            )
+          ))
+        )
+
+        const parts = yield* LanguageModel.streamText({ prompt: "Hello" }).pipe(
+          Stream.runCollect,
+          Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+          Effect.provide(layer)
+        )
+        const finish = parts.find((part) => part.type === "finish")
+        assert.deepStrictEqual(finish?.metadata.anthropic?.stopDetails, stopDetails)
+      }))
   })
 
   describe("generateText", () => {
@@ -1375,6 +1416,36 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         assert.strictEqual(response.finishReason, "length")
+      }))
+
+    it.effect("exposes refusal stop details on the finish part", () =>
+      Effect.gen(function*() {
+        const stopDetails = { type: "refusal", category: "cyber", explanation: "Declined." } as const
+        const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
+          Layer.provide(Layer.succeed(
+            HttpClient.HttpClient,
+            makeHttpClient((request) =>
+              Effect.succeed(jsonResponse(request, {
+                id: "msg_test_1",
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-20250514",
+                content: [],
+                stop_reason: "refusal",
+                stop_sequence: null,
+                stop_details: stopDetails,
+                usage: { input_tokens: 3, output_tokens: 1 }
+              }))
+            )
+          ))
+        )
+
+        const response = yield* LanguageModel.generateText({ prompt: "Hello" }).pipe(
+          Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
+          Effect.provide(layer)
+        )
+        const finish = response.content.find((part) => part.type === "finish")
+        assert.deepStrictEqual(finish?.metadata.anthropic?.stopDetails, stopDetails)
       }))
 
     it.effect("reports total input tokens and cache usage on the span", () =>

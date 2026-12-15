@@ -19,6 +19,8 @@ function foldThreadSearchCase(text: string): string {
 }
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// A decomposed match must end on a whole character: ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
+const WHOLE_CHARACTER_END = "(?![\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF])";
 
 interface CompiledThreadSearchQuery {
   readonly query: string;
@@ -31,13 +33,20 @@ let cachedQuery: CompiledThreadSearchQuery | null = null;
 
 function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   if (cachedQuery !== null && cachedQuery.query === query) return cachedQuery;
-  const folded = foldThreadSearchCase(query);
+  // An accent stored as its own mark after the letter (NFD) looks the same, so match both forms.
+  const forms = [
+    ...new Set([query, query.normalize("NFC"), query.normalize("NFD")].map(foldThreadSearchCase)),
+  ];
+  const folded = forms[0]!;
   const words = folded.split(/\s+/);
   let pattern: RegExp | null = null;
-  if (words.length > 1) {
+  if (words.length > 1 || forms.length > 1) {
     // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
     const anchor = words[0] === "" ? "(?<!\\s)" : "";
-    pattern = new RegExp(anchor + words.map(escapeRegExp).join("\\s+"), "g");
+    const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
+    const decomposed = forms.indexOf(foldThreadSearchCase(query.normalize("NFD")));
+    if (forms.length > 1) alternatives[decomposed] += WHOLE_CHARACTER_END;
+    pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
   cachedQuery = { query, folded, pattern };
   return cachedQuery;

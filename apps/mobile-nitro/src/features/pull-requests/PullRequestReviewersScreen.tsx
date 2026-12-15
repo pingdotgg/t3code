@@ -183,7 +183,7 @@ export function PullRequestReviewersScreen() {
       {pr !== null && !listCandidates ? (
         <ReviewerById params={params} allowed={allowed} />
       ) : (
-        <ScrollPage gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        <ScrollPage lazy gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
           <Text key="hint" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {m(
               msg(
@@ -314,7 +314,7 @@ function ReviewerById(props: {
   };
   const enabled = props.allowed && id.trim() !== "" && !busy;
   return (
-    <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
       <Text key="hint" fontSize={14} color={theme.secondary} numberOfLines={0}>
         {m(msg("This provider accepts a reviewer ID but cannot list candidates."))}
       </Text>

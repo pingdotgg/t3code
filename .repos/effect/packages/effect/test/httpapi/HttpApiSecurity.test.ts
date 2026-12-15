@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted } from "effect"
 import * as Base64 from "effect/encoding/Base64"
-import { HttpClientRequest, HttpServerRequest } from "effect/http"
-import { HttpApiBuilder, HttpApiSecurity } from "effect/http-api"
+import { Cookies, HttpClientRequest, HttpServerRequest } from "effect/http"
+import { HttpApiBuilder, HttpApiClient, HttpApiSecurity } from "effect/http-api"
 
 const decode = <Security extends HttpApiSecurity.HttpApiSecurity>(authorization: string, security: Security) =>
   HttpApiBuilder.securityDecode(security).pipe(
@@ -79,5 +79,16 @@ describe("HttpApiSecurity", () => {
         assert.strictEqual(credential.username, "")
         assert.strictEqual(Redacted.value(credential.password), "")
       }))
+  })
+
+  describe("securityEncode", () => {
+    it("replaces a cookie with the same name and keeps the others", () => {
+      const request = HttpClientRequest.get("http://localhost/").pipe(
+        HttpClientRequest.setHeader("cookie", "theme=dark; session=old"),
+        HttpApiClient.securityEncode(HttpApiSecurity.apiKey({ key: "session", in: "cookie" }), Redacted.make("new"))
+      )
+
+      assert.deepStrictEqual(Cookies.parseHeader(request.headers.cookie), { theme: "dark", session: "new" })
+    })
   })
 })

@@ -225,6 +225,12 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
         expect(yield* response.text).toBe("test")
       }).pipe(Effect.provide(localServerTestLayer)))
 
+    it.effect("converts response headers once", () =>
+      Effect.gen(function*() {
+        const response = yield* HttpClient.get("/text")
+        assert.strictEqual(response.headers, response.headers)
+      }).pipe(Effect.provide(localServerTestLayer)))
+
     it.effect("accessing text preserves response bytes", () =>
       Effect.gen(function*() {
         const response = yield* HttpClient.get("/bytes")

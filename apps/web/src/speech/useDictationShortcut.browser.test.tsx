@@ -2,6 +2,8 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
+import { OwnerWindowContext } from "../lib/ownerWindow";
+import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
@@ -13,11 +15,17 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  onSubmitKey,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  onSubmitKey?: (event: KeyboardEvent) => void;
 }) {
+  useDictationSubmissionShortcut({
+    enabled: !!onSubmitKey,
+    onKeyDown: (event) => onSubmitKey?.(event),
+  });
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     speech,
@@ -172,4 +180,28 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.dispatchEvent(escape());
   }
   expect(speech.cancel).toHaveBeenCalledTimes(2);
+});
+
+it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
+  const view = window.open("about:blank", "", "popup,width=480,height=320");
+  if (!view) throw new Error("expected a pop-out window");
+  using _popout = { [Symbol.dispose]: () => view.close() };
+  const submit = vi.fn();
+  const speech = recording();
+  await using _screen = await render(
+    <OwnerWindowContext value={view}>
+      <Probe speech={speech} onSubmitKey={submit} />
+    </OwnerWindowContext>,
+  );
+  const field = view.document.createElement("textarea");
+  view.document.body.append(field);
+  const Key = (view as typeof window).KeyboardEvent;
+  view.document.body.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  field.focus();
+  field.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  expect(field.dispatchEvent(cancel)).toBe(false);
+  expect(speech.cancel).toHaveBeenCalledOnce();
 });

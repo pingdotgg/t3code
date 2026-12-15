@@ -1256,6 +1256,7 @@ export class GhosttyTerminalCore {
     const { size: styleSize, fields: styleFields } = this.runtime.layout("GhosttyStyle");
     const cellsNext = this.runtime.fn("ghostty_render_state_row_cells_next");
     const cellsGetMulti = this.runtime.fn("ghostty_render_state_row_cells_get_multi");
+    const cellsGet = this.runtime.fn("ghostty_render_state_row_cells_get");
     const cells: GhosttyCell[] = [];
     while (cells.length < cols && cellsNext(cellsIterator) !== 0) {
       this.runtime.memoryBytes().fill(0, this.style, this.style + styleSize);
@@ -1277,7 +1278,7 @@ export class GhosttyTerminalCore {
         written === 5
           ? this.readColor(this.cellQuery + CELL_QUERY.foreground)
           : written === 3
-            ? this.getCellColor(cellsIterator, CELL_DATA.foreground, defaultForeground)
+            ? this.getCellColor(cellsGet, cellsIterator, CELL_DATA.foreground, defaultForeground)
             : defaultForeground;
       let text = "";
       if (graphemeLength > 0) {
@@ -1289,17 +1290,12 @@ export class GhosttyTerminalCore {
           this.graphemes = buffer;
           this.graphemeCapacity = capacity;
         }
-        const codepoints = this.runtime.view(this.codepointBuffer, CODEPOINT_BUFFER_BYTES);
-        codepoints.setUint32(0, this.graphemes, true);
-        codepoints.setUint32(4, graphemeLength, true);
-        codepoints.setUint32(8, 0, true);
+        const memory = this.runtime.memoryDataView();
+        memory.setUint32(this.codepointBuffer, this.graphemes, true);
+        memory.setUint32(this.codepointBuffer + 4, graphemeLength, true);
+        memory.setUint32(this.codepointBuffer + 8, 0, true);
         if (
-          this.runtime.call(
-            "ghostty_render_state_row_cells_get",
-            cellsIterator,
-            CELL_DATA.graphemes,
-            this.codepointBuffer,
-          ) === GHOSTTY_SUCCESS
+          cellsGet(cellsIterator, CELL_DATA.graphemes, this.codepointBuffer) === GHOSTTY_SUCCESS
         ) {
           // Byte allocations need not be 4-byte aligned; use DataView instead of Uint32Array.
           text = ghosttyCellText(this.runtime.memoryDataView(), graphemeLength, this.graphemes);
@@ -1310,12 +1306,7 @@ export class GhosttyTerminalCore {
       if (text.length === 0 && (cells.at(-1)?.text.length || cells.length === cols - 1)) {
         this.assertSuccess(
           "ghostty_render_state_row_cells_get(raw)",
-          this.runtime.call(
-            "ghostty_render_state_row_cells_get",
-            cellsIterator,
-            CELL_DATA.raw,
-            this.scratch,
-          ),
+          cellsGet(cellsIterator, CELL_DATA.raw, this.scratch),
         );
         const rawCell = this.runtime.memoryDataView().getBigUint64(this.scratch, true);
         this.runtime.memoryDataView().setUint32(this.scratch + 8, 0, true);
@@ -1498,14 +1489,14 @@ export class GhosttyTerminalCore {
     );
   }
 
-  private getCellColor(iterator: number, data: number, fallback: GhosttyColor): GhosttyColor {
+  private getCellColor(
+    cellsGet: ReturnType<GhosttyRuntime["fn"]>,
+    iterator: number,
+    data: number,
+    fallback: GhosttyColor,
+  ): GhosttyColor {
     this.runtime.memoryBytes().fill(0, this.scratch, this.scratch + 3);
-    const result = this.runtime.call(
-      "ghostty_render_state_row_cells_get",
-      iterator,
-      data,
-      this.scratch,
-    );
+    const result = cellsGet(iterator, data, this.scratch);
     return result === GHOSTTY_SUCCESS ? this.readColor(this.scratch) : fallback;
   }
 

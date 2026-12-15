@@ -3,7 +3,14 @@ import { strictEqual } from "@effect/vitest/utils"
 import { Cause, Effect, Exit, Fiber, Redacted, Schema, Stream, Tracer } from "effect"
 import { Sse } from "effect/encoding"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
+import {
+  HttpApi,
+  HttpApiClient,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiMiddleware,
+  HttpApiSchema
+} from "effect/http-api"
 import { TestClock } from "effect/testing"
 
 describe("HttpApiClient", () => {
@@ -958,6 +965,41 @@ describe("HttpApiClient", () => {
       }))
   })
 
+  describe("fromGroup", () => {
+    it.effect("builds a group client with the HttpClient and client middleware from the context", () =>
+      Effect.gen(function*() {
+        class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
+        const Users = HttpApiGroup.make("users").add(
+          HttpApiEndpoint.get("getUser", "/users/:id", {
+            params: { id: Schema.String },
+            success: Schema.Struct({ id: Schema.String })
+          })
+        ).middleware(Auth)
+
+        let requestUrl: string | undefined
+        let middlewareGroup: HttpApiGroup.Top | undefined
+        const httpClient = HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            requestUrl = url.toString()
+            return HttpClientResponse.fromWeb(request, Response.json({ id: "1" }))
+          })
+        )
+
+        const users = yield* HttpApiClient.fromGroup(Users, { baseUrl: "https://api.example.com" }).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provide(HttpApiMiddleware.layerClient(Auth, ({ group, next, request }) => {
+            middlewareGroup = group
+            return next(request)
+          }))
+        )
+        const user = yield* users.getUser({ params: { id: "1" } })
+
+        assert.deepStrictEqual(user, { id: "1" })
+        strictEqual(requestUrl, "https://api.example.com/users/1")
+        strictEqual<unknown>(middlewareGroup, Users)
+      }))
+  })
+
   it.effect("decodes single-value form response arrays with headers and declared errors", () =>
     Effect.gen(function*() {
       const Form = Schema.Struct({
@@ -1401,6 +1443,44 @@ describe("HttpApiClient", () => {
         strictEqual(capture.span.attributes.get("url.path"), "/REDACTED")
       }))
 
+    it.effect("keeps an outer endpoint's path redaction for an endpoint called from its middleware", () =>
+      Effect.gen(function*() {
+        class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
+        const Api = HttpApi.make("Api").add(
+          HttpApiGroup.make("test").add(
+            HttpApiEndpoint.get("secret", "/secret/:token", {
+              params: { token: Schema.RedactedFromValue(Schema.String) }
+            })
+          ).middleware(Auth)
+        )
+        const InnerApi = HttpApi.make("InnerApi").add(
+          HttpApiGroup.make("test").add(
+            HttpApiEndpoint.get("lookup", "/lookup/:id", { params: { id: Schema.String } })
+          )
+        )
+        const capture = captureRequest()
+        const inner = yield* HttpApiClient.makeWith(InnerApi, {
+          httpClient: capture.httpClient,
+          baseUrl: "http://test"
+        })
+        let innerPath: unknown
+        const authLayer = HttpApiMiddleware.layerClient(
+          Auth,
+          ({ next, request }) =>
+            Effect.flatMap(inner.test.lookup({ params: { id: "s3cret" }, responseMode: "response-only" }), () => {
+              innerPath = capture.span.attributes.get("url.path")
+              return next(request)
+            })
+        )
+        const client = yield* HttpApiClient.makeWith(Api, { httpClient: capture.httpClient, baseUrl: "http://test" })
+          .pipe(
+            Effect.provide(authLayer)
+          )
+
+        yield* capture.trace(client.test.secret({ params: { token: Redacted.make("s3cret") } }))
+        strictEqual(innerPath, "/REDACTED")
+      }))
+
     it.effect("redacts Redacted path params in client error messages and JSON while keeping plain params visible", () =>
       Effect.gen(function*() {
         const Api = HttpApi.make("Api").add(
@@ -1583,6 +1663,72 @@ describe("HttpApiClient", () => {
 
       assert.deepStrictEqual(urls, [])
       assert.isTrue(exits.every(Exit.hasDies))
+    }))
+
+  it.effect("records the declared path template only on the endpoint request", () =>
+    Effect.gen(function*() {
+      class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
+
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("users").add(
+          HttpApiEndpoint.get("get", "/users/:id", {
+            params: { id: Schema.String }
+          })
+        ).prefix("/v1").middleware(Auth)
+      )
+
+      const spans: Array<Tracer.NativeSpan> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+
+      const transport = HttpClient.make((request, url) =>
+        Effect.succeed(HttpClientResponse.fromWeb(
+          request,
+          url.hostname === "localhost"
+            ? new Response(null, { status: 302, headers: { location: "http://other/tenants/7/v1/users/42" } })
+            : new Response(null, { status: 204 })
+        ))
+      )
+
+      // A helper request whose path ends with the endpoint's path
+      const authLayer = HttpApiMiddleware.layerClient(Auth, ({ next, request }) =>
+        Effect.flatMap(
+          transport.execute(HttpClientRequest.post("http://acl/v1/users/42")),
+          () => next(request)
+        ))
+
+      const client = yield* HttpApiClient.makeWith(Api, {
+        httpClient: HttpClient.followRedirects(transport),
+        baseUrl: "http://localhost/tenants/7"
+      }).pipe(Effect.provide(authLayer))
+
+      const call = client.users.get({ params: { id: "42" }, responseMode: "response-only" }).pipe(
+        Effect.provideService(Tracer.Tracer, tracer)
+      )
+      yield* call
+      yield* call.pipe(
+        Effect.provideService(HttpClient.SpanNameGenerator, (_, { template }) => `custom ${template}`)
+      )
+
+      assert.deepStrictEqual(
+        spans.filter((span) => span.kind === "client").map((span) => ({
+          name: span.name,
+          template: span.attributes.get("url.template")
+        })),
+        [
+          { name: "POST", template: undefined },
+          { name: "GET /v1/users/:id", template: "/v1/users/:id" },
+          { name: "GET", template: undefined },
+          { name: "custom undefined", template: undefined },
+          { name: "custom /v1/users/:id", template: "/v1/users/:id" },
+          { name: "custom undefined", template: undefined }
+        ]
+      )
     }))
 })
 

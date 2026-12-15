@@ -15,6 +15,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
+import { setMediaAudible } from "~/lib/documentActivity";
 import { cn } from "~/lib/utils";
 
 import {
@@ -115,7 +116,8 @@ export function HostedBrowserWebview(props: {
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
-  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
+  const overlay = useThreadPreviewState(threadRef).desktopByTabId[tabId];
+  const viewerSize = overlay?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -152,6 +154,15 @@ export function HostedBrowserWebview(props: {
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
+  // PreviewManager automatically mutes hidden server tabs without changing the user's mute setting.
+  const audible =
+    overlay?.hasWebContents && overlay.audible && !overlay.audioMuted && (!serverDriven || shown);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Thread pop-outs mirror root attributes but don't host the browser guests.
+  useEffect(() => {
+    if (!audible) return;
+    setMediaAudible(runtimeTabId, true);
+    return () => setMediaAudible(runtimeTabId, false);
+  }, [audible, runtimeTabId]);
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);

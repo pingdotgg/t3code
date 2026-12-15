@@ -19,7 +19,10 @@ if (!Fs.existsSync(Path.join(dist, "index.d.ts"))) {
 
 const pkg = JSON.parse(Fs.readFileSync(Path.join(pkgDir, "package.json"), "utf8"))
 const entrypoints = Object.entries(pkg.publishConfig.exports)
-  .filter(([key, target]) => target !== null && key !== "./package.json" && !key.includes("*"))
+  // Types-only entries, such as `effect/ui/html/MarkdownContent`, hold ambient declarations rather than modules.
+  .filter(([key, target]) =>
+    typeof target === "string" && key !== "./package.json" && !key.includes("*")
+  )
   .map(([key, target]) => [Path.posix.join(pkg.name, key), [Path.join(pkgDir, target.replace(/\.js$/, ".d.ts"))]])
 
 const dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-dist-types-"))
@@ -64,6 +67,20 @@ try {
   Fs.writeFileSync(Path.join(dir, "index.ts"), 'export * from "effect/Option"\n')
   config.compilerOptions.types = []
   config.compilerOptions.lib = ["ES2022", "DOM", "DOM.Iterable"]
+  Fs.writeFileSync(Path.join(dir, "tsconfig.json"), JSON.stringify(config))
+  execFileSync("pnpm", ["exec", "tsc", "-p", Path.join(dir, "tsconfig.json")], { cwd: root, stdio: "inherit" })
+
+  // @effect/atom-solid declarations against the solid-js types consumers install.
+  const solidDir = Path.join(root, "packages", "atom", "solid")
+  const solidDist = Path.join(solidDir, "dist")
+  Fs.copyFileSync(Path.join(solidDir, "dist-types", "index.ts"), Path.join(dir, "index.ts"))
+  config.compilerOptions.paths = {
+    ...Object.fromEntries(entrypoints),
+    [`${pkg.name}/*`]: [Path.join(dist, "*")],
+    "@effect/atom-solid": [Path.join(solidDist, "index.d.ts")],
+    "@effect/atom-solid/*": [Path.join(solidDist, "*")],
+    "solid-js": [Path.join(solidDir, "node_modules", "solid-js", "types", "index.d.ts")]
+  }
   Fs.writeFileSync(Path.join(dir, "tsconfig.json"), JSON.stringify(config))
   execFileSync("pnpm", ["exec", "tsc", "-p", Path.join(dir, "tsconfig.json")], { cwd: root, stdio: "inherit" })
 } catch (error) {

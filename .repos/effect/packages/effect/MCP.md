@@ -94,6 +94,13 @@ implementation. Finally, a logging layer is added with
 This is essential when using stdio, as any output to `stdout` would interfere with the protocol
 communication.
 
+For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
+with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts
+the least recently used idle sessions to make room; requests with evicted ids receive `404`.
+Active POSTs protect their sessions until the response stream ends, including initialize responses.
+If no idle sessions remain, initialization can exceed the limit. Later `initialize` calls trim the
+surplus as sessions become idle.
+
 ## Resources
 
 Resources in the MCP server represent files or data that can be accessed by an MCP client. Each
@@ -252,15 +259,77 @@ The toolkit is then transformed into a layer defining the interface of the tools
 each tool definition to its concrete logic. Finally, the completed toolkit layer can be merged with
 other registrations and passed to the server.
 
-A tool result is sent to the client in its JSON encoding, the same encoding its advertised
-`outputSchema` describes. For example, a `Schema.Date` field is sent as an ISO string and a
-`Schema.Void` field as `null`. Declared failures are sent as text in the JSON encoding of their
-`failure` schema. In the default `"error"` failure mode, a declared `Error` with a non-empty
-`message` is sent as that message instead.
+A tool result is sent to the client in its JSON encoding. For example, a `Schema.Date` field
+is sent as an ISO string and a `Schema.Void` field as `null`. Tools with a string schema root have a
+[plain-text output contract](#migrate-clients-of-string-tools).
+
+Declared failures are sent as text in the JSON encoding of their `failure` schema. In the default
+`"error"` failure mode, a declared `Error` with a non-empty `message` is sent as that message
+instead. `McpSchema.InvalidParams` follows the same invalid-input path as `McpServer.addTool`
+and parameter validation whether or not the tool declares it.
 
 In `tools/list`, an explicit `Tool.Destructive` value takes precedence. Otherwise,
 `destructiveHint` is `false` when `Tool.Readonly` is `true`, and `true` when `Tool.Readonly`
 is `false` or unset.
+
+### Migrate clients of string tools
+
+A Toolkit tool whose success JSON Schema has a top-level `type: "string"`, such as
+`Schema.String`, advertises no `outputSchema` and returns one plain-text block without
+`structuredContent` by default on every protocol revision. Markdown and prose reach the model unescaped.
+Other schema roots, including `anyOf` unions of strings, retain their protocol's output behavior.
+
+On revision 2026-07-28, clients that previously read these strings from `structuredContent`
+must migrate:
+
+- Omit `schema` when calling `McpClient.callTool`. Passing `Schema.String` now causes a
+  `ValidationError` because `structuredContent` is absent.
+- Check `isError` before reading a successful result's text from `content[0].text`.
+- With `toModelOutput`, inspect the returned `content` blocks instead of assuming one text block.
+  They may contain several blocks, non-text blocks, or text that differs from the encoded result.
+
+If clients need the original typed value, wrap the tool's success schema in a `Schema.Struct`
+and return the corresponding object. Clients can then pass that struct as `schema` to
+`McpClient.callTool`.
+
+### Tools known per request
+
+Use `McpServer.toolSource` (or `McpServer.registerToolSource`) when tools vary by caller or are
+discovered per request, such as proxying an upstream MCP server.
+
+```typescript
+import { Cause, Context, Effect, Layer } from "effect"
+import { McpSchema, McpServer } from "effect/ai"
+
+class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()("CurrentUser") {}
+
+const Auth = McpServer.middleware<{ provides: CurrentUser }>()((effect, { headers }) =>
+  Effect.provideService(effect, CurrentUser, { id: headers["x-user"] ?? "anonymous" })
+)
+
+const Upstream = McpServer.toolSource({
+  owns: (name) => name.startsWith("upstream_"),
+  list: Effect.map(CurrentUser, (user) => [
+    new McpSchema.Tool({ name: `upstream_${user.id}`, inputSchema: { type: "object" } })
+  ]),
+  call: (name, args) =>
+    Effect.flatMap(CurrentUser, (user) =>
+      name === `upstream_${user.id}`
+        ? Effect.succeed(new McpSchema.CallToolResult({ content: [{ type: "text", text: JSON.stringify(args) }] }))
+        : Effect.fail(new Cause.NoSuchElementError()))
+}).pipe(Layer.provide(Auth.layer))
+```
+
+- `list` runs on every `tools/list` without caching; `call` handles unregistered names accepted by
+  `owns` (all unregistered names by default) without a prior list.
+- Registered tools always take precedence (even when hidden), and a tool is listed only from the
+  first source whose `owns` accepts it, once per name.
+- Non-visibility middleware wraps `list` with `target: ""`. Visibility checks then filter each
+  returned tool by name, and the middleware outside a check runs again for each of those tools.
+- Fail `call` with `Cause.NoSuchElementError` to return unknown-tool (`-32602`) without falling
+  through to later sources. Middleware sees that failure as an error with code `-32602`, as it
+  does for a hidden tool.
+- Argument validation and `2026-07-28` parameter-header checks are skipped for sourced tools.
 
 ## Request-level dependencies
 
@@ -393,8 +462,9 @@ const Registrations = Layer.mergeAll(
 - On list requests only the middleware outside the innermost visibility runs, once for each
   registration, with that registration as `target` and an `undefined` `payload`.
   `audit.combine(adminOnly)` keeps `audit` off list requests and `adminOnly.combine(audit)` runs it
-  there. Middleware wrapping no visibility never runs on list requests. Cache expensive lookups,
-  such as resolving the user from a token, in the middleware itself.
+  there. Middleware wrapping no visibility never runs on list requests, except around the `list`
+  of a [tool source](#tools-known-per-request). Cache expensive lookups, such as resolving the
+  user from a token, in the middleware itself.
 - A failure of that middleware or of a check fails the whole list request rather than hiding
   anything. A global visibility makes global middleware such as authentication run on every list
   request, so make it succeed for anonymous clients if they should still see public registrations.
@@ -466,6 +536,86 @@ In this example, the server poses a simple yes/no question to the user. The inpu
 against the defined schema, ensuring that only `"yes"` or `"no"` responses are accepted. If the user
 declines to answer or the elicitation fails, a fallback value is provided—here, the default answer
 is `"no"`.
+
+## Multi round-trip tool results
+
+Under `v2026_07_28` the server has no session for sending requests back to the client, so
+`McpServer.elicit` is not available. Instead, a tool returns an `input_required` result that lists
+the input it needs and an opaque `requestState`. The client collects the input and retries the
+same call with `inputResponses` and the unchanged `requestState`.
+
+A handler registered with `McpServer.addTool` returns `McpSchema.InputRequired` directly. A toolkit
+tool declares `McpSchema.InputRequired` as a failure and fails with it:
+
+```typescript
+import { Effect, Layer, Schema } from "effect"
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
+
+const ArchiveNote = Tool.make("ArchiveNote", {
+  parameters: Schema.Struct({ noteId: Schema.String }),
+  success: Schema.Struct({ archived: Schema.String }),
+  failure: McpSchema.InputRequired,
+  dependencies: [McpSchema.McpRequestContext]
+})
+
+const NotesToolkit = Toolkit.make(ArchiveNote)
+
+// For example an HMAC from `effect/crypto/Mac`, with a key shared by every server instance.
+declare const signState: (noteId: string) => Effect.Effect<string>
+declare const verifyState: (state: string, noteId: string) => Effect.Effect<boolean>
+declare const archiveNote: (noteId: string) => Effect.Effect<void>
+
+const isAccepted = Schema.is(McpSchema.ElicitAcceptResult)
+
+const NotesLayer = McpServer.toolkit(NotesToolkit).pipe(
+  Layer.provide(NotesToolkit.toLayer({
+    ArchiveNote: Effect.fnUntraced(function*({ noteId }) {
+      const request = yield* McpSchema.McpRequestContext
+      const verified = request.requestState !== undefined &&
+        (yield* verifyState(request.requestState, noteId))
+      const answer = request.inputResponses?.confirm
+      const confirmed = isAccepted(answer) && answer.content?.confirmed === true
+      if (!verified || !confirmed) {
+        return yield* Effect.fail(
+          new McpSchema.InputRequired({
+            inputRequests: {
+              confirm: {
+                method: "elicitation/create",
+                params: {
+                  message: `Archive note ${noteId}?`,
+                  requestedSchema: {
+                    type: "object",
+                    properties: { confirmed: { type: "boolean" } },
+                    required: ["confirmed"]
+                  }
+                }
+              }
+            },
+            requestState: yield* signState(noteId)
+          })
+        )
+      }
+      yield* archiveNote(noteId)
+      return { archived: noteId }
+    })
+  }))
+)
+```
+
+The first call fails with `InputRequired`, which the client receives as an `input_required`
+result. On the retry, the handler reads the answer and the state from `McpRequestContext`.
+
+- `InputRequired` is a schema class, not an error class. Declare it directly as the failure schema and
+  fail with `Effect.fail(new McpSchema.InputRequired(...))`. It can also be one member of a union
+  failure schema. For a tool you do not own, widen its failure with
+  `tool.setFailure(Schema.Union([...]))` before building the toolkit.
+- Protocols before `v2026_07_28` reject the result with an `InvalidParams` error ("Client input is
+  not supported by this MCP protocol"), as they do for `addTool`.
+- The client must declare the capability each input request needs, such as `elicitation`.
+  Otherwise the call fails with error `-32021` and HTTP status 400.
+- `requestState` passes through the client and the retry may reach another instance, so sign it with
+  a shared key, bind it to the call's arguments and verify it before acting. A client can repeat a
+  retry, so make the side effect idempotent.
 
 ## Complete Working Example
 
@@ -609,13 +759,14 @@ Layer.launch(ServerLayer).pipe(NodeRuntime.runMain)
 
 `McpClient` connects to an MCP server, discovers its tools, prompts and resources, and calls them.
 The client and its `McpClientError` module are experimental, so their API may change in minor
-releases. It supports the `2025-11-25` and `2026-07-28` protocol revisions over stdio and Streamable HTTP.
-The transport selects the revision explicitly; the client does not negotiate one.
+releases. It supports the `2025-03-26`, `2025-06-18`, `2025-11-25` and `2026-07-28` protocol
+revisions over stdio and Streamable HTTP. The transport selects the revision explicitly; the client
+does not negotiate one. `2025-03-26` has no structured tool results, so `callTool` has no
+`structuredContent` to decode when given a `schema`.
 
 The client covers discovery, tool calls, prompt retrieval, resource reads and Toolkit adaptation.
-Resource templates, completion, logging, subscriptions, roots, sampling, elicitation, OAuth and
-automatic retries are not implemented. Server requests other than `ping` receive a method-not-found
-response, and modern `input_required` results fail with reason `UnsupportedError`.
+Resource templates, completion, logging, subscriptions, OAuth and automatic retries are not
+implemented. Server requests other than `ping` receive a method-not-found response.
 
 ### Connecting over HTTP
 
@@ -710,14 +861,50 @@ export const readReport = Effect.fn("readReport")(function*(reportId: string) {
 Remote input schemas are returned as JSON Schema metadata only. The client does not validate
 arguments against them; define the argument contract in your application or in a `Toolkit`.
 
+### Continuing paused tool calls
+
+On `2026-07-28`, a server can pause a tool call to ask the client for input. Declare the input the
+client can supply with `capabilities`, e.g. `{ elicitation: { form: {} } }`. A paused call fails
+with reason `InputRequiredError`, whose `result` holds the server's `inputRequests` and
+`requestState`. Continue by calling `callTool` again with `inputResponses` and the unchanged
+`requestState`. Retrying without the responses only gets the same pause back. Prompt and resource
+pauses fail with `UnsupportedError`. Earlier revisions reject input capabilities and continuation
+fields with `ConfigurationError`.
+
+A proxy relays the pause instead of answering it. Inside an `McpServer` tool handler, pass the
+downstream continuation upstream and return an upstream pause as `McpSchema.InputRequired`:
+
+```typescript
+import { Effect } from "effect"
+import { type McpClient, McpSchema } from "effect/ai"
+
+export const relayCall = Effect.fn("relayCall")(function*(
+  upstream: McpClient.McpClient,
+  tool: McpSchema.Tool,
+  args: Record<string, unknown>
+) {
+  const { inputResponses, requestState } = yield* McpSchema.McpRequestContext
+  return yield* upstream.callTool({ tool, arguments: args, inputResponses, requestState }).pipe(
+    Effect.catchReason(
+      "McpClientError",
+      "InputRequiredError",
+      (reason) => Effect.succeed(new McpSchema.InputRequired(reason.result))
+    )
+  )
+})
+```
+
+The upstream client should declare only the capabilities the downstream clients support.
+
 ### Handling failures
 
 Every failure is an `McpClientError.McpClientError` whose `reason` is one of the reason classes
 exported by `McpClientError`: `TransportError`, `ProtocolError` (with the JSON-RPC `code` and
 `data`), `HttpError` (with `status` and the `www-authenticate` and `retry-after` headers),
 `ClosedError` (with `sessionExpired`), `TimeoutError` (with `operation`), `LimitError`,
-`UnsupportedError`, `ValidationError`, `ConfigurationError` and `ToolError` (with the tool
-`result`). Each reason derives its `message` from these fields and an optional `description`.
+`UnsupportedError`, `ValidationError`, `ConfigurationError`, `ToolError` (with the tool `result`)
+and `InputRequiredError` (with the paused `result`). Each reason derives its `message` from these
+fields and an optional `description`.
 `McpClientError.isMcpClientError` and `McpClientError.isMcpClientErrorReason` identify them.
 
 ```typescript

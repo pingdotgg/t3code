@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Logger } from "effect"
 import { SqlClient, Statement } from "effect/sql"
-import { MysqlContainer } from "./utils.ts"
+import { MysqlDatabase } from "./utils.ts"
 
 const SqlLogger = Layer.succeed(Statement.CurrentTransformer)((statement) => {
   const [query, params] = statement.compile()
@@ -28,7 +28,7 @@ describe("sql", () => {
         }
       }))
       assert.deepStrictEqual(yield* sql`SELECT value FROM savepoint_release`, [{ value: 1 }])
-    }).pipe(Effect.provide(MysqlContainer.layerClient)), { timeout: 60_000 })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   it.effect("in helper with an empty list", () =>
     Effect.gen(function*() {
@@ -37,7 +37,7 @@ describe("sql", () => {
       yield* sql`INSERT INTO empty_in VALUES (1)`
       assert.deepStrictEqual(yield* sql`SELECT id FROM empty_in WHERE id IN ${sql.in([])}`, [])
       assert.deepStrictEqual(yield* sql`SELECT id FROM empty_in WHERE id NOT IN ${sql.in([])}`, [{ id: 1 }])
-    }).pipe(Effect.provide(MysqlContainer.layerClient)), { timeout: 60_000 })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   it.effect("tranformers", () =>
     Effect.gen(function*() {
@@ -52,10 +52,5 @@ describe("sql", () => {
       )
       assert.deepStrictEqual(result, [{ result: 2 }])
       assert.deepStrictEqual(logs, [["executing sql"]])
-    }).pipe(
-      Effect.provide(MysqlContainer.layerClient.pipe(
-        Layer.provideMerge(SqlLogger)
-      )),
-      Effect.catchTag("ContainerError", () => Effect.void)
-    ), { timeout: 60_000 })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient.pipe(Layer.provideMerge(SqlLogger)))), { timeout: 60_000 })
 })
