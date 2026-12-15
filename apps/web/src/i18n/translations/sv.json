@@ -23412,5 +23412,17 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
+  ],
+  "6cf5b9dbed4c9ccb": "Inga nya chattar att importera",
+  "4e7908fd2b66ba13": "Chatthistorik",
+  "37a2e1be2dcc287f": "Importera chatthistorik",
+  "5621c5830ae8b71c": [
+    "Importera det här projektets chattar från ",
+    ["claude"],
+    ", ",
+    ["codex"],
+    " och ",
+    ["pi"],
+    " från de senaste 30 dagarna."
   ]
 }

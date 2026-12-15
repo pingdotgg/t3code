@@ -275,6 +275,9 @@ const make = Effect.gen(function* () {
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {
+              // A linked worktree and its main checkout both read the worktree's chats, so
+              // one that the other project already shows is not a failure.
+              if (existing.value.thread.deletedAt === null) return null;
               return yield* new AgentSessionThreadProjectConflictError({
                 threadId,
                 expectedProjectId: input.projectId,
