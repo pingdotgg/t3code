@@ -877,6 +877,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     decoder: new TextDecoder("windows-1252"),
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
@@ -1175,11 +1176,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
+      else if (word === "listtext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
         // Chromium does not break lines at Unicode line and paragraph separators.
         const char = String.fromCharCode(arg < 0 ? arg + 65536 : arg);
-        if (char !== "\u2028" && char !== "\u2029") emit(RTF_SYMBOL_BULLETS.get(char) ?? char);
+        if (char !== "\u2028" && char !== "\u2029")
+          emit((state.listText && RTF_SYMBOL_BULLETS.get(char)) || char);
         else if (!hidden()) {
           flush();
           startParagraph();

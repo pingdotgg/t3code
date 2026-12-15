@@ -175,6 +175,14 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps private-use characters outside RTF list markers", () => {
+    const result = openRtf(
+      bytes(String.raw`{\rtf1\ansi{\fonttbl{\f0 FontAwesome;}}\f0 Down: \u-3929?\par}`),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toContain("Down: \uf0a7");
+  });
+
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {
     const macCyrillic = String.raw`\'8f\'f0\'e8 \'a2\'b6\'ff`;
     for (const source of [
