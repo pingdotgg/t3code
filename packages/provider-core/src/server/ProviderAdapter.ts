@@ -164,6 +164,8 @@ export const ProviderAdapterEvent = Schema.Union([
     turnItem: OrchestrationV2TurnItem,
     /** A transient 429 can still be a transport error without proof of exhausted quota. */
     rateLimited: Schema.optional(Schema.Boolean),
+    /** Native children can retry against a different upstream than their parent. */
+    retryModel: Schema.optional(Schema.String),
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),

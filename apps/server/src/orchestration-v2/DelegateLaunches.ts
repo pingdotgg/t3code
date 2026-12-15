@@ -52,7 +52,9 @@ const pressureCodes = new Set([
   "rate_limit",
 ]);
 
-type LimitSignal = FailureItem | { readonly resetAt: string; readonly updatedAt: DateTime.Utc };
+type LimitSignal =
+  | FailureItem
+  | { readonly resetAt: string; readonly updatedAt: DateTime.Utc; readonly model: string };
 
 function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<string, number>) {
   if ("resetAt" in item) {
@@ -380,6 +382,8 @@ const make = Effect.gen(function* () {
   ) => {
     const { modelResets } = account;
     for (const [key, hold] of modelResets) {
+      // A later probe can identify the weekly allowance shared by several model versions.
+      if (typeof hold.model === "string") since = Math.min(since, hold.at);
       const next = reconcileQuota(hold, reports, now);
       if (next) modelResets.set(key, next);
       else {
@@ -594,15 +598,15 @@ const make = Effect.gen(function* () {
       }
       const snapshots = providers ? yield* providers.getProviders : [];
       const { keys, latest } = yield* accountSnapshots(snapshots);
+      const restoring = "resetAt" in item;
       const key = launchKey(
         keys.get(instanceId) ?? (yield* accountKey(instanceId)),
-        context?.model,
+        restoring ? item.model : context?.model,
       );
       const current = latest.get(key);
       const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
-      const restoring = "resetAt" in item;
       const awaitingProbe =
         restoring &&
         (yield* (

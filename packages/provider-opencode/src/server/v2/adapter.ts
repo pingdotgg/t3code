@@ -1735,6 +1735,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emit({
         type: "turn_item.updated",
         driver,
+        ...(state.subagent && {
+          retryModel:
+            state.providerThread.nativeMetadata?.modelSelection?.model ??
+            turn.input.modelSelection.model,
+        }),
         turnItem: makeProviderRetryTurnItem({
           driver,
           threadId: turn.input.threadId,

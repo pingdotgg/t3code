@@ -1138,6 +1138,7 @@ export const make = Effect.gen(function* () {
         if (resetAt && Date.parse(resetAt) > DateTime.toEpochMillis(now)) {
           yield* launches.value.observe(thread.providerInstanceId, {
             resetAt,
+            model: thread.latestRunModel,
             updatedAt: thread.latestRunCompletedAt ?? thread.updatedAt,
           });
         }

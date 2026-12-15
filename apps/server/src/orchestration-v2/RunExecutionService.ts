@@ -2046,7 +2046,9 @@ export const layer: Layer.Layer<
                     : cooldown?.resetAt;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
-                  model: input.run.modelSelection.model,
+                  model:
+                    (event.type === "turn_item.updated" && event.retryModel) ||
+                    input.run.modelSelection.model,
                   rateLimited: "rateLimited" in event && event.rateLimited === true,
                   modelCooldown: resetAt
                     ? { ...cooldown, resetAt, model: input.run.modelSelection.model }
