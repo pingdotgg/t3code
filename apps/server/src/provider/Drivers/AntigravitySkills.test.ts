@@ -242,7 +242,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             ["re-enabled", "user", "re-enabled:re-enabled"],
           ],
         );
-      }),
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect.skipIf(!symlinksSupported)(

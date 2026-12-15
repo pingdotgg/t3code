@@ -79,9 +79,7 @@ const decodePluginManifest = Schema.decodeUnknownOption(
     Schema.Struct({
       disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
       $schema: Schema.optional(Schema.Unknown),
-      skills: Schema.optional(
-        Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-      ),
+      skills: Schema.optional(Schema.NullOr(Schema.ArrayEnsure(Schema.String))),
     }),
   ),
 );
@@ -190,25 +188,21 @@ const readAntigravityPluginManifest = Effect.fn("readAntigravityPluginManifest")
     const skillPaths =
       typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)
         ? []
-        : (typeof skills === "string" ? [skills] : (skills ?? [])).map((entry) =>
-            path.resolve(pluginDirectory, entry),
-          );
+        : (skills ?? []);
     return { disabled: disabled === true, skillPaths };
   }
   return undefined;
 });
 
-/** Resolved target when `link` is a direct symlink into `userPluginsDirectory`, else undefined. */
+/** Resolved target when `link` is a direct symlink into the absolute `userPluginsDirectory`. */
 export const readAntigravityUserPluginLinkTarget = Effect.fn("readAntigravityUserPluginLinkTarget")(
   function* (link: string, userPluginsDirectory: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const normalize = (value: string) => (path.sep === "\\" ? value.toLowerCase() : value);
-    const expectedParent = normalize(path.resolve(userPluginsDirectory));
     return yield* fileSystem.readLink(link).pipe(
       Effect.map((value) => {
         const target = path.resolve(path.dirname(link), value);
-        return normalize(path.dirname(target)) === expectedParent ? target : undefined;
+        return path.dirname(target) === userPluginsDirectory ? target : undefined;
       }),
       Effect.orElseSucceed(() => undefined),
     );
@@ -247,9 +241,8 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const normalizeName = (name: string) => (platform === "darwin" ? name.toLowerCase() : name);
-  const resolvedConfigDir = path.resolve(configDirectory);
-  const pluginsDirectory = path.join(resolvedConfigDir, "plugins");
-  const configPath = path.join(resolvedConfigDir, "config.json");
+  const pluginsDirectory = path.join(configDirectory, "plugins");
+  const configPath = path.join(configDirectory, "config.json");
   const inherited = options?.inherited;
   const plugins = new Map<string, AntigravityPluginEntry>();
   const shadowed = new Set<string>();
@@ -262,15 +255,15 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
     : yield* readIfPresent(fileSystem.readDirectoryEntries(pluginsDirectory), pluginsDirectory);
   for (const { name, type } of entries?.toSorted(compareEntryNames) ?? []) {
     const directory = path.join(pluginsDirectory, name);
-    if (
-      options !== undefined &&
-      (yield* readAntigravityUserPluginLinkTarget(directory, options.userPluginsDirectory)) !==
-        undefined
-    ) {
-      continue;
+    if (options !== undefined) {
+      const target = yield* readAntigravityUserPluginLinkTarget(
+        directory,
+        options.userPluginsDirectory,
+      );
+      if (target !== undefined) continue;
+      // Like the linker, a profile entry shadows a user plugin whose name differs in case.
+      shadowed.add(normalizeName(name));
     }
-    // Like the profile linker, a profile entry shadows a user plugin whose name differs in case.
-    shadowed.add(normalizeName(name));
     const entryType = yield* readIfPresent(
       resolveEntryType(fileSystem, directory, type),
       directory,
@@ -739,7 +732,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       plugin.name,
     );
     for (const skillPath of plugin.skillPaths) {
-      yield* scanDirectory(skillPath, "user", "manifest", EMPTY_SKILL_FILTER, plugin.name);
+      const directory = path.resolve(plugin.directory, skillPath);
+      yield* scanDirectory(directory, "user", "manifest", EMPTY_SKILL_FILTER, plugin.name);
     }
   }
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
