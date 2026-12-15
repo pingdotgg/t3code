@@ -9,12 +9,35 @@ export interface ShelfAnchorListItem {
   readonly type: string;
   readonly key: string;
   readonly expanded?: boolean;
+  readonly item?: { readonly variant?: string };
 }
+
+export type ShelfAnchorAverageItemSizes = Readonly<
+  Record<string, { readonly average: number; readonly count: number }>
+>;
 
 const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
   type: "list-shelf-spacer",
   key: THREAD_LIST_SHELF_SPACER_KEY,
 };
+
+function estimateUnmeasuredItemSize(
+  item: ShelfAnchorListItem | undefined,
+  estimatedItemSize: number,
+  averageItemSizes?: ShelfAnchorAverageItemSizes,
+): number {
+  if (item !== undefined && averageItemSizes !== undefined) {
+    const itemType =
+      item.type === "list-thread" && item.item?.variant !== undefined
+        ? `list-thread:${item.item.variant}`
+        : item.type;
+    const typeAverage = averageItemSizes[itemType]?.average;
+    if (typeAverage !== undefined && typeAverage > 0) {
+      return Math.floor(typeAverage * 8) / 8;
+    }
+  }
+  return estimatedItemSize;
+}
 
 export function isShelfHeaderItem(item: { readonly type: string }): boolean {
   return (
@@ -39,6 +62,7 @@ export function measureExpandedShelfContent(input: {
   readonly positionAtIndex: (index: number) => number | undefined;
   readonly sizeAtIndex: (index: number) => number | undefined;
   readonly estimatedItemSize: number;
+  readonly averageItemSizes?: ShelfAnchorAverageItemSizes;
   readonly expandedFooterHeight?: number;
 }): number {
   let total = input.expandedFooterHeight ?? 0;
@@ -57,7 +81,9 @@ export function measureExpandedShelfContent(input: {
       total += Math.max(0, nextStart - start);
       continue;
     }
-    total += input.sizeAtIndex(i) ?? input.estimatedItemSize;
+    total +=
+      input.sizeAtIndex(i) ??
+      estimateUnmeasuredItemSize(item, input.estimatedItemSize, input.averageItemSizes);
   }
   return total;
 }
@@ -91,6 +117,7 @@ export function resolveThreadListShelfExpandScrollTarget(input: {
   readonly positionAtIndex: (index: number) => number | undefined;
   readonly sizeAtIndex: (index: number) => number | undefined;
   readonly estimatedItemSize: number;
+  readonly averageItemSizes?: ShelfAnchorAverageItemSizes;
   readonly scroll: number;
   readonly scrollLength: number;
   readonly contentLength: number;
@@ -116,19 +143,35 @@ export function resolveThreadListShelfExpandScrollTarget(input: {
   if (shelfTop === undefined) return null;
   const afterLast = input.positionAtIndex(lastRowIndex + 1);
   const lastStart = input.positionAtIndex(lastRowIndex);
-  const shelfEnd =
+  const lastRowEnd =
     afterLast !== undefined
       ? afterLast
       : lastStart !== undefined
-        ? lastStart + (input.sizeAtIndex(lastRowIndex) ?? input.estimatedItemSize)
+        ? lastStart +
+          (input.sizeAtIndex(lastRowIndex) ??
+            estimateUnmeasuredItemSize(
+              input.data[lastRowIndex],
+              input.estimatedItemSize,
+              input.averageItemSizes,
+            ))
         : undefined;
-  if (shelfEnd === undefined) return null;
+  if (lastRowEnd === undefined) return null;
+
+  const trailingFooterHeight =
+    input.shelfKey === "list-settled-shelf" ? (input.expandedFooterHeight ?? 0) : 0;
+  const shelfEnd = lastRowEnd + trailingFooterHeight;
 
   const lastIndex = input.data.length - 1;
   const lastItemStart = input.positionAtIndex(lastIndex);
   const totalItemsHeight =
     lastItemStart !== undefined
-      ? lastItemStart + (input.sizeAtIndex(lastIndex) ?? input.estimatedItemSize)
+      ? lastItemStart +
+        (input.sizeAtIndex(lastIndex) ??
+          estimateUnmeasuredItemSize(
+            input.data[lastIndex],
+            input.estimatedItemSize,
+            input.averageItemSizes,
+          ))
       : 0;
   const approxStartOffset = Math.max(
     0,
@@ -151,7 +194,7 @@ export function resolveThreadListShelfExpandScrollTarget(input: {
     return {
       index: lastRowIndex,
       viewPosition: 1,
-      viewOffset: -input.paddingBottom,
+      viewOffset: -(input.paddingBottom + trailingFooterHeight),
     };
   }
   return {

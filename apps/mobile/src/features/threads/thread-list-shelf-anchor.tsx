@@ -53,6 +53,7 @@ function syncThreadListShelfAnchor(input: {
   readonly pendingExpandKeyRef: RefObject<string | null>;
   readonly pendingScrollFrameRef: RefObject<number | null>;
   readonly expandedFooterHeight: number;
+  readonly awaitingExpandedFooter: boolean;
   readonly estimatedItemSize: number;
   readonly nativeTopInset: number;
   readonly paddingBottom: number;
@@ -77,12 +78,14 @@ function syncThreadListShelfAnchor(input: {
       : spacerStart !== undefined && nextItemStart !== undefined
         ? Math.max(0, nextItemStart - spacerStart)
         : input.estimatedItemSize;
+  const averageItemSizes = state.getAverageItemSizes();
   const expandedShelfContent = measureExpandedShelfContent({
     data,
     spacerIndex,
     positionAtIndex: state.positionAtIndex,
     sizeAtIndex: state.sizeAtIndex,
     estimatedItemSize: input.estimatedItemSize,
+    averageItemSizes,
     expandedFooterHeight: input.expandedFooterHeight,
   });
   const nextHeight = computeThreadListShelfSpacerHeight({
@@ -106,8 +109,17 @@ function syncThreadListShelfAnchor(input: {
 
   const pendingExpandKey = input.pendingExpandKeyRef.current;
   if (pendingExpandKey === null) return;
-  const pendingShelf = data.find((item) => item.key === pendingExpandKey);
+  const pendingIndex = data.findIndex((item) => item.key === pendingExpandKey);
+  if (pendingIndex < 0) return;
+  const pendingShelf = data[pendingIndex];
   if (!pendingShelf || !isShelfHeaderItem(pendingShelf) || pendingShelf.expanded !== true) {
+    return;
+  }
+  const nextRow = data[pendingIndex + 1];
+  if (!nextRow || isShelfHeaderItem(nextRow)) {
+    return;
+  }
+  if (pendingExpandKey === "list-settled-shelf" && input.awaitingExpandedFooter) {
     return;
   }
   input.pendingExpandKeyRef.current = null;
@@ -117,6 +129,7 @@ function syncThreadListShelfAnchor(input: {
     positionAtIndex: state.positionAtIndex,
     sizeAtIndex: state.sizeAtIndex,
     estimatedItemSize: input.estimatedItemSize,
+    averageItemSizes,
     scroll: state.scroll,
     scrollLength: state.scrollLength,
     contentLength: state.contentLength,
@@ -158,6 +171,7 @@ export function useThreadListShelfAnchor(input: {
   const pendingExpandKeyRef = useRef<string | null>(null);
   const pendingScrollFrameRef = useRef<number | null>(null);
   const expandedFooterHeightRef = useRef(0);
+  const expandedFooterMeasuredRef = useRef(false);
   const {
     listRef,
     listMounted,
@@ -176,6 +190,7 @@ export function useThreadListShelfAnchor(input: {
       pendingExpandKeyRef,
       pendingScrollFrameRef,
       expandedFooterHeight: hasExpandedFooter ? expandedFooterHeightRef.current : 0,
+      awaitingExpandedFooter: hasExpandedFooter && !expandedFooterMeasuredRef.current,
       estimatedItemSize,
       nativeTopInset,
       paddingBottom,
@@ -192,14 +207,21 @@ export function useThreadListShelfAnchor(input: {
 
   const setExpandedFooterHeight = (height: number) => {
     const nextHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
-    if (expandedFooterHeightRef.current === nextHeight) return;
+    const wasMeasured = expandedFooterMeasuredRef.current;
+    expandedFooterMeasuredRef.current = true;
+    if (wasMeasured && expandedFooterHeightRef.current === nextHeight) return;
     expandedFooterHeightRef.current = nextHeight;
     sync();
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to LegendList size changes so the shelf spacer tracks viewport and content height without per-frame scroll work
   useLayoutEffect(() => {
+    if (!hasExpandedFooter) {
+      expandedFooterMeasuredRef.current = false;
+      expandedFooterHeightRef.current = 0;
+    }
     if (!listMounted || !hasShelves) {
+      pendingExpandKeyRef.current = null;
       store.setHeight(0);
       return;
     }
@@ -230,7 +252,7 @@ export function useThreadListShelfAnchor(input: {
       }
       for (const stop of stops) stop();
     };
-  }, [listMounted, hasShelves, listRef, paddingBottom, store, sync]);
+  }, [listMounted, hasShelves, hasExpandedFooter, listRef, paddingBottom, store, sync]);
 
   return { store, sync, notifyShelfToggle, setExpandedFooterHeight };
 }
