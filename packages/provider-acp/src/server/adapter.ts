@@ -3788,7 +3788,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (wasPending) {
                 yield* publishRootSessionWorkCleared(terminatedSessionId);
               }
-              yield* retireRuntimeSubagents();
+              yield* retireRuntimeSubagents("failed");
               if (flavor.subagentsOwnedByRuntime === true) {
                 const context = yield* Ref.get(activeTurn);
                 if (context !== null) {
@@ -9007,13 +9007,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
-        const retireRuntimeSubagents = Effect.fn("AcpAdapterV2.retireRuntimeSubagents")(
-          function* () {
-            if (flavor.subagentsOwnedByRuntime !== true) return;
-            const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
-            yield* terminalizeCarryoverSubagents(carryover);
-          },
-        );
+        const retireRuntimeSubagents = Effect.fn("AcpAdapterV2.retireRuntimeSubagents")(function* (
+          status: "interrupted" | "failed" = "interrupted",
+        ) {
+          if (flavor.subagentsOwnedByRuntime !== true) return;
+          const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
+          yield* terminalizeCarryoverSubagents(carryover, status);
+        });
 
         // Only the flavor's own start marker counts: agents also send late
         // updates for the previous prompt (Kiro's context usage) and echoes
@@ -13372,7 +13372,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             }),
                           );
                           yield* requireRuntimeRestart;
-                          resetRootSessionWork();
                           yield* retireRuntimeSubagents();
                           if (runtimeScope !== undefined) {
                             yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);

@@ -5734,7 +5734,10 @@ describe("AcpAdapterV2", () => {
             ? [event.subagent.status]
             : [],
         );
-        assert.deepEqual(statuses, activeTermination ? [] : ["interrupted"]);
+        assert.deepEqual(
+          statuses,
+          activeTermination ? [] : [replacement === "rollback" ? "interrupted" : "failed"],
+        );
         const replacementMessages = observed.flatMap((event) =>
           event.type === "message.updated" && event.message.role === "assistant"
             ? [event.message.text]

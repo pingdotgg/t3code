@@ -2834,7 +2834,7 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
+  it.live(
     "clears Copilot pending work on aborted session.idle without settling the turn as completed",
     () =>
       Effect.gen(function* () {
