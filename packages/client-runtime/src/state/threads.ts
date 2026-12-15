@@ -82,9 +82,7 @@ import {
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
 } from "./threadState.ts";
-
-const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
-const MAX_TEXT_DELTA_RESYNCS = 2;
+import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,

@@ -4,14 +4,19 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
   type PeerLinkClientPairingResult,
   RunId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -171,6 +176,157 @@ it.effect("preserves older loaded messages across a same-sequence linked snapsho
     const refreshed = yield* Queue.take(views);
     expect(refreshed.thread.projection?.messages.some((m) => m.id === olderMessage.id)).toBe(true);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "resubscribes on unappliable text deltas and drops acceptTextDeltas after repeated mismatches",
+  () =>
+    Effect.gen(function* () {
+      const messageId = MessageId.make("msg-stream");
+      const itemId = TurnItemId.make("item-stream");
+      const runId = RunId.make("run-stream");
+      const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
+      const streamingSnapshot = (
+        snapshotSequence: number,
+        text: string,
+        streaming = true,
+      ): OrchestrationV2ThreadStreamItem => {
+        const message: OrchestrationV2ConversationMessage = {
+          id: messageId,
+          threadId: v2Projection.thread.id,
+          runId,
+          nodeId: null,
+          role: "assistant",
+          text,
+          streaming,
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: v2Now,
+          updatedAt: v2Now,
+        };
+        const item: OrchestrationV2TurnItem = {
+          id: itemId,
+          type: "assistant_message",
+          threadId: v2Projection.thread.id,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: streaming ? "running" : "completed",
+          title: null,
+          startedAt: v2Now,
+          completedAt: streaming ? null : later,
+          updatedAt: v2Now,
+          messageId,
+          text,
+          streaming,
+        };
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          messages: [message],
+          turnItems: [item],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: v2Projection.thread.id,
+              sourceItemId: itemId,
+              item,
+            },
+          ],
+        };
+        return { kind: "snapshot", snapshotSequence, projection };
+      };
+      const textDelta = (
+        sequence: number,
+        offset: number,
+        chunk: string,
+      ): OrchestrationV2ThreadStreamItem => ({
+        kind: "text-delta",
+        sequence,
+        target: "message",
+        id: messageId,
+        mirrorItemId: itemId,
+        offset,
+        chunk,
+        occurredAt: later,
+      });
+
+      const subscriptions = yield* Queue.unbounded<{
+        readonly acceptTextDeltas: boolean;
+        readonly items: Queue.Queue<OrchestrationV2ThreadStreamItem>;
+        readonly closed: Deferred.Deferred<void>;
+      }>();
+      const views = yield* Queue.unbounded<LinkedThreadView>();
+      yield* followLinkedThread({
+        items: ({ acceptTextDeltas }) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+              const closed = yield* Deferred.make<void>();
+              yield* Queue.offer(subscriptions, { acceptTextDeltas, items, closed });
+              return Stream.fromQueue(items).pipe(
+                Stream.ensuring(Deferred.succeed(closed, undefined)),
+              );
+            }),
+          ),
+        historyPage: () => Effect.die("unused"),
+      }).pipe(
+        Stream.runForEach((view) => Queue.offer(views, view)),
+        Effect.forkScoped,
+      );
+
+      const first = yield* Queue.take(subscriptions);
+      expect(first.acceptTextDeltas).toBe(true);
+      yield* Queue.offerAll(first.items, [streamingSnapshot(10, "Hel"), textDelta(11, 3, "lo")]);
+      expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe("Hel");
+      expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe("Hello");
+
+      // Mismatch #1: drops trailing items, closes the stale stream, and resubscribes with deltas.
+      yield* Queue.offerAll(first.items, [
+        textDelta(12, 99, "CORRUPT"),
+        retitled(13, "Stale title"),
+      ]);
+      const second = yield* Queue.take(subscriptions);
+      yield* Deferred.await(first.closed);
+      expect(second.acceptTextDeltas).toBe(true);
+
+      yield* Queue.offer(second.items, streamingSnapshot(15, "Hello recovered!"));
+      const recovered = yield* Queue.take(views);
+      expect(recovered.thread.sequence).toBe(15);
+      expect(recovered.thread.projection?.messages[0]?.text).toBe("Hello recovered!");
+      expect(titleOf(recovered)).toBe(v2Projection.thread.title);
+
+      // Mismatch #2: stops asking for text deltas after 2 resyncs.
+      yield* Queue.offer(second.items, textDelta(16, 99, "CORRUPT"));
+      const third = yield* Queue.take(subscriptions);
+      yield* Deferred.await(second.closed);
+      expect(third.acceptTextDeltas).toBe(false);
+
+      // Mismatch #3 (non-compliant peer): backs off before resubscribing without deltas.
+      yield* Queue.offerAll(third.items, [
+        streamingSnapshot(17, "Still streaming"),
+        textDelta(18, 99, "CORRUPT"),
+      ]);
+      expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe(
+        "Still streaming",
+      );
+      yield* Deferred.await(third.closed);
+      yield* TestClock.adjust("249 millis");
+      expect(Option.isNone(yield* Queue.poll(subscriptions))).toBe(true);
+      yield* TestClock.adjust("1 millis");
+      const fourth = yield* Queue.take(subscriptions);
+      expect(fourth.acceptTextDeltas).toBe(false);
+
+      yield* Queue.offer(fourth.items, streamingSnapshot(20, "Hello fallback!", false));
+      const fallback = yield* Queue.take(views);
+      expect(fallback.thread.sequence).toBe(20);
+      expect(fallback.thread.projection?.messages[0]?.text).toBe("Hello fallback!");
+    }).pipe(Effect.scoped),
 );
 
 describe("connectLinkedEnvironment", () => {
