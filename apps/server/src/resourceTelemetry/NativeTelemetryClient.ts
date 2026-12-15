@@ -397,8 +397,7 @@ function mergeSeededHistorySnapshots(
   const oldestSeeded = seededRetained[0];
   const maxSeededSpan =
     oldestSeeded === undefined ? 0 : Math.max(0, seededNowMs - oldestSeeded.sampledAtUnixMs);
-  const priorWindow = cache.complete ? cache.seededWindowMs : 0;
-  const baseWindow = coversFromBoot ? HISTORY_RETENTION_MS : Math.max(priorWindow, clampedWindowMs);
+  const baseWindow = coversFromBoot ? HISTORY_RETENTION_MS : clampedWindowMs;
   const effectiveSeededAtMs = Math.max(seededAtUnixMs, seededNowMs);
   let merged: NativeHistoryCache = {
     generation,

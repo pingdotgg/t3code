@@ -420,48 +420,46 @@ describe("ResourceTelemetry", () => {
   );
 
   it.effect(
-    "does not promote an empty narrow-window re-seed to full retention and queries wider windows",
+    "limits coverage to the latest partial history response, including after a clock rollback",
     () =>
       Effect.gen(function* () {
         yield* TestClock.adjust("1 hour");
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const olderSnap1 = nativeSnapshot({
-          sequence: 1,
-          sampledAtUnixMs: nowMs - 10 * 60_000,
-          childCpuTimeMs: 100,
-          childWriteBytes: 1_000,
-        });
-        const gapSnap2 = nativeSnapshot({
-          sequence: 2,
-          sampledAtUnixMs: nowMs - 9 * 60_000,
-          childCpuTimeMs: 200,
-          childWriteBytes: 2_000,
-        });
+        const history = [25, 12, 9].map((ageMinutes, index) =>
+          nativeSnapshot({
+            sequence: index + 1,
+            sampledAtUnixMs: nowMs - ageMinutes * 60_000,
+            childCpuTimeMs: (index + 1) * 100,
+            childWriteBytes: (index + 1) * 1_000,
+          }),
+        );
         const streamingEnabled = yield* Deferred.make<void>();
-        const readRequests: Array<{ readonly requestId: string; readonly windowMs: number }> = [];
-        const firstNarrowRead = yield* Deferred.make<string>();
-        const secondNarrowRead = yield* Deferred.make<string>();
-        const wideRead = yield* Deferred.make<string>();
+        const requestedMinutes: number[] = [];
         const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
-          "t3code-native-empty-seed-",
-          (command) =>
+          "t3code-native-partial-seed-",
+          (command): Effect.Effect<void> =>
             Effect.gen(function* () {
               if (command.type === "setStreaming" && command.enabled === true) {
-                yield* Deferred.succeed(streamingEnabled, undefined).pipe(Effect.ignore);
+                yield* Deferred.succeed(streamingEnabled, undefined);
               }
               if (
                 command.type === "readHistory" &&
                 typeof command.requestId === "string" &&
                 typeof command.windowMs === "number"
               ) {
-                readRequests.push({ requestId: command.requestId, windowMs: command.windowMs });
-                if (readRequests.length === 1) {
-                  yield* Deferred.succeed(firstNarrowRead, command.requestId).pipe(Effect.ignore);
-                } else if (readRequests.length === 2) {
-                  yield* Deferred.succeed(secondNarrowRead, command.requestId).pipe(Effect.ignore);
-                } else if (readRequests.length === 3) {
-                  yield* Deferred.succeed(wideRead, command.requestId).pipe(Effect.ignore);
-                }
+                requestedMinutes.push(command.windowMs / 60_000);
+                const now = DateTime.toEpochMillis(yield* DateTime.now);
+                const start = now - command.windowMs;
+                yield* emit({
+                  version: 3,
+                  type: "historyChunk",
+                  requestId: command.requestId,
+                  done: true,
+                  snapshots: history.filter(
+                    (snapshot) =>
+                      snapshot.sampledAtUnixMs >= start && snapshot.sampledAtUnixMs <= now,
+                  ),
+                });
               }
             }),
         );
@@ -475,66 +473,36 @@ describe("ResourceTelemetry", () => {
             Stream.runHead,
           );
 
-          // Receiving sequence 2 without 1 marks the cache incomplete.
           const firstLive = yield* client.snapshots.pipe(
             Stream.take(1),
             Stream.runCollect,
             Effect.forkChild,
           );
           yield* Deferred.await(streamingEnabled);
-          yield* emit(gapSnap2);
+          yield* emit(history[2]!);
           yield* Fiber.join(firstLive);
 
-          // First empty 5m read clears non-contiguous trailing state; second empty 5m read seeds
-          // only 5m coverage (never full 60m boot retention).
-          const narrowFiber1 = yield* client.readHistory(5 * 60_000).pipe(Effect.forkChild);
-          const narrowRequestId1 = yield* Deferred.await(firstNarrowRead);
-          yield* emit({
-            version: 3,
-            type: "historyChunk",
-            requestId: narrowRequestId1,
-            done: true,
-            snapshots: [],
-          });
-          expect(yield* Fiber.join(narrowFiber1)).toEqual([]);
+          const sequences = (minutes: number) =>
+            client
+              .readHistory(minutes * 60_000)
+              .pipe(Effect.map((snapshots) => snapshots.map((snapshot) => snapshot.sequence)));
 
-          const narrowFiber2 = yield* client.readHistory(5 * 60_000).pipe(Effect.forkChild);
-          const narrowRequestId2 = yield* Deferred.await(secondNarrowRead);
-          yield* emit({
-            version: 3,
-            type: "historyChunk",
-            requestId: narrowRequestId2,
-            done: true,
-            snapshots: [],
-          });
-          expect(yield* Fiber.join(narrowFiber2)).toEqual([]);
+          // The first empty response clears the gap, the second seeds only five minutes.
+          expect(yield* sequences(5)).toEqual([]);
+          expect(yield* sequences(5)).toEqual([]);
+          expect(yield* sequences(5)).toEqual([]);
+          expect(requestedMinutes).toEqual([5, 5]);
+          expect(yield* sequences(15)).toEqual([2, 3]);
 
-          // Repeat 5m read hits the cache with zero extra sidecar RPCs.
-          expect(yield* client.readHistory(5 * 60_000)).toEqual([]);
-          expect(readRequests).toHaveLength(2);
+          // Moving back puts only sequence 3 in the new five-minute window.
+          yield* TestClock.setTime(nowMs - 5 * 60_000);
+          expect(yield* sequences(5)).toEqual([3]);
+          expect(yield* sequences(15)).toEqual([2, 3]);
+          expect(requestedMinutes).toEqual([5, 5, 15, 5, 15]);
 
-          // Switching to a 15m window must still query the sidecar so older history is not hidden.
-          const wideFiber = yield* client.readHistory(15 * 60_000).pipe(Effect.forkChild);
-          const wideRequestId = yield* Deferred.await(wideRead);
-          yield* emit({
-            version: 3,
-            type: "historyChunk",
-            requestId: wideRequestId,
-            done: true,
-            snapshots: [olderSnap1, gapSnap2],
-          });
-          const wideResult = yield* Fiber.join(wideFiber);
-
-          expect(readRequests.map((request) => request.windowMs)).toEqual([
-            5 * 60_000,
-            5 * 60_000,
-            15 * 60_000,
-          ]);
-          expect(wideResult.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
-          // Now that sequence 1 seeded full boot coverage, 30m hits the cache with zero sidecar reads.
-          const widerCached = yield* client.readHistory(30 * 60_000);
-          expect(widerCached.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
-          expect(readRequests).toHaveLength(3);
+          expect(yield* sequences(30)).toEqual([1, 2, 3]);
+          expect(yield* sequences(60)).toEqual([1, 2, 3]);
+          expect(requestedMinutes).toEqual([5, 5, 15, 5, 15, 30]);
         }).pipe(Effect.scoped, Effect.provide(layerClient));
       }),
   );
