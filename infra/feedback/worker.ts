@@ -148,6 +148,8 @@ interface EventRow {
 }
 
 const jobOf = (row?: { data: string }) => (row ? (JSON.parse(row.data) as Job) : null);
+// A new review after approval expiry is a separate event. Old jobs used one ID per status.
+const notificationId = (job: Job) => job.notificationId ?? job.id + "." + job.status;
 const jobId = (value: unknown) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
 const actionsUrl = "https://github.com/colechristini/t3code/actions/workflows/feedback.yml";
 
@@ -196,7 +198,7 @@ export class Feedback extends DurableObject<Bindings> {
       if (!job.sent && job.run && this.env.GROK_HOOK && this.env.GROK_KEY) {
         this.sql.exec(
           "INSERT OR IGNORE INTO events(id,run,state,next,created) VALUES(?,?,?,?,?)",
-          job.id + "." + job.status,
+          notificationId(job),
           job.run,
           job.status,
           Date.now(),
@@ -273,13 +275,21 @@ export class Feedback extends DurableObject<Bindings> {
     return job ? reviewPage(run, job, csrf) : json({ error: "Review expired." }, 404);
   }
 
-  async decision(run: string, commit: string, action: string, approval: string | null) {
+  async decision(
+    run: string,
+    commit: string,
+    action: string,
+    approval: { proof: string; expiresAt: number } | null,
+  ) {
     try {
       const head = action === "publish" ? await mainHead() : "";
       const job = this.find("run", run);
       if (!job) throw refused(404, "No such request.");
       const result = decide(job, commit, action, head);
-      this.save(result.status === "publishing" ? { ...result, approval } : result);
+      if (result.status === "publishing") {
+        if (!approval) throw refused(403, "A current approval is required.");
+        this.save({ ...result, approval: approval.proof }, approval.expiresAt);
+      } else this.save(result);
       await this.wake();
       return json({ status: result.status });
     } catch (error) {
@@ -320,10 +330,7 @@ export class Feedback extends DurableObject<Bindings> {
         this.save(result);
         await this.wake();
         const notice = this.sql
-          .exec<{ status: number }>(
-            "SELECT status FROM deliveries WHERE id=?",
-            job.id + "." + job.status,
-          )
+          .exec<{ status: number }>("SELECT status FROM deliveries WHERE id=?", notificationId(job))
           .toArray()[0];
         return json({
           status: result.status,
@@ -402,6 +409,11 @@ export class Feedback extends DurableObject<Bindings> {
       const head = await mainHead();
       if (this.find("id", job.id)?.lease === job.lease)
         this.save(finish(job, job.lease, false, head));
+      return;
+    }
+    if (job.status === "publishing") {
+      // An unclaimed approval expires even if no GitHub dispatcher is online.
+      this.save(transition(job, "review", "Approval expired. Review the revision again."));
       return;
     }
     const invoke = (path: string, body?: object) => runRequest(this.env.SBX_RUN_KEY, path, body);

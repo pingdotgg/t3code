@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-fetch, effecttsgo/crypto-random-uuid -- PKCE and session cookies run in the Workers Web Crypto and fetch APIs.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-date, effecttsgo/crypto-random-uuid -- Worker sessions use the runtime clock, Web Crypto and fetch.
 import { EncryptJWT, base64url, jwtDecrypt } from "jose";
 import { FEEDBACK_ORIGIN } from "@t3tools/contracts/feedbackFix";
 import { canReview, control, profile, refused, repo } from "./control.ts";
@@ -6,14 +6,16 @@ import { smokeAccount, type Job } from "./state.ts";
 
 const callback = FEEDBACK_ORIGIN + "/oauth/callback";
 const cookieName = "__Host-s3-review";
+const sessionSeconds = 600;
 const cookie = (value: string) =>
-  `${cookieName}=${value}; Max-Age=${value ? "600" : "0"}; Path=/; HttpOnly; SameSite=Lax; Secure`;
-const sealed = (secret: string, data: Record<string, string>) =>
+  `${cookieName}=${value}; Max-Age=${value ? sessionSeconds : 0}; Path=/; HttpOnly; SameSite=Lax; Secure`;
+const expiry = () => Math.floor(Date.now() / 1000) + sessionSeconds;
+const sealed = (secret: string, data: Record<string, string>, expires = expiry()) =>
   new EncryptJWT(data)
     .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
     .setAudience(FEEDBACK_ORIGIN)
     .setIssuedAt()
-    .setExpirationTime("10m")
+    .setExpirationTime(expires)
     .encrypt(base64url.decode(secret));
 
 async function decrypt(value: string, secret: string) {
@@ -153,7 +155,13 @@ export async function reviewer(request: Request, run: string, secret: string) {
   const token = session.token;
   return {
     csrf: session.csrf,
-    approvalFor: (commit: string) => sealed(secret, { run, commit, token }),
+    approvalFor: async (commit: string) => {
+      const expires = expiry();
+      return {
+        proof: await sealed(secret, { run, commit, token }, expires),
+        expiresAt: expires * 1000,
+      };
+    },
   };
 }
 
@@ -204,7 +212,7 @@ export function reviewPage(run: string, job?: Job, csrf?: string) {
       ${
         ready
           ? `<h2>Proposed changes</h2><pre>${diff}</pre>
-      ${smoke ? "<p>Deployment check. This change cannot be published.</p>" : `<p>Approval publishes this exact commit to <b>${repo}</b> if main still matches the base revision.</p>`}
+      ${smoke ? "<p>Deployment check. This change cannot be published.</p>" : `<p>Approval lets the workflow publish this exact commit to <b>${repo}</b> if main still matches the base revision. If publication hasn’t started within ten minutes, you’ll need to approve again.</p>`}
       <form method="post"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="commit" value="${commit}">
       <button name="decision" value="decline">Decline</button>${smoke ? "" : '<button class="primary" name="decision" value="publish">Approve for main</button>'}</form>`
           : ""

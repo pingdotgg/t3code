@@ -25,6 +25,7 @@ export interface Job {
   approval: string | null;
   lease: string | null;
   sent: boolean;
+  notificationId?: string;
   cancelRemote: boolean;
   attempts: number;
 }
@@ -73,6 +74,7 @@ export function transition(job: Job, status: Status, note: string): Job {
     attempts: 0,
     approval: null,
     sent: !job.run || status === "queued" || status === "working",
+    notificationId: crypto.randomUUID(),
     patch: keepPatch ? job.patch : "",
     lease: null,
   };
