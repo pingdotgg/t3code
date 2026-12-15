@@ -222,6 +222,7 @@ import {
   insertInlineContextReference,
   inlineContextReferenceReplacement,
   leadingBoundary,
+  stripInlineContextReferences,
 } from "~/lib/composerContextReferences";
 import {
   attachmentContextRecord,
@@ -3246,6 +3247,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
   const replyTo = composerDraft?.replyTo ?? null;
+  const composerTrimmedPrompt = stripInlineContextReferences(prompt).trim();
   // A send waits for compressing images, so they count as attached.
   const holdsNoAttachedContext =
     composerImages.length + composerFiles.length + allPreparingComposerImages.length === 0 &&
@@ -3257,7 +3259,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
-    commandText: composerSendState.trimmedPrompt,
+    commandText: composerTrimmedPrompt,
     holdsOnlyText: holdsNoAttachedContext && replyTo === null,
     sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
     usageLimits: props.onUsageLimitsCommand !== undefined,
@@ -3268,7 +3270,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const feedbackRunsLocally =
     codexFeedbackOffered &&
     holdsNoAttachedContext &&
-    parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
+    parseCodexFeedbackCommand(composerTrimmedPrompt) !== null;
   const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
