@@ -1,5 +1,8 @@
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import type { PullRequestBodySegment } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  isMarkdownVideoEmbed,
+  type PullRequestBodySegment,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import { mSource, msg } from "gt-react-native";
 import type { MarkdownNode } from "../../lib/markdownDocument";
 import type { MessageResolver } from "../../i18n/messages";
@@ -26,10 +29,11 @@ export function pullRequestDescriptionContent(
   const visit = (node: MarkdownNode) => {
     if (node.type === "image") {
       if (node.url && isWebUrl(node.url) && !attachments.has(node.url)) {
+        const video = isMarkdownVideoEmbed(node.url);
         attachments.set(node.url, {
           uri: node.url,
-          caption: node.alt || node.title || resolve(msg("Image")),
-          kind: "image",
+          caption: node.alt || node.title || resolve(video ? msg("Video") : msg("Image")),
+          kind: video ? "video" : "image",
         });
       }
       return;

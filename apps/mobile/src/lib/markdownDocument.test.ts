@@ -26,3 +26,14 @@ describe("bare URLs next to CJK text", () => {
     },
   );
 });
+
+describe("a video embed followed by a size block", () => {
+  it("gets a paragraph of its own, so it is a block and not an inline image", () => {
+    const video = "![Demo](https://example.org/demo.mp4)";
+    expect(render(`Before\n${video}{width=640 height=360}\nAfter`)).toBe(
+      `Before\n\n${video}\n\n{width=640 height=360}\nAfter`,
+    );
+    const image = "![Shot](https://example.org/shot.png){width=640}";
+    expect(render(image)).toBe(image);
+  });
+});
