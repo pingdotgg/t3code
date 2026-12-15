@@ -99,7 +99,7 @@ import {
   type RemoteOpenState,
   storedRemoteOpenHintSeen,
 } from "./remoteOpen.ts";
-import { GetFileWriteAccess } from "./fileAccess.ts";
+import { GetFileWriteAccess, regainedWriteAccess } from "./fileAccess.ts";
 import { fileReadErrorView } from "./fileReadError.ts";
 import { FileSaves, FileSaveStatus } from "./fileSaves.ts";
 import {
@@ -436,7 +436,7 @@ export class RecordFileEdit extends Command.Service<RecordFileEdit>()("t3/files/
 }
 
 /** Write access came back: unsaved edits are written again, as apps/web's session recovers. */
-class ResumeFileSave extends Command.Service<ResumeFileSave>()("t3/files/ResumeFileSave", {
+export class ResumeFileSave extends Command.Service<ResumeFileSave>()("t3/files/ResumeFileSave", {
   args: ReadFile.args,
 }) {
   static readonly layer = this.toLayer(
@@ -1215,6 +1215,13 @@ export const FilePreviewNoDeps = Html.component({
           FilePreviewMessage.ChangedWorkspaceRevision({
             revision: props.workspaceRevision ?? null,
           }),
+        ),
+      ),
+    // A save that failed while disconnected retries once the host grants writes again.
+    model.save.pending &&
+      Subscription.make("regainedWriteAccess", [props.environmentId], ([environmentId]) =>
+        regainedWriteAccess(environmentId).pipe(
+          Stream.map(() => FilePreviewMessage.ChangedWriteAccess({ writable: true })),
         ),
       ),
     // apps/web's save session lease: the file's save state while the tab is open, and a flush of

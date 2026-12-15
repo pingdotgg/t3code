@@ -14,6 +14,7 @@ import {
   FilePreviewNoDeps,
   RecordFileEdit,
   RereadFile,
+  ResumeFileSave,
 } from "./FilePreview.ts";
 
 const contents = "# Plan\n\n- [ ] ship\n- [x] test\n";
@@ -130,5 +131,40 @@ it.effect(
           FilePreviewMessage.SucceededCreateImageUrl({ url: "/a?sig=3", fileRevision: "rev-2" }),
         );
       assert.strictEqual(s.model.mediaUrl, "/a?sig=3&file-revision=rev-2");
+    }),
+);
+
+it.effect(
+  "a save that failed while disconnected retries once the host grants writes again, as apps/web (#56115)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(FilePreviewNoDeps, {
+        environmentId: memoryEnvironmentId,
+        cwd: "/repo",
+        projectName: "repo",
+        relativePath: "notes.txt",
+        theme: "dark",
+        editor: "cursor",
+        revealLine: 0,
+        explorerOpen: false,
+        commentable: false,
+      });
+      s.loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .keepPending("file")
+        .send(
+          FilePreviewMessage.ChangedSaveStatus({
+            status: { pending: true, error: "Disconnected" },
+          }),
+        )
+        .emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
+        .subscription(
+          `regainedWriteAccess:${JSON.stringify(memoryEnvironmentId)}`,
+          FilePreviewMessage.ChangedWriteAccess({ writable: true }),
+        )
+        .expectHas(ResumeFileSave)
+        .resolve(ResumeFileSave, Component.noop);
     }),
 );
