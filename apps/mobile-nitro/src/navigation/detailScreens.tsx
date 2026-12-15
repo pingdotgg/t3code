@@ -1,68 +1,236 @@
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
-import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
-import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
-import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
-import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
-import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
-import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
-import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
-import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
-import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
-import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
-import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
-import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
-import { IssueScreen } from "../features/issues/IssueScreen.tsx";
-import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
-import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironmentScreen.tsx";
-import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
-import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
-import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
-import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
-import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
-import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
-import { PullRequestEditScreen } from "../features/pull-requests/PullRequestEditScreen.tsx";
-import { PullRequestFilesScreen } from "../features/pull-requests/PullRequestFilesScreen.tsx";
-import { PullRequestFilterSearchScreen } from "../features/pull-requests/PullRequestFilterSearchScreen.tsx";
-import { PullRequestGuideStopScreen } from "../features/pull-requests/guide/PullRequestGuideStopScreen.tsx";
-import { PullRequestInlineCommentScreen } from "../features/pull-requests/PullRequestInlineCommentScreen.tsx";
-import { PullRequestLabelsScreen } from "../features/pull-requests/PullRequestLabelsScreen.tsx";
-import { PullRequestReviewersScreen } from "../features/pull-requests/PullRequestReviewersScreen.tsx";
-import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestReviewScreen.tsx";
-import { PullRequestScreen } from "../features/pull-requests/PullRequestScreen.tsx";
-import { ReviewCommentScreen } from "../features/review/ReviewCommentScreen.tsx";
-import { ThreadReviewScreen } from "../features/review/ThreadReviewScreen.tsx";
-import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.tsx";
-import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
-import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
-import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
-import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
-import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
-import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
-import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
-import { McpAppScreen } from "../features/thread/McpApp.tsx";
-import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
-import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
-import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
-import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
-import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
-import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
-import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
-import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
-import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
-import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
-import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
+import { lazyComponent } from "../ui/lazyComponent.tsx";
+
+// Kept out of launch: each screen's module evaluates when it first opens or App preloads it.
+const ThreadScreen = lazyComponent(() =>
+  import("../features/thread/ThreadScreen.tsx").then((module) => module.ThreadScreen),
+);
+const NewChatScreen = lazyComponent(() =>
+  import("../features/newChat/NewChatScreen.tsx").then((module) => module.NewChatScreen),
+);
+const PullRequestScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestScreen.tsx").then(
+    (module) => module.PullRequestScreen,
+  ),
+);
+const IssueScreen = lazyComponent(() =>
+  import("../features/issues/IssueScreen.tsx").then((module) => module.IssueScreen),
+);
+const BrowserPreviewScreen = lazyComponent(() =>
+  import("../features/browser/BrowserPreviewScreen.tsx").then(
+    (module) => module.BrowserPreviewScreen,
+  ),
+);
+const LocalPreviewScreen = lazyComponent(() =>
+  import("../features/browser/LocalPreviewScreen.tsx").then((module) => module.LocalPreviewScreen),
+);
+const DevicePreviewScreen = lazyComponent(() =>
+  import("../features/devices/DevicePreviewScreen.tsx").then(
+    (module) => module.DevicePreviewScreen,
+  ),
+);
+const ThreadArrangementSheet = lazyComponent(() =>
+  import("../features/home/ThreadArrangementSheet.tsx").then(
+    (module) => module.ThreadArrangementSheet,
+  ),
+);
+const ThreadAttachmentScreen = lazyComponent(() =>
+  import("../features/files/AttachmentScreen.tsx").then((module) => module.ThreadAttachmentScreen),
+);
+const ImagePreviewScreen = lazyComponent(() =>
+  import("../features/files/FilePreviews.tsx").then((module) => module.ImagePreviewScreen),
+);
+const ThreadFileScreen = lazyComponent(() =>
+  import("../features/files/FileScreen.tsx").then((module) => module.ThreadFileScreen),
+);
+const ThreadFilesScreen = lazyComponent(() =>
+  import("../features/files/FilesScreen.tsx").then((module) => module.ThreadFilesScreen),
+);
+const VideoPreviewScreen = lazyComponent(() =>
+  import("../features/files/VideoFilePreview.tsx").then((module) => module.VideoPreviewScreen),
+);
+const IssueEditScreen = lazyComponent(() =>
+  import("../features/issues/IssueEditScreen.tsx").then((module) => module.IssueEditScreen),
+);
+const IssueFilterSearchScreen = lazyComponent(() =>
+  import("../features/issues/IssueFilterSearchScreen.tsx").then(
+    (module) => module.IssueFilterSearchScreen,
+  ),
+);
+const IssueAssigneesScreen = lazyComponent(() =>
+  import("../features/issues/IssuePickerScreens.tsx").then((module) => module.IssueAssigneesScreen),
+);
+const IssueLabelsScreen = lazyComponent(() =>
+  import("../features/issues/IssuePickerScreens.tsx").then((module) => module.IssueLabelsScreen),
+);
+const NewChatBranchScreen = lazyComponent(() =>
+  import("../features/newChat/NewChatBranchScreen.tsx").then(
+    (module) => module.NewChatBranchScreen,
+  ),
+);
+const NewChatEnvironmentScreen = lazyComponent(() =>
+  import("../features/newChat/NewChatEnvironmentScreen.tsx").then(
+    (module) => module.NewChatEnvironmentScreen,
+  ),
+);
+const NewChatProjectScreen = lazyComponent(() =>
+  import("../features/newChat/NewChatProjectScreen.tsx").then(
+    (module) => module.NewChatProjectScreen,
+  ),
+);
+const NewChatRepositoriesScreen = lazyComponent(() =>
+  import("../features/newChat/NewChatRepositoriesScreen.tsx").then(
+    (module) => module.NewChatRepositoriesScreen,
+  ),
+);
+const ThreadWorkspaceFolderScreen = lazyComponent(() =>
+  import("../features/projects/AddProjectScreens.tsx").then(
+    (module) => module.ThreadWorkspaceFolderScreen,
+  ),
+);
+const PullRequestDiffScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestDiffScreen.tsx").then(
+    (module) => module.PullRequestDiffScreen,
+  ),
+);
+const PullRequestDiscussionScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestDiscussionScreen.tsx").then(
+    (module) => module.PullRequestDiscussionScreen,
+  ),
+);
+const PullRequestEditScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestEditScreen.tsx").then(
+    (module) => module.PullRequestEditScreen,
+  ),
+);
+const PullRequestFilesScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestFilesScreen.tsx").then(
+    (module) => module.PullRequestFilesScreen,
+  ),
+);
+const PullRequestFilterSearchScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestFilterSearchScreen.tsx").then(
+    (module) => module.PullRequestFilterSearchScreen,
+  ),
+);
+const PullRequestGuideStopScreen = lazyComponent(() =>
+  import("../features/pull-requests/guide/PullRequestGuideStopScreen.tsx").then(
+    (module) => module.PullRequestGuideStopScreen,
+  ),
+);
+const PullRequestInlineCommentScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestInlineCommentScreen.tsx").then(
+    (module) => module.PullRequestInlineCommentScreen,
+  ),
+);
+const PullRequestLabelsScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestLabelsScreen.tsx").then(
+    (module) => module.PullRequestLabelsScreen,
+  ),
+);
+const PullRequestReviewersScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestReviewersScreen.tsx").then(
+    (module) => module.PullRequestReviewersScreen,
+  ),
+);
+const PullRequestReviewScreen = lazyComponent(() =>
+  import("../features/pull-requests/PullRequestReviewScreen.tsx").then(
+    (module) => module.PullRequestReviewScreen,
+  ),
+);
+const ReviewCommentScreen = lazyComponent(() =>
+  import("../features/review/ReviewCommentScreen.tsx").then((module) => module.ReviewCommentScreen),
+);
+const ThreadReviewScreen = lazyComponent(() =>
+  import("../features/review/ThreadReviewScreen.tsx").then((module) => module.ThreadReviewScreen),
+);
+const TerminalOutputScreen = lazyComponent(() =>
+  import("../features/terminal/TerminalOutputScreen.tsx").then(
+    (module) => module.TerminalOutputScreen,
+  ),
+);
+const ThreadTerminalScreen = lazyComponent(() =>
+  import("../features/terminal/ThreadTerminalScreen.tsx").then(
+    (module) => module.ThreadTerminalScreen,
+  ),
+);
+const GitBranchesScreen = lazyComponent(() =>
+  import("../features/thread/git/GitBranchesScreen.tsx").then((module) => module.GitBranchesScreen),
+);
+const GitCommitScreen = lazyComponent(() =>
+  import("../features/thread/git/GitCommitScreen.tsx").then((module) => module.GitCommitScreen),
+);
+const GitConfirmScreen = lazyComponent(() =>
+  import("../features/thread/git/GitConfirmScreen.tsx").then((module) => module.GitConfirmScreen),
+);
+const GitOverviewScreen = lazyComponent(() =>
+  import("../features/thread/git/GitOverviewScreen.tsx").then((module) => module.GitOverviewScreen),
+);
+const HtmlRenderScreen = lazyComponent(() =>
+  import("../features/thread/HtmlRender.tsx").then((module) => module.HtmlRenderScreen),
+);
+const LinkedThreadScreen = lazyComponent(() =>
+  import("../features/thread/LinkedThreadScreen.tsx").then((module) => module.LinkedThreadScreen),
+);
+const McpAppScreen = lazyComponent(() =>
+  import("../features/thread/McpApp.tsx").then((module) => module.McpAppScreen),
+);
+const ThreadAgentsScreen = lazyComponent(() =>
+  import("../features/thread/ThreadAgentsScreen.tsx").then((module) => module.ThreadAgentsScreen),
+);
+const ThreadBackgroundWorkScreen = lazyComponent(() =>
+  import("../features/thread/ThreadBackgroundWorkScreen.tsx").then(
+    (module) => module.ThreadBackgroundWorkScreen,
+  ),
+);
+const NativeChildWorkSheet = lazyComponent(() =>
+  import("../features/thread/NativeChildWorkSheet.tsx").then(
+    (module) => module.NativeChildWorkSheet,
+  ),
+);
+const ThreadGuestShareScreen = lazyComponent(() =>
+  import("../features/thread/ThreadGuestShareScreen.tsx").then(
+    (module) => module.ThreadGuestShareScreen,
+  ),
+);
+const ThreadHandoffSheet = lazyComponent(() =>
+  import("../features/thread/ThreadHandoffSheet.tsx").then((module) => module.ThreadHandoffSheet),
+);
+const ThreadPullRequestsScreen = lazyComponent(() =>
+  import("../features/thread/ThreadPullRequestsScreen.tsx").then(
+    (module) => module.ThreadPullRequestsScreen,
+  ),
+);
+const ThreadWorkspaceSheet = lazyComponent(() =>
+  import("../features/thread/ThreadWorkspaceSheet.tsx").then(
+    (module) => module.ThreadWorkspaceSheet,
+  ),
+);
+const WorkflowRunScreen = lazyComponent(() =>
+  import("../features/workflows/WorkflowRunScreen.tsx").then((module) => module.WorkflowRunScreen),
+);
+const WorkflowStepScreen = lazyComponent(() =>
+  import("../features/workflows/WorkflowStepScreen.tsx").then(
+    (module) => module.WorkflowStepScreen,
+  ),
+);
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
 const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
-function StandaloneWorkflowsScreen() {
-  return <WorkflowsScreen standalone />;
-}
+const StandaloneWorkflowsScreen = lazyComponent(() =>
+  import("../features/workflows/WorkflowsScreen.tsx").then(
+    ({ WorkflowsScreen }) =>
+      function StandaloneWorkflowsScreen() {
+        return <WorkflowsScreen standalone />;
+      },
+  ),
+);
 const DetailStack = createStackNavigator<DetailRoutes>();
 
 /** Shared detail screens pushed onto any tab stack (Chats, PRs, Issues, and Settings overflow). */

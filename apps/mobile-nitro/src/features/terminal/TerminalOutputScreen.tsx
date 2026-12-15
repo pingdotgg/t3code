@@ -20,7 +20,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { queueComposerDraft } from "../thread/composerDraftTargets.ts";
 
 /**
  * apps/mobile's TerminalContextSheet: the terminal's captured visible output, one row per line.

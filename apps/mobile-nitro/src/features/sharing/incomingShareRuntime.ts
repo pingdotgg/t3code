@@ -15,7 +15,7 @@ import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { queueComposerDraft } from "../thread/composerDraftTargets.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   mergeSharedText,

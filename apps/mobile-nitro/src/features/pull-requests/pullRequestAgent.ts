@@ -28,7 +28,7 @@ import { addPullRequestContext } from "../../state/reviewComments.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { queueComposerDraft } from "../thread/composerDraftTargets.ts";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import { usePullRequestConnected } from "./pullRequestPermissions.ts";

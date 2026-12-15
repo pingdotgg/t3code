@@ -23,21 +23,17 @@ import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
-import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
-import { ForgeListScreen } from "./features/forge/forgeList.tsx";
-import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
-import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
-import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
+import { lazyComponent, preloadLazyComponents } from "./ui/lazyComponent.tsx";
 import {
   NAVIGATION_TAB_LABELS,
   type NavigationTab,
@@ -62,9 +58,27 @@ import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { t3Platform } from "./platform/native.ts";
+import { onLiveThreadShellDrawn } from "./platform/startupTrace.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
+
+// Chats is the launch tab; the others evaluate when first shown.
+const SettingsTab = lazyComponent(() =>
+  import("./features/settings/SettingsTab.tsx").then((module) => module.SettingsTab),
+);
+const ForgeListScreen = lazyComponent(() =>
+  import("./features/forge/ForgeListScreen.tsx").then((module) => module.ForgeListScreen),
+);
+const IssuesScreen = lazyComponent(() =>
+  import("./features/issues/IssuesScreen.tsx").then((module) => module.IssuesScreen),
+);
+const UsageScreen = lazyComponent(() =>
+  import("./features/usage/UsageScreen.tsx").then((module) => module.UsageScreen),
+);
+const UsageAccountScreen = lazyComponent(() =>
+  import("./features/usage/UsageAccountScreen.tsx").then((module) => module.UsageAccountScreen),
+);
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
@@ -153,6 +167,33 @@ function UsageTab() {
   );
 }
 
+const LAUNCH_SETTLE_FALLBACK_MS = 1000;
+
+/**
+ * Runs `task` once the first live thread list has drawn, or after a fallback when none will
+ * (offline, unpaired, or no threads), so launch work stays off the frames that show Chats.
+ */
+function afterLaunch(task: () => () => void): () => void {
+  let started = false;
+  let stopTask: (() => void) | undefined;
+  let stopListening: (() => void) | undefined;
+  const run = () => {
+    if (started) return;
+    started = true;
+    clearTimeout(timer);
+    stopListening?.();
+    stopTask = task();
+  };
+  const timer = setTimeout(run, LAUNCH_SETTLE_FALLBACK_MS);
+  stopListening = onLiveThreadShellDrawn(run);
+  return () => {
+    started = true;
+    clearTimeout(timer);
+    stopListening?.();
+    stopTask?.();
+  };
+}
+
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
   pullRequests: "PullRequests",
@@ -170,7 +211,9 @@ export function App() {
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
+    const stopAfterLaunch = afterLaunch(preloadLazyComponents);
     return () => {
+      stopAfterLaunch();
       stopAgentRowLayout();
       stopShortcuts();
       stopIntents();

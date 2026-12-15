@@ -38,11 +38,8 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import {
-  mintPairingCodeOn,
-  peerLinkEnvironment,
-  useLinkableMachines,
-} from "../../state/peerLinks.ts";
+import { mintPairingCodeOn, peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { useLinkableMachines } from "../../state/linkableMachines.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   environmentSession,

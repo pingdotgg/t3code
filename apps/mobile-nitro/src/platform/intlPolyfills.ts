@@ -7,17 +7,8 @@ import "@formatjs/intl-locale/polyfill";
 import "@formatjs/intl-displaynames/polyfill-force";
 import "@formatjs/intl-displaynames/locale-data/en";
 import "@formatjs/intl-pluralrules/polyfill-force";
+// Other languages' plural rules load with their catalog (i18n/messages.ts).
 import "@formatjs/intl-pluralrules/locale-data/en";
-import "@formatjs/intl-pluralrules/locale-data/de";
-import "@formatjs/intl-pluralrules/locale-data/es";
-import "@formatjs/intl-pluralrules/locale-data/fr";
-import "@formatjs/intl-pluralrules/locale-data/ja";
-import "@formatjs/intl-pluralrules/locale-data/ko";
-import "@formatjs/intl-pluralrules/locale-data/pl";
-import "@formatjs/intl-pluralrules/locale-data/pt";
-import "@formatjs/intl-pluralrules/locale-data/ru";
-import "@formatjs/intl-pluralrules/locale-data/sv";
-import "@formatjs/intl-pluralrules/locale-data/zh";
 
 import { markStartupPhase } from "./startupTrace.ts";
 

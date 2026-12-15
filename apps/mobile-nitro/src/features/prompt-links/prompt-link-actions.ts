@@ -10,7 +10,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { queueComposerDraft } from "../thread/composerDraftTargets.ts";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";
 
 export function showPromptLinkNotice(notice: string): void {
