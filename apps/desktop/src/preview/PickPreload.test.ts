@@ -4,12 +4,15 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
+  POINTER_DOWN_HOST_CHANNEL,
   START_PICK_CHANNEL,
+  THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const ipcSendToHost = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 
 vi.mock("electron", () => ({
@@ -20,6 +23,9 @@ vi.mock("electron", () => ({
     off: () => {},
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
+    },
+    sendToHost: (...args: unknown[]) => {
+      ipcSendToHost.calls.push(args);
     },
     invoke: async () => undefined,
   },
@@ -229,4 +235,15 @@ it("keeps the hover outline on the element under the pointer when the page scrol
   expect(outline.style.transform).toBe("translate(10px, 80px)");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   element.remove();
+});
+
+it("forwards the mouse button in pointer-down host notifications for thumb presses", () => {
+  ipcSendToHost.calls.length = 0;
+  for (const listener of ipcListeners.get(THUMB_PRESS_CHANNEL) ?? []) {
+    listener({}, "down", 12, 24, 3);
+  }
+  expect(ipcSendToHost.calls).toContainEqual([POINTER_DOWN_HOST_CHANNEL, { button: 3 }]);
+  for (const listener of ipcListeners.get(THUMB_PRESS_CHANNEL) ?? []) {
+    listener({}, "up", 12, 24, 3);
+  }
 });

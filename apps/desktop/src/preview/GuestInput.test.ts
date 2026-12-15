@@ -3,6 +3,7 @@ import * as NodeVM from "node:vm";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  isRecentAgentPointerPress,
   routeKeysToFrame,
   routeMouseToFrame,
   sendPageCommand,
@@ -41,6 +42,42 @@ describe("preview guest input", () => {
     await guest.send("Input.insertText", { text: "pairing-code" });
     expect(guest.webContents.insertText).toHaveBeenCalledWith("pairing-code");
     expect(guest.sendCommand).not.toHaveBeenCalledWith("Input.insertText", expect.anything());
+  });
+
+  it("reports agent pointer presses as recent while in flight and during the grace window", async () => {
+    using _now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const releaseDispatch = Promise.withResolvers<void>();
+    const dispatchStarted = Promise.withResolvers<void>();
+    const guest = {
+      id: 9,
+      focusedFrame: null,
+      hostWebContents: {
+        isDestroyed: () => false,
+        executeJavaScript: async () => {},
+      },
+    } as unknown as Electron.WebContents;
+    const debuggee = {
+      sendCommand: async () => {
+        dispatchStarted.resolve();
+        await releaseDispatch.promise;
+        return {};
+      },
+    } as unknown as Electron.Debugger;
+
+    expect(isRecentAgentPointerPress(guest, 1_000)).toBe(false);
+    const pending = sendPageCommand(guest, debuggee, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: 10,
+      y: 10,
+      button: "left",
+    });
+    await dispatchStarted.promise;
+    expect(isRecentAgentPointerPress(guest, 1_000)).toBe(true);
+
+    releaseDispatch.resolve();
+    await pending;
+    expect(isRecentAgentPointerPress(guest, 1_000)).toBe(true);
+    expect(isRecentAgentPointerPress(guest, 1_500)).toBe(false);
   });
 
   it.each([

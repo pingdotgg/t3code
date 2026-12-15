@@ -203,7 +203,7 @@ const reportHumanPointerInput = (event: PointerEvent): void => {
   if (!event.isTrusted) return;
   // The guest does not always take focus on a click, so the host's webview
   // `focus` event can't be relied on to dismiss open menus and popovers.
-  ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL);
+  ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL, { button: event.button });
   ipcRenderer.send(HUMAN_INPUT_CHANNEL, {
     kind: "pointer",
     x: event.clientX,
@@ -273,7 +273,7 @@ ipcRenderer.on(
     }
     if (inFrame) return;
     replayedThumbPress = { x, y };
-    ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL);
+    ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL, { button });
     ipcRenderer.send(HUMAN_INPUT_CHANNEL, { kind: "pointer", x, y, button });
     recordingCursor?.press({ x, y }, "down");
   },

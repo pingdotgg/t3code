@@ -164,6 +164,7 @@ export function HostedBrowserWebview(props: {
     return () => setMediaAudible(runtimeTabId, false);
   }, [audible, runtimeTabId]);
   const reportedShown = useEffectEvent(() => serverDriven && shown);
+  const isWebviewActive = useEffectEvent(() => active);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
@@ -215,9 +216,49 @@ export function HostedBrowserWebview(props: {
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     };
+    const isAgentPointerPressInFlight = () => {
+      const state = (
+        globalThis as {
+          readonly __t3PreviewFocus?: { readonly presses?: ReadonlyArray<number> };
+        }
+      ).__t3PreviewFocus;
+      if (!state?.presses || state.presses.length === 0) return false;
+      try {
+        return state.presses.includes(webview.getWebContentsId());
+      } catch {
+        return false;
+      }
+    };
+    const isThumbPointerDown = (event: Event) => {
+      const payload = (event as Event & { readonly args?: ReadonlyArray<unknown> }).args?.[0];
+      if (!payload || typeof payload !== "object") return false;
+      const button = (payload as { readonly button?: unknown }).button;
+      return button === 3 || button === 4;
+    };
     const guestPointerDown = (event: Event) => {
       // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
-      if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
+      if ((event as Event & { channel?: string }).channel !== "preview:pointer-down") return;
+      if (isAgentPointerPressInFlight()) return;
+      let dismissedByFocus = false;
+      if (
+        isWebviewActive() &&
+        !isThumbPointerDown(event) &&
+        webview.ownerDocument.activeElement !== webview
+      ) {
+        // Electron does not always move embedder DOM focus to a clicked <webview>. Focusing
+        // before dismissing host popups also stops Base UI's FloatingFocusManager from returning
+        // focus back to the popup's trigger button when it closes on the replayed pointerdown.
+        const onFocus = () => {
+          dismissedByFocus = true;
+        };
+        webview.addEventListener("focus", onFocus, { once: true });
+        try {
+          webview.focus({ preventScroll: true });
+        } finally {
+          webview.removeEventListener("focus", onFocus);
+        }
+      }
+      if (!dismissedByFocus) {
         dismissHostPopups();
       }
     };

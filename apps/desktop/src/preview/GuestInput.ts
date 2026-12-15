@@ -160,17 +160,40 @@ export const trackHostComposition = (host: Electron.WebContents) =>
 /** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
 const HOST_FOCUS = "globalThis.__t3PreviewFocus";
 
+const AGENT_POINTER_PRESS_GRACE_MS = 250;
+const agentPointerPresses = new WeakMap<
+  Electron.WebContents,
+  { active: number; lastEndedAt: number }
+>();
+
+/** Whether an agent-dispatched pointer press is in flight or just settled for this guest. */
+export const isRecentAgentPointerPress = (
+  webContents: Electron.WebContents,
+  now = performance.now(),
+): boolean => {
+  const state = agentPointerPresses.get(webContents);
+  if (!state) return false;
+  return state.active > 0 || now - state.lastEndedAt <= AGENT_POINTER_PRESS_GRACE_MS;
+};
+
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
   dispatch: () => Promise<unknown>,
 ) => {
-  const host = webContents.hostWebContents;
-  if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
-  // Focus in a webview with a press in flight came from that press, so keep the earlier save.
-  // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
-  // queue, but never replay a timed-out press after the user eventually finishes typing.
-  await host.executeJavaScript(`(async () => {
+  const record = agentPointerPresses.get(webContents) ?? {
+    active: 0,
+    lastEndedAt: Number.NEGATIVE_INFINITY,
+  };
+  record.active += 1;
+  agentPointerPresses.set(webContents, record);
+  try {
+    const host = webContents.hostWebContents;
+    if (!host || host.isDestroyed() || webContents.focusedFrame) return await dispatch();
+    // Focus in a webview with a press in flight came from that press, so keep the earlier save.
+    // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
+    // queue, but never replay a timed-out press after the user eventually finishes typing.
+    await host.executeJavaScript(`(async () => {
     const composition = ${HOST_COMPOSITION};
     if (composition) {
       const field = document.activeElement;
@@ -197,12 +220,12 @@ const sendPointerPress = async (
     }
     state.presses.push(${webContents.id});
   })()`);
-  try {
-    return await dispatch();
-  } finally {
-    if (!host.isDestroyed()) {
-      // Membership check: a host reload starts a new state without this press.
-      await host.executeJavaScript(`(() => {
+    try {
+      return await dispatch();
+    } finally {
+      if (!host.isDestroyed()) {
+        // Membership check: a host reload starts a new state without this press.
+        await host.executeJavaScript(`(() => {
         const state = ${HOST_FOCUS};
         const index = state ? state.presses.indexOf(${webContents.id}) : -1;
         if (index < 0) return;
@@ -214,7 +237,11 @@ const sendPointerPress = async (
               current.getWebContentsId() === ${webContents.id}) state.saved.focus({ preventScroll: true });
         } catch {}
       })()`);
+      }
     }
+  } finally {
+    record.active = Math.max(0, record.active - 1);
+    record.lastEndedAt = performance.now();
   }
 };
 

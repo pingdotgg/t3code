@@ -74,6 +74,7 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+import { isRecentAgentPointerPress } from "./GuestInput.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -534,6 +535,10 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
   !input.shift &&
   !input.alt;
+
+// Every guest of a focused window reports focus; GuestInput handles guests without a focused frame.
+const holdsKeyboardFocus = (contents: Electron.WebContents) =>
+  contents.isFocused() && contents.focusedFrame !== null;
 
 const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
   const isMac = platform === "darwin";
@@ -1557,6 +1562,29 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       rawSignal?: unknown,
     ) {
       if (!listening) return;
+      const pointerSignal =
+        isPreviewInputSignal(rawSignal) && rawSignal.kind === "pointer" ? rawSignal : null;
+      // Electron's OOPIF guest can deliver pointerdown without moving native keyboard focus
+      // (focusedFrame stays null while clicks register). Repair native focus on human presses.
+      if (
+        pointerSignal &&
+        pointerSignal.button !== 3 &&
+        pointerSignal.button !== 4 &&
+        !isRecentAgentPointerPress(wc) &&
+        !wc.isDestroyed()
+      ) {
+        const host = wc.hostWebContents;
+        if (host && !host.isDestroyed()) {
+          yield* attempt(
+            { operation: "humanInput.focusGuest", tabId, webContentsId: wc.id },
+            () => {
+              if (host.isFocused() && !holdsKeyboardFocus(wc)) {
+                wc.focus();
+              }
+            },
+          ).pipe(Effect.ignore);
+        }
+      }
       humanInputDeadline = (yield* currentMillis) + 750;
       if (!humanInputWorker) {
         humanInputWorker = true;
@@ -1571,9 +1599,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
       yield* publishHumanController(
         "human",
-        isPreviewInputSignal(rawSignal) && rawSignal.kind === "pointer"
-          ? { x: rawSignal.x, y: rawSignal.y }
-          : undefined,
+        pointerSignal ? { x: pointerSignal.x, y: pointerSignal.y } : undefined,
       );
     });
     const recordingInput = (_event: unknown, input: unknown) => {
@@ -1636,9 +1662,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }).pipe(Effect.ignore),
       );
     };
-    // Every guest of a focused window reports focus; GuestInput handles guests without a focused frame.
-    const holdsKeyboardFocus = (contents: Electron.WebContents) =>
-      contents.isFocused() && contents.focusedFrame !== null;
     const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input): void => {
       if (input.type !== "keyDown") return;
       contents.setIgnoreMenuShortcuts(
@@ -2616,7 +2639,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             if (voice) wc.ipc.on(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.once("destroyed", onDestroyed);
             wc.on("did-start-navigation", onNavigated);
-            if (!wc.isFocused()) wc.focus();
+            if (!holdsKeyboardFocus(wc)) wc.focus();
             wc.send(
               START_PICK_CHANNEL,
               annotationTheme,

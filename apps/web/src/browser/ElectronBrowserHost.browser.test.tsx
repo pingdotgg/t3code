@@ -8,8 +8,10 @@ import {
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 
 const mocks = vi.hoisted(() => ({
   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
@@ -58,7 +60,9 @@ import {
 } from "~/hooks/useSettings";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { acquireBrowserSurface } from "./browserSurfaceStore";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -160,5 +164,140 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("focuses an active webview before dismissing popups on guest pointer-down, while skipping thumb and agent presses", async () => {
+    using _state = setup();
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_focus", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+
+    const host = screen.container.querySelector("[data-electron-browser-host]")!;
+    const webview = host.querySelector<HTMLElement & { getWebContentsId?: () => number }>(
+      'webview[data-preview-server-tab="tab_focus"]',
+    )!;
+    // Browsers do not implement Electron's <webview> custom element focusability natively.
+    webview.tabIndex = -1;
+    webview.getWebContentsId = () => 99;
+
+    const trigger = document.createElement("button");
+    trigger.textContent = "Menu trigger";
+    document.body.append(trigger);
+
+    const runtimeTabId = previewRuntimeTabId(threadRef, "server-a", "tab_focus");
+    const lease = acquireBrowserSurface(runtimeTabId);
+
+    const sendGuestPointerDown = (button?: number) => {
+      const event = new Event("ipc-message") as Event & { channel: string; args: unknown[] };
+      event.channel = "preview:pointer-down";
+      event.args = button === undefined ? [] : [{ button }];
+      webview.dispatchEvent(event);
+    };
+
+    try {
+      // Hidden webviews must not steal focus.
+      trigger.focus();
+      sendGuestPointerDown(0);
+      expect(document.activeElement).toBe(trigger);
+
+      await act(async () => {
+        lease.present({ x: 400, y: 0, width: 500, height: 600 }, true);
+      });
+
+      // Thumb buttons dismiss popups without taking focus.
+      trigger.focus();
+      sendGuestPointerDown(3);
+      expect(document.activeElement).toBe(trigger);
+
+      // In-flight agent CDP presses must not steal focus back from the host.
+      (globalThis as { __t3PreviewFocus?: { presses: number[] } }).__t3PreviewFocus = {
+        presses: [99],
+      };
+      trigger.focus();
+      sendGuestPointerDown(0);
+      expect(document.activeElement).toBe(trigger);
+      delete (globalThis as { __t3PreviewFocus?: unknown }).__t3PreviewFocus;
+
+      // Primary human press focuses the webview BEFORE the replayed pointerdown reaches host listeners.
+      let activeDuringPointerDown: Element | null = null;
+      const onPointerDown = () => {
+        activeDuringPointerDown = document.activeElement;
+      };
+      document.addEventListener("pointerdown", onPointerDown);
+      try {
+        trigger.focus();
+        sendGuestPointerDown(0);
+      } finally {
+        document.removeEventListener("pointerdown", onPointerDown);
+      }
+      expect(activeDuringPointerDown).toBe(webview);
+      expect(document.activeElement).toBe(webview);
+    } finally {
+      lease.release();
+      trigger.remove();
+    }
+  });
+
+  it("keeps focus on an active webview instead of returning focus to a dismissed Base UI menu trigger", async () => {
+    using _state = setup();
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_menu", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using stack = new AsyncDisposableStack();
+    const screen = stack.use(
+      await render(
+        <AppAtomRegistryProvider>
+          <Menu>
+            <MenuTrigger>Open preview menu</MenuTrigger>
+            <MenuPopup>
+              <MenuItem>Reload</MenuItem>
+            </MenuPopup>
+          </Menu>
+          <ElectronBrowserHost />
+        </AppAtomRegistryProvider>,
+      ),
+    );
+    stack.defer(async () => {
+      using _timers = fakeTimers();
+      await screen.unmount();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(() => ensureClientSettingsHydrated());
+
+    const webview = screen.container.querySelector<HTMLElement>(
+      'webview[data-preview-server-tab="tab_menu"]',
+    )!;
+    webview.tabIndex = -1;
+
+    const runtimeTabId = previewRuntimeTabId(threadRef, "server-a", "tab_menu");
+    const lease = acquireBrowserSurface(runtimeTabId);
+    try {
+      await act(async () => {
+        lease.present({ x: 400, y: 0, width: 500, height: 600 }, true);
+      });
+
+      await page.getByRole("button", { name: "Open preview menu" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Reload" })).toBeVisible();
+
+      // Simulate Electron delivering pointerdown inside the guest without first moving host DOM focus.
+      await act(async () => {
+        const event = new Event("ipc-message") as Event & { channel: string; args: unknown[] };
+        event.channel = "preview:pointer-down";
+        event.args = [{ button: 0 }];
+        webview.dispatchEvent(event);
+      });
+
+      await expect.element(page.getByRole("menuitem", { name: "Reload" })).not.toBeInTheDocument();
+      // Base UI FloatingFocusManager schedules returnFocus in a microtask; flush before asserting.
+      await Promise.resolve();
+      expect(document.activeElement).toBe(webview);
+    } finally {
+      lease.release();
+    }
   });
 });

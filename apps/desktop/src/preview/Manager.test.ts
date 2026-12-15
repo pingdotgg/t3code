@@ -1997,6 +1997,103 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect(
+    "repairs native guest focus on human pointer presses when focusedFrame is null",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          let humanInput: ((input: unknown) => void) | undefined;
+          let hostFocused = true;
+          const focus = vi.fn();
+          const host = {
+            ...makeTestHostWebContents(),
+            isFocused: () => hostFocused,
+          };
+          const contents = Object.assign(
+            makeTestPreviewWebContents(
+              async () => ({
+                toJPEG: () => Buffer.from("frame"),
+                getSize: () => ({ width: 800, height: 600 }),
+              }),
+              42,
+              host,
+            ),
+            {
+              isFocused: () => true,
+              focusedFrame: null as object | null,
+              focus,
+            },
+          );
+          contents.ipc.on = (channel, callback) => {
+            if (channel === "preview:human-input")
+              humanInput = (input) => callback({} as Electron.IpcMainEvent, input);
+            return contents.ipc;
+          };
+          fromId.mockReturnValue(contents);
+          yield* manager.createTab("tab_focus");
+          yield* manager.registerWebview("tab_focus", 42);
+
+          // Thumb buttons navigate without taking focus.
+          humanInput?.({ kind: "pointer", x: 10, y: 20, button: 3 });
+          yield* Effect.yieldNow;
+          expect(focus).not.toHaveBeenCalled();
+
+          // Unfocused host windows must not steal OS focus.
+          hostFocused = false;
+          humanInput?.({ kind: "pointer", x: 10, y: 20, button: 0 });
+          yield* Effect.yieldNow;
+          expect(focus).not.toHaveBeenCalled();
+
+          // Focused host + null focusedFrame repairs native guest keyboard focus.
+          hostFocused = true;
+          humanInput?.({ kind: "pointer", x: 10, y: 20, button: 0 });
+          yield* Effect.yieldNow;
+          expect(focus).toHaveBeenCalledOnce();
+
+          // Once the guest holds a focused frame, subsequent presses skip redundant focus().
+          contents.focusedFrame = {} as Electron.WebFrameMain;
+          humanInput?.({ kind: "pointer", x: 12, y: 24, button: 0 });
+          yield* Effect.yieldNow;
+          expect(focus).toHaveBeenCalledOnce();
+        }),
+      ),
+  );
+
+  effectIt.effect(
+    "focuses the guest on pickElement when isFocused is true but focusedFrame is null",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const focus = vi.fn();
+          const started = yield* Deferred.make<void>();
+          fromId.mockReturnValue(
+            Object.assign(
+              makeTestPreviewWebContents(async () => ({
+                ...makeStillImage(),
+                getSize: () => ({ width: 100, height: 80 }),
+              })),
+              {
+                isFocused: () => true,
+                focusedFrame: null,
+                focus,
+                once: vi.fn(),
+                send: (channel: string) => {
+                  if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
+                },
+              },
+            ),
+          );
+          yield* manager.createTab("tab_pick_focus");
+          yield* manager.registerWebview("tab_pick_focus", 42);
+          const pick = yield* manager.pickElement("tab_pick_focus").pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          expect(focus).toHaveBeenCalledOnce();
+          yield* manager.cancelPickElement("tab_pick_focus");
+          yield* Fiber.join(pick);
+        }),
+      ),
+  );
+
   effectIt.effect("gates recording decorations and isolates failed subscribers", () =>
     withManager((manager) =>
       Effect.gen(function* () {
