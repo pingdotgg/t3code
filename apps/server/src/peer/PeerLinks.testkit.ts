@@ -30,7 +30,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
-import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
@@ -43,6 +43,35 @@ class PeerTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.metadata)
   .add(EnvironmentHttpApi.groups.mcpOAuth)
   .add(EnvironmentHttpApi.groups.peerLink) {}
+
+const unusedCloudLink = (method: string) => () => Effect.die(`unused CloudLink.${method}`);
+
+const layerUnlinkedCloudLink = Layer.succeed(
+  CloudLink.CloudLink,
+  CloudLink.CloudLink.of({
+    linkProof: unusedCloudLink("linkProof"),
+    applyRelayConfig: unusedCloudLink("applyRelayConfig"),
+    linkState: () =>
+      Effect.succeed({
+        linked: false,
+        cloudUserId: null,
+        relayUrl: null,
+        relayIssuer: null,
+        publishAgentActivity: false,
+      }),
+    unlink: unusedCloudLink("unlink"),
+    updatePreferences: unusedCloudLink("updatePreferences"),
+    updateLiveActivityPreference: unusedCloudLink("updateLiveActivityPreference"),
+    answerHealthRequest: unusedCloudLink("answerHealthRequest"),
+    mintCredential: unusedCloudLink("mintCredential"),
+    reconcileDesiredLinkIfStillDesired: unusedCloudLink("reconcileDesiredLinkIfStillDesired"),
+    linkFromHostRequest: unusedCloudLink("linkFromHostRequest"),
+    registerManagedTunnelRecovery: unusedCloudLink("registerManagedTunnelRecovery"),
+    recoverManagedTunnel: unusedCloudLink("recoverManagedTunnel"),
+    startManagedTunnelIfOriginConfirmed: unusedCloudLink("startManagedTunnelIfOriginConfirmed"),
+    releaseManagedTunnelOnShutdown: unusedCloudLink("releaseManagedTunnelOnShutdown"),
+  }),
+);
 
 export const descriptorOf = (
   environmentId: string,
@@ -123,18 +152,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
         Layer.provide(
           McpOAuthHttp.layer.pipe(
             Layer.provide(McpOAuth.layer),
-            Layer.provide(
-              Layer.mock(CloudLink.CloudLink)({
-                linkState: () =>
-                  Effect.succeed({
-                    linked: false,
-                    cloudUserId: null,
-                    relayUrl: null,
-                    relayIssuer: null,
-                    publishAgentActivity: false,
-                  }),
-              }),
-            ),
+            Layer.provide(layerUnlinkedCloudLink),
           ),
         ),
         Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
@@ -142,11 +160,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
       McpHttpServer.layerMcpTransport(tools).pipe(
-        Layer.provide(
-          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: () => Effect.undefined,
-          }),
-        ),
+        Layer.provide(McpSessionRegistryTestkit.layer),
         Layer.provide(McpOAuth.layerMcpClientAuthenticator),
       ),
       routes,
