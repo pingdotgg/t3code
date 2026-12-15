@@ -242,13 +242,17 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
-// A shadow link that ensureSymlink created has the form <shadow>/X -> <some home>/X. When the
-// shared home changes and the new one lacks X, that link still exposes the previous home.
+// The shadow home records the shared home it was last materialized against as a symlink. Stale
+// removal is limited to links that point into that previous home, so links T3 did not create
+// (for example a user's own config.toml link elsewhere) are never touched.
+const SHARED_HOME_MARKER_NAME = ".t3-shared-home";
+
 const removeStaleSharedSymlink = Effect.fn("CodexHomeLayout.removeStaleSharedSymlink")(
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly sharedHomePath: string;
     readonly effectiveHomePath: string;
+    readonly previousSharedHomePath: string;
     readonly entryName: string;
   }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
     const path = yield* Path.Path;
@@ -258,7 +262,7 @@ const removeStaleSharedSymlink = Effect.fn("CodexHomeLayout.removeStaleSharedSym
       return;
     }
     const resolved = path.resolve(path.dirname(link), state.target);
-    if (path.basename(resolved) !== input.entryName) {
+    if (resolved !== path.join(input.previousSharedHomePath, input.entryName)) {
       return;
     }
     yield* input.fileSystem.remove(link).pipe(
@@ -276,6 +280,37 @@ const removeStaleSharedSymlink = Effect.fn("CodexHomeLayout.removeStaleSharedSym
     );
   },
 );
+
+const recordSharedHome = Effect.fn("CodexHomeLayout.recordSharedHome")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly markerState: LinkState;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const markerPath = path.join(input.effectiveHomePath, SHARED_HOME_MARKER_NAME);
+  if (input.markerState._tag === "Symlink" && input.markerState.target === input.sharedHomePath) {
+    return;
+  }
+  const fail = (operation: "remove" | "symlink") => (cause: PlatformError.PlatformError) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: markerPath,
+      targetPath: input.sharedHomePath,
+      entryName: SHARED_HOME_MARKER_NAME,
+      cause,
+    });
+  if (input.markerState._tag !== "Missing") {
+    yield* input.fileSystem
+      .remove(markerPath)
+      .pipe(Effect.catchTags({ PlatformError: fail("remove") }));
+  }
+  yield* input.fileSystem
+    .symlink(input.sharedHomePath, markerPath)
+    .pipe(Effect.catchTags({ PlatformError: fail("symlink") }));
+});
 
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
@@ -486,21 +521,33 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
 
   // Entries absent from the new shared home must not keep linking into the previous one.
-  yield* Effect.forEach(
-    shadowEntryNames,
-    (entryName) =>
-      isPrivateEntryName(entryName) ||
-      SHADOW_LOCAL_ENTRY_NAMES.has(entryName) ||
-      entries.has(entryName)
-        ? Effect.void
-        : removeStaleSharedSymlink({
-            fileSystem,
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            entryName,
-          }),
-    { discard: true },
-  );
+  const markerState = yield* readLinkState({
+    fileSystem,
+    sharedHomePath: layout.sharedHomePath,
+    effectiveHomePath,
+    entryName: SHARED_HOME_MARKER_NAME,
+    linkPath: path.join(effectiveHomePath, SHARED_HOME_MARKER_NAME),
+  });
+  if (markerState._tag === "Symlink" && markerState.target !== layout.sharedHomePath) {
+    const previousSharedHomePath = markerState.target;
+    yield* Effect.forEach(
+      shadowEntryNames,
+      (entryName) =>
+        isPrivateEntryName(entryName) ||
+        SHADOW_LOCAL_ENTRY_NAMES.has(entryName) ||
+        entryName === SHARED_HOME_MARKER_NAME ||
+        entries.has(entryName)
+          ? Effect.void
+          : removeStaleSharedSymlink({
+              fileSystem,
+              sharedHomePath: layout.sharedHomePath,
+              effectiveHomePath,
+              previousSharedHomePath,
+              entryName,
+            }),
+      { discard: true },
+    );
+  }
 
   yield* Effect.forEach(
     entries,
@@ -522,6 +569,13 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     fileSystem,
     sharedHomePath: layout.sharedHomePath,
     effectiveHomePath,
+  });
+
+  yield* recordSharedHome({
+    fileSystem,
+    sharedHomePath: layout.sharedHomePath,
+    effectiveHomePath,
+    markerState,
   });
 });
 

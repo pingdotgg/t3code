@@ -202,33 +202,51 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
-      "drops shadow links into the previous shared home when the new one lacks the entry",
+      "drops shadow links into the previous shared home but keeps unrelated links",
       () =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const oldHome = yield* makeTempDir("t3code-codex-old-home-");
           const newHome = yield* makeTempDir("t3code-codex-new-home-");
+          const elsewhere = yield* makeTempDir("t3code-codex-elsewhere-");
           const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
           const shadowHome = path.join(shadowRoot, "shadow");
 
           yield* writeTextFile(path.join(oldHome, "config.toml"), 'model = "old"\n');
+          yield* writeTextFile(path.join(oldHome, "rules.md"), "old\n");
+          yield* writeTextFile(path.join(elsewhere, "hooks.json"), "{}\n");
           yield* writeTextFile(path.join(newHome, "rules.md"), "new\n");
-          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+
+          const materialize = (homePath: string) =>
+            resolveCodexHomeLayout(
+              decodeCodexSettings({ homePath, shadowHomePath: shadowHome }),
+            ).pipe(Effect.flatMap(materializeCodexShadowHome));
+
+          yield* materialize(oldHome);
           yield* writeTextFile(path.join(shadowHome, "local-note.txt"), "keep\n");
           yield* fileSystem.symlink(
+            path.join(elsewhere, "hooks.json"),
+            path.join(shadowHome, "hooks.json"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
             path.join(oldHome, "config.toml"),
-            path.join(shadowHome, "config.toml"),
           );
 
-          const layout = yield* resolveCodexHomeLayout(
-            decodeCodexSettings({ homePath: newHome, shadowHomePath: shadowHome }),
+          // Re-materializing against the same home keeps every link.
+          yield* materialize(oldHome);
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(oldHome, "config.toml"),
           );
-          yield* materializeCodexShadowHome(layout);
+
+          yield* materialize(newHome);
 
           expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
           expect(yield* fileSystem.readLink(path.join(shadowHome, "rules.md"))).toBe(
             path.join(newHome, "rules.md"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "hooks.json"))).toBe(
+            path.join(elsewhere, "hooks.json"),
           );
           expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
             "keep\n",
