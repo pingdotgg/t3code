@@ -369,6 +369,15 @@ export function markdownDestinationHostPath(source: string): string | null {
   );
 }
 
+/**
+ * The key a message's media sizes use for an image `src`. Clients read the percent-encoded `src`
+ * the chat pipeline renders, and mobile parsers may not encode it, so both key by the decoded host path.
+ */
+export function markdownImageSizeKey(destination: string): string {
+  const normalized = normalizeMarkdownLinkDestination(destination);
+  return markdownDestinationHostPath(normalized) ?? normalized;
+}
+
 const DIRECT_IMAGE_SOURCE_PATTERN = /^(?:https?:|data:|blob:|\/\/)/i;
 const URI_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
@@ -1137,11 +1146,12 @@ export function resolveMarkdownFileLink(
   href: string | undefined,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
 ): { sourcePath: string; targetPath: string; position: FilePathPosition } | null {
   const source = href ? parseMarkdownFileLink(href) : null;
   if (!source) return null;
 
-  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir);
+  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir, homeDirectory);
   if (!targetPath) return null;
   return {
     sourcePath: source.path,
@@ -1157,6 +1167,7 @@ function resolveParsedFileLinkTarget(
   target: FilePathPosition,
   cwd: string | undefined,
   baseDir: string | undefined,
+  homeDirectory: string | undefined,
 ): string | null {
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) {
@@ -1167,7 +1178,9 @@ function resolveParsedFileLinkTarget(
       : pathWithPosition;
   }
   if (!baseDir) return null;
-  if (isHostPath(target.path)) return resolvePathLinkTarget(pathWithPosition, baseDir);
+  if (isHostPath(target.path)) {
+    return resolvePathLinkTarget(pathWithPosition, baseDir, homeDirectory);
+  }
   return formatFilePathPosition({ ...target, path: resolveMarkdownLinkPath(target.path, baseDir) });
 }
 

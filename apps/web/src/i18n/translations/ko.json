@@ -8305,7 +8305,6 @@
   "8df2dbefb38f01e9": "설정이 저장되지 않음",
   "98fbae839ccbf26f": [["label"], "에 저장할 수 없습니다: ", ["error"]],
   "b17960a16cc445b4": "저장에 실패했습니다. 다시 연결한 후 다시 저장해 보세요.",
-  "917a4fde1c0f4874": "이 설정을 저장하려면 이전 서버를 업데이트하세요.",
   "80d6f348b2263cd0": "일부 환경에만 설정이 저장됨",
   "e75521c17d51ef09": [["environments"], "에 저장되었습니다."],
   "5ddd22b70b76ed3e": "사이드 패널에서 열기",
@@ -22305,5 +22304,37 @@
   "a20c235845dc6f7e": "아이디어와 상태",
   "f98a3eced4876b0c": "취미와 생활",
   "99787fcc8906b220": "이모지",
-  "9f218771174cc38d": "모노그램"
+  "9f218771174cc38d": "모노그램",
+  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
+  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3 피드백 작성 완료",
+        "declined": "T3 피드백 작성 거부됨",
+        "failed": "T3 피드백 작성 실패",
+        "inProgress": "T3 피드백 작성 중",
+        "other": "T3 피드백 작성 중",
+        "stopped": "T3 피드백 작성 중지됨"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
+  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3 도구 검색 완료",
+        "declined": "T3 도구 검색 거부됨",
+        "failed": "T3 도구 검색 실패",
+        "inProgress": "T3 도구 검색 중",
+        "other": "T3 도구 검색 중",
+        "stopped": "T3 도구 검색 중지됨"
+      }
+    ]
+  ]
 }

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -11,6 +12,7 @@ import {
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
+import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
@@ -61,6 +63,7 @@ function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
 interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
+  readonly homeDirectory?: string | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -74,17 +77,17 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
   if (node.type !== "element") return null;
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
-    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
+    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir, base.homeDirectory);
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
     if (!source) return null;
     const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);
     return shouldRenderMarkdownImageAsFileLink(image, mediaKindFromPath(source.classifiedSrc))
-      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir)
+      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir, base.homeDirectory)
       : null;
   }
   return null;
@@ -276,6 +279,9 @@ export function ChunkedMarkdown(props: {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const homeDirectory = useAtomValue(
+    serverEnvironment.configValueAtom(props.threadRef.environmentId),
+  )?.homeDirectory;
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -296,6 +302,7 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    homeDirectory,
   };
   const findText = (row: number) => {
     const item = items[row];

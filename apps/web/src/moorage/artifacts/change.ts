@@ -25,7 +25,6 @@ import { imageMimeType } from "@t3tools/shared/image";
 import * as Effect from "effect/Effect";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { uploadBytes } from "~/lib/attachmentUploadQueue";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { attachmentEnvironment } from "~/state/attachments";
@@ -38,7 +37,7 @@ import { EMPTY_NOTE, NEW_NOTE, type Artifact } from "./kinds";
 export type MadeFor = Pick<MoorageArtifactAddNoteInput, "projectId" | "repositoryKey">;
 
 export const reasonOf = (error: unknown) =>
-  (error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : null) ||
+  (error instanceof Error ? (errorDisplayMessage(error) ?? error.message) : null) ||
   "Try again in a moment.";
 
 export const run = <W, A, E>(command: AtomCommand<W, A, E>, value: W) =>
