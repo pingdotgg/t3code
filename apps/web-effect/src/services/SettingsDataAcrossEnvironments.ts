@@ -98,6 +98,7 @@ const make = Effect.gen(function* () {
                   threadModeEnvironments: answers.flatMap(
                     (answer) => answer.threadModeEnvironments,
                   ),
+                  sendModeEnvironments: answers.flatMap((answer) => answer.sendModeEnvironments),
                   gateScriptEnvironments: answers.flatMap(
                     (answer) => answer.gateScriptEnvironments,
                   ),

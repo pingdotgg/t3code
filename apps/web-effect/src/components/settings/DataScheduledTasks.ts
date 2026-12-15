@@ -17,6 +17,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ScheduledTaskId,
+  ScheduledTaskSendMode,
   ScheduledTaskThreadMode,
   scheduledTaskThreadMode,
   ThreadId,
@@ -90,6 +91,10 @@ export const TaskDraft = Schema.Struct({
   threadTitle: Schema.String,
   savedThreadId: Schema.NullOr(ThreadId),
   threadMode: ScheduledTaskThreadMode,
+  /** How a run reaches a thread that is still working: queued, or steering its turn. */
+  sendMode: ScheduledTaskSendMode,
+  /** The mode the form opened with: a save sends only an edited one. */
+  savedSendMode: ScheduledTaskSendMode,
   modelInstanceId: Schema.NullOr(ProviderInstanceId),
   model: Schema.String,
   /** The model's own options, such as reasoning effort (apps/web's TraitsPicker). */
@@ -148,6 +153,8 @@ export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
     threadTitle: "",
     savedThreadId: null,
     threadMode: "new_thread",
+    sendMode: "queue",
+    savedSendMode: "queue",
     modelInstanceId: project?.defaultProvider ?? null,
     model: project?.defaultModel ?? "",
     modelOptions: [],
@@ -204,6 +211,8 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
     threadTitle,
     savedThreadId: task.threadId,
     threadMode: scheduledTaskThreadMode(task),
+    sendMode: task.sendMode,
+    savedSendMode: task.sendMode,
     modelInstanceId: task.modelSelection.instanceId,
     model: task.modelSelection.model,
     modelOptions: (task.modelSelection.options ?? []).map(({ id, value }) => ({ id, value })),
@@ -410,6 +419,8 @@ export function draftToUpsert(
       threadId: draft.threadId,
       ...(draft.threadId === null && draft.savedThreadId !== null ? { unbindThread: true } : {}),
       ...(threadModes ? { threadMode: draft.threadMode } : {}),
+      // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
+      ...(draft.sendMode === draft.savedSendMode ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy:
         draft.workspaceMode === "root"
           ? { type: "root" }

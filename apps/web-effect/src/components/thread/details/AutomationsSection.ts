@@ -1,7 +1,12 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ScheduledTaskId, ThreadId, TimestampFormat } from "@t3tools/contracts";
+import {
+  reportedScheduledRunStatus,
+  ScheduledTaskId,
+  ThreadId,
+  TimestampFormat,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -27,9 +32,10 @@ import {
 // apps/web ThreadAutomationsPanel: the scheduled tasks bound to this thread. Loaded on its own
 // chunk, since it reads the scheduled-task helpers Settings uses.
 
-const STATUS_DOT: Record<SettingsDataApi.DataScheduledTask["lastRunStatus"], string> = {
+const STATUS_DOT: Record<ReturnType<typeof reportedScheduledRunStatus>, string> = {
   never: "bg-muted-foreground/40",
   running: "bg-sky-500",
+  queued: "bg-amber-500",
   succeeded: "bg-emerald-500",
   failed: "bg-destructive",
 };
@@ -221,7 +227,7 @@ export const AutomationsSection = Html.component({
                         .attr("aria-hidden", "true")
                         .class(
                           "absolute -right-1 -top-1 size-1.5 rounded-full",
-                          STATUS_DOT[task.lastRunStatus],
+                          STATUS_DOT[reportedScheduledRunStatus(task)],
                         ),
                     ),
                   h.div

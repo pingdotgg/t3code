@@ -128,6 +128,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
         timeZone: "UTC",
         gateScriptEnvironments: [environmentId],
         threadModeEnvironments: seed?.scheduledTaskThreadModes === false ? [] : [environmentId],
+        sendModeEnvironments: [environmentId],
       });
       const reportRef = yield* SubscriptionRef.make<DataStorageReport>(
         seed?.storageCleanupReport ?? null,

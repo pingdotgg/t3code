@@ -185,6 +185,8 @@ export const DataScheduledTasks = Schema.Struct({
   gateScriptEnvironments: Schema.Array(EnvironmentId),
   /** Environments whose server takes a task's thread mode; older ones only bind a thread. */
   threadModeEnvironments: Schema.Array(EnvironmentId),
+  /** Environments whose server can steer a running turn with a task's prompt. */
+  sendModeEnvironments: Schema.Array(EnvironmentId),
 });
 export type DataScheduledTasks = typeof DataScheduledTasks.Type;
 
@@ -1046,6 +1048,12 @@ const make = Effect.gen(function* () {
             threadModeEnvironments: Option.exists(
               config,
               (value) => value.environment.capabilities.scheduledTaskThreadModes === true,
+            )
+              ? [environmentId]
+              : [],
+            sendModeEnvironments: Option.exists(
+              config,
+              (value) => value.environment.capabilities.scheduledTaskSendMode === true,
             )
               ? [environmentId]
               : [],

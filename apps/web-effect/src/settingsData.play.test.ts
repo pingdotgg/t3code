@@ -4,7 +4,7 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -572,6 +572,76 @@ it.effect("diagnostics shows the resource monitor and folds the live process tre
     yield* play.expect(Locator.text("rg")).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Expand codex" })).toExist();
   }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/diagnostics"))),
+);
+
+it.effect(
+  "a task that continues a thread picks how its prompt is delivered, and says when its run is queued, as apps/web (#52176)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
+
+      // The last run's message still waits behind the thread's turn.
+      yield* play.expect(Locator.text("Queued")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Check in" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      yield* play
+        .expect(Locator.text("Waits for the current turn to finish, then starts a new turn."))
+        .toExist();
+      yield* play.click(HtmlLocator.role("combobox", { name: "Delivery" }));
+      yield* play.click(HtmlLocator.role("option", { name: "Steer or start" }));
+      yield* play
+        .expect(
+          Locator.text(
+            "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+          ),
+        )
+        .toExist();
+      yield* play.click(Locator.text("Save task"));
+
+      const saved = yield* Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
+        api.scheduledTasks.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),
+      );
+      assert.strictEqual(saved.tasks[0]?.sendMode, "auto");
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          threads: [
+            {
+              id: ThreadId.make("thread-release"),
+              title: "Release notes",
+              projectId: ProjectId.make("proj-1"),
+            },
+          ],
+          scheduledTasks: [
+            {
+              id: ScheduledTaskId.make("task-1"),
+              title: "Check in",
+              prompt: "How is it going?",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 3_600_000 },
+              projectId: ProjectId.make("proj-1"),
+              threadId: ThreadId.make("thread-release"),
+              threadMode: "continue",
+              sendMode: "queue",
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-01T00:00:00.000Z",
+              nextRunAt: null,
+              lastRunAt: "2026-12-01T01:00:00.000Z",
+              lastRunStatus: "succeeded",
+              lastRunError: null,
+              lastRunQueued: true,
+              runCount: 1,
+            },
+          ],
+        }),
+      ),
+    ),
 );
 
 it.effect(

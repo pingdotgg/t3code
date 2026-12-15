@@ -10,6 +10,8 @@ import { Html } from "effect/ui/html";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
+  reportedScheduledRunStatus,
+  ScheduledTaskSendMode,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
   scheduledTaskThreadMode,
@@ -32,6 +34,10 @@ import {
   nextLocalHour,
   scheduleTimeZoneLabel,
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  SCHEDULED_TASK_SEND_MODE_COPY,
+  SCHEDULED_TASK_SEND_MODES,
+} from "@t3tools/client-runtime/scheduled-task-send-mode";
 import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
 import {
   AlarmClock,
@@ -187,6 +193,7 @@ export const ScheduledTasksSettingsMessage = UiSchema.TaggedEnum({
   ChangedDraftModelOptions: { options: Schema.Array(DataModelOptionValue) },
   SelectedModelInstance: { instanceId: ProviderInstanceId },
   SelectedThreadMode: { mode: ScheduledTaskThreadMode },
+  SelectedSendMode: { mode: ScheduledTaskSendMode },
   SelectedSignatureEncoding: { encoding: Schema.Literals(["hex", "base64"]) },
   PickedDaysToRun: { days: Schema.Array(Schema.Number) },
   ToggledDraftEnabled: {},
@@ -756,6 +763,8 @@ export const ScheduledTasksSettings = Html.component({
               : { ...draft, threadMode: mode },
           ),
         ),
+      SelectedSendMode: ($, { mode }) =>
+        $.set(updateDraft($.model, (draft) => ({ ...draft, sendMode: mode }))),
       SelectedSignatureEncoding: ($, { encoding }) =>
         $.set(updateDraft($.model, (draft) => ({ ...draft, signatureEncoding: encoding }))),
       PickedDaysToRun: ($, { days }) =>
@@ -1082,11 +1091,15 @@ export const ScheduledTasksSettings = Html.component({
             h.span.children(
               `${scheduleLabel(task.schedule, model.timestampFormat, timeZone, task.nextRunAt, m, locale)} · ${when}`,
             ),
-            task.lastRunStatus !== "never"
-              ? Badge(h, { variant: RUN_STATUS_VARIANTS[task.lastRunStatus] }).children(
-                  m(RUN_STATUS_LABELS[task.lastRunStatus]),
+            reportedScheduledRunStatus(task) === "queued"
+              ? Badge(h, { variant: "outline" }).children(
+                  m(msg({ context: "scheduled task run status" })`Queued`),
                 )
-              : null,
+              : task.lastRunStatus !== "never"
+                ? Badge(h, { variant: RUN_STATUS_VARIANTS[task.lastRunStatus] }).children(
+                    m(RUN_STATUS_LABELS[task.lastRunStatus]),
+                  )
+                : null,
             threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
               ? h.button
                   .attr("type", "button")
@@ -1760,6 +1773,39 @@ export const ScheduledTasksSettings = Html.component({
                         }).attr("dir", textDirection(draft.title)),
                       ]),
                       destination,
+                      // apps/web: how a run reaches the thread it continues while that works.
+                      draft.threadMode === "continue" &&
+                        draftEnvironment !== null &&
+                        (tasks?.sendModeEnvironments.includes(draftEnvironment) ?? false) &&
+                        FormField(
+                          h,
+                          m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`),
+                          [
+                            h.div.children(
+                              SettingsSelect(h, {
+                                key: "draft-send-mode",
+                                width: "w-full",
+                                label: m(
+                                  msg({
+                                    context: "how a scheduled task sends its prompt",
+                                  })`Delivery`,
+                                ),
+                                value: draft.sendMode,
+                                options: SCHEDULED_TASK_SEND_MODES.map((mode) => ({
+                                  value: mode,
+                                  label: m(SCHEDULED_TASK_SEND_MODE_COPY[mode].label),
+                                })),
+                                onChange: (mode) =>
+                                  ScheduledTasksSettingsMessage.SelectedSendMode({ mode }),
+                              }),
+                            ),
+                            h.p
+                              .class("text-xs text-muted-foreground")
+                              .children(
+                                m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].description),
+                              ),
+                          ],
+                        ),
                       h.div.class("grid gap-3 sm:grid-cols-2").children(
                         FormField(h, m(msg("Project")), [
                           projects.length === 0
