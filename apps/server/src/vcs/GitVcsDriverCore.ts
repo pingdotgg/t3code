@@ -685,10 +685,14 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
     /^[ \t]*![ \t]+\[rejected\][^\n]*\((?:non-fast-forward|fetch first)\)[\s\S]*^error: failed to push some refs/im,
     "push_rejected_non_fast_forward",
   ],
+  // A failed pre-push hook leaves this as Git's only diagnostic line (hence no m flag); every
+  // other push failure prints its own.
+  [/^error: failed to push some refs.*$/, "push_hook_failed"],
 ];
 
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
+  push_hook_failed: "The pre-push hook failed. Push this branch from a terminal to see its output.",
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
@@ -717,6 +721,7 @@ const SSH_TRANSPORT_REFUSAL_PATTERN =
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
+    .replace(/\u001b\[[0-9;]*m/g, "")
     .split(/\r?\n/)
     .filter(
       (line) =>

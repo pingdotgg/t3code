@@ -2341,6 +2341,21 @@ describe("rejected git refs", () => {
       reason: "push_rejected_non_fast_forward" as const,
       detail: "Pull or rebase",
     },
+    {
+      label: "a colored non-fast-forward push",
+      stderr: [
+        " \u001b[31m! [rejected]\u001b[m private-branch -> private-branch (fetch first)",
+        failedPush,
+      ],
+      reason: "push_rejected_non_fast_forward" as const,
+      detail: "Pull or rebase",
+    },
+    {
+      label: "a failed pre-push hook",
+      stderr: ["husky - pre-push script failed (code 1)", failedPush],
+      reason: "push_hook_failed" as const,
+      detail: "pre-push hook failed",
+    },
   ])("names $label without quoting stderr", ({ stderr, reason, detail }) =>
     Effect.gen(function* () {
       const error = yield* failWith(stderr.join("\n"));
