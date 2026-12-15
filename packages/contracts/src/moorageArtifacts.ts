@@ -32,7 +32,18 @@ export const MOORAGE_ARTIFACTS_WS_METHODS = {
   moorageArtifactsRemove: "moorage.artifacts.remove",
   moorageArtifactsBringBack: "moorage.artifacts.bringBack",
   moorageArtifactsEmptyBin: "moorage.artifacts.emptyBin",
+  moorageArtifactsAddComment: "moorage.artifacts.addComment",
+  moorageArtifactsResolveComment: "moorage.artifacts.resolveComment",
+  moorageArtifactsShare: "moorage.artifacts.share",
+  moorageArtifactsStopSharing: "moorage.artifacts.stopSharing",
 } as const;
+
+export const MOORAGE_ARTIFACT_COMMENT_MAX_LENGTH = 4_000;
+/**
+ * Opens one shared artifact without signing in: `<route>/<token>`. The token names a share and
+ * carries its signature, so nothing that can open it is stored.
+ */
+export const MOORAGE_ARTIFACT_SHARE_ROUTE = "/api/moorage/shared";
 
 export const MoorageArtifactKind = Schema.Literals([
   "page",
@@ -144,12 +155,55 @@ const ArtifactFacts = Schema.Array(
   ]),
 ).check(Schema.isMaxLength(30));
 
+/** An earlier or later making of the same artifact: one made again under its name in its thread. */
+export const MoorageArtifactVersion = Schema.Struct({
+  number: MoorageArtifactNumber,
+  /** 1 for the first. */
+  version: PositiveInt,
+  madeAt: IsoDateTime,
+  removedAt: Schema.NullOr(IsoDateTime),
+});
+export type MoorageArtifactVersion = typeof MoorageArtifactVersion.Type;
+
+const Fraction = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
+/** A spot on a picture or a page, from its top left corner, as a part of its width and height. */
+export const MoorageArtifactSpot = Schema.Struct({ x: Fraction, y: Fraction });
+export type MoorageArtifactSpot = typeof MoorageArtifactSpot.Type;
+
+export const MoorageArtifactCommentId = PositiveInt;
+
+export const MoorageArtifactComment = Schema.Struct({
+  id: MoorageArtifactCommentId,
+  text: Schema.String,
+  /** Null for a comment on the whole artifact. */
+  spot: Schema.NullOr(MoorageArtifactSpot),
+  madeBy: MoorageArtifactMaker,
+  madeAt: IsoDateTime,
+  resolvedAt: Schema.NullOr(IsoDateTime),
+});
+export type MoorageArtifactComment = typeof MoorageArtifactComment.Type;
+
+/** A link that opens this version for anyone who has it. Its address is never read back here. */
+export const MoorageArtifactShare = Schema.Struct({
+  madeAt: IsoDateTime,
+  /** It opens nothing from then on. */
+  until: IsoDateTime,
+});
+export type MoorageArtifactShare = typeof MoorageArtifactShare.Type;
+
 export const MoorageArtifact = Schema.Struct({
   ...MoorageArtifactSummaryFields,
   /** What its maker wrote beside it, such as what is wrong on a Snap. */
   words: Schema.String,
   facts: ArtifactFacts,
   note: Schema.NullOr(MoorageNoteNode),
+  /** Every version, oldest first; one alone when it was never made again. Older servers omit it. */
+  versions: Schema.optionalKey(Schema.Array(MoorageArtifactVersion)),
+  /** Oldest first. Older servers omit it, and take no comments. */
+  comments: Schema.optionalKey(Schema.Array(MoorageArtifactComment)),
+  /** The link that still opens it, if any. Older servers omit it, and share nothing. */
+  share: Schema.optionalKey(Schema.NullOr(MoorageArtifactShare)),
 });
 export type MoorageArtifact = typeof MoorageArtifact.Type;
 
@@ -171,6 +225,8 @@ export const MoorageArtifactsListInput = Schema.Struct({
   words: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
   /** Lists what is in the bin instead of what is not. */
   inBin: Schema.optionalKey(Schema.Boolean),
+  /** Leaves out every version that has a newer one outside the bin. */
+  newest: Schema.optionalKey(Schema.Boolean),
   /** `next` of the page before. */
   before: Schema.optionalKey(MoorageArtifactNumber),
   limit: Schema.optionalKey(
@@ -256,6 +312,34 @@ export type MoorageArtifactNumbersInput = typeof MoorageArtifactNumbersInput.Typ
 
 export const MoorageArtifactsEmptyBinInput = Schema.Struct({});
 
+export const MoorageArtifactAddCommentInput = Schema.Struct({
+  number: MoorageArtifactNumber,
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(MOORAGE_ARTIFACT_COMMENT_MAX_LENGTH)),
+  spot: Schema.optionalKey(MoorageArtifactSpot),
+});
+export type MoorageArtifactAddCommentInput = typeof MoorageArtifactAddCommentInput.Type;
+
+export const MoorageArtifactResolveCommentInput = Schema.Struct({
+  id: MoorageArtifactCommentId,
+  /** False opens it again. */
+  resolved: Schema.Boolean,
+});
+export type MoorageArtifactResolveCommentInput = typeof MoorageArtifactResolveCommentInput.Type;
+
+export const MoorageArtifactShareInput = Schema.Struct({
+  number: MoorageArtifactNumber,
+  /** A link that still works keeps its address and gets this end instead. */
+  until: IsoDateTime,
+});
+export type MoorageArtifactShareInput = typeof MoorageArtifactShareInput.Type;
+
+export const MoorageArtifactShareResult = Schema.Struct({
+  /** The last part of the link's address, under `MOORAGE_ARTIFACT_SHARE_ROUTE`. */
+  token: TrimmedNonEmptyString,
+  share: MoorageArtifactShare,
+});
+export type MoorageArtifactShareResult = typeof MoorageArtifactShareResult.Type;
+
 /** How many artifacts the call changed. One already in the asked state counts as none. */
 export const MoorageArtifactsCountResult = Schema.Struct({ count: NonNegativeInt });
 export type MoorageArtifactsCountResult = typeof MoorageArtifactsCountResult.Type;
@@ -278,6 +362,15 @@ export class MoorageArtifactChangedError extends Schema.TaggedError<MoorageArtif
   }
 }
 
+export class MoorageArtifactCommentNotFoundError extends Schema.TaggedError<MoorageArtifactCommentNotFoundError>()(
+  "MoorageArtifactCommentNotFoundError",
+  { id: MoorageArtifactCommentId },
+) {
+  override get message(): string {
+    return "That comment is gone.";
+  }
+}
+
 export class MoorageArtifactRejectedError extends Schema.TaggedError<MoorageArtifactRejectedError>()(
   "MoorageArtifactRejectedError",
   {
@@ -289,6 +382,8 @@ export class MoorageArtifactRejectedError extends Schema.TaggedError<MoorageArti
       "not-a-note",
       "note-too-long",
       "in-bin",
+      "nothing-to-share",
+      "end-passed",
     ]),
   },
 ) {
@@ -308,6 +403,10 @@ export class MoorageArtifactRejectedError extends Schema.TaggedError<MoorageArti
         return "The note is too long to keep.";
       case "in-bin":
         return "It is in the bin. Bring it back before changing it.";
+      case "nothing-to-share":
+        return "Only an artifact with a file can be shared by a link.";
+      case "end-passed":
+        return "Choose an end that has not passed.";
     }
   }
 }
@@ -397,6 +496,26 @@ export const MoorageArtifactsRpcs = [
   }),
   Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsEmptyBin, {
     payload: MoorageArtifactsEmptyBinInput,
+    success: MoorageArtifactsCountResult,
+    error: readError,
+  }),
+  Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsAddComment, {
+    payload: MoorageArtifactAddCommentInput,
+    success: MoorageArtifactComment,
+    error: Schema.Union([MoorageArtifactNotFoundError, ...addError.members]),
+  }),
+  Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsResolveComment, {
+    payload: MoorageArtifactResolveCommentInput,
+    success: MoorageArtifactComment,
+    error: Schema.Union([MoorageArtifactCommentNotFoundError, ...readError.members]),
+  }),
+  Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsShare, {
+    payload: MoorageArtifactShareInput,
+    success: MoorageArtifactShareResult,
+    error: Schema.Union([MoorageArtifactNotFoundError, ...addError.members]),
+  }),
+  Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsStopSharing, {
+    payload: MoorageArtifactInput,
     success: MoorageArtifactsCountResult,
     error: readError,
   }),

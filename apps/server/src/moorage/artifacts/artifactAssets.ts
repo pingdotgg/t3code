@@ -33,7 +33,10 @@ type ArtifactAssetClaims = typeof ArtifactAssetClaims.Type;
  * The type a file is shown as, or null for one that is only downloaded. The name decides, as for
  * T3 Code's attachments; a type that came with the file counts only where it can't be a document.
  */
-function shownMimeType(file: { readonly name: string; readonly mimeType: string }): string | null {
+export function shownMimeType(file: {
+  readonly name: string;
+  readonly mimeType: string;
+}): string | null {
   const ofName = hostPreviewMimeTypeFromExtension(/\.[^.]+$/.exec(file.name)?.[0] ?? "");
   if (ofName !== null) return ofName;
   const given = file.mimeType.split(";", 1)[0]!.trim().toLowerCase();

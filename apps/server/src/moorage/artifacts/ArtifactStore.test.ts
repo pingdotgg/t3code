@@ -19,6 +19,8 @@ const keptFiles = Effect.gen(function* () {
   return names.map((name) => path.basename(name)).filter((name) => /^[0-9a-f]{64}$/.test(name));
 });
 
+const THREAD = ThreadId.make("thread-1");
+
 const numbersOf = (result: { readonly artifacts: ReadonlyArray<{ readonly number: number }> }) =>
   result.artifacts.map(({ number }) => number);
 
@@ -171,6 +173,55 @@ describe("ArtifactStore", () => {
       assert.deepStrictEqual(numbersOf(first), [alone, site, menu]);
       const second = yield* store.list({ limit: 3, before: first.next! });
       assert.deepStrictEqual([numbersOf(second), second.next], [[login], null]);
+    }).pipe(Effect.provide(layerStoreMemory)),
+  );
+
+  it.effect("keeps what an agent makes again under its name as the next version", () =>
+    Effect.gen(function* () {
+      const store = yield* ArtifactStore.ArtifactStore;
+      const drawn = { name: "drawing.png" };
+      const first = yield* keepContent("first", "one", drawn);
+      const second = yield* keepContent("second", "two", drawn);
+      const third = yield* keepContent("third", "three", drawn);
+      // A person's file of the same name is not a version: pasted pictures share one name.
+      const person = yield* keepContent("person", "four", {
+        ...drawn,
+        draft: { madeBy: { type: "person" } },
+      });
+      const elsewhere = yield* keepContent("elsewhere", "five", {
+        ...drawn,
+        draft: { thread: { id: ThreadId.make("thread-2"), title: null, exists: true } },
+      });
+
+      const versions = (yield* store.versionsOf(first)).map(({ number, version }) => [
+        number,
+        version,
+      ]);
+      assert.deepStrictEqual(versions, [
+        [first, 1],
+        [second, 2],
+        [third, 3],
+      ]);
+      assert.deepStrictEqual(yield* store.versionsOf(person), []);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true })), [
+        elsewhere,
+        person,
+        third,
+      ]);
+      assert.lengthOf((yield* store.list({})).artifacts, 5);
+      assert.strictEqual((yield* store.get(first)).title, "Picture");
+
+      // The newest in the bin, the one before it is shown; the next one follows the series.
+      yield* store.remove([third]);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true, threadId: THREAD })), [
+        person,
+        second,
+      ]);
+      const fourth = yield* keepContent("fourth", "six", drawn);
+      assert.deepStrictEqual(
+        (yield* store.versionsOf(fourth)).map(({ version }) => version),
+        [1, 2, 3, 4],
+      );
     }).pipe(Effect.provide(layerStoreMemory)),
   );
 });
