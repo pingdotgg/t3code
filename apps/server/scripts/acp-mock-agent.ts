@@ -108,6 +108,14 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+// JSON for `_meta.antigravity.tier`, which agy 1.5.30 returns from `authenticate` for the
+// signed-in account's plan (`userTier`, `tierDisplayName`).
+const antigravityTier =
+  process.env.T3_ACP_ANTIGRAVITY_TIER === undefined
+    ? undefined
+    : Schema.decodeSync(Schema.fromJsonString(Schema.Json))(process.env.T3_ACP_ANTIGRAVITY_TIER);
+const antigravityTierMeta =
+  antigravityTier === undefined ? {} : { _meta: { antigravity: { tier: antigravityTier } } };
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
@@ -601,7 +609,7 @@ const program = Effect.gen(function* () {
         );
       }
       authenticated = true;
-      return {};
+      return { ...antigravityTierMeta };
     }),
   );
   if (antigravityProfile) {

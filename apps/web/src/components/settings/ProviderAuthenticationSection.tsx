@@ -25,6 +25,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
@@ -94,7 +95,9 @@ export function ProviderAuthenticationSection({
           ? gt`Complete sign-in in the terminal below.`
           : interaction?.type === "credentials"
             ? gt`Enter your credentials below.`
-            : gt`Finish signing in in your browser.`
+            : interaction?.type === "choice"
+              ? gt`Choose your plan below.`
+              : gt`Finish signing in in your browser.`
     : signedIn
       ? gt`Signed in.`
       : isDiscovering
@@ -105,6 +108,11 @@ export function ProviderAuthenticationSection({
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
+  // Antigravity's Google sign-in ends in a plan picker, so starting it again switches plans.
+  const choosesPlan =
+    provider.driver === "antigravity" &&
+    (provider.auth.type ?? "oauth-personal") === "oauth-personal";
+  const plan = signedIn && !active ? provider.auth.plan : undefined;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
@@ -180,23 +188,32 @@ export function ProviderAuthenticationSection({
     <SettingsRow
       title={gt`Account`}
       description={
-        signedIn && !active && provider.auth.email?.trim() ? (
-          <span>
-            <T>
-              Signed in as{" "}
-              <RedactedSensitiveText
-                key={provider.auth.email}
-                value={provider.auth.email}
-                ariaLabel={gt`Toggle account email visibility`}
-                revealTooltip={gt`Click to reveal email`}
-                hideTooltip={gt`Click to hide email`}
-                className="max-w-full truncate"
-              />
-            </T>
-          </span>
-        ) : (
-          <span role="status">{accountDescription}</span>
-        )
+        <>
+          {signedIn && !active && provider.auth.email?.trim() ? (
+            <span>
+              <T>
+                Signed in as{" "}
+                <RedactedSensitiveText
+                  key={provider.auth.email}
+                  value={provider.auth.email}
+                  ariaLabel={gt`Toggle account email visibility`}
+                  revealTooltip={gt`Click to reveal email`}
+                  hideTooltip={gt`Click to hide email`}
+                  className="max-w-full truncate"
+                />
+              </T>
+            </span>
+          ) : (
+            <span role="status">{accountDescription}</span>
+          )}
+          {plan ? (
+            <span className="block">
+              {plan.kind === "individual"
+                ? gt`Plan: ${{ plan: plan.name }} (individual)`
+                : gt`Plan: ${{ plan: plan.name }}`}
+            </span>
+          ) : null}
+        </>
       }
       status={
         statusMessage ? (
@@ -334,6 +351,26 @@ export function ProviderAuthenticationSection({
                       : gt`Sign in`}
               </Button>
             ) : null}
+            {!active && signedIn && choosesPlan && provider.setup?.canAuthenticate !== false ? (
+              <Button
+                size="sm"
+                variant={plan?.kind === "individual" ? "default" : "outline"}
+                disabled={disabled || !provider.enabled || !provider.installed || !auth}
+                onClick={() =>
+                  void run(() =>
+                    start({
+                      environmentId,
+                      input: {
+                        instanceId,
+                        callbackMode: readProviderAuthCallbackMode(environmentId),
+                      },
+                    }),
+                  )
+                }
+              >
+                {gt`Choose plan…`}
+              </Button>
+            ) : null}
             {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
               <Button
                 size="sm"
@@ -358,6 +395,7 @@ export function ProviderAuthenticationSection({
     >
       {interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
+      interaction?.type === "choice" ||
       interaction?.type === "deviceCode" ||
       (url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction)) ||
       error ||
@@ -436,6 +474,15 @@ export function ProviderAuthenticationSection({
               fields={interaction.fields}
               disabled={disabled}
               onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
+            />
+          ) : null}
+          {interaction?.type === "choice" ? (
+            <ProviderAuthChoiceForm
+              key={draftId}
+              prompt={interaction.prompt}
+              options={interaction.options}
+              disabled={disabled}
+              onSubmit={(optionId) => send({ type: "choice", optionId })}
             />
           ) : null}
           {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
@@ -540,6 +587,60 @@ export function ProviderAuthCredentialsForm({
       ))}
       <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
         {submitLabel ?? <T>Connect</T>}
+      </Button>
+    </form>
+  );
+}
+
+type ChoiceInteraction = Extract<ProviderAuthInteraction, { type: "choice" }>;
+
+/**
+ * One option a provider asks for mid sign-in, such as Antigravity's billing plan. Mount it with a
+ * key per interaction so a new request starts with nothing chosen.
+ */
+export function ProviderAuthChoiceForm({
+  prompt,
+  options,
+  disabled,
+  onSubmit,
+}: {
+  readonly prompt: ChoiceInteraction["prompt"];
+  readonly options: ChoiceInteraction["options"];
+  readonly disabled: boolean;
+  readonly onSubmit: (optionId: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const [selected, setSelected] = useState("");
+  return (
+    <form
+      className="grid gap-2 py-2 text-sm leading-normal"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (selected) void onSubmit(selected);
+      }}
+    >
+      <p className="text-muted-foreground [overflow-wrap:anywhere]">{prompt}</p>
+      <RadioGroup
+        aria-label={gt`Plan`}
+        value={selected}
+        disabled={disabled}
+        onValueChange={(value) => setSelected(typeof value === "string" ? value : "")}
+      >
+        {options.map((option) => (
+          <label key={option.id} className="flex cursor-pointer items-start gap-3">
+            <Radio value={option.id} className="mt-0.5" />
+            <span className="[overflow-wrap:anywhere]">{option.label}</span>
+          </label>
+        ))}
+      </RadioGroup>
+      <Button
+        type="submit"
+        size="sm"
+        variant="outline"
+        className="w-fit"
+        disabled={disabled || !selected}
+      >
+        {gt`Use this plan`}
       </Button>
     </form>
   );

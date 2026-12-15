@@ -157,6 +157,13 @@ export type AgentSetupStep =
       readonly kind: "credentials";
       readonly interactionId: string;
       readonly fields: CredentialFields;
+    }
+  // A choice the provider asks for after sign-in, such as Antigravity's billing plan.
+  | {
+      readonly kind: "choosePlan";
+      readonly interactionId: string;
+      readonly prompt: string;
+      readonly options: ReadonlyArray<{ readonly id: string; readonly label: string }>;
     };
 
 /** What the user did on this sign-in that the server cannot see. */
@@ -238,6 +245,15 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
     }
     case "terminal":
       return [{ kind: "terminalSignIn" }];
+    case "choice":
+      return [
+        {
+          kind: "choosePlan",
+          interactionId: interaction.id,
+          prompt: interaction.prompt,
+          options: interaction.options,
+        },
+      ];
     default:
       return [
         {

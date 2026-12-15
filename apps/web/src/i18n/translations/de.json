@@ -14568,6 +14568,7 @@
     " ab. Diese Seite aktualisiert sich, wenn du fertig bist."
   ],
   "c5425ea5ecdf5fcf": ["Öffnet ", ["host"], " in einem neuen Tab. Füge dort deinen Code ein."],
+  "a8007ab65918009f": ["Tarif für ", ["agent"], " wählen"],
   "0c9ac171477867e2": "Dein Code",
   "38d0ce562f196c74": "Code kopieren",
   "2eb756ce7da7d95d": "Bereit",
@@ -19648,6 +19649,7 @@
   "1930483bf4818623": "Dein Konto wird geprüft…",
   "134a7d9754fc2217": "Schließe die Anmeldung im Terminal unten ab.",
   "effd613ec02d2f4c": "Gib unten deine Anmeldedaten ein.",
+  "3703b745708cb501": "Wähle unten deinen Tarif aus.",
   "0739a81c1e02a6b3": "Angemeldet.",
   "87db335d17f1a59a": "Anmeldemethoden werden ermittelt…",
   "706a381ab54273c1": "Keine In-App-Anmeldung angeboten. Folge der Dokumentation des Anbieters, um die Einrichtung abzuschließen.",
@@ -19656,6 +19658,8 @@
   "2ff57f87e8109ebd": "Anmeldung beim Anbieter fehlgeschlagen. Versuch es erneut.",
   "445d87468187ff0e": "Dieser Anmeldelink ist keine Webadresse und wurde daher nicht geöffnet.",
   "fc4d22d805be5987": "Konto",
+  "75e7d79866f2d288": ["Tarif: ", ["plan"], " (Einzelperson)"],
+  "ff573f6da51b99e4": ["Tarif: ", ["plan"]],
   "50528e41401a698f": "Anmeldemethode",
   "1327f20ad8a52cb1": "Anbieterstandard",
   "21ed11c81a6d836a": "Anmeldelink kopieren",
@@ -19663,6 +19667,7 @@
   "e3149348ae6d1a75": "Anmeldung abbrechen",
   "dee7577532a78229": "Konto wechseln",
   "8be9d7f3874364ef": "Anmeldung wiederholen",
+  "70e2e66496761619": "Tarif wählen…",
   "71aecae4e088c882": [
     "Von ",
     ["provider"],
@@ -19672,6 +19677,8 @@
   ],
   "16eb9cfd35dd38cd": "Das Anmeldeterminal des Anbieters ist nicht mehr verfügbar.",
   "918e0fc512a9f13b": "Eingabe konnte nicht an das Anmeldeterminal des Anbieters gesendet werden.",
+  "f1e1dc74eb233c16": "Tarif",
+  "02ce4c53a0d2f279": "Diesen Tarif verwenden",
   "3dc5298b137a9434": [
     "Angemeldet als",
     " ",

@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderSendTurnInput,
   type RuntimeMode,
+  type ServerProviderAuthPlan,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -98,6 +99,62 @@ export const antigravityServesT3Code = (version: string) => {
   const parsed = parseAntigravityVersion(version);
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
+
+// `agy login` arrived in 1.5.29. Unlike `agy acp --login`, which keeps the consumer OAuth scopes
+// and commits the personal plan (`authMethod=consumer`), it runs the unified sign-in and asks
+// which plan to use, Gemini Enterprise included.
+const UNIFIED_LOGIN_RELEASE = [1, 5, 29] as const;
+
+/** Whether Google sign-in should run `agy login --no-browser`. An unknown version counts as new. */
+export const antigravityUsesUnifiedLogin = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareVersions(parsed, UNIFIED_LOGIN_RELEASE) >= 0;
+};
+
+const businessTierPattern = /enterprise|business|gcp|workspace|paygo|standard|team/i;
+const individualTierPattern =
+  /free|individual|personal|consumer|g1|google one|\bpro\b|ultra|plus|legacy/i;
+
+function tierText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 256) : undefined;
+}
+
+/**
+ * The plan the runtime reports as `_meta.antigravity.tier` (it advertises
+ * `agentCapabilities._meta.antigravity.tier`). The runtime fills it from its saved token's
+ * `userTier` and `tierDisplayName`.
+ */
+export function antigravityPlanFromMeta(meta: unknown): ServerProviderAuthPlan | undefined {
+  if (!Predicate.isObject(meta) || !Predicate.isObject(meta.antigravity)) return undefined;
+  const tier = meta.antigravity.tier;
+  if (!Predicate.isObject(tier)) return undefined;
+  const id = tierText(tier.userTier) ?? tierText(tier.tierId) ?? tierText(tier.id);
+  const name =
+    tierText(tier.tierDisplayName) ?? tierText(tier.displayName) ?? tierText(tier.name) ?? id;
+  if (name === undefined) return undefined;
+  const text = `${id ?? ""} ${name}`;
+  return {
+    name,
+    kind: businessTierPattern.test(text)
+      ? "business"
+      : individualTierPattern.test(text)
+        ? "individual"
+        : "unknown",
+  };
+}
+
+/** The plan from a session start: the `authenticate` reply first, then `session/new`. */
+export function antigravityPlanFromStart(
+  started: Pick<
+    AcpSessionRuntime.AcpSessionRuntimeStartResult,
+    "authenticateResult" | "sessionSetupResult"
+  >,
+): ServerProviderAuthPlan | undefined {
+  return (
+    antigravityPlanFromMeta(started.authenticateResult?._meta) ??
+    antigravityPlanFromMeta(started.sessionSetupResult._meta)
+  );
+}
 
 export const antigravityAppendsSystemPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,

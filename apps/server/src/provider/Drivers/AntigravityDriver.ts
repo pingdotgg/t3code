@@ -38,6 +38,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -61,14 +62,17 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  makeAntigravityLoginOutputParser,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
+  type AntigravityPlanChoice,
 } from "../antigravityAuthSupport.ts";
 import {
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
+  antigravityUsesUnifiedLogin,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
@@ -843,10 +847,12 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its
-    // remote-friendly `--login`, which stores the sign-in where the ACP process reads it.
+    // Google sign-in runs the CLI's code login, which stores the sign-in where ACP reads it. From
+    // 1.5.29 that is `agy login --no-browser`, which asks for the plan (Gemini Enterprise too);
+    // `agy acp --login` always commits the individual plan, so only older runtimes use it.
     const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(function* (input: {
       readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
+      readonly onPlanChoice: (choice: AntigravityPlanChoice) => Effect.Effect<void>;
     }) {
       if (auth.authMethod !== "oauth-personal") return undefined;
       const cwd = yield* fileSystem
@@ -862,46 +868,74 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { executable, spawn } = yield* prepareSpawn(cwd, processEnvironment);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
       const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
-      const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
-        env,
-      }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
-      const child = yield* spawner
-        .spawn(
-          ChildProcess.make(resolvedLogin.command, resolvedLogin.args, {
-            cwd,
-            env,
-            extendEnv: false,
-            shell: resolvedLogin.shell,
+      const runCli = (args: ReadonlyArray<string>) =>
+        resolveSpawnCommand(spawn.command, args, { env }).pipe(
+          Effect.provideService(HostProcess.Platform, hostPlatform),
+          Effect.flatMap((resolved) =>
+            spawner.spawn(
+              ChildProcess.make(resolved.command, resolved.args, {
+                cwd,
+                env,
+                extendEnv: false,
+                shell: resolved.shell,
+              }),
+            ),
+          ),
+          Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)),
+        );
+      const unified = antigravityUsesUnifiedLogin(executable.version);
+      if (unified) {
+        // A new sign-in replaces the profile's account and plan, and `agy login` only asks for a
+        // plan on a fresh sign-in, so the old sign-in goes first.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const logout = yield* runCli(["logout"]);
+            yield* Effect.all(
+              [Stream.runDrain(logout.stdout), Stream.runDrain(logout.stderr), logout.exitCode],
+              { concurrency: "unbounded", discard: true },
+            );
           }),
-        )
-        .pipe(Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)));
-      const code = yield* Deferred.make<string>();
-      yield* Stream.fromEffect(Deferred.await(code)).pipe(
-        Stream.map((response) => `${response}\n`),
+        ).pipe(Effect.timeoutOption("60 seconds"), Effect.ignore);
+      }
+      const child = yield* runCli(unified ? ["login", "--no-browser"] : [...spawn.args, "--login"]);
+      // Stays open after the code: `agy login` then reads the plan number.
+      const lines = yield* Queue.unbounded<string>();
+      yield* Stream.fromQueue(lines).pipe(
+        Stream.map((line) => `${line}\n`),
         Stream.encodeText,
         Stream.run(child.stdin),
         Effect.ignore,
         Effect.forkScoped,
       );
+      let noPlan = false;
+      const readEvents = (parse: ReturnType<typeof makeAntigravityLoginOutputParser>) =>
+        Effect.fn("AntigravityDriver.codeLoginOutput")(function* (text: string) {
+          for (const event of parse(text)) {
+            if (event._tag === "AuthorizationUrl") yield* input.onAuthorizationUrl(event.url);
+            else if (event._tag === "PlanChoice") yield* input.onPlanChoice(event.choice);
+            else noPlan = true;
+          }
+        });
       const output = yield* child.stdout.pipe(
         Stream.decodeText(),
-        Stream.splitLines,
-        Stream.map((line) => line.trim()),
-        Stream.runForEach((line) =>
-          line.startsWith("https://accounts.google.com/")
-            ? input.onAuthorizationUrl(line)
-            : Effect.void,
-        ),
+        Stream.runForEach(readEvents(makeAntigravityLoginOutputParser())),
         Effect.forkScoped,
       );
-      yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
+      // Errors such as "no plan found for this account" go to stderr. The plan list and prompt
+      // are parsed there too, with their own parser, in case a runtime prints them on stderr.
+      yield* child.stderr.pipe(
+        Stream.decodeText(),
+        Stream.runForEach(readEvents(makeAntigravityLoginOutputParser())),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
       return {
-        submit: (response: string) => Deferred.succeed(code, response).pipe(Effect.asVoid),
+        submit: (response: string) => Queue.offer(lines, response).pipe(Effect.asVoid),
         completed: Effect.gen(function* () {
           // Stdout closes when the process exits, or this fails first on an unusable link.
           yield* Fiber.join(output).pipe(
@@ -914,7 +948,9 @@ export const AntigravityDriver: ProviderDriver<
           );
           if (Number(exitCode) !== 0) {
             return yield* failed(
-              "Antigravity could not finish Google sign-in. Start sign-in again.",
+              noPlan
+                ? "Google found no Antigravity plan for this account. Sign in with an account that has Gemini Enterprise or a Google AI plan."
+                : "Antigravity could not finish Google sign-in. Start sign-in again.",
             );
           }
         }),

@@ -14,6 +14,9 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
+  antigravityPlanFromMeta,
+  antigravityPlanFromStart,
+  antigravityUsesUnifiedLogin,
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
   antigravityServesT3Code,
@@ -636,4 +639,52 @@ describe("Antigravity authentication against the runtime's advertised methods", 
       expect(Result.isSuccess(result)).toBe(true);
     }),
   );
+});
+
+describe("Antigravity plan sign-in", () => {
+  it("runs the unified `agy login` from 1.5.29 and on unknown versions", () => {
+    expect(antigravityUsesUnifiedLogin("1.5.30")).toBe(true);
+    expect(antigravityUsesUnifiedLogin("1.5.29")).toBe(true);
+    expect(antigravityUsesUnifiedLogin("agy_acp_server_1.6.0")).toBe(true);
+    expect(antigravityUsesUnifiedLogin(null)).toBe(true);
+    expect(antigravityUsesUnifiedLogin("1.5.28")).toBe(false);
+    expect(antigravityUsesUnifiedLogin("1.4.9")).toBe(false);
+  });
+
+  it("reads the plan from `_meta.antigravity.tier`", () => {
+    expect(
+      antigravityPlanFromMeta({
+        antigravity: {
+          tier: { userTier: "free-tier", tierDisplayName: "Gemini Code Assist for individuals" },
+        },
+      }),
+    ).toEqual({ name: "Gemini Code Assist for individuals", kind: "individual" });
+    expect(
+      antigravityPlanFromMeta({
+        antigravity: {
+          tier: { userTier: "GCP_ENTERPRISE_TIER", tierDisplayName: "Gemini Enterprise" },
+        },
+      }),
+    ).toEqual({ name: "Gemini Enterprise", kind: "business" });
+    expect(antigravityPlanFromMeta({ antigravity: { tier: { userTier: "mystery" } } })).toEqual({
+      name: "mystery",
+      kind: "unknown",
+    });
+    expect(antigravityPlanFromMeta({ antigravity: { tier: true } })).toBeUndefined();
+    expect(antigravityPlanFromMeta(undefined)).toBeUndefined();
+  });
+
+  it("prefers the authenticate reply over session/new", () => {
+    const tier = (name: string) => ({ antigravity: { tier: { tierDisplayName: name } } });
+    expect(
+      antigravityPlanFromStart({
+        authenticateResult: { _meta: tier("Gemini Enterprise") },
+        sessionSetupResult: { sessionId: "s", _meta: tier("Free") },
+      })?.name,
+    ).toBe("Gemini Enterprise");
+    expect(
+      antigravityPlanFromStart({ sessionSetupResult: { sessionId: "s", _meta: tier("Free") } })
+        ?.kind,
+    ).toBe("individual");
+  });
 });

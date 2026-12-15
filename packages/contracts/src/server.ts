@@ -72,6 +72,13 @@ export const ServerProviderAuthStatus = Schema.Literals([
 ]);
 export type ServerProviderAuthStatus = typeof ServerProviderAuthStatus.Type;
 
+/** The billing plan a signed-in account uses, such as Antigravity's individual or Gemini Enterprise plan. */
+export const ServerProviderAuthPlan = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  kind: Schema.Literals(["individual", "business", "unknown"]),
+});
+export type ServerProviderAuthPlan = typeof ServerProviderAuthPlan.Type;
+
 export const ServerProviderAuth = Schema.Struct({
   status: ServerProviderAuthStatus,
   type: Schema.optional(TrimmedNonEmptyString),
@@ -84,6 +91,7 @@ export const ServerProviderAuth = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
+  plan: Schema.optional(ServerProviderAuthPlan),
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 

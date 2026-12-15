@@ -18,6 +18,7 @@ import {
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  makeAntigravityLoginOutputParser,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
@@ -652,5 +653,74 @@ describe("resolveAntigravityAuthenticateMethod", () => {
     if (resolved._tag !== "Unsupported") return;
     expect(resolved.detail).toContain("Google account");
     expect(resolved.detail).toContain("Settings");
+  });
+});
+
+describe("makeAntigravityLoginOutputParser", () => {
+  // `agy login --no-browser` 1.5.30: the link, then after the code the plan list and an open prompt.
+  const loginLink =
+    "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test" +
+    "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code" +
+    "&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=test-state";
+  const linkOutput = `Open this URL in a browser to sign in with Google:\n\n  ${loginLink}\n`;
+  const planOutput =
+    "\nSelect a plan for person@example.com:\n" +
+    "  1. Google AI Pro (personal)\n" +
+    "  2. Gemini Enterprise (example-project, global)\n" +
+    "Enter plan number (1-2, or q to cancel): ";
+
+  it("reports the link, then the plan list once the CLI waits for a number", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    expect(parse(linkOutput)).toEqual([{ _tag: "AuthorizationUrl", url: loginLink }]);
+    expect(parse(planOutput)).toEqual([
+      {
+        _tag: "PlanChoice",
+        choice: {
+          account: "person@example.com",
+          plans: [
+            { number: 1, label: "Google AI Pro (personal)" },
+            { number: 2, label: "Gemini Enterprise (example-project, global)" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("assembles output split anywhere, including inside the prompt", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    const text = linkOutput + planOutput;
+    const events = [];
+    for (let index = 0; index < text.length; index += 7) {
+      events.push(...parse(text.slice(index, index + 7)));
+    }
+    expect(events.map((event) => event._tag)).toEqual(["AuthorizationUrl", "PlanChoice"]);
+  });
+
+  it("asks again with the same plans after an invalid selection", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    parse(planOutput);
+    const again = parse(
+      'Invalid selection "9". Enter a number between 1 and 2, or q to cancel.\n' +
+        "Enter plan number (1-2, or q to cancel): ",
+    );
+    expect(again).toHaveLength(1);
+    expect(again[0]?._tag === "PlanChoice" && again[0].choice.plans).toHaveLength(2);
+  });
+
+  it("waits for the prompt before offering plans", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    expect(parse("\nSelect a plan for person@example.com:\n  1. Google AI Pro\n")).toEqual([]);
+  });
+
+  it("reads the `agy acp --login` link and reports an account without plans", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    expect(parse(`Open this link in a browser to log in with Google:\n\n  ${loginLink}\n`)).toEqual(
+      [{ _tag: "AuthorizationUrl", url: loginLink }],
+    );
+    expect(
+      parse(
+        "Error: no plan found for this account; launch 'antigravity' for other billing options\n",
+      ),
+    ).toEqual([{ _tag: "NoPlan" }]);
   });
 });
