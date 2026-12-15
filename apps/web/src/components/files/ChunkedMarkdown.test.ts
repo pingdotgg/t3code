@@ -7,6 +7,7 @@ import {
   chunkedMarkdownFragmentIds,
   collectChunkFragments,
   findDocumentFragment,
+  findFragmentDestination,
   renderedMarkdownText,
 } from "./ChunkedMarkdown";
 
@@ -167,4 +168,30 @@ it("uses the file preview lookup IDs for both directions of a footnote link", ()
   expect(
     collectChunkFragments(fragmentHast('<span id="fn-2">Target</span>')).map((f) => f.id),
   ).toEqual([authored.decodedId]);
+
+  // A missing note does not claim the footnotes row; the link reaches the authored id instead.
+  const file = [
+    "[Jump](#user-content-fn-2)",
+    "Words. ".repeat(180),
+    '<span id="fn-2">Target</span>',
+    "Note[^a].",
+    "More. ".repeat(1100),
+    "# End",
+    "[^a]: Only note.",
+  ].join("\n\n");
+  const { footnotes } = splitMarkdown(file, undefined, { math: false, mathHtmlBlocks: true });
+  const pieces = chunkFragments(file);
+  expect(pieces.length).toBeGreaterThan(1);
+  const destination = (href: string) =>
+    findFragmentDestination(
+      chunkedMarkdownFragmentIds(href, true),
+      footnotes,
+      pieces.length,
+      () => pieces,
+    );
+  expect(destination("#user-content-fn-2")).toEqual({ index: 0, id: "fn-2" });
+  expect(destination("#user-content-fn-1")).toEqual({
+    index: pieces.length,
+    id: "user-content-fn-1",
+  });
 });

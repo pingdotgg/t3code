@@ -313,6 +313,33 @@ export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: b
   return { decodedId, id, fallbackId, isFootnoteTarget, refMatch };
 }
 
+/**
+ * Picks the piece and rendered id a link scrolls to. Footnote routes are claimed only when
+ * the note or reference exists; otherwise the link may name an authored id that looks like one.
+ */
+export function findFragmentDestination(
+  ids: ReturnType<typeof chunkedMarkdownFragmentIds>,
+  footnotes: MarkdownFootnotes | undefined,
+  footnotesItemIndex: number | null,
+  getPieces: () => Parameters<typeof findDocumentFragment>[0],
+): { readonly index: number; readonly id: string } | null {
+  if (footnotes) {
+    if (
+      ids.isFootnoteTarget &&
+      footnotesItemIndex !== null &&
+      findFootnoteRefChunkIndex(footnotes, Number(ids.fallbackId.slice("fn-".length)), 1) !== null
+    ) {
+      return { index: footnotesItemIndex, id: ids.id };
+    }
+    if (ids.refMatch) {
+      const occurrence = ids.refMatch[2] ? Number(ids.refMatch[2]) : 1;
+      const index = findFootnoteRefChunkIndex(footnotes, Number(ids.refMatch[1]), occurrence);
+      if (index !== null) return { index, id: ids.id };
+    }
+  }
+  return findDocumentFragment(getPieces(), ids.decodedId, ids.fallbackId);
+}
+
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   readonly chunks: readonly MarkdownChunk[];
@@ -441,22 +468,16 @@ export function ChunkedMarkdown(props: {
     const container = containerRef.current;
     if (!container) return;
 
-    const {
-      decodedId,
-      id: normalizedId,
-      fallbackId,
-      isFootnoteTarget,
-      refMatch,
-    } = chunkedMarkdownFragmentIds(href, Boolean(props.footnotes));
-    if (!normalizedId) return;
+    const ids = chunkedMarkdownFragmentIds(href, Boolean(props.footnotes));
+    if (!ids.id) return;
 
     // The clicked piece first: without shared footnotes each piece keeps its own section.
     // Heading ids restart per piece, so a heading found here may not be the one the link names.
     const piece = anchor.closest<HTMLElement>(".chat-markdown");
     // Mounted ids match the link as written, so an authored `id="fn-2"` wins over footnote routing.
     const local =
-      (piece && findScopedFragmentTarget(piece, decodedId)) ??
-      findScopedFragmentTarget(container, decodedId);
+      (piece && findScopedFragmentTarget(piece, ids.decodedId)) ??
+      findScopedFragmentTarget(container, ids.decodedId);
     if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
       event.preventDefault();
       event.stopPropagation();
@@ -464,23 +485,13 @@ export function ChunkedMarkdown(props: {
       return;
     }
 
-    let destination: { readonly index: number; readonly id: string } | null = null;
-    if (isFootnoteTarget) {
-      if (footnotesItemIndex !== null)
-        destination = { index: footnotesItemIndex, id: normalizedId };
-    } else if (props.footnotes && refMatch) {
-      const fnNumber = Number(refMatch[1]);
-      const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
-      const index = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
-      if (index !== null) destination = { index, id: normalizedId };
-    } else {
-      const pieces = items.flatMap((item) =>
+    const destination = findFragmentDestination(ids, props.footnotes, footnotesItemIndex, () =>
+      items.flatMap((item) =>
         item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
           ? []
           : [{ index: item.index, fragments: pieceFragments(item) }],
-      );
-      destination = findDocumentFragment(pieces, normalizedId, fallbackId);
-    }
+      ),
+    );
     if (destination === null) {
       if (!local) return;
       event.preventDefault();
