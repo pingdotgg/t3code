@@ -392,6 +392,13 @@ export const DividerModel = Schema.Struct({
 });
 export type DividerModel = typeof DividerModel.Type;
 
+/** A same-harness model or effort change, noted under the message that made it. */
+const ModelSwitch = Schema.Struct({
+  kind: Schema.Literal("switch"),
+  from: Schema.Array(DividerModel),
+  to: DividerModel,
+});
+
 /** One agent of a subagent row: apps/web's V2LifecycleRow, its live state merged in. */
 export const SubagentMember = Schema.Struct({
   id: Schema.String,
@@ -509,6 +516,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
      * The thread view adds it from `meta.workflowOpening` and the parent's coordinator row.
      */
     workflowOpening: Schema.optional(WorkflowOpening),
+    /** apps/web useModelSwitchNote: the model change this message made, noted under it. */
+    modelSwitch: Schema.optional(ModelSwitch),
   },
   AssistantMessage: AssistantMessageFields,
   /**
@@ -652,13 +661,15 @@ export const ThreadRow = UiSchema.TaggedEnum({
     detailSeparator: Schema.optional(Schema.Boolean),
     /** apps/web's danger tone, for a handoff that failed. */
     failed: Schema.optional(Schema.Boolean),
+    /** The model change a moved thread's message made, noted under it. */
+    modelSwitch: Schema.optional(ModelSwitch),
     /**
      * A model switch's or context handoff's models, which the view names from the catalog; the
      * label (a switch) or detail (a handoff) holds them by slug meanwhile.
      */
     models: Schema.optional(
       Schema.Struct({
-        kind: Schema.Literals(["switch", "handoff"]),
+        kind: Schema.Literal("handoff"),
         from: Schema.Array(DividerModel),
         to: DividerModel,
       }),
@@ -1776,7 +1787,6 @@ const workCache = new WeakMap<
 const rowCache = new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>();
 const dividerCaches = {
   "fresh-session": new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>(),
-  "model-switch": new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>(),
   "thread-move": new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>(),
 };
 const extraRowCache = new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>();
@@ -2535,7 +2545,7 @@ function groupSubagents(entries: ReadonlyArray<Entry>): Array<Entry> {
  * else its provider instance; a handoff's sources, then where it went.
  */
 export function dividerModelText(
-  models: NonNullable<Extract<ThreadRow, { _tag: "Divider" }>["models"]>,
+  models: typeof ModelSwitch.Type | NonNullable<Extract<ThreadRow, { _tag: "Divider" }>["models"]>,
   names: Readonly<Record<string, string>>,
 ): string {
   const describe = (endpoint: DividerModel) =>
@@ -2951,7 +2961,7 @@ export function projectThreadSnapshot(
           }
         }
         if (runId !== null && local) previousRunId = runId;
-        // apps/web UserMessageRow: a fresh session and a model switch each draw a divider above.
+        // apps/web UserMessageRow: a fresh session draws a divider above the message.
         const divider = (
           key: keyof typeof dividerCaches,
           fields: Partial<Extract<ThreadRow, { _tag: "Divider" }>>,
@@ -2978,21 +2988,26 @@ export function projectThreadSnapshot(
         }
         const modelChange =
           item.modelSwitch === undefined ? null : resolveModelSwitchChange(item.modelSwitch, []);
-        if (item.modelSwitch !== undefined && modelChange !== null) {
-          // The view names each model from the environment's catalog; the label holds slugs.
-          const endpoint = (selection: ModelSelection, effort: string | undefined) => ({
-            model: modelChange.modelChanged ? selection.model : "",
-            instanceId: "",
-            effort: effort ?? "",
-          });
-          const { from, to } = item.modelSwitch;
-          const models = {
-            kind: "switch" as const,
-            from: [endpoint(from, modelChange.effort?.from)],
-            to: endpoint(to, modelChange.effort?.to),
-          };
-          divider("model-switch", { label: dividerModelText(models, {}), models });
-        }
+        // The view names each model from the environment's catalog.
+        const modelSwitch =
+          item.modelSwitch === undefined || modelChange === null
+            ? null
+            : {
+                kind: "switch" as const,
+                from: [
+                  {
+                    model: modelChange.modelChanged ? item.modelSwitch.from.model : "",
+                    instanceId: "",
+                    effort: modelChange.effort?.from ?? "",
+                  },
+                ],
+                to: {
+                  model: modelChange.modelChanged ? item.modelSwitch.to.model : "",
+                  instanceId: "",
+                  effort: modelChange.effort?.to ?? "",
+                },
+              };
+        const switchNote = modelSwitch === null ? {} : { modelSwitch };
         // apps/web ThreadMovedRow: a moved thread's first message is where it picks up.
         if (isThreadMoveMessage({ id: item.messageId, linkedSender: item.linkedSender })) {
           divider("thread-move", {
@@ -3000,6 +3015,7 @@ export function projectThreadSnapshot(
             detail: msg("from another machine"),
             detailSeparator: false,
             icon: "monitorUp",
+            ...switchNote,
           });
           continue;
         }
@@ -3048,6 +3064,7 @@ export function projectThreadSnapshot(
                 ? {}
                 : { projectedStatus: item.status }),
               rewind: target,
+              ...switchNote,
             }),
           ),
         });

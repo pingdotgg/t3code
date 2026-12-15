@@ -1235,7 +1235,13 @@ function renderUserMessage(
     return h.div
       .attr("data-timeline-row", "user")
       .attr("data-timeline-row-id", row.id)
-      .children(renderWorkflowOpening(h, m, row.workflowOpening, props, model));
+      .children(
+        renderWorkflowOpening(h, m, row.workflowOpening, props, model),
+        row.modelSwitch !== undefined &&
+          h.div
+            .class("flex justify-end pe-1 pt-1")
+            .children(modelSwitchNote(h, row.modelSwitch, props.modelNames)),
+      );
   }
   const promptLink = props.readOnly ? null : promptLinkFor(row.text);
   const isSteer = row.intent === "steer" || row.intent === "promoted_queued_to_steer";
@@ -1688,6 +1694,18 @@ function renderUserMessage(
       );
 
   const guest = row.attribution === "guest";
+  const note =
+    row.modelSwitch === undefined ? null : modelSwitchNote(h, row.modelSwitch, props.modelNames);
+  const footerActions =
+    (!folded || foldOpen) &&
+    h.div
+      .class(
+        hoverActions,
+        "justify-end",
+        note === null ? "w-full max-w-[80%] pe-1" : "max-w-full shrink-0",
+        floatActions ? "@min-[37rem]:pointer-fine:hidden" : "",
+      )
+      .children(messageActions(false));
   return h.div
     .attr("data-timeline-row", "user")
     .attr("data-timeline-row-id", row.id)
@@ -1903,14 +1921,13 @@ function renderUserMessage(
               ? "repositories"
               : null,
         ),
-      (!folded || foldOpen) &&
-        h.div
-          .class(
-            hoverActions,
-            "w-full max-w-[80%] justify-end pe-1",
-            floatActions ? "@min-[37rem]:pointer-fine:hidden" : "",
-          )
-          .children(messageActions(false)),
+      note === null
+        ? footerActions
+        : h.div
+            .class(
+              "flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1",
+            )
+            .children(footerActions, note),
     );
 }
 
@@ -4436,10 +4453,7 @@ function renderDivider(
   row: Extract<ThreadRow, { _tag: "Divider" }>,
   props: TimelineRowProps,
 ) {
-  // apps/web names a divider's models from the provider catalog, by slug when it has none.
-  const modelText =
-    row.models === undefined ? null : dividerModelText(row.models, props.modelNames ?? {});
-  const label = row.models?.kind === "switch" && modelText !== null ? modelText : m(row.label);
+  const label = m(row.label);
   const detail =
     row.models?.kind === "handoff"
       ? handoffEndpoints(h, row.models, props.modelNames ?? {}, props.providerInstances ?? {})
@@ -4448,7 +4462,7 @@ function renderDivider(
         : row.detailSeparator === false
           ? m(row.detail)
           : `· ${row.detail}`;
-  return systemDivider(h, {
+  const divider = systemDivider(h, {
     icon: row.icon,
     label,
     detail,
@@ -4461,6 +4475,25 @@ function renderDivider(
           }
         : null,
   });
+  return row.modelSwitch === undefined
+    ? divider
+    : h.div.children(
+        divider,
+        h.div
+          .class("flex justify-end pe-1 pt-1")
+          .children(modelSwitchNote(h, row.modelSwitch, props.modelNames)),
+      );
+}
+
+/** apps/web useModelSwitchNote: what a message changed, by the catalog's names. */
+function modelSwitchNote<Msg>(
+  h: Html.H<Msg>,
+  models: NonNullable<Extract<ThreadRow, { _tag: "UserMessage" }>["modelSwitch"]>,
+  modelNames: Readonly<Record<string, string>> | undefined,
+) {
+  return h.span
+    .class("min-w-0 text-end text-xs text-muted-foreground wrap-break-word")
+    .children(dividerModelText(models, modelNames ?? {}));
 }
 
 function systemDivider<Msg, R>(

@@ -601,28 +601,30 @@ describe("TimelineRow", () => {
       }),
   );
 
-  it.effect("names a model switch's models from the catalog", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        modelNames: { "gpt-5": "GPT-5", "gpt-5-mini": "GPT-5 mini" },
-        row: ThreadRow.Divider({
-          id: "model-switch:u1",
-          foldId: null,
-          label: "gpt-5 → gpt-5-mini",
-          detail: "",
-          icon: "none",
-          threadId: null,
-          actionLabel: "",
-          models: {
-            kind: "switch",
-            from: [{ model: "gpt-5", instanceId: "", effort: "" }],
-            to: { model: "gpt-5-mini", instanceId: "", effort: "" },
-          },
-        }),
-      });
-      s.expect(Locator.text("GPT-5 → GPT-5 mini")).toExist();
-    }),
+  it.effect(
+    "notes a model switch under the message that made it, by the catalog's names, as apps/web (#53249)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          modelNames: { "gpt-5": "GPT-5", "gpt-5-mini": "GPT-5 mini" },
+          row: ThreadRow.UserMessage({
+            ...steer,
+            intent: "user",
+            unread: false,
+            modelSwitch: {
+              kind: "switch",
+              from: [{ model: "gpt-5", instanceId: "", effort: "" }],
+              to: { model: "gpt-5-mini", instanceId: "", effort: "" },
+            },
+          }),
+        });
+        s.expect(Locator.text("GPT-5 → GPT-5 mini"))
+          .toExist()
+          .expect(Locator.attr("data-timeline-row", "divider"))
+          .toBeAbsent();
+        s.expectMount(MeasureTallEnoughToFold());
+      }),
   );
 
   it.effect("a context handoff names each model with its provider, centered beside the label", () =>
