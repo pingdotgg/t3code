@@ -71,7 +71,7 @@ import {
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -149,7 +149,13 @@ import {
   openNewChatWithDraft,
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
-import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
+import {
+  selectSplitDetail,
+  useIsSplitExpanded,
+  useOptionalSplitView,
+  useSplitRole,
+} from "../../navigation/splitView.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import {
   type HardwareKeyboardCommand,
   nextEnvironmentId,
@@ -539,8 +545,20 @@ export function HomeScreen() {
   );
 }
 
-function ChatsStartupTrace() {
+/** Home stays mounted under a pushed Thread, behind other tabs, and in a sidebar the split toggle hid. */
+function useChatsVisible(): boolean {
   const focused = useIsFocused();
+  const split = useOptionalSplitView();
+  const hiddenSidebar =
+    useSplitRole() === "sidebar" &&
+    split !== null &&
+    !split.isCollapsed &&
+    split.displayMode === "detailOnly";
+  return focused && !hiddenSidebar;
+}
+
+function ChatsStartupTrace() {
+  const focused = useChatsVisible();
   const threadShellSync = useAtomValueWhileVisible(threadShellSyncAtom, focused);
   // This sibling's effect runs after ChatsContent submits its rows.
   useLayoutEffect(() => {
@@ -563,8 +581,7 @@ function ChatsContent() {
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
-  // Home stays mounted under a pushed Thread and behind other tabs; an expanded sidebar counts as focused.
-  const visible = focused;
+  const visible = useChatsVisible();
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const openSplitThreadKey =
     splitRole === "sidebar" &&
@@ -579,12 +596,10 @@ function ChatsContent() {
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(visible && !searching);
-  const shells = useAtomValueWhileVisible(
-    searching
-      ? environmentThreadShells.liveNavigationThreadShellsAtom
-      : steadyNavigationThreadShellsAtom,
-    visible,
-  );
+  const shellsAtom = searching
+    ? environmentThreadShells.liveNavigationThreadShellsAtom
+    : steadyNavigationThreadShellsAtom;
+  const shells = useAtomValueWhileVisible(shellsAtom, visible);
   const launching = useAtomValueWhileVisible(launchingChatsAtom, visible);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom, visible);
@@ -788,10 +803,31 @@ function ChatsContent() {
     threadListInboxReturns.getSnapshot,
     visible,
   );
+  const inboxEnabled = workingShelfEnabled && !boringSidebarEnabled;
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
+    () => observeInbox(inboxEnabled ? threads : null, inboxVersion),
+    [threads, inboxEnabled, inboxVersion],
   );
+  // Returns are stamped when the tracker sees a thread stop, so a hidden list keeps feeding it.
+  useEffect(() => {
+    if (visible || !inboxEnabled) return;
+    const observe = () =>
+      threadListInboxReturns.observe(
+        withLaunchingThreads(
+          appAtomRegistry.get(shellsAtom),
+          appAtomRegistry.get(launchingChatsAtom),
+        ),
+      );
+    observe();
+    const unsubscribes = [
+      appAtomRegistry.subscribe(shellsAtom, observe),
+      appAtomRegistry.subscribe(launchingChatsAtom, observe),
+      threadListInboxReturns.subscribe(observe),
+    ];
+    return () => {
+      for (const unsubscribe of unsubscribes) unsubscribe();
+    };
+  }, [visible, inboxEnabled, shellsAtom]);
   const {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
