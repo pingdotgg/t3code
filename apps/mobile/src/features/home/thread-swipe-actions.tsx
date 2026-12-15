@@ -101,6 +101,21 @@ interface SwipeActionLayout {
   readonly labelOffset: number;
 }
 
+function compactSwipeActionLayout(
+  circleSize: number,
+  labelLineHeight: number,
+  showLabel: boolean,
+): SwipeActionLayout {
+  return {
+    circleSize,
+    iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
+    showLabel,
+    labelLineHeight,
+    labelMinHeight: 0,
+    labelOffset: 0,
+  };
+}
+
 function resolveSwipeActionLayout(input: {
   readonly compact: boolean;
   readonly rowHeight: number;
@@ -108,15 +123,12 @@ function resolveSwipeActionLayout(input: {
   readonly labelLineHeight: number;
   readonly fontScale: number;
 }): SwipeActionLayout {
-  const effectiveFontScale = Math.min(input.fontScale, ACTION_LABEL_MAX_FONT_SCALE);
-  const scaledLabelHeight = input.labelLineHeight * effectiveFontScale;
-  const fullLabelHeight = Math.max(ACTION_LABEL_MIN_HEIGHT, scaledLabelHeight);
+  const labelScale = Math.min(input.fontScale, ACTION_LABEL_MAX_FONT_SCALE);
+  const labelHeight = input.labelLineHeight * labelScale;
   // The offset shifts the label after centering, so it needs room on both sides.
   const fullStackHeight =
-    ACTION_CIRCLE_SIZE + ACTION_LABEL_OFFSET * 2 + fullLabelHeight + ACTION_VERTICAL_INSET * 2;
-  const isCompact = input.compact || (input.rowHeight > 0 && input.rowHeight < fullStackHeight);
-
-  if (!isCompact) {
+    ACTION_CIRCLE_SIZE + ACTION_LABEL_OFFSET * 2 + Math.max(ACTION_LABEL_MIN_HEIGHT, labelHeight);
+  if (!input.compact && !(input.rowHeight > 0 && input.rowHeight < fullStackHeight)) {
     return {
       circleSize: ACTION_CIRCLE_SIZE,
       iconSize: ACTION_ICON_SIZE,
@@ -126,53 +138,31 @@ function resolveSwipeActionLayout(input: {
       labelOffset: ACTION_LABEL_OFFSET,
     };
   }
-
   if (input.rowHeight <= 0) {
-    return {
-      circleSize: COMPACT_ACTION_CIRCLE_SIZE,
-      iconSize: COMPACT_ACTION_ICON_SIZE,
-      showLabel: true,
-      labelLineHeight: input.labelLineHeight,
-      labelMinHeight: 0,
-      labelOffset: 0,
-    };
+    return compactSwipeActionLayout(COMPACT_ACTION_CIRCLE_SIZE, input.labelLineHeight, true);
   }
 
-  const availableHeight = Math.max(input.rowHeight - ACTION_VERTICAL_INSET * 2, 0);
-  const minRenderedLabelHeight = Math.min(
-    scaledLabelHeight,
-    Math.round(input.labelFontSize * 1.1 * effectiveFontScale),
+  // The action slot clips, so the circle and label must fit the row: tighten the label's leading
+  // down to one line of text, then shrink the circle, then drop the label.
+  const available = Math.max(input.rowHeight - ACTION_VERTICAL_INSET * 2, 0);
+  const minLabelHeight = Math.min(labelHeight, Math.round(input.labelFontSize * 1.1 * labelScale));
+  const fittedLabelHeight = Math.min(
+    labelHeight,
+    Math.max(minLabelHeight, available - COMPACT_ACTION_CIRCLE_SIZE),
   );
-  const renderedLabelHeight = Math.min(
-    scaledLabelHeight,
-    Math.max(minRenderedLabelHeight, availableHeight - COMPACT_ACTION_CIRCLE_SIZE),
-  );
-  const roomForCircle = availableHeight - renderedLabelHeight;
-
-  if (roomForCircle >= MIN_ACTION_CIRCLE_SIZE) {
-    const circleSize = Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(roomForCircle));
-    return {
-      circleSize,
-      iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
-      showLabel: true,
-      labelLineHeight: renderedLabelHeight / effectiveFontScale,
-      labelMinHeight: 0,
-      labelOffset: 0,
-    };
+  const circleRoom = available - fittedLabelHeight;
+  if (circleRoom >= MIN_ACTION_CIRCLE_SIZE) {
+    return compactSwipeActionLayout(
+      Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(circleRoom)),
+      fittedLabelHeight / labelScale,
+      true,
+    );
   }
-
-  const circleSize = Math.min(
-    COMPACT_ACTION_CIRCLE_SIZE,
-    Math.max(MIN_ACTION_CIRCLE_SIZE, Math.floor(availableHeight)),
+  return compactSwipeActionLayout(
+    Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(available)),
+    input.labelLineHeight,
+    false,
   );
-  return {
-    circleSize,
-    iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
-    showLabel: false,
-    labelLineHeight: input.labelLineHeight,
-    labelMinHeight: 0,
-    labelOffset: 0,
-  };
 }
 
 function resolveSecondaryAction(input: {
@@ -343,8 +333,6 @@ interface ThreadSwipeableProps {
   readonly children: (close: () => void) => ReactNode;
   readonly compactActions?: boolean;
   readonly containerStyle?: StyleProp<ViewStyle>;
-  /** Rendered below the swipeable so row dividers stay anchored while content slides. */
-  readonly divider?: ReactNode;
   readonly enabled?: boolean;
   readonly enableTrackpadSwipe?: boolean;
   /** Omitted uses Delete only with the built-in Delete secondary action; otherwise it uses primary. */
@@ -584,21 +572,17 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   // A shared value write from JS schedules UI work even when the dimension is unchanged.
   const lastLayout = useRef({ height: 0, width: props.fullSwipeWidth });
-  const lastSwipeableHeight = useRef(0);
   const onRowLayout = useCallback(
     ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
-      if (layout.height !== lastLayout.current.height) rowHeight.set(layout.height);
+      if (layout.height !== lastLayout.current.height) {
+        rowHeight.set(layout.height);
+        setMeasuredRowHeight(layout.height);
+      }
       if (layout.width !== lastLayout.current.width) rowWidth.set(layout.width);
       lastLayout.current = layout;
     },
     [rowHeight, rowWidth],
   );
-  const onSwipeableLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
-    if (layout.height !== lastSwipeableHeight.current) {
-      lastSwipeableHeight.current = layout.height;
-      setMeasuredRowHeight(layout.height);
-    }
-  }, []);
   const actionLayout = resolveSwipeActionLayout({
     compact: props.compactActions === true,
     rowHeight: measuredRowHeight,
@@ -658,40 +642,35 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     <View style={collapsedInList ? COLLAPSED_ROW_STYLE : undefined}>
       <Animated.View style={dismissStyle}>
         <View onLayout={onRowLayout}>
-          <View style={swipeableContainerStyle}>
-            <View onLayout={onSwipeableLayout}>
-              <ReanimatedSwipeable
-                ref={swipeableRef}
-                animationOptions={THREAD_SWIPE_SPRING}
-                childrenContainerStyle={childrenContainerStyle}
-                containerStyle={childrenContainerStyle}
-                dragOffsetFromRight={-8}
-                enabled={gateEnabled && !isDismissing && props.enabled !== false}
-                enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
-                // Reject vertical pans via patched RNGH failOffsetY; simultaneous trackpad scrolls otherwise open rows on horizontal drift.
-                failOffsetY={FAIL_OFFSET_Y}
-                friction={1}
-                onSwipeableClose={handleSwipeableClose}
-                onSwipeableRelease={handleRelease}
-                onSwipeableOpenStartDrag={handleWillOpen}
-                onSwipeableWillOpen={handleWillOpen}
-                overshootFriction={1}
-                overshootRight={fullSwipeAction !== "none"}
-                renderRightActions={renderRightActions}
-                rightThreshold={actionsWidth * 0.42}
-                // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
-                // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
-                simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
-              >
-                {
-                  /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
-                  props.children(close)
-                  /* oxlint-enable react/refs */
-                }
-              </ReanimatedSwipeable>
-            </View>
-            {props.divider}
-          </View>
+          <ReanimatedSwipeable
+            ref={swipeableRef}
+            animationOptions={THREAD_SWIPE_SPRING}
+            childrenContainerStyle={childrenContainerStyle}
+            containerStyle={swipeableContainerStyle}
+            dragOffsetFromRight={-8}
+            enabled={gateEnabled && !isDismissing && props.enabled !== false}
+            enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
+            // Reject vertical pans via patched RNGH failOffsetY; simultaneous trackpad scrolls otherwise open rows on horizontal drift.
+            failOffsetY={FAIL_OFFSET_Y}
+            friction={1}
+            onSwipeableClose={handleSwipeableClose}
+            onSwipeableRelease={handleRelease}
+            onSwipeableOpenStartDrag={handleWillOpen}
+            onSwipeableWillOpen={handleWillOpen}
+            overshootFriction={1}
+            overshootRight={fullSwipeAction !== "none"}
+            renderRightActions={renderRightActions}
+            rightThreshold={actionsWidth * 0.42}
+            // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
+            // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
+            simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
+          >
+            {
+              /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
+              props.children(close)
+              /* oxlint-enable react/refs */
+            }
+          </ReanimatedSwipeable>
         </View>
       </Animated.View>
     </View>

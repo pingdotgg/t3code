@@ -247,15 +247,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     val count = resolvedActions.size
     if (count == 0) return
     val visibleWidth = trayRight - trayLeft
-    val verticalInset = 2f * density
-    val availableHeight = (trayHeight - verticalInset * 2f).coerceAtLeast(0f)
-    val labelHeight = 14f * density
-    val showLabel = !compact && availableHeight >= 36f * density + labelHeight
-    val maxCircle = (if (compact) 28f else 36f) * density
-    val minCircle = 22f * density
-    val circleRoom = if (showLabel) availableHeight - labelHeight else availableHeight
-    val circleDiameter = circleRoom.coerceIn(minCircle.coerceAtMost(availableHeight), maxCircle)
+    // The tray clips to the row, so a short row gets a smaller circle instead of a cut-off one.
+    val circleDiameter = min((if (compact) 30f else 38f) * density, trayHeight)
     val radius = circleDiameter / 2f
+    val showLabel = !compact && trayHeight >= 56f * density
 
     canvas.save()
     canvas.clipRect(trayLeft, 0f, trayRight, trayHeight)
@@ -269,22 +264,20 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       } else {
         trayRight - (count - index - 0.5f) * slotW
       }
-      val stackHeight = circleDiameter + (if (showLabel) labelHeight else 0f)
-      val circleTop = max(verticalInset, (trayHeight - stackHeight) / 2f)
-      val cy = circleTop + radius
+      val cy = if (showLabel) trayHeight / 2f - 8f * density else trayHeight / 2f
 
       circlePaint.color = parseSwipeCssColor(action.fill) ?: 0xFF3F3F46.toInt()
       canvas.drawCircle(cx, cy, radius, circlePaint)
 
       glyphPaint.color = parseSwipeCssColor(action.iconColor) ?: Color.WHITE
-      glyphPaint.textSize = circleDiameter * (if (compact) 13f / 28f else 15f / 36f)
+      glyphPaint.textSize = (if (compact) 13f else 15f) * density
       val glyph = symbolGlyph(action.systemImage, action.title)
       val glyphBaseline = cy - (glyphPaint.descent() + glyphPaint.ascent()) / 2f
       canvas.drawText(glyph, cx, glyphBaseline, glyphPaint)
 
       if (showLabel && action.title.isNotEmpty()) {
         labelPaint.color = labelTextColor
-        val labelY = circleTop + circleDiameter + 12f * density
+        val labelY = cy + radius + 13f * density
         canvas.drawText(action.title, cx, labelY, labelPaint)
       }
     }

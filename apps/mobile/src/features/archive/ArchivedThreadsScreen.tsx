@@ -198,7 +198,9 @@ function ArchivedThreadRow(props: {
     Boolean(part),
   );
   const rowContent = (
-    <View className="flex-row items-center gap-3 bg-grouped-card px-4 py-3">
+    <View
+      className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
+    >
       <View className="h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-subtle">
         <SymbolView
           name="archivebox.fill"
@@ -239,7 +241,6 @@ function ArchivedThreadRow(props: {
       </View>
     </View>
   );
-  const divider = props.isLast ? null : <View className="h-px bg-separator" />;
   const containerStyle = {
     borderTopLeftRadius: props.isFirst ? 20 : 0,
     borderTopRightRadius: props.isFirst ? 20 : 0,
@@ -247,13 +248,7 @@ function ArchivedThreadRow(props: {
     borderBottomRightRadius: props.isLast ? 20 : 0,
     overflow: "hidden" as const,
   };
-  if (!canOperateThread)
-    return (
-      <View style={containerStyle}>
-        {rowContent}
-        {divider}
-      </View>
-    );
+  if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
 
   return (
     <ThreadSwipeable
@@ -261,7 +256,6 @@ function ArchivedThreadRow(props: {
       threadKey={`${props.thread.environmentId}:${props.thread.id}`}
       backgroundColor={cardColor}
       containerStyle={containerStyle}
-      divider={divider}
       fullSwipeWidth={windowWidth - 32}
       onDelete={props.onDelete}
       onSwipeableClose={props.onSwipeableClose}
