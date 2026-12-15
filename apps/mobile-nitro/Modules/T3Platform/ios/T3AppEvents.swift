@@ -127,7 +127,9 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   /// Hands an App Intent to JS as `{ id, request }` and waits for `resolveIntent(id, reply)`.
   public func dispatchIntent(_ requestJSON: String) async throws -> String {
     let id = UUID().uuidString
-    let envelope = "{\"id\":\"\(id)\",\"request\":\(requestJSON)}"
+    // JS skips mutations past this, since the caller has given up by then and may retry.
+    let expiresAt = Int((Date().timeIntervalSince1970 + 25) * 1000)
+    let envelope = "{\"id\":\"\(id)\",\"expiresAt\":\(expiresAt),\"request\":\(requestJSON)}"
     let timeout = Task {
       try await Task.sleep(for: .seconds(25))
       self.finishIntent(id, .failure(IntentTimeout()))

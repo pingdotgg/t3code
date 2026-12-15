@@ -27,17 +27,10 @@ nonisolated struct ThreadEntity: AppEntity {
 nonisolated struct ThreadEntityQuery: EntityStringQuery {
   private func all() -> [ThreadEntity] { T3IntentCatalog.load().threads.map(ThreadEntity.init) }
 
-  /// The catalog holds only recent threads; a saved shortcut's older thread still resolves, and
-  /// the app reports it if it no longer exists.
   func entities(for identifiers: [ThreadEntity.ID]) async throws -> [ThreadEntity] {
-    let known = Dictionary(all().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    return identifiers.compactMap { id in
-      if let entity = known[id] { return entity }
-      let parts = id.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
-      guard parts.count == 2 else { return nil }
-      return ThreadEntity(
-        T3IntentCatalog.Thread(
-          environmentId: parts[0], threadId: parts[1], title: "Thread", environmentLabel: ""))
+    T3EntityID.resolve(identifiers, known: all()) {
+      ThreadEntity(
+        T3IntentCatalog.Thread(environmentId: $0, threadId: $1, title: "Thread", environmentLabel: ""))
     }
   }
 
@@ -78,7 +71,10 @@ nonisolated struct ProjectEntityQuery: EntityStringQuery {
   private func all() -> [ProjectEntity] { T3IntentCatalog.load().projects.map(ProjectEntity.init) }
 
   func entities(for identifiers: [ProjectEntity.ID]) async throws -> [ProjectEntity] {
-    all().filter { identifiers.contains($0.id) }
+    T3EntityID.resolve(identifiers, known: all()) {
+      ProjectEntity(
+        T3IntentCatalog.Project(environmentId: $0, projectId: $1, title: "Project", environmentLabel: ""))
+    }
   }
 
   func entities(matching string: String) async throws -> [ProjectEntity] {
@@ -117,7 +113,10 @@ nonisolated struct ScheduledTaskEntityQuery: EntityStringQuery {
   }
 
   func entities(for identifiers: [ScheduledTaskEntity.ID]) async throws -> [ScheduledTaskEntity] {
-    all().filter { identifiers.contains($0.id) }
+    T3EntityID.resolve(identifiers, known: all()) {
+      ScheduledTaskEntity(
+        T3IntentCatalog.ScheduledTask(environmentId: $0, taskId: $1, title: "Scheduled task", environmentLabel: ""))
+    }
   }
 
   func entities(matching string: String) async throws -> [ScheduledTaskEntity] {

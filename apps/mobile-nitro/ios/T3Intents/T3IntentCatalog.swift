@@ -55,6 +55,25 @@ nonisolated enum T3EntityID {
   static func make(_ environmentId: String, _ recordId: String) -> String {
     "\(environmentId)\u{1F}\(recordId)"
   }
+
+  static func split(_ id: String) -> (environmentId: String, recordId: String)? {
+    let parts = id.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
+    return parts.count == 2 ? (parts[0], parts[1]) : nil
+  }
+
+  /// Saved shortcuts keep ids the catalog may no longer list (an older thread, or an environment
+  /// that is offline); they still resolve, and the app reports a record that is gone.
+  static func resolve<Entity: Identifiable>(
+    _ identifiers: [String],
+    known: [Entity],
+    fallback: (String, String) -> Entity
+  ) -> [Entity] where Entity.ID == String {
+    let byId = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return identifiers.compactMap { id in
+      if let entity = byId[id] { return entity }
+      return split(id).map { fallback($0.environmentId, $0.recordId) }
+    }
+  }
 }
 
 nonisolated func t3Matches(_ query: String, _ fields: String?...) -> Bool {

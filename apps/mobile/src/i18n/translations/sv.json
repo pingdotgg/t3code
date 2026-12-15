@@ -14233,5 +14233,6 @@
   "bde35a67a94a3e42": ["Chatt sparad i ", ["project"], ". Den startar när miljön ansluter."],
   "6310de4b0aa9e385": ["Chatt startad i ", ["project"], "."],
   "af14d98ea14638ce": ["Startade ", ["title"], "."],
-  "96443cf98fb8d972": "T3 Code kunde inte göra det."
+  "96443cf98fb8d972": "T3 Code kunde inte göra det.",
+  "d1ff4e050cceab22": "Det tog för lång tid, så T3 Code gjorde det inte. Försök igen."
 }

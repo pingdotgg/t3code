@@ -14380,5 +14380,6 @@
   ],
   "6310de4b0aa9e385": ["Chat iniciado en ", ["project"], "."],
   "af14d98ea14638ce": ["Se inició ", ["title"], "."],
-  "96443cf98fb8d972": "T3 Code no pudo hacerlo."
+  "96443cf98fb8d972": "T3 Code no pudo hacerlo.",
+  "d1ff4e050cceab22": "Tardó demasiado, así que T3 Code no lo hizo. Inténtalo de nuevo."
 }

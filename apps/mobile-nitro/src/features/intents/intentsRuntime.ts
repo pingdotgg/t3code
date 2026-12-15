@@ -14,6 +14,7 @@ import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -72,7 +73,13 @@ const IntentRequest = Schema.Union([
 ]);
 type IntentRequest = typeof IntentRequest.Type;
 const decodeEnvelope = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ id: Schema.String, request: IntentRequest })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.String,
+      expiresAt: Schema.optionalKey(Schema.Finite),
+      request: IntentRequest,
+    }),
+  ),
 );
 
 interface Reply {
@@ -101,7 +108,15 @@ function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
-async function perform(request: IntentRequest): Promise<Reply> {
+// Waiting on a thread or project can outlast the system's patience; a late mutation would run
+// after Siri or Shortcuts reported failure, and a retry would run it twice.
+const expiredReply = (): Reply => ({
+  ok: false,
+  message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
+});
+
+async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
+  const expired = () => expiresAt !== undefined && Date.now() >= expiresAt;
   switch (request.action) {
     case "openThread": {
       openAppLink({ kind: "thread", ...request });
@@ -116,6 +131,7 @@ async function perform(request: IntentRequest): Promise<Reply> {
           message: m(msg("That thread didn't load. Check that its environment is connected.")),
         };
       }
+      if (expired()) return expiredReply();
       const outcome = await sendMessage({
         ...ref,
         text: request.text,
@@ -137,6 +153,18 @@ async function perform(request: IntentRequest): Promise<Reply> {
           message: m(msg("That project didn't load. Check that its environment is connected.")),
         };
       }
+      // The composer reads the project's refs first; without them a non-Git project could get
+      // its default worktree mode.
+      const refs = await waitForValue(
+        Atom.map(
+          vcsEnvironment.listRefs({
+            environmentId: request.environmentId,
+            input: { cwd: project.workspaceRoot, limit: 100 },
+          }),
+          (result) => (AsyncResult.isSuccess(result) ? result.value : null),
+        ),
+      );
+      if (expired()) return expiredReply();
       const threadId = ThreadId.make(randomUUID());
       const started = await startNewChat({
         draft: {
@@ -150,8 +178,9 @@ async function perform(request: IntentRequest): Promise<Reply> {
         },
         text: request.text,
         attachments: [],
-        currentBranch: null,
-        isGitRepo: null,
+        currentBranch:
+          refs?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
+        isGitRepo: refs?.isRepo ?? null,
         tracksGitRepositories: false,
       });
       if (started.failure !== null) return { ok: false, message: started.failure };
@@ -166,6 +195,7 @@ async function perform(request: IntentRequest): Promise<Reply> {
       };
     }
     case "runScheduledTask": {
+      if (expired()) return expiredReply();
       const outcome = await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
         environmentId: request.environmentId,
         input: { id: request.taskId },
@@ -185,8 +215,8 @@ export function installAppIntents(): () => void {
   platform.setIntentListener((envelopeJson) => {
     const envelope = decodeEnvelope(envelopeJson);
     if (envelope._tag === "None") return;
-    const { id, request } = envelope.value;
-    void perform(request)
+    const { id, expiresAt, request } = envelope.value;
+    void perform(request, expiresAt)
       .catch(() => ({ ok: false, message: m(msg("T3 Code couldn't do that.")) }))
       .then((reply) => platform.resolveIntent(id, JSON.stringify(reply)));
   });
