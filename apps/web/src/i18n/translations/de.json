@@ -10250,6 +10250,9 @@
     " Tokens"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "4e3942af3dfcf2dc": "Minikarte mit Systemaudio synchronisieren",
+  "73b77a70fe8f8de2": "Die sichtbare Minikarte reagiert automatisch auf alle Töne dieses Geräts, einschließlich Anrufen und Hinweisen. Zum Start ist Bildschirmzugriff erforderlich. Die Videoaufnahme stoppt sofort. Audio bleibt auf diesem Gerät und wird nie gespeichert.",
+  "823d3d690f50920d": "Die Synchronisierung mit Systemaudio konnte nicht gestartet werden. Überprüfe die Zugriffsrechte für Bildschirm und Systemaudio.",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
@@ -15476,6 +15479,7 @@
   "7b11edc242a29002": "Im Review",
   "5fdab46eb9ca236f": "Verfasst",
   "bfe64d19a9ab2aa8": "Merge-Bereitschaft",
+  "414c9ade40857df8": "Nummer",
   "b6edb2d330721604": "Wartet auf mich",
   "331f9006b4859f9c": "Neueste angezeigt",
   "982b7558f3bba684": "Älteste angezeigt",
@@ -16331,6 +16335,8 @@
   "e2965944edd98775": "t3 konnte nicht installiert werden",
   "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
   "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
+  "387dc67a060fa251": "t3 konnte nicht in WSL installiert werden",
+  "5789c3ca7c5f2e02": "t3 konnte nicht aus WSL entfernt werden",
   "c194e14b8355cfd1": [
     "Ein anderes t3 unter ",
     ["path"],
@@ -16357,6 +16363,28 @@
   ],
   "9fcba6ab75be131d": "Entfernen",
   "5a7141d30e272792": "Installieren",
+  "5b3a1a2379f33076": "t3-Befehl in WSL",
+  "58bbc5e3c9609313": [
+    "Der t3-Befehl in ",
+    ["distro"],
+    " konnte nicht überprüft werden. Prüfe, ob die Distribution verfügbar ist."
+  ],
+  "26887035d5ccdcac": [
+    "Installiert unter ",
+    ["path"],
+    " in ",
+    ["distro"],
+    ". Stelle sicher, dass ~/.local/bin im PATH deiner Shell enthalten ist."
+  ],
+  "ecefbefe03a34da4": [
+    "Installiert unter ",
+    ["path"],
+    " in ",
+    ["distro"],
+    ". Stelle sicher, dass ~/.local/bin im PATH deiner Shell enthalten ist. Aktiviere das WSL-Backend, um Projekte zu öffnen."
+  ],
+  "a429142be6044a9e": "Aktiviere das WSL-Backend unter Freigabe & Zugriff, bevor du den WSL-Befehl installierst.",
+  "3d39817e663a38aa": "Führe t3 app in WSL aus, um das aktuelle Linux-Projekt in der Windows-Desktop-App zu öffnen.",
   "73076e4b1abe7154": "OpenRouter-Modell",
   "3dd684fce2f7fd48": "Transkriptionsmodelle durchsuchen",
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
@@ -23693,28 +23721,85 @@
       }
     ]
   ],
-  "387dc67a060fa251": "t3 konnte nicht in WSL installiert werden",
-  "5789c3ca7c5f2e02": "t3 konnte nicht aus WSL entfernt werden",
-  "5b3a1a2379f33076": "t3-Befehl in WSL",
-  "58bbc5e3c9609313": [
-    "Der t3-Befehl in ",
-    ["distro"],
-    " konnte nicht überprüft werden. Prüfe, ob die Distribution verfügbar ist."
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"]
+      }
+    ]
   ],
-  "a429142be6044a9e": "Aktiviere das WSL-Backend unter Freigabe & Zugriff, bevor du den WSL-Befehl installierst.",
-  "26887035d5ccdcac": [
-    "Installiert unter ",
-    ["path"],
-    " in ",
-    ["distro"],
-    ". Stelle sicher, dass ~/.local/bin im PATH deiner Shell enthalten ist."
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"]
+      }
+    ]
   ],
-  "ecefbefe03a34da4": [
-    "Installiert unter ",
-    ["path"],
-    " in ",
-    ["distro"],
-    ". Stelle sicher, dass ~/.local/bin im PATH deiner Shell enthalten ist. Aktiviere das WSL-Backend, um Projekte zu öffnen."
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]
+      }
+    ]
   ],
-  "3d39817e663a38aa": "Führe t3 app in WSL aus, um das aktuelle Linux-Projekt in der Windows-Desktop-App zu öffnen."
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal gelöscht"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
+  "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
+  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
+  "6bfbb7478e35f0f6": "Wörterbuch",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ]
 }

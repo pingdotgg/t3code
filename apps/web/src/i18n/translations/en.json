@@ -10004,6 +10004,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cut off by a steer",
+  "4e3942af3dfcf2dc": "Sync minimap to system audio",
+  "73b77a70fe8f8de2": "When the minimap is in view, automatically follow all audio on this device, including calls and alerts. Screen access is required to start. Video stops immediately. Audio stays on this device and is never saved.",
+  "823d3d690f50920d": "Could not start system audio sync. Check screen and system audio permissions.",
   "a060187e70ab99ff": "New model",
   "9c02cb24883723b8": "New",
   "6be60e9733a1cef6": "Remove from favorites",
@@ -15223,6 +15226,7 @@
   "7b11edc242a29002": "Reviewing",
   "5fdab46eb9ca236f": "Authored",
   "bfe64d19a9ab2aa8": "Merge readiness",
+  "414c9ade40857df8": "Number",
   "b6edb2d330721604": "Blocked on me",
   "331f9006b4859f9c": "Newest shown",
   "982b7558f3bba684": "Oldest shown",
@@ -16069,6 +16073,8 @@
   "e2965944edd98775": "Could not install t3",
   "53d25c6a8148e181": "Could not remove t3",
   "c5e4d388ae5d901d": "Could not add t3 to PATH",
+  "387dc67a060fa251": "Could not install t3 in WSL",
+  "5789c3ca7c5f2e02": "Could not remove t3 from WSL",
   "c194e14b8355cfd1": [
     "Another t3 at ",
     ["path"],
@@ -16091,6 +16097,28 @@
   ],
   "9fcba6ab75be131d": "Remove",
   "5a7141d30e272792": "Install",
+  "5b3a1a2379f33076": "t3 command in WSL",
+  "58bbc5e3c9609313": [
+    "Could not check the t3 command in ",
+    ["distro"],
+    ". Check that the distro is available."
+  ],
+  "26887035d5ccdcac": [
+    "Installed at ",
+    ["path"],
+    " in ",
+    ["distro"],
+    ". Ensure ~/.local/bin is on your shell PATH."
+  ],
+  "ecefbefe03a34da4": [
+    "Installed at ",
+    ["path"],
+    " in ",
+    ["distro"],
+    ". Ensure ~/.local/bin is on your shell PATH. Enable the WSL backend to open projects."
+  ],
+  "a429142be6044a9e": "Enable the WSL backend in Sharing & access before installing the WSL command.",
+  "3d39817e663a38aa": "Run t3 app from WSL to open the current Linux project in the Windows desktop app.",
   "73076e4b1abe7154": "OpenRouter model",
   "3dd684fce2f7fd48": "Search transcription models",
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
@@ -23326,28 +23354,87 @@
       }
     ]
   ],
-  "387dc67a060fa251": "Could not install t3 in WSL",
-  "5789c3ca7c5f2e02": "Could not remove t3 from WSL",
-  "5b3a1a2379f33076": "t3 command in WSL",
-  "58bbc5e3c9609313": [
-    "Could not check the t3 command in ",
-    ["distro"],
-    ". Check that the distro is available."
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
   ],
-  "a429142be6044a9e": "Enable the WSL backend in Sharing & access before installing the WSL command.",
-  "26887035d5ccdcac": [
-    "Installed at ",
-    ["path"],
-    " in ",
-    ["distro"],
-    ". Ensure ~/.local/bin is on your shell PATH."
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
   ],
-  "ecefbefe03a34da4": [
-    "Installed at ",
-    ["path"],
-    " in ",
-    ["distro"],
-    ". Ensure ~/.local/bin is on your shell PATH. Enable the WSL backend to open projects."
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
   ],
-  "3d39817e663a38aa": "Run t3 app from WSL to open the current Linux project in the Windows desktop app."
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
+  "a0a40e4f3b7652dd": [["label"], " entries"],
+  "6bfbb7478e35f0f6": "dictionary",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ]
 }

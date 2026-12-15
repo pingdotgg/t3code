@@ -10198,6 +10198,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
+  "4e3942af3dfcf2dc": "Sincronizar o minimapa com o áudio do sistema",
+  "73b77a70fe8f8de2": "Quando visível, o minimapa acompanha automaticamente todo o áudio deste dispositivo, incluindo chamadas e alertas. É preciso acessar a tela para iniciar. O vídeo para imediatamente. O áudio fica neste dispositivo e nunca é salvo.",
+  "823d3d690f50920d": "Não foi possível iniciar a sincronização com o áudio do sistema. Verifique as permissões de acesso à tela e ao áudio do sistema.",
   "a060187e70ab99ff": "Novo modelo",
   "9c02cb24883723b8": "Novo",
   "6be60e9733a1cef6": "Remover dos favoritos",
@@ -15453,6 +15456,7 @@
   "7b11edc242a29002": "Revisando",
   "5fdab46eb9ca236f": "De sua autoria",
   "bfe64d19a9ab2aa8": "Pronto para merge",
+  "414c9ade40857df8": "Número",
   "b6edb2d330721604": "Aguardando você",
   "331f9006b4859f9c": "Mais recentes",
   "982b7558f3bba684": "Mais antigos",
@@ -16299,6 +16303,8 @@
   "e2965944edd98775": "Não foi possível instalar o t3",
   "53d25c6a8148e181": "Não foi possível remover o t3",
   "c5e4d388ae5d901d": "Não foi possível adicionar o t3 ao PATH",
+  "387dc67a060fa251": "Não foi possível instalar o t3 no WSL",
+  "5789c3ca7c5f2e02": "Não foi possível remover o t3 do WSL",
   "c194e14b8355cfd1": [
     "Outro t3 em ",
     ["path"],
@@ -16321,6 +16327,28 @@
   ],
   "9fcba6ab75be131d": "Remover",
   "5a7141d30e272792": "Instalar",
+  "5b3a1a2379f33076": "Comando t3 no WSL",
+  "58bbc5e3c9609313": [
+    "Não foi possível verificar o comando t3 em ",
+    ["distro"],
+    ". Verifique se a distribuição está disponível."
+  ],
+  "26887035d5ccdcac": [
+    "Instalado em ",
+    ["path"],
+    " na distribuição ",
+    ["distro"],
+    ". Certifique-se de que ~/.local/bin esteja no PATH do seu shell."
+  ],
+  "ecefbefe03a34da4": [
+    "Instalado em ",
+    ["path"],
+    " na distribuição ",
+    ["distro"],
+    ". Certifique-se de que ~/.local/bin esteja no PATH do seu shell. Ative o backend do WSL para abrir projetos."
+  ],
+  "a429142be6044a9e": "Ative o backend do WSL em Compartilhamento e acesso antes de instalar o comando do WSL.",
+  "3d39817e663a38aa": "Execute t3 app pelo WSL para abrir o projeto Linux atual no aplicativo de desktop do Windows.",
   "73076e4b1abe7154": "Modelo do OpenRouter",
   "3dd684fce2f7fd48": "Pesquisar modelos de transcrição",
   "d6a83a50104ff552": "Não foi possível salvar esta alteração. Verifique sua conexão e tente novamente.",
@@ -23639,28 +23667,85 @@
       }
     ]
   ],
-  "387dc67a060fa251": "Não foi possível instalar o t3 no WSL",
-  "5789c3ca7c5f2e02": "Não foi possível remover o t3 do WSL",
-  "5b3a1a2379f33076": "Comando t3 no WSL",
-  "58bbc5e3c9609313": [
-    "Não foi possível verificar o comando t3 em ",
-    ["distro"],
-    ". Verifique se a distribuição está disponível."
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
   ],
-  "a429142be6044a9e": "Ative o backend do WSL em Compartilhamento e acesso antes de instalar o comando do WSL.",
-  "26887035d5ccdcac": [
-    "Instalado em ",
-    ["path"],
-    " na distribuição ",
-    ["distro"],
-    ". Certifique-se de que ~/.local/bin esteja no PATH do seu shell."
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
   ],
-  "ecefbefe03a34da4": [
-    "Instalado em ",
-    ["path"],
-    " na distribuição ",
-    ["distro"],
-    ". Certifique-se de que ~/.local/bin esteja no PATH do seu shell. Ative o backend do WSL para abrir projetos."
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
   ],
-  "3d39817e663a38aa": "Execute t3 app pelo WSL para abrir o projeto Linux atual no aplicativo de desktop do Windows."
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget da Tela de Início",
+  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
+  "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
+  "6bfbb7478e35f0f6": "dicionário",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ]
 }

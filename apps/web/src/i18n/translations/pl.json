@@ -11169,6 +11169,9 @@
     " tokenów"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
+  "4e3942af3dfcf2dc": "Synchronizuj minimapę z dźwiękiem systemowym",
+  "73b77a70fe8f8de2": "Widoczna minimapa automatycznie reaguje na wszystkie dźwięki urządzenia, w tym rozmowy i powiadomienia. Uruchomienie wymaga dostępu do ekranu. Przechwytywanie obrazu kończy się natychmiast. Dźwięk pozostaje na urządzeniu i nigdy nie jest zapisywany.",
+  "823d3d690f50920d": "Nie udało się rozpocząć synchronizacji z dźwiękiem systemowym. Sprawdź uprawnienia dostępu do ekranu i dźwięku systemowego.",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
   "6be60e9733a1cef6": "Usuń z ulubionych",
@@ -16762,6 +16765,7 @@
   "7b11edc242a29002": "Recenzowanie",
   "5fdab46eb9ca236f": "Autorstwo",
   "bfe64d19a9ab2aa8": "Gotowość do scalenia",
+  "414c9ade40857df8": "Numer",
   "b6edb2d330721604": "Czekające na mnie",
   "331f9006b4859f9c": "Najnowsze",
   "982b7558f3bba684": "Najstarsze",
@@ -17668,6 +17672,8 @@
   "e2965944edd98775": "Nie udało się zainstalować t3",
   "53d25c6a8148e181": "Nie udało się usunąć t3",
   "c5e4d388ae5d901d": "Nie udało się dodać t3 do PATH",
+  "387dc67a060fa251": "Nie udało się zainstalować t3 w WSL",
+  "5789c3ca7c5f2e02": "Nie udało się usunąć t3 z WSL",
   "c194e14b8355cfd1": [
     "Inne t3 w ",
     ["path"],
@@ -17698,6 +17704,28 @@
   ],
   "9fcba6ab75be131d": "Usuń",
   "5a7141d30e272792": "Zainstaluj",
+  "5b3a1a2379f33076": "Polecenie t3 w WSL",
+  "58bbc5e3c9609313": [
+    "Nie można sprawdzić polecenia t3 w ",
+    ["distro"],
+    ". Sprawdź dostępność dystrybucji."
+  ],
+  "26887035d5ccdcac": [
+    "Zainstalowano w ",
+    ["path"],
+    " w ",
+    ["distro"],
+    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki."
+  ],
+  "ecefbefe03a34da4": [
+    "Zainstalowano w ",
+    ["path"],
+    " w ",
+    ["distro"],
+    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki. Włącz backend WSL, aby otwierać projekty."
+  ],
+  "a429142be6044a9e": "Włącz backend WSL w ustawieniach Udostępnianie i dostęp przed instalacją polecenia WSL.",
+  "3d39817e663a38aa": "Uruchom t3 app w WSL, aby otworzyć bieżący projekt Linuksa w aplikacji Windows.",
   "73076e4b1abe7154": "Model OpenRouter",
   "3dd684fce2f7fd48": "Wyszukaj modele transkrypcji",
   "d6a83a50104ff552": "Nie udało się zapisać tej zmiany. Sprawdź połączenie i spróbuj ponownie.",
@@ -25309,28 +25337,97 @@
       }
     ]
   ],
-  "387dc67a060fa251": "Nie udało się zainstalować t3 w WSL",
-  "5789c3ca7c5f2e02": "Nie udało się usunąć t3 z WSL",
-  "5b3a1a2379f33076": "Polecenie t3 w WSL",
-  "58bbc5e3c9609313": [
-    "Nie można sprawdzić polecenia t3 w ",
-    ["distro"],
-    ". Sprawdź dostępność dystrybucji."
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Ustawiono widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
   ],
-  "a429142be6044a9e": "Włącz backend WSL w ustawieniach Udostępnianie i dostęp przed instalacją polecenia WSL.",
-  "26887035d5ccdcac": [
-    "Zainstalowano w ",
-    ["path"],
-    " w ",
-    ["distro"],
-    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki."
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Próbowano ustawić widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
   ],
-  "ecefbefe03a34da4": [
-    "Zainstalowano w ",
-    ["path"],
-    " w ",
-    ["distro"],
-    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki. Włącz backend WSL, aby otwierać projekty."
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "many": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "one": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " raz"],
+        "other": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
   ],
-  "3d39817e663a38aa": "Uruchom t3 app w WSL, aby otworzyć bieżący projekt Linuksa w aplikacji Windows."
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "many": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "one": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " raz"],
+        "other": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Usunięto widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widżet ekranu głównego",
+  "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
+  "a0a40e4f3b7652dd": [["label"], ": wpisy"],
+  "6bfbb7478e35f0f6": "słownik",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ]
 }

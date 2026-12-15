@@ -10228,6 +10228,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
+  "4e3942af3dfcf2dc": "Synchroniser la minicarte avec le son du système",
+  "73b77a70fe8f8de2": "Quand la minicarte est visible, elle suit automatiquement tous les sons de cet appareil, y compris les appels et les alertes. L’accès à l’écran est requis au démarrage. La vidéo s’arrête immédiatement. Le son reste sur cet appareil et n’est jamais enregistré.",
+  "823d3d690f50920d": "Impossible de démarrer la synchronisation avec l’audio du système. Vérifiez les autorisations d’accès à l’écran et à l’audio du système.",
   "a060187e70ab99ff": "Nouveau modèle",
   "9c02cb24883723b8": "Nouveau",
   "6be60e9733a1cef6": "Retirer des favoris",
@@ -15490,6 +15493,7 @@
   "7b11edc242a29002": "En revue",
   "5fdab46eb9ca236f": "Créées par moi",
   "bfe64d19a9ab2aa8": "Prête à fusionner",
+  "414c9ade40857df8": "Numéro",
   "b6edb2d330721604": "Bloquées par moi",
   "331f9006b4859f9c": "Plus récentes affichées",
   "982b7558f3bba684": "Plus anciennes affichées",
@@ -16344,6 +16348,8 @@
   "e2965944edd98775": "Impossible d’installer t3",
   "53d25c6a8148e181": "Impossible de supprimer t3",
   "c5e4d388ae5d901d": "Impossible d’ajouter t3 au PATH",
+  "387dc67a060fa251": "Impossible d'installer t3 dans WSL",
+  "5789c3ca7c5f2e02": "Impossible de supprimer t3 de WSL",
   "c194e14b8355cfd1": [
     "Un autre t3 situé à ",
     ["path"],
@@ -16366,6 +16372,28 @@
   ],
   "9fcba6ab75be131d": "Supprimer",
   "5a7141d30e272792": "Installer",
+  "5b3a1a2379f33076": "Commande t3 dans WSL",
+  "58bbc5e3c9609313": [
+    "Impossible de vérifier la commande t3 dans ",
+    ["distro"],
+    ". Vérifiez que la distribution est disponible."
+  ],
+  "26887035d5ccdcac": [
+    "Installé dans ",
+    ["path"],
+    " sur ",
+    ["distro"],
+    ". Assurez-vous que ~/.local/bin figure dans le PATH de votre shell."
+  ],
+  "ecefbefe03a34da4": [
+    "Installé dans ",
+    ["path"],
+    " sur ",
+    ["distro"],
+    ". Assurez-vous que ~/.local/bin figure dans le PATH de votre shell. Activez le backend WSL pour ouvrir des projets."
+  ],
+  "a429142be6044a9e": "Activez le backend WSL dans Partage et accès avant d'installer la commande WSL.",
+  "3d39817e663a38aa": "Exécutez t3 app depuis WSL pour ouvrir le projet Linux actuel dans l'application de bureau Windows.",
   "73076e4b1abe7154": "Modèle OpenRouter",
   "3dd684fce2f7fd48": "Rechercher des modèles de transcription",
   "d6a83a50104ff552": "Impossible d’enregistrer cette modification. Vérifiez votre connexion et réessayez.",
@@ -23738,28 +23766,85 @@
       }
     ]
   ],
-  "387dc67a060fa251": "Impossible d'installer t3 dans WSL",
-  "5789c3ca7c5f2e02": "Impossible de supprimer t3 de WSL",
-  "5b3a1a2379f33076": "Commande t3 dans WSL",
-  "58bbc5e3c9609313": [
-    "Impossible de vérifier la commande t3 dans ",
-    ["distro"],
-    ". Vérifiez que la distribution est disponible."
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
+      }
+    ]
   ],
-  "a429142be6044a9e": "Activez le backend WSL dans Partage et accès avant d'installer la commande WSL.",
-  "26887035d5ccdcac": [
-    "Installé dans ",
-    ["path"],
-    " sur ",
-    ["distro"],
-    ". Assurez-vous que ~/.local/bin figure dans le PATH de votre shell."
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
   ],
-  "ecefbefe03a34da4": [
-    "Installé dans ",
-    ["path"],
-    " sur ",
-    ["distro"],
-    ". Assurez-vous que ~/.local/bin figure dans le PATH de votre shell. Activez le backend WSL pour ouvrir des projets."
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
+      }
+    ]
   ],
-  "3d39817e663a38aa": "Exécutez t3 app depuis WSL pour ouvrir le projet Linux actuel dans l'application de bureau Windows."
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T3 Code pour téléphone pourra ajouter ce widget.",
+  "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
+  "6bfbb7478e35f0f6": "dictionnaire",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ]
 }

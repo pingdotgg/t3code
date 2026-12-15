@@ -176,6 +176,21 @@
           "file": "suites/graphql-selections/fixtures/struct-interface-count-5.ts"
         }
       ]
+    },
+    {
+      "name": "ui",
+      "baseline": "suites/ui/baseline.ts",
+      "thresholds": "suites/ui/thresholds.json",
+      "fixtures": [
+        {
+          "name": "kit-index",
+          "file": "suites/ui/fixtures/kit-index.ts"
+        },
+        {
+          "name": "context-menu",
+          "file": "suites/ui/fixtures/context-menu.ts"
+        }
+      ]
     }
   ]
 }
