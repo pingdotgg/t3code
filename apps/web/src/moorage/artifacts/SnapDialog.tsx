@@ -27,6 +27,20 @@ import { canTakeFromScreen, takeFromScreen, type Taken } from "./takeFromScreen"
 const pictureIn = (data: DataTransfer | null) =>
   [...(data?.files ?? [])].find((file) => file.type.startsWith("image/"));
 
+/** Null when nothing was chosen; a failure is told in a message. */
+async function takeOrSay() {
+  try {
+    return await takeFromScreen();
+  } catch (error) {
+    toastManager.add({
+      type: "error",
+      title: "The picture was not taken",
+      description: reasonOf(error),
+    });
+    return null;
+  }
+}
+
 function ChoosePicture({
   onChoose,
   onTaken,
@@ -36,20 +50,12 @@ function ChoosePicture({
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [taking, setTaking] = useState(false);
-  const take = async () => {
+  const take = () => {
     setTaking(true);
-    try {
-      const taken = await takeFromScreen();
-      if (taken) onTaken(taken);
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "The picture was not taken",
-        description: reasonOf(error),
-      });
-    } finally {
+    void takeOrSay().then((taken) => {
       setTaking(false);
-    }
+      if (taken) onTaken(taken);
+    });
   };
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-12 text-center">
@@ -61,7 +67,7 @@ function ChoosePicture({
       </p>
       <div className="flex flex-wrap justify-center gap-2">
         {canTakeFromScreen ? (
-          <Button size="sm" variant="outline" disabled={taking} onClick={() => void take()}>
+          <Button size="sm" variant="outline" disabled={taking} onClick={take}>
             <MonitorIcon />
             Take a screen, window or tab
           </Button>
