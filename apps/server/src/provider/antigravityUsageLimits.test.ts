@@ -94,7 +94,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return { ...usage, profileDirectory };
+  return { ...usage, profileDirectory, executablePath };
 });
 
 // The fake agy is a POSIX shell script.
@@ -255,6 +255,28 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("includes resolved executable path and version in outdated-runtime warning", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({ version: "1.5.10", script: "exit 9" });
+        const limits = yield* usage.probe;
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable?.reason).toBe("unsupported");
+        expect(limits.unavailable?.message).toContain("1.5.22");
+        expect(limits.unavailable?.message).toContain(usage.executablePath);
+        expect(limits.unavailable?.message).toContain("1.5.10");
+
+        const unversioned = yield* probeWith({
+          version: null,
+          script: `echo 'Error: unexpected argument "usage".' >&2; exit 1`,
+        });
+        const unversionedLimits = yield* unversioned.probe;
+        expect(unversionedLimits.unavailable?.reason).toBe("unsupported");
+        expect(unversionedLimits.unavailable?.message).toContain("1.5.22");
+        expect(unversionedLimits.unavailable?.message).toContain(unversioned.executablePath);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "a runtime older than 1.5.22",
@@ -290,6 +312,28 @@ describe("Antigravity usage limits", () => {
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("includes resolved executable path and version in outdated-runtime warning", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({ version: "1.5.10", script: "exit 9" });
+        const limits = yield* usage.probe;
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable?.reason).toBe("unsupported");
+        expect(limits.unavailable?.message).toContain("1.5.22");
+        expect(limits.unavailable?.message).toContain(usage.executablePath);
+        expect(limits.unavailable?.message).toContain("1.5.10");
+
+        const unversioned = yield* probeWith({
+          version: null,
+          script: `echo 'Error: unexpected argument "usage".' >&2; exit 1`,
+        });
+        const unversionedLimits = yield* unversioned.probe;
+        expect(unversionedLimits.unavailable?.reason).toBe("unsupported");
+        expect(unversionedLimits.unavailable?.message).toContain("1.5.22");
+        expect(unversionedLimits.unavailable?.message).toContain(unversioned.executablePath);
       }).pipe(Effect.scoped),
     );
 

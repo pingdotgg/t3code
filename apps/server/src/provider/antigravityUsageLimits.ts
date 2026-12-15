@@ -38,6 +38,13 @@ const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const PROBE_TIMEOUT_MS = 30_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
+const formatUpdateMessage = (executable: {
+  readonly executablePath: string;
+  readonly version: string | null;
+}) =>
+  executable.version !== null
+    ? `${UPDATE_MESSAGE} (Using ${executable.executablePath}, version ${executable.version}.)`
+    : `${UPDATE_MESSAGE} (Using ${executable.executablePath}.)`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
 
@@ -215,7 +222,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
-        message: UPDATE_MESSAGE,
+        message: formatUpdateMessage(executable),
       });
     }
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
@@ -294,7 +301,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
-        message: UPDATE_MESSAGE,
+        message: formatUpdateMessage(executable),
       });
     }
     return yield* Effect.logWarning("Antigravity usage read failed.", {
