@@ -2,7 +2,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { useDebouncedValue } from "~/state/queries";
 import { useArtifactList, useKeepsArtifacts } from "../data";
-import { labelOf } from "../kinds";
+import { isSendable, labelOf } from "../kinds";
 
 const IN_MENU = 6;
 const SEARCH_DELAY = 200;
@@ -26,12 +26,15 @@ export function useArtifactMenuItems(
   const found = new Map(
     [...own.artifacts, ...all.artifacts].map((artifact) => [artifact.number, artifact]),
   );
-  return [...found.values()].slice(0, IN_MENU).map((artifact) => ({
-    id: `artifact:${artifact.number}`,
-    type: "artifact" as const,
-    environmentId,
-    artifact,
-    label: artifact.title,
-    description: `${labelOf(artifact)} ${artifact.number}`,
-  }));
+  return [...found.values()]
+    .filter(isSendable)
+    .slice(0, IN_MENU)
+    .map((artifact) => ({
+      id: `artifact:${artifact.number}`,
+      type: "artifact" as const,
+      environmentId,
+      artifact,
+      label: artifact.title,
+      description: `${labelOf(artifact)} ${artifact.number}`,
+    }));
 }

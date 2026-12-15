@@ -9,7 +9,7 @@ import { toastManager } from "~/components/ui/toast";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { moorageSurface } from "../../panel/surface";
 import { lastScopeSlug } from "../../products/store";
-import type { Artifact } from "../kinds";
+import { isSendable, type Artifact } from "../kinds";
 import { picturesAround } from "../picturesAround";
 import { serverInAddress } from "../server";
 import { dragText } from "./artifactFiles";
@@ -54,10 +54,16 @@ export async function openPicture(
 }
 
 /** Lets an artifact be dropped on the message box, the way a file from the tree is. */
-export const dragArtifact = (environmentId: EnvironmentId, { number }: Artifact) => ({
-  draggable: true,
-  onDragStart: (event: DragEvent) => {
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, dragText({ environmentId, number }));
-  },
-});
+export const dragArtifact = (environmentId: EnvironmentId, artifact: Artifact) =>
+  isSendable(artifact)
+    ? {
+        draggable: true,
+        onDragStart: (event: DragEvent) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData(
+            COMPOSER_MENTION_DRAG_TYPE,
+            dragText({ environmentId, number: artifact.number }),
+          );
+        },
+      }
+    : {};

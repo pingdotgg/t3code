@@ -1,7 +1,13 @@
 import type { ChatAttachment, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
+import {
+  classifyMarkdownImageSource,
+  extractInlineCodeSpans,
+  extractMarkdownLinkHrefs,
+  inlineCodeFilePathCandidate,
+  resolveMarkdownFileLink,
+} from "@t3tools/shared/markdownLinks";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { isNetworkPath } from "@t3tools/shared/path";
 import {
@@ -13,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 
 import { parseAttachmentFileExtension } from "../../attachmentStore.ts";
 import { artifactKindOfFile, cutTitle } from "./artifactKind.ts";
+import { SITE_ENTRY } from "./artifactSite.ts";
 import { type ArtifactSource, attachmentKey, screenshotKey } from "./ArtifactSource.ts";
 
 type MadeFile = Pick<
@@ -65,6 +72,50 @@ export function pictureText(item: OrchestrationV2TurnItem): string | null {
 }
 
 const fileNameOf = (path: string) => path.split(/[\\/]/).at(-1) ?? "";
+
+/** An agent's finished reply that names an `index.html`, the way a website is pointed to. */
+export function siteText(item: OrchestrationV2TurnItem): string | null {
+  const text =
+    item.type === "assistant_message" && !item.streaming
+      ? item.text
+      : item.type === "dynamic_tool" && item.status === "completed"
+        ? sentMessageFromToolItem(item)
+        : undefined;
+  return text !== undefined && /index\.html?/i.test(text) ? text : null;
+}
+
+/**
+ * The websites a reply links to: each link or file path to an `index.html` in the thread's
+ * workspace names the folder it stands in. The folder is read, and checked, when it is kept.
+ */
+export function sitesInText(
+  text: string,
+  item: Pick<OrchestrationV2TurnItem, "id">,
+  workspaceRoot: string,
+): Array<MadeFile> {
+  const named = [
+    ...extractMarkdownLinkHrefs(text),
+    ...extractInlineCodeSpans(text).flatMap((code) => inlineCodeFilePathCandidate(code) ?? []),
+  ];
+  const folders = new Set(
+    named.flatMap((link) => {
+      const path = resolveMarkdownFileLink(link, workspaceRoot)?.position.path;
+      const fileName = path === undefined ? "" : fileNameOf(path);
+      return path === undefined || !SITE_ENTRY.test(fileName) || isNetworkPath(path)
+        ? []
+        : [path.slice(0, -fileName.length - 1)];
+    }),
+  );
+  return [...folders].map((folder) => ({
+    key: `site:${item.id}:${folder}`,
+    file: { type: "site", folder, workspaceRoot },
+    kind: "website",
+    title: cutTitle(fileNameOf(folder), "Website"),
+    fileName: "index.html",
+    mimeType: "text/html",
+    madeBy: "agent",
+  }));
+}
 
 /** The files of this computer that a reply shows. A picture from the web is only a link. */
 export function picturesInText(
