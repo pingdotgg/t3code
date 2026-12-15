@@ -93,6 +93,19 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it("hides bot supervision lane threads", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: {
+          ...v2Thread({ status: "running" }),
+          id: "bot:lane:thread-2" as ThreadId,
+        },
+      }),
+    ).toBeNull();
+  });
+
   it("lets a side chat's wait on the user reach its parent, but not its own cards", () => {
     const sideChat = (overrides: Parameters<typeof v2Thread>[0]) =>
       subagentUserWait({

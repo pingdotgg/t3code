@@ -878,6 +878,7 @@ export const WS_METHODS = {
   botWatchdogAction: "bot.watchdog.action",
   botLaneRead: "bot.lane.read",
   botRouterGetOverview: "bot.router.getOverview",
+  botRouterSubscribeRefreshes: "bot.router.subscribeRefreshes",
   botLaneEnsure: "bot.lane.ensure",
   botRouterDismissInboxItem: "bot.router.dismissInboxItem",
   botRouterDismissInboxItems: "bot.router.dismissInboxItems",
@@ -1657,6 +1658,13 @@ const WsBotRouterGetOverviewRpc = Rpc.make(WS_METHODS.botRouterGetOverview, {
   payload: Schema.Struct({}),
   success: BotRouterOverviewSnapshot,
   error: EnvironmentAuthorizationError,
+});
+
+const WsBotRouterSubscribeRefreshesRpc = Rpc.make(WS_METHODS.botRouterSubscribeRefreshes, {
+  payload: Schema.Struct({}),
+  success: NonNegativeInt,
+  error: EnvironmentAuthorizationError,
+  stream: true,
 });
 
 const WsBotLaneEnsureRpc = Rpc.make(WS_METHODS.botLaneEnsure, {
@@ -3488,6 +3496,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotWatchdogActionRpc,
   WsBotLaneReadRpc,
   WsBotRouterGetOverviewRpc,
+  WsBotRouterSubscribeRefreshesRpc,
   WsBotLaneEnsureRpc,
   WsBotRouterDismissInboxItemRpc,
   WsBotRouterDismissInboxItemsRpc,

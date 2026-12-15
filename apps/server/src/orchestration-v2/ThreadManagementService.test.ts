@@ -13,7 +13,9 @@ import {
   ProviderDriverKind,
   ProviderSessionId,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -32,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { derive as deriveIds } from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -325,6 +328,129 @@ it.effect.each([
     expect(dispatched).toEqual(steers ? ["message.dispatch"] : []);
   }).pipe(Effect.provide(layerTest));
 });
+
+it.effect.each([
+  {
+    label: "an idle thread starting a notification run",
+    mode: "queue" as const,
+    runStatus: "starting" as const,
+    steered: false,
+    expected: "started" as const,
+  },
+  {
+    label: "an idle thread preparing a notification run",
+    mode: "queue" as const,
+    runStatus: "preparing" as const,
+    steered: false,
+    expected: "started" as const,
+  },
+  {
+    label: "a notification steered into a running turn",
+    mode: "steer" as const,
+    runStatus: "running" as const,
+    steered: true,
+    expected: "steered" as const,
+  },
+])(
+  "sendToThread recognizes the derived notification turn item for $label",
+  ({ mode, runStatus, steered, expected }) => {
+    const projectId = ProjectId.make("project:thread-management:notification-item");
+    const threadId = ThreadId.make("thread:thread-management:notification-item");
+    const messageId = MessageId.make("message:thread-management:notification-item");
+    const runId = RunId.make("run:thread-management:notification-item");
+    const itemId = deriveIds.userTurnItem({ messageId });
+    const now = DateTime.makeUnsafe("2026-10-11T00:00:00.000Z");
+    const run = {
+      id: runId,
+      ordinal: 1,
+      status: runStatus,
+      activeAttemptId: steered ? "attempt:thread-management:notification-item" : null,
+      userMessageId: steered ? MessageId.make("message:original") : messageId,
+      startedAt: steered ? now : null,
+      completedAt: null,
+    } as unknown as OrchestrationV2Run;
+    const message = {
+      id: messageId,
+      role: "user",
+      runId,
+      text: "Run completed",
+      notification: { source: { kind: "monitor" }, outcome: "completed", summary: "Run completed" },
+      createdAt: now,
+      updatedAt: now,
+    } as unknown as OrchestrationV2ConversationMessage;
+    const notificationItem = {
+      id: itemId,
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: now,
+      type: "notification",
+      source: { kind: "monitor" },
+      outcome: "completed",
+      summary: "Run completed",
+    } as unknown as OrchestrationV2TurnItem;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: (_id, fields, filter) =>
+            Effect.succeed({
+              thread: {
+                id: threadId,
+                projectId,
+                deletedAt: null,
+                archivedAt: null,
+                worktreePath: null,
+                branch: null,
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+              },
+              runs: steered || filter?.firstUserMessageItemForMessageId !== undefined ? [run] : [],
+              messages: filter?.messageIds === undefined ? [] : [message],
+              providerTurns: steered
+                ? [{ runAttemptId: run.activeAttemptId, status: "running" }]
+                : [],
+              turnItems:
+                filter?.firstUserMessageItemForMessageId === undefined ? [] : [notificationItem],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] } as never),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const result = yield* threads.sendToThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make("command:thread-management:notification-item"),
+        messageId,
+        text: "Run completed",
+        attachments: [],
+        notification: {
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Run completed",
+        },
+        mode,
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      expect(result.delivery).toBe(expected);
+      expect(result.turnItem?.type).toBe("notification");
+      expect(result.turnItem?.id).toBe(itemId);
+    }).pipe(Effect.provide(layerTest));
+  },
+);
 
 it.effect("waitForThread follows a restart continuation instead of the cut run", () =>
   Effect.gen(function* () {

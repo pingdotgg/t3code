@@ -3871,6 +3871,7 @@ export const layerWsRpc = (
         [WS_METHODS.botWatchdogAction]: (input) => botWatchdog.performAction(input),
         [WS_METHODS.botLaneRead]: (input) => botLane.readLane(input.threadId),
         [WS_METHODS.botRouterGetOverview]: () => botSupervision.getRouterOverview(),
+        [WS_METHODS.botRouterSubscribeRefreshes]: () => botSupervision.subscribeOverviewRefreshes,
         [WS_METHODS.botLaneEnsure]: (input) => botSupervision.ensureLane(input),
         [WS_METHODS.botRouterDismissInboxItem]: (input) =>
           botSupervision.dismissInboxItem(input.itemId),

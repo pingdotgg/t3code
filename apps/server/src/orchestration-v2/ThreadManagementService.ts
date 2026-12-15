@@ -46,6 +46,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import { derive as deriveIds } from "@t3tools/provider-core/server/IdAllocator";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -190,7 +191,10 @@ export interface ThreadManagementSendResult {
   readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
   readonly message: OrchestrationV2ConversationMessage;
   readonly run: OrchestrationV2Run;
-  readonly turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> | null;
+  readonly turnItem: Extract<
+    OrchestrationV2TurnItem,
+    { readonly type: "user_message" | "notification" }
+  > | null;
   readonly delivery: "started" | "queued" | "steered" | "restarted";
   /** With `steered`: whether the provider has read the message yet. */
   readonly read?: boolean;
@@ -1047,8 +1051,13 @@ const make = Effect.gen(function* () {
       projection.turnItems.find(
         (
           candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-          candidate.type === "user_message" && candidate.messageId === input.messageId,
+        ): candidate is Extract<
+          OrchestrationV2TurnItem,
+          { readonly type: "user_message" | "notification" }
+        > =>
+          (candidate.type === "user_message" && candidate.messageId === input.messageId) ||
+          (candidate.type === "notification" &&
+            candidate.id === deriveIds.userTurnItem({ messageId: input.messageId })),
       ) ?? null;
     if (
       message === undefined ||
@@ -1072,13 +1081,23 @@ const make = Effect.gen(function* () {
       );
     const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
       ? "restarted"
-      : turnItem === null || turnItem.inputIntent === "queued_turn"
+      : turnItem === null
         ? "queued"
-        : turnItem.inputIntent === "turn_start"
-          ? "started"
-          : mode === "restart"
-            ? "restarted"
-            : "steered";
+        : turnItem.type === "notification"
+          ? run.status === "queued"
+            ? "queued"
+            : run.userMessageId === message.id
+              ? "started"
+              : mode === "restart"
+                ? "restarted"
+                : "steered"
+          : turnItem.inputIntent === "queued_turn"
+            ? "queued"
+            : turnItem.inputIntent === "turn_start"
+              ? "started"
+              : mode === "restart"
+                ? "restarted"
+                : "steered";
     // Dispatch writes a steer as completed at once; only a provider's later completion is a read.
     const read =
       delivery !== "steered" || turnItem === null

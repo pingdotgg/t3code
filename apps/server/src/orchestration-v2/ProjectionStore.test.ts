@@ -13,6 +13,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
@@ -46,6 +47,7 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { derive as deriveIds } from "@t3tools/provider-core/server/IdAllocator";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -2680,6 +2682,345 @@ it.effect("stopping a settled thread's idle provider session keeps its updatedAt
     const listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
     assert.deepEqual(projection.thread.updatedAt, settledAt);
     assert.deepEqual(listed?.updatedAt, settledAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("firstUserMessageItemForMessageId also finds the derived notification turn item", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = DateTime.makeUnsafe("2026-10-11T00:00:00.000Z");
+    const threadId = ThreadId.make("thread:first-user-notification");
+    const projectId = ProjectId.make("project:first-user-notification");
+    const messageId = MessageId.make("message:first-user-notification");
+    const runId = RunId.make("run:first-user-notification");
+    const otherRunId = RunId.make("run:first-user-notification:other");
+    const itemId = deriveIds.userTurnItem({ messageId });
+    const thread = {
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      id: threadId,
+      projectId,
+      title: "Notification",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:first-user-notification:created"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: thread,
+    });
+    yield* store.apply({
+      id: EventId.make("event:first-user-notification:run"),
+      type: "run.created",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: messageId,
+        rootNodeId: NodeId.make("node:first-user-notification"),
+        activeAttemptId: null,
+        status: "starting",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("event:first-user-notification:item"),
+      type: "turn-item.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: itemId,
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "notification",
+        source: { kind: "monitor" },
+        outcome: "completed",
+        summary: "Run completed",
+      },
+    });
+    const read = (
+      filter: Omit<ProjectionStore.ProjectionRecordFilter, "firstUserMessageItemForMessageId"> = {},
+    ) =>
+      store.getThreadRecords(threadId, ["turnItems"], {
+        firstUserMessageItemForMessageId: messageId,
+        ...filter,
+      });
+    assert.deepEqual(
+      (yield* read()).turnItems.map((item) => item.id),
+      [itemId],
+    );
+    assert.deepEqual((yield* read({ turnItemTypes: ["user_message"] })).turnItems, []);
+    assert.deepEqual(
+      (yield* read({ turnItemTypes: ["notification"] })).turnItems.map((item) => item.id),
+      [itemId],
+    );
+    assert.deepEqual((yield* read({ turnItemStatuses: ["running"] })).turnItems, []);
+    assert.deepEqual(
+      (yield* read({ turnItemStatuses: ["completed"], turnItemRunIds: [runId] })).turnItems.map(
+        (item) => item.id,
+      ),
+      [itemId],
+    );
+    assert.deepEqual((yield* read({ turnItemRunIds: [otherRunId] })).turnItems, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("provider thread and session updates keep a historical thread's updatedAt", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const createdAt = DateTime.makeUnsafe("2026-10-11T00:00:00.000Z");
+    const settledAt = DateTime.add(createdAt, { minutes: 30 });
+    const later = (minutes: number) => DateTime.add(settledAt, { minutes });
+    const threadId = ThreadId.make("thread:provider-update-updated-at");
+    const thread = {
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      id: threadId,
+      projectId: ProjectId.make("project:provider-update-updated-at"),
+      title: "Historical",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt,
+      updatedAt: createdAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:provider-update-updated-at:created"),
+      type: "thread.created",
+      threadId,
+      occurredAt: createdAt,
+      payload: thread,
+    });
+    yield* store.apply({
+      id: EventId.make("event:provider-update-updated-at:settled"),
+      type: "thread.settled",
+      threadId,
+      occurredAt: settledAt,
+      payload: { ...thread, updatedAt: settledAt, settledOverride: "settled", settledAt },
+    });
+    const providerThreadId = ProviderThreadId.make("provider-thread:provider-update-updated-at");
+    const providerThreadEvent = (
+      suffix: string,
+      occurredAt: DateTime.Utc,
+      changes: {
+        readonly status: "active" | "idle";
+        readonly pendingBackgroundTasks?: ReadonlyArray<{
+          readonly kind: "command";
+          readonly taskId: string;
+          readonly awaited?: true;
+        }>;
+      },
+    ) =>
+      ({
+        id: EventId.make(`event:provider-update-updated-at:${suffix}`),
+        type: "provider-thread.updated" as const,
+        threadId,
+        occurredAt,
+        payload: {
+          id: providerThreadId,
+          appThreadId: threadId,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          status: changes.status,
+          firstRunOrdinal: 1,
+          createdAt,
+          updatedAt: occurredAt,
+          ...(changes.pendingBackgroundTasks === undefined
+            ? {}
+            : { pendingBackgroundTasks: changes.pendingBackgroundTasks }),
+        },
+      }) as unknown as OrchestrationV2DomainEvent;
+    const session = {
+      id: ProviderSessionId.make("session:provider-update-updated-at"),
+      driver,
+      providerInstanceId,
+      status: "ready" as "ready" | "stopped",
+      cwd: "/workspace",
+      model: modelSelection.model,
+      capabilities: CodexProviderCapabilitiesV2,
+      createdAt,
+      updatedAt: createdAt,
+      lastError: null,
+    };
+    const sessionEvent = (
+      suffix: string,
+      occurredAt: DateTime.Utc,
+      event:
+        | { readonly type: "provider-session.attached"; readonly payload: typeof session }
+        | { readonly type: "provider-session.updated"; readonly payload: typeof session }
+        | {
+            readonly type: "provider-session.detached";
+            readonly payload: {
+              readonly providerSessionId: ProviderSessionId;
+              readonly detachedAt: DateTime.Utc;
+              readonly reason: "stopped";
+            };
+          },
+    ) =>
+      ({
+        id: EventId.make(`event:provider-update-updated-at:${suffix}`),
+        threadId,
+        occurredAt,
+        ...event,
+      }) as unknown as OrchestrationV2DomainEvent;
+    const providerThreadEvents = [
+      providerThreadEvent("pt-active", later(1), { status: "active" }),
+      providerThreadEvent("pt-idle", later(2), {
+        status: "idle",
+        pendingBackgroundTasks: [{ kind: "command", taskId: "bg-1" }],
+      }),
+      providerThreadEvent("pt-clear", later(3), { status: "idle", pendingBackgroundTasks: [] }),
+    ];
+    for (const event of providerThreadEvents) {
+      if (event.type !== "provider-thread.updated")
+        throw new Error("expected provider thread event");
+      yield* store.apply(event);
+    }
+    let projection = yield* store.getThreadProjection(threadId);
+    assert.equal(projection.thread.activeProviderThreadId, providerThreadId);
+    assert.deepEqual(projection.thread.updatedAt, settledAt);
+    assert.equal(projection.providerThreads[0]?.status, "idle");
+    assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+    let listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
+    assert.deepEqual(listed?.updatedAt, settledAt);
+    yield* store.apply(
+      sessionEvent("ps-attached", later(4), {
+        type: "provider-session.attached",
+        payload: session,
+      }),
+    );
+    yield* store.apply(
+      sessionEvent("ps-updated", later(5), {
+        type: "provider-session.updated",
+        payload: { ...session, status: "stopped", updatedAt: later(5) },
+      }),
+    );
+    yield* store.apply(
+      sessionEvent("ps-detached", later(6), {
+        type: "provider-session.detached",
+        payload: {
+          providerSessionId: session.id,
+          detachedAt: later(6),
+          reason: "stopped",
+        },
+      }),
+    );
+    projection = yield* store.getThreadProjection(threadId);
+    listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
+    assert.deepEqual(projection.thread.updatedAt, settledAt);
+    assert.deepEqual(listed?.updatedAt, settledAt);
+    assert.equal(projection.thread.activeProviderThreadId, providerThreadId);
+    assert.deepEqual(projection.providerSessions, []);
+
+    const allEvents = [
+      ...providerThreadEvents,
+      sessionEvent("ps-attached", later(4), {
+        type: "provider-session.attached",
+        payload: session,
+      }),
+      sessionEvent("ps-updated", later(5), {
+        type: "provider-session.updated",
+        payload: { ...session, status: "stopped", updatedAt: later(5) },
+      }),
+      sessionEvent("ps-detached", later(6), {
+        type: "provider-session.detached",
+        payload: {
+          providerSessionId: session.id,
+          detachedAt: later(6),
+          reason: "stopped",
+        },
+      }),
+    ];
+    let inMemory = yield* store.getThreadProjection(threadId);
+    for (const event of allEvents) {
+      inMemory = ProjectionStore.applyToProjection(inMemory, event);
+      assert.deepEqual(inMemory.thread.updatedAt, settledAt);
+    }
+    assert.equal(inMemory.thread.activeProviderThreadId, providerThreadId);
+    assert.equal(inMemory.providerThreads[0]?.status, "idle");
+    assert.deepEqual(inMemory.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+    assert.deepEqual(inMemory.providerSessions, []);
+
+    const stuckEvent = providerThreadEvent("pt-awaiting", later(7), {
+      status: "idle",
+      pendingBackgroundTasks: [{ kind: "command", taskId: "bg-awaited", awaited: true }],
+    });
+    const cleanupEvent = {
+      ...providerThreadEvent("pt-cleanup", later(8), {
+        status: "idle",
+        pendingBackgroundTasks: [],
+      }),
+      cleanup: true,
+    } as unknown as OrchestrationV2DomainEvent;
+    for (const event of [stuckEvent, cleanupEvent]) {
+      yield* store.apply(event);
+    }
+    projection = yield* store.getThreadProjection(threadId);
+    listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
+    assert.deepEqual(projection.thread.updatedAt, settledAt);
+    assert.deepEqual(listed?.updatedAt, settledAt);
+    assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+    for (const event of [stuckEvent, cleanupEvent]) {
+      inMemory = ProjectionStore.applyToProjection(inMemory, event);
+      assert.deepEqual(inMemory.thread.updatedAt, settledAt);
+    }
+    assert.deepEqual(inMemory.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
   }).pipe(Effect.provide(layerTest)),
 );
 

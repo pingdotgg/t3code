@@ -59,7 +59,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -83,6 +85,9 @@ import { BOT_FOLDER } from "./botCharter.ts";
 const MAX_INBOX_ITEMS = 100;
 const MAX_DELIVERY_BLOCKERS = 20;
 const MAX_LANE_ESCALATION_TOKENS = 500;
+
+export const botLaneDispatchFailedDedupeKey = (targetThreadId: ThreadId): string =>
+  `${String(targetThreadId)}\0lane_dispatch_failed`;
 
 interface LaneState {
   readonly targetThreadId: ThreadId;
@@ -207,6 +212,7 @@ export class BotSupervisionLaneService extends Context.Service<
     ) => Effect.Effect<BotRouterActOnTriageResult>;
     /** Aligns existing supervision lanes to the Bot thread's current healthy model selection. */
     readonly syncLaneModels: (targetThreadId?: ThreadId) => Effect.Effect<void>;
+    readonly subscribeOverviewRefreshes: Stream.Stream<typeof NonNegativeInt.Type>;
   }
 >()("t3/assistant/BotSupervisionLaneService") {}
 
@@ -284,6 +290,16 @@ const make = Effect.gen(function* () {
   let inboxMutationSeq = 0;
   let totalBypassedEventCount = 0;
   let totalEscalatedEventCount = 0;
+  const overviewRefreshes = yield* PubSub.sliding<typeof NonNegativeInt.Type>(1);
+  let overviewRefreshRevision = 0;
+
+  const notifyOverviewChanged = Effect.sync(() => {
+    overviewRefreshRevision += 1;
+    return NonNegativeInt.make(overviewRefreshRevision);
+  }).pipe(
+    Effect.flatMap((revision) => PubSub.publish(overviewRefreshes, revision)),
+    Effect.asVoid,
+  );
 
   const nowMs = Effect.fnUntraced(function* () {
     return DateTime.toEpochMillis(yield* DateTime.now);
@@ -529,11 +545,18 @@ const make = Effect.gen(function* () {
     // Resolution must complete even when the creating fiber is being interrupted: otherwise a
     // created issue could leave its card pending and invite a duplicate retry.
     yield* Effect.uninterruptible(
-      Effect.sync(() => {
-        for (const entry of inbox) {
-          if (entry.dedupeKey === dedupeKey && entry.resolvedAtMs === null)
-            entry.resolvedAtMs = atMs;
-        }
+      Effect.gen(function* () {
+        const resolved = yield* Effect.sync(() => {
+          let changed = false;
+          for (const entry of inbox) {
+            if (entry.dedupeKey === dedupeKey && entry.resolvedAtMs === null) {
+              entry.resolvedAtMs = atMs;
+              changed = true;
+            }
+          }
+          return changed;
+        });
+        if (resolved) yield* notifyOverviewChanged;
       }),
     );
   });
@@ -568,7 +591,7 @@ const make = Effect.gen(function* () {
         ? botLaneThreadIdFor(input.sourceThreadId)
         : null;
     const atMs = yield* nowMs();
-    return yield* Effect.sync(() => {
+    const item = yield* Effect.sync(() => {
       const existing = inbox.find(
         (entry) => entry.dedupeKey === dedupeKey && entry.resolvedAtMs === null,
       );
@@ -601,6 +624,8 @@ const make = Effect.gen(function* () {
       trimInbox();
       return toInboxItemOf(entry);
     });
+    yield* notifyOverviewChanged;
+    return item;
   });
 
   const confirmIssueCreate: BotSupervisionLaneService["Service"]["confirmIssueCreate"] = Effect.fn(
@@ -1194,6 +1219,11 @@ const make = Effect.gen(function* () {
         targetTitle: shell.title,
         summary: input.summary,
       });
+      yield* resolveInboxItems({
+        targetThreadId,
+        kinds: ["lane_attention"],
+        dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
+      });
       return true;
     }
 
@@ -1247,7 +1277,15 @@ const make = Effect.gen(function* () {
                 targetThreadId,
                 targetTitle: shell.title,
                 summary: input.summary,
-              })
+              }).pipe(
+                Effect.andThen(
+                  resolveInboxItems({
+                    targetThreadId,
+                    kinds: ["lane_attention"],
+                    dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
+                  }),
+                ),
+              )
             : Effect.void,
         ),
       );
@@ -1336,6 +1374,7 @@ const make = Effect.gen(function* () {
       return state.laneThreadId;
     });
     if (syncLaneThreadId === null) return;
+    yield* notifyOverviewChanged;
     // A milestone or escalation is worth flushing so a later recovery anchor sees it.
     yield* laneStore
       .syncLane({
@@ -1556,6 +1595,11 @@ const make = Effect.gen(function* () {
           dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
         });
       } else {
+        yield* resolveInboxItems({
+          targetThreadId,
+          kinds: ["lane_attention"],
+          dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
+        });
         yield* recordEscalation({
           kind: "lane_attention",
           targetThreadId,
@@ -1608,6 +1652,7 @@ const make = Effect.gen(function* () {
     for (const entry of inbox) {
       if (matches(entry)) entry.resolvedAtMs = resolvedAtMs;
     }
+    yield* notifyOverviewChanged;
   });
 
   const dismissInboxItem: BotSupervisionLaneService["Service"]["dismissInboxItem"] = Effect.fn(
@@ -1616,12 +1661,14 @@ const make = Effect.gen(function* () {
     // A triage card lives in the persisted triage state, so dismissing it must be as permanent as
     // its Ignore button; otherwise the next sweep would put the same card back.
     if (itemId.startsWith("triage:")) {
-      return Option.isSome(triage)
+      const result = Option.isSome(triage)
         ? yield* triage.value.ignoreProposal(itemId)
         : ({ ok: false } satisfies BotRouterDismissInboxItemResult);
+      if (result.ok) yield* notifyOverviewChanged;
+      return result;
     }
     const atMs = yield* nowMs();
-    return yield* Effect.sync(() => {
+    const result = yield* Effect.sync(() => {
       const entry = inbox.find((candidate) => candidate.id === itemId);
       if (entry === undefined || entry.resolvedAtMs !== null) {
         return { ok: false } satisfies BotRouterDismissInboxItemResult;
@@ -1629,6 +1676,8 @@ const make = Effect.gen(function* () {
       entry.resolvedAtMs = atMs;
       return { ok: true } satisfies BotRouterDismissInboxItemResult;
     });
+    if (result.ok) yield* notifyOverviewChanged;
+    return result;
   });
 
   const dismissInboxItems: BotSupervisionLaneService["Service"]["dismissInboxItems"] = Effect.fn(
@@ -1666,6 +1715,7 @@ const make = Effect.gen(function* () {
         dismissedIds.push(TrimmedNonEmptyString.make(itemId));
       }
     }
+    if (dismissedIds.length > 0) yield* notifyOverviewChanged;
     return {
       ok: dismissedIds.length > 0 && failedIds.length === 0,
       dismissedCount: NonNegativeInt.make(dismissedIds.length),
@@ -1691,8 +1741,9 @@ const make = Effect.gen(function* () {
         ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
       });
+      if (!result.ok) return result;
+      yield* notifyOverviewChanged;
       if (
-        !result.ok ||
         (result.action !== "start_lane" && result.action !== "continue_thread") ||
         result.threadId === null
       )
@@ -1968,6 +2019,7 @@ const make = Effect.gen(function* () {
     executeIssueCreateProposal,
     actOnTriageProposal,
     syncLaneModels,
+    subscribeOverviewRefreshes: Stream.fromPubSub(overviewRefreshes),
   });
 });
 

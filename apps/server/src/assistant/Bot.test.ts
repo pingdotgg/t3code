@@ -89,6 +89,9 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as WorkItems from "../work-items/WorkItemService.ts";
 import * as DeliveryAutomation from "../work-items/DeliveryAutomationService.ts";
@@ -2675,6 +2678,7 @@ describe("BotSweeper", () => {
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const settingsChanges = yield* Queue.unbounded<ServerSettingsType>();
         const syncLaneModelsRef = yield* Ref.make<ReadonlyArray<ThreadId | undefined>>([]);
+        const syncLaneModelsQueue = yield* Queue.unbounded<ThreadId | undefined>();
         const laneServiceLayer = makeLaneMock({
           bypassRef: yield* Ref.make(0),
           dispatchesRef: yield* Ref.make<
@@ -2688,6 +2692,7 @@ describe("BotSweeper", () => {
           >([]),
           botThreadId,
           syncLaneModelsRef,
+          syncLaneModelsQueue,
         });
         const layer = makeBotSweeperTestLayer({
           baseDir,
@@ -2703,9 +2708,18 @@ describe("BotSweeper", () => {
         yield* Effect.gen(function* () {
           const sweeper = yield* BotSweeper.BotSweeper;
           yield* sweeper.start();
-          yield* TestClock.adjust(0);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
           assert.deepEqual(yield* Ref.get(syncLaneModelsRef), [undefined]);
 
+          // Offer the unrelated thread first so the sequential stream has already
+          // skipped it by the time the two Bot events below are observed.
+          yield* Queue.offer(domainEvents, {
+            id: EventId.make("event:other-thread"),
+            threadId: ThreadId.make("thread:other"),
+            type: "thread.provider-switched",
+            occurredAt: NOW_UTC,
+            payload: botShell,
+          } as OrchestrationV2DomainEvent);
           for (const type of [
             "thread.provider-switched",
             "thread.model-selection-updated",
@@ -2718,23 +2732,21 @@ describe("BotSweeper", () => {
               payload: botShell,
             } as OrchestrationV2DomainEvent);
           }
-          yield* Queue.offer(domainEvents, {
-            id: EventId.make("event:other-thread"),
-            threadId: ThreadId.make("thread:other"),
-            type: "thread.provider-switched",
-            occurredAt: NOW_UTC,
-            payload: botShell,
-          } as OrchestrationV2DomainEvent);
-          yield* TestClock.adjust(0);
-          assert.equal((yield* Ref.get(syncLaneModelsRef)).length, 3);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
+          assert.deepEqual(yield* Ref.get(syncLaneModelsRef), [undefined, undefined, undefined]);
 
           yield* Queue.offer(settingsChanges, {
             ...initialSettings,
             botModelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.4" },
           });
-          yield* TestClock.adjust(0);
-          yield* Effect.yieldNow;
-          assert.equal((yield* Ref.get(syncLaneModelsRef)).length, 4);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
+          assert.deepEqual(yield* Ref.get(syncLaneModelsRef), [
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+          ]);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -6720,6 +6732,7 @@ function makeLaneMock(input: {
   >;
   readonly botThreadId: ThreadId;
   readonly syncLaneModelsRef?: Ref.Ref<ReadonlyArray<ThreadId | undefined>> | undefined;
+  readonly syncLaneModelsQueue?: Queue.Queue<ThreadId | undefined> | undefined;
   /** Set to false to simulate a lane that cannot accept a dispatch. Defaults to delivering. */
   readonly dispatchSucceedsRef?: Ref.Ref<boolean> | undefined;
   readonly dispatchDiesRef?: Ref.Ref<boolean> | undefined;
@@ -6773,11 +6786,14 @@ function makeLaneMock(input: {
       Effect.die("executeIssueCreateProposal is not used by this mock"),
     actOnTriageProposal: () => Effect.die("actOnTriageProposal is not used by this mock"),
     syncLaneModels: (targetThreadId) =>
-      input.syncLaneModelsRef === undefined
-        ? Effect.void
-        : Ref.update(input.syncLaneModelsRef, (calls) => [...calls, targetThreadId]).pipe(
-            Effect.asVoid,
-          ),
+      Effect.gen(function* () {
+        if (input.syncLaneModelsRef !== undefined) {
+          yield* Ref.update(input.syncLaneModelsRef, (calls) => [...calls, targetThreadId]);
+        }
+        if (input.syncLaneModelsQueue !== undefined) {
+          yield* Queue.offer(input.syncLaneModelsQueue, targetThreadId);
+        }
+      }),
     getRouterOverview: () =>
       Effect.gen(function* () {
         const total = yield* Ref.get(input.bypassRef);
@@ -6793,6 +6809,7 @@ function makeLaneMock(input: {
           updatedAt: NOW_ISO,
         };
       }),
+    subscribeOverviewRefreshes: Stream.empty,
   } satisfies BotSupervisionLaneService.BotSupervisionLaneService["Service"]);
   return Layer.succeed(BotSupervisionLaneService.BotSupervisionLaneService, service);
 }
@@ -7642,6 +7659,285 @@ describe("BotSupervisionLaneService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "clears stale lane_dispatch_failed cards when dispatchToLane succeeds for a new or existing lane",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-lane-dispatch-clear-",
+        });
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:router-dispatch-clear");
+        const projectId = ProjectId.make("project:app");
+        const createdTarget = ThreadId.make("thread:lane-dispatch-clear-created");
+        const existingTarget = ThreadId.make("thread:lane-dispatch-clear-existing");
+        const existingLane = botLaneThreadIdFor(existingTarget);
+        const fixture = makeSupervisionLaneTestLayer({
+          baseDir,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: true,
+          },
+          shells: [
+            makeThreadShell({
+              id: botThreadId,
+              projectId,
+              title: "Router",
+              worktreePath: `${baseDir}/scratch/bot`,
+            }),
+            makeThreadShell({ id: createdTarget, projectId, title: "Created" }),
+            makeThreadShell({ id: existingTarget, projectId, title: "Existing" }),
+            makeThreadShell({ id: existingLane, projectId, title: "Lane: Existing" }),
+          ],
+        });
+        yield* Effect.gen(function* () {
+          const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+          for (const target of [createdTarget, existingTarget]) {
+            yield* lane.recordEscalation({
+              kind: "lane_attention",
+              targetThreadId: target,
+              targetTitle: "Target",
+              summary: `Supervision lane unavailable for "${String(target)}"`,
+              detail: "The lane dispatch failed; events were forwarded to the global Bot router.",
+              dedupeKey: `${String(target)}\0lane_dispatch_failed`,
+            });
+          }
+          let overview = yield* lane.getRouterOverview();
+          assert.equal(
+            overview.inboxItems.filter((item) => item.kind === "lane_attention").length,
+            2,
+          );
+          for (const target of [createdTarget, existingTarget]) {
+            const delivered = yield* lane.dispatchToLane({
+              targetThreadId: target,
+              text: "run completed",
+              summary: "Run completed",
+              outcome: "completed",
+            });
+            assert.isTrue(delivered);
+          }
+          overview = yield* lane.getRouterOverview();
+          assert.equal(
+            overview.inboxItems.filter((item) => item.kind === "lane_attention").length,
+            0,
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("publishes overview refreshes for real inbox changes and stays silent for no-ops", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "bot-overview-refreshes-",
+      });
+      yield* TestClock.setTime(WATCHDOG_NOW_MS);
+      const botThreadId = ThreadId.make("bot:router-overview-refresh");
+      const projectId = ProjectId.make("project:app");
+      const target = ThreadId.make("thread:overview-refresh");
+      const fixture = makeSupervisionLaneTestLayer({
+        baseDir,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        },
+        shells: [
+          makeThreadShell({
+            id: botThreadId,
+            projectId,
+            title: "Router",
+            worktreePath: `${baseDir}/scratch/bot`,
+          }),
+          makeThreadShell({ id: target, projectId, title: "Fix" }),
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+        const revisions = yield* Ref.make<ReadonlyArray<number>>([]);
+        yield* lane.subscribeOverviewRefreshes.pipe(
+          Stream.runForEach((revision) =>
+            Ref.update(revisions, (items) => [...items, Number(revision)]),
+          ),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        const flush = Effect.gen(function* () {
+          yield* TestClock.adjust(0);
+          yield* Effect.yieldNow;
+        });
+        const readRevisions = () => Ref.get(revisions);
+        const dismissNoop = yield* lane.dismissInboxItem("missing");
+        assert.isFalse(dismissNoop.ok);
+        yield* lane.resolveInboxItems({
+          targetThreadId: target,
+          kinds: ["watchdog_circuit_open"],
+        });
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), []);
+
+        yield* lane.recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId: target,
+          targetTitle: "Fix",
+          summary: 'Run completed on "Fix"',
+          detail: "run:overview-1",
+          dedupeKey: `${String(target)}\0milestone_ready`,
+        });
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1]);
+
+        yield* lane.recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId: target,
+          targetTitle: "Fix",
+          summary: 'Run completed on "Fix"',
+          detail: "run:overview-1",
+          dedupeKey: `${String(target)}\0milestone_ready`,
+        });
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1]);
+
+        yield* lane.resolveInboxItems({ targetThreadId: target, kinds: ["milestone_ready"] });
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1, 2]);
+
+        yield* lane.resolveInboxItems({ targetThreadId: target, kinds: ["milestone_ready"] });
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1, 2]);
+
+        yield* lane.recordEscalation({
+          kind: "mention",
+          targetThreadId: target,
+          targetTitle: "Fix",
+          summary: "Mentioned",
+          dedupeKey: `${String(target)}\0mention\0m1`,
+        });
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1, 2, 3]);
+        const overview = yield* lane.getRouterOverview();
+        const item = overview.inboxItems.find((candidate) => candidate.kind === "mention");
+        assert.isDefined(item);
+        const dismissed = yield* lane.dismissInboxItem(item!.id);
+        assert.isTrue(dismissed.ok);
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1, 2, 3, 4]);
+        const dismissedAgain = yield* lane.dismissInboxItem(item!.id);
+        assert.isFalse(dismissedAgain.ok);
+        yield* flush;
+        assert.deepEqual(yield* readRevisions(), [1, 2, 3, 4]);
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "dispatches to an existing idle lane through the real send path when the message carries a notification",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-lane-real-send-",
+        });
+        const botThreadId = ThreadId.make("bot:router-real-send");
+        const targetThreadId = ThreadId.make("thread:real-send-target");
+        const laneThreadId = botLaneThreadIdFor(targetThreadId);
+        const projectId = ProjectId.make("project:app");
+        const modelSelection = { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.1-codex" };
+        const adapter = {
+          instanceId: CODEX_INSTANCE_ID,
+          driver: CODEX_DRIVER,
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () => Effect.die(new Error("No provider process needed")),
+        } as ProviderAdapter.ProviderAdapterV2["Service"];
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+          providerInstances: {
+            [CODEX_INSTANCE_ID]: { driver: CODEX_DRIVER, enabled: true },
+          },
+        };
+        const replayLayer = ProviderReplayHarness.layerWithRegistry(
+          { name: "bot-lane-real-send" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          {
+            runEffectWorker: false,
+            settings,
+          },
+        );
+        const layer = BotSupervisionLaneService.layer.pipe(
+          Layer.provideMerge(BotLaneStateStore.layer),
+          Layer.provide(
+            Layer.succeed(
+              ManagedProjectFolders.ManagedProjectFolders,
+              ManagedProjectFolders.ManagedProjectFolders.of({
+                scratchRoot: Effect.succeedSome(`${baseDir}/scratch`),
+              } as never),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              ThreadLaunchService.ThreadLaunchService,
+              ThreadLaunchService.ThreadLaunchService.of({
+                launch: () => Effect.die(new Error("unexpected lane launch")),
+              } as never),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              ProviderRegistry.ProviderRegistry,
+              ProviderRegistry.ProviderRegistry.of({
+                getProviders: Effect.succeed([makeProvider(CODEX_INSTANCE_ID, "gpt-5.1-codex")]),
+              } as never),
+            ),
+          ),
+          Layer.provideMerge(replayLayer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provideMerge(ServerSettings.layerTest(settings)),
+          Layer.provideMerge(ServerConfig.ServerConfig.layerTest(baseDir, baseDir)),
+        );
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const createThread = (threadId: ThreadId, title: string) =>
+            orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`create:${String(threadId)}`),
+              threadId,
+              projectId,
+              title,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+          yield* createThread(botThreadId, "Router");
+          yield* createThread(targetThreadId, "Target");
+          yield* createThread(laneThreadId, "Lane: Target");
+          const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+          const delivered = yield* lane.dispatchToLane({
+            targetThreadId,
+            text: "run completed",
+            summary: "Run completed",
+            outcome: "completed",
+          });
+          assert.isTrue(delivered);
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const projection = yield* projections.getThreadProjection(laneThreadId);
+          assert.isTrue(projection.turnItems.some((item) => item.type === "notification"));
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reports failure without counting or delivering when no lane can be ensured", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -8310,6 +8606,30 @@ describe("BotSupervisionLaneService", () => {
             1,
           );
 
+          yield* lane.recordEscalation({
+            kind: "lane_attention",
+            targetThreadId: target,
+            targetTitle: "Fix CI",
+            summary: "Supervision lane unavailable",
+            detail: "The lane dispatch failed; events were forwarded to the global Bot router.",
+            dedupeKey: `${String(target)}\0lane_dispatch_failed\0legacy`,
+          });
+          yield* lane.recordEscalation({
+            kind: "lane_attention",
+            targetThreadId: target,
+            targetTitle: "Fix CI",
+            summary: "Supervision lane unavailable",
+            detail: "The lane dispatch failed; events were forwarded to the global Bot router.",
+            dedupeKey: `${String(target)}\0lane_dispatch_failed`,
+          });
+          yield* lane.recordEscalation({
+            kind: "lane_attention",
+            targetThreadId: target,
+            targetTitle: "Fix CI",
+            summary: "Lane cycle limit",
+            detail: "cycle-1",
+            dedupeKey: `${String(target)}\0lane_cycle_limit\0cycle-1`,
+          });
           const blockerInput = {
             laneThreadId,
             kind: "blocker" as const,
@@ -8334,10 +8654,20 @@ describe("BotSupervisionLaneService", () => {
           }
           overview = yield* lane.getRouterOverview();
           const blockers = overview.inboxItems.filter((item) => item.kind === "lane_attention");
-          assert.lengthOf(blockers, 1);
-          assert.equal(blockers[0]?.targetThreadId, target);
-          assert.equal(blockers[0]?.detail, "Pushing to main requires confirmation");
-          assert.include(blockers[0]?.summary ?? "", "Force push needs approval");
+          assert.lengthOf(blockers, 2);
+          assert.isFalse(
+            blockers.some(
+              (item) =>
+                item.detail ===
+                "The lane dispatch failed; events were forwarded to the global Bot router.",
+            ),
+          );
+          const blockerCard = blockers.find(
+            (item) => item.detail === "Pushing to main requires confirmation",
+          );
+          assert.equal(blockerCard?.targetThreadId, target);
+          assert.include(blockerCard?.summary ?? "", "Force push needs approval");
+          assert.isTrue(blockers.some((item) => item.detail === "cycle-1"));
           const duplicateBlocker = yield* lane.escalateFromLane(blockerInput);
           assert.isFalse(duplicateBlocker.escalated);
           assert.equal(duplicateBlocker.reason, "duplicate");
@@ -10923,9 +11253,82 @@ describe("BotWatchReactor supervision lane policy", () => {
                 entry.targetThreadId === workerThreadId &&
                 entry.kinds?.includes("lane_attention") === true &&
                 entry.dedupeKeyPrefixes?.includes(
-                  `${String(workerThreadId)}\0lane_dispatch_failed\0`,
+                  `${String(workerThreadId)}\0lane_dispatch_failed`,
                 ) === true,
             ),
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "reuses one lane_dispatch_failed dedupe key for repeated failures on the same thread",
+    () =>
+      Effect.gen(function* () {
+        const botThreadId = ThreadId.make("bot:router-lane-fail-dedupe");
+        const workerThreadId = ThreadId.make("thread:worker-lane-fail-dedupe");
+        const projectId = ProjectId.make("project:app");
+        const escalationsRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
+        >([]);
+        const laneServiceLayer = makeLaneMock({
+          bypassRef: yield* Ref.make(0),
+          dispatchesRef: yield* Ref.make<
+            ReadonlyArray<BotSupervisionLaneService.BotSupervisionLaneDispatchInput>
+          >([]),
+          escalationsRef,
+          resolvedRef: yield* Ref.make<
+            ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+          >([]),
+          botThreadId,
+          dispatchSucceedsRef: yield* Ref.make(false),
+        });
+        const harness = yield* makeReactorRoutingHarness({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: true,
+          },
+          shells: [
+            makeThreadShell({ id: botThreadId, projectId, title: "Router" }),
+            makeThreadShell({ id: workerThreadId, projectId, title: "Fix CI" }),
+          ],
+          laneServiceLayer,
+        });
+        yield* Effect.gen(function* () {
+          const hub = yield* MilestoneHub.MilestoneHub;
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          yield* reactor.start();
+          for (const runId of ["run:fail-dedupe-1", "run:fail-dedupe-2"]) {
+            yield* hub.publish({
+              id: MilestoneId.make(`milestone:${runId}`),
+              occurredAt: NOW_ISO,
+              projectId,
+              threadId: workerThreadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              type: "thread.run_settled",
+              runId: RunId.make(runId),
+              outcome: "completed",
+            } as MilestoneEvent);
+            yield* TestClock.adjust(0);
+            yield* TestClock.adjust("2 seconds");
+          }
+          const failures = (yield* Ref.get(escalationsRef)).filter(
+            (entry) =>
+              entry.kind === "lane_attention" &&
+              entry.detail ===
+                "The lane dispatch failed; events were forwarded to the global Bot router.",
+          );
+          assert.lengthOf(failures, 2);
+          assert.deepEqual(
+            failures.map((entry) => entry.dedupeKey),
+            [
+              `${String(workerThreadId)}\0lane_dispatch_failed`,
+              `${String(workerThreadId)}\0lane_dispatch_failed`,
+            ],
           );
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.provide(NodeServices.layer)),

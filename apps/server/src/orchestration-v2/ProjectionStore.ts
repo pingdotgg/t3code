@@ -8,6 +8,7 @@ import {
   ProviderRequestKind,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { derive as deriveIds } from "@t3tools/provider-core/server/IdAllocator";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -105,6 +106,7 @@ import {
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 import {
+  backgroundWorkHoldsCompletion,
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
@@ -553,7 +555,7 @@ export interface ProjectionRecordFilter {
   readonly includeRestartContinuations?: true;
   /** Keeps only the run referenced by this message's current `run_id`. */
   readonly runForMessageId?: MessageId;
-  /** Keeps only the earliest `user_message` turn item for this message, in ordinal then ID order. */
+  /** Keeps only the earliest `user_message` turn item for this message, including a turn item derived as `notification`, in ordinal then ID order. */
   readonly firstUserMessageItemForMessageId?: MessageId;
   /** Keeps only the earliest run started by this scheduled task message. */
   readonly scheduledRunMessageId?: MessageId;
@@ -1199,6 +1201,14 @@ const pendingBackgroundTasksNeedStamps = (
       (task.needsUserAction === true && task.needsUserActionAt === undefined),
   );
 
+const releasesHeldBackgroundWork = (
+  previous: Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks"> | undefined,
+  next: Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">,
+): boolean =>
+  previous !== undefined &&
+  backgroundWorkHoldsCompletion(previous.pendingBackgroundTasks ?? []) &&
+  !backgroundWorkHoldsCompletion(next.pendingBackgroundTasks ?? []);
+
 /**
  * Adapters resend whole rosters without runs, so a task keeps the run it first appeared under.
  * A wait that needs the user keeps the time it was marked, so a snooze outlasts later runs.
@@ -1426,26 +1436,31 @@ export function applyToProjection(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
-    case "provider-thread.updated":
+    case "provider-thread.updated": {
+      const previous = projection.providerThreads.find((thread) => thread.id === event.payload.id);
+      const nextBase =
+        event.cleanup !== true &&
+        event.payload.appThreadId === projection.thread.id &&
+        !isQueuedProviderThreadPlaceholder(event.payload) &&
+        releasesHeldBackgroundWork(previous, event.payload)
+          ? base
+          : projection;
       return {
-        ...base,
+        ...nextBase,
         thread:
-          event.payload.appThreadId === base.thread.id &&
+          event.payload.appThreadId === nextBase.thread.id &&
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? {
-                ...base.thread,
+                ...nextBase.thread,
                 activeProviderThreadId: event.payload.id,
               }
-            : base.thread,
+            : nextBase.thread,
         providerThreads: upsertById(
-          base.providerThreads,
-          attributePendingBackgroundTasks(
-            event.payload,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
-            event,
-          ),
+          nextBase.providerThreads,
+          attributePendingBackgroundTasks(event.payload, previous, event),
         ),
       };
+    }
     case "provider-turn.updated":
       return {
         ...base,
@@ -2879,6 +2894,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             batch.threadTouches.delete(rewrittenThreadId);
             yield* writeThreadTouches(sql, new Map([[rewrittenThreadId, deferredUpdatedAt]]));
           }
+          let providerThreadReleasesCompletion = false;
           switch (event.type) {
             case "thread.pull-request-link-updated": {
               const thread = yield* getThread(event.threadId);
@@ -3327,25 +3343,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "provider-thread.updated": {
-              const existingRows = pendingBackgroundTasksNeedStamps(
-                event.payload.pendingBackgroundTasks ?? [],
-              )
-                ? yield* sql<PayloadRow>`
-                    SELECT payload_json
-                    FROM orchestration_v2_projection_provider_threads
-                    WHERE provider_thread_id = ${event.payload.id}
-                    LIMIT 1
-                  `
-                : [];
+              const incomingTasks = event.payload.pendingBackgroundTasks ?? [];
+              const existingRows =
+                pendingBackgroundTasksNeedStamps(incomingTasks) ||
+                (event.cleanup !== true && !backgroundWorkHoldsCompletion(incomingTasks))
+                  ? yield* sql<PayloadRow>`
+                      SELECT payload_json
+                      FROM orchestration_v2_projection_provider_threads
+                      WHERE provider_thread_id = ${event.payload.id}
+                      LIMIT 1
+                    `
+                  : [];
               const existing = existingRows[0];
+              const previous =
+                existing === undefined
+                  ? undefined
+                  : yield* decodeProviderThreadPayload(existing.payload_json);
+              providerThreadReleasesCompletion =
+                event.cleanup !== true &&
+                event.payload.appThreadId === event.threadId &&
+                !isQueuedProviderThreadPlaceholder(event.payload) &&
+                releasesHeldBackgroundWork(previous, event.payload);
               const payloadJson = yield* encodeProviderThreadPayload(
-                attributePendingBackgroundTasks(
-                  event.payload,
-                  existing === undefined
-                    ? undefined
-                    : yield* decodeProviderThreadPayload(existing.payload_json),
-                  event,
-                ),
+                attributePendingBackgroundTasks(event.payload, previous, event),
               );
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -3404,20 +3424,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const threadRow = threadRows[0];
                 if (threadRow !== undefined) {
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
-                  const updatedThread = {
-                    ...thread,
-                    activeProviderThreadId: event.payload.id,
-                    updatedAt: event.cleanup === true ? thread.updatedAt : event.payload.updatedAt,
-                  };
-                  const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
-                  yield* sql`
+                  if (thread.activeProviderThreadId !== event.payload.id) {
+                    const updatedThread = { ...thread, activeProviderThreadId: event.payload.id };
+                    const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
+                    yield* sql`
                   UPDATE orchestration_v2_projection_threads
                   SET
                     active_provider_thread_id = ${event.payload.id},
-                    updated_at = ${stringField(parseEncodedPayload(updatedThreadPayloadJson), "updatedAt")},
                     payload_json = ${updatedThreadPayloadJson}
                   WHERE thread_id = ${event.payload.appThreadId}
                 `;
+                  }
                 }
               }
               break;
@@ -3838,7 +3855,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.guest-share-updated" &&
             event.type !== "provider-session.attached" &&
             event.type !== "provider-session.updated" &&
-            event.type !== "provider-session.detached"
+            event.type !== "provider-session.detached" &&
+            (event.type !== "provider-thread.updated" || providerThreadReleasesCompletion)
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);
@@ -4848,6 +4866,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           promptRuns !== null
             ? undefined
             : yield* retainedWindowRows(threadId, window);
+        const readFirstUserMessageItem = Effect.fnUntraced(function* (messageId: MessageId) {
+          const rows = yield* sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+            WHERE thread_id = ${threadId}
+              AND type IN ('user_message', 'assistant_message')
+              AND json_valid(payload_json)
+              AND json_extract(payload_json, '$.messageId') = ${messageId}
+              AND type = 'user_message'
+              ${turnItemPredicates(threadId, filter)}
+            ORDER BY ordinal ASC, turn_item_id ASC
+            LIMIT 1
+          `;
+          if (rows.length > 0) return rows;
+          return yield* sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_turn_items
+            WHERE turn_item_id = ${deriveIds.userTurnItem({ messageId })}
+              AND thread_id = ${threadId}
+              AND type = 'notification'
+              ${turnItemPredicates(threadId, filter)}
+            LIMIT 1
+          `;
+        });
+
         const boundedTurnItemRows: ReadonlyArray<WindowPayloadRow> =
           (fields !== undefined && !fields.includes("turnItems")) ||
           // A command read loads its items once its runs are known.
@@ -4863,19 +4907,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? []
             : window === undefined
               ? filter?.firstUserMessageItemForMessageId !== undefined
-                ? yield* sql<PayloadRow>`
-                SELECT payload_json
-                FROM orchestration_v2_projection_turn_items
-                  INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
-                WHERE thread_id = ${threadId}
-                  AND type IN ('user_message', 'assistant_message')
-                  AND json_valid(payload_json)
-                  AND json_extract(payload_json, '$.messageId') = ${filter.firstUserMessageItemForMessageId}
-                  AND type = 'user_message'
-                  ${turnItemPredicates(threadId, filter)}
-                ORDER BY ordinal ASC, turn_item_id ASC
-                LIMIT 1
-              `
+                ? yield* readFirstUserMessageItem(filter.firstUserMessageItemForMessageId)
                 : yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
