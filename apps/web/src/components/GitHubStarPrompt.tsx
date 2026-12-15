@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -28,6 +29,7 @@ import {
 import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readThreadShells } from "../state/entities";
 import { serverEnvironment } from "../state/server";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -38,8 +40,7 @@ const SENT_KEY = "t3code:github-star-prompt:sent";
 const FIRST_SENT_AT_KEY = "t3code:github-star-prompt:first-sent-at";
 const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
 const REPOSITORY = "pingdotgg/t3code";
-const PROMPTS_BEFORE_ASKING = 5;
-const FIRST_PROMPT_DELAY_MS = 24 * 60 * 60_000;
+const MIN_PROMPTS = 10;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const;
@@ -286,9 +287,7 @@ async function starRepository(environmentId: EnvironmentId) {
   return result._tag === "Success" && result.value;
 }
 
-/**
- * Ask when idle on the sixth or later send, at least a day after the first send.
- */
+/** Ask only after ten sends spanning at least two local calendar days. */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
   try {
@@ -299,7 +298,7 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
       setLocalStorageItem(FIRST_SENT_AT_KEY, Date.now(), Schema.Number);
       return;
     }
-    if (sent <= PROMPTS_BEFORE_ASKING || Date.now() - firstSentAt < FIRST_PROMPT_DELAY_MS) return;
+    if (sent < MIN_PROMPTS || firstSentAt >= new Date().setHours(0, 0, 0, 0)) return;
   } catch {
     // Storage that cannot be read or written cannot track prompt counts reliably, so never ask.
     return;
@@ -318,6 +317,12 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
     await waitForIdle();
     // Another tab or server can dismiss while the check or the idle wait runs.
     if (!canAsk()) return;
+    if (
+      readThreadShells().some(
+        (thread) => thread.connectionPhase === "connected" && isThreadWorking(thread),
+      )
+    )
+      return;
     shownThisSession = true;
     showStarPrompt(environmentId);
   } finally {

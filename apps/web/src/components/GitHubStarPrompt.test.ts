@@ -53,6 +53,7 @@ const {
   },
   page: {
     focused: true,
+    readThreadShells: vi.fn(() => [] as { connectionPhase: string; remoteWorking: boolean }[]),
     activeElement: null as { matches: (selector: string) => boolean } | null,
     events: new EventTarget(),
   },
@@ -140,6 +141,7 @@ vi.mock("../connection/catalog", () => ({
     stateAtom: (environmentId: EnvironmentId) => getConnectionAtom(environmentId),
   },
 }));
+vi.mock("../state/entities", () => ({ readThreadShells: page.readThreadShells }));
 vi.mock("../state/server", () => ({
   serverEnvironment: {
     settingsValueAtom: (environmentId: EnvironmentId) => getSettingsAtom(environmentId),
@@ -365,14 +367,14 @@ async function startSession() {
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
 
-  it("waits for a new send at least a day after the first, even across reloads", async () => {
+  it("waits for a send on another local day, even across reloads", async () => {
     setup();
     const session = await startSession();
-    vi.setSystemTime(0);
-    for (let sent = 0; sent < 5; sent++) await session.send();
+    vi.setSystemTime(new Date(2026, 0, 1, 23, 50));
+    for (let sent = 0; sent < 10; sent++) await session.send();
 
     const reloaded = await startSession();
-    vi.setSystemTime(24 * 60 * 60_000 - 1);
+    vi.setSystemTime(new Date(2026, 0, 1, 23, 59, 59));
     await reloaded.send();
     expect(add).not.toHaveBeenCalled();
 
@@ -381,16 +383,35 @@ describe("recordPromptSent", () => {
     vi.unstubAllGlobals();
   });
 
-  it("asks on the sixth prompt after a day, once per session, and never again once closed", async () => {
+  it("skips the prompt if an agent is working when the idle wait ends", async () => {
+    setup({ sent: 8 });
+    const session = await startSession();
+    vi.setSystemTime(new Date(2026, 0, 1));
+    await session.send();
+    vi.setSystemTime(new Date(2026, 0, 3));
+    session.sendWithoutWaiting();
+    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
+    page.readThreadShells.mockReturnValueOnce([
+      { connectionPhase: "connected", remoteWorking: true },
+    ]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(add).not.toHaveBeenCalled();
+    await session.send();
+    expect(add).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks on the tenth prompt across two days, once per session, and never again once closed", async () => {
     const store = setup();
     let session = await startSession();
-    vi.setSystemTime(0);
+    vi.setSystemTime(new Date(2026, 0, 1));
     await session.send();
-    vi.setSystemTime(24 * 60 * 60_000);
-    for (let sent = 1; sent < 5; sent++) await session.send();
+    vi.setSystemTime(new Date(2026, 0, 2));
+    for (let sent = 1; sent < 9; sent++) await session.send();
     expect(add).not.toHaveBeenCalled();
 
     await session.send();
+    expect(add).toHaveBeenCalledOnce();
     await session.send();
     expect(add).toHaveBeenCalledOnce();
 
