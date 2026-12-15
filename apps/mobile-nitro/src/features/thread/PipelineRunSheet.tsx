@@ -291,14 +291,8 @@ function PipelineRunDetails(props: {
           <PipelineStatusPill label={tone.label} tone={tone.tone} />
         </View>
         {needsYou === null ? null : (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text
-              fontSize={14}
-              fontWeight="medium"
-              color={theme.foreground}
-              numberOfLines={0}
-              layout={{ flex: 1, minWidth: 0 }}
-            >
+          <View layout={{ gap: 8, alignItems: "flex-start" }}>
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
               {needsYou.text}
             </Text>
             {needsYouThreadId === null ? null : (
