@@ -3522,6 +3522,52 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows a pending Auto-review while Codex holds a tool call", () =>
+    Effect.gen(function* () {
+      const review = {
+        reviewId: "review-mcp",
+        targetItemId: "mcp-secret",
+        startedAtMs: 1_782_622_445_001,
+        action: { type: "mcpToolCall", server: "t3-code", toolName: "request_secret" },
+      } as const;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-auto-review-pending",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitNotification("item/autoApprovalReview/started", {
+                threadId,
+                turnId,
+                ...review,
+                review: { status: "inProgress" },
+              });
+              yield* controller.emitNotification("item/autoApprovalReview/completed", {
+                threadId,
+                turnId,
+                ...review,
+                completedAtMs: 1_782_622_451_000,
+                decisionSource: "agent",
+                review: { status: "approved", riskLevel: "medium" },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Ask me for a secret.");
+      const notices = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "system_notice" ? [turnItem] : []));
+      assert.deepEqual(
+        notices.map((notice) => notice.message),
+        [
+          "Codex is automatically reviewing the request_secret tool before it runs.",
+          "Codex automatically approved the request_secret tool.",
+        ],
+      );
+      assert.equal(notices[1]?.id, notices[0]?.id);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   const exhaustedAllowance = {
     limitId: "codex",
     primary: { usedPercent: 100, resetsAt: 2_000_100_000, windowDurationMins: 300 },

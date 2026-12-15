@@ -752,6 +752,34 @@ const projectCodexDynamicToolItem = Effect.fn("CodexAdapter.projectDynamicToolIt
   return output === undefined ? projection : { ...projection, output };
 });
 
+function codexAutoReviewMessage(
+  action: CodexSchema.V2ItemGuardianApprovalReviewStartedNotification["action"],
+  status: CodexSchema.V2ItemGuardianApprovalReviewStartedNotification["review"]["status"],
+): string {
+  const subject =
+    action.type === "mcpToolCall"
+      ? `the ${trimText(action.toolTitle) ?? action.toolName} tool`
+      : action.type === "applyPatch"
+        ? "a file change"
+        : action.type === "networkAccess"
+          ? `network access to ${action.host}`
+          : action.type === "requestPermissions"
+            ? "a permission request"
+            : "a command";
+  switch (status) {
+    case "inProgress":
+      return `Codex is automatically reviewing ${subject} before it runs.`;
+    case "approved":
+      return `Codex automatically approved ${subject}.`;
+    case "denied":
+      return `Codex automatically denied ${subject}.`;
+    case "timedOut":
+      return `Codex's automatic review of ${subject} timed out.`;
+    case "aborted":
+      return `Codex's automatic review of ${subject} was stopped.`;
+  }
+}
+
 function codexNativeItemRef(nativeItemId: string) {
   return {
     driver: CODEX_PROVIDER,
@@ -6453,12 +6481,68 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
         );
 
-        yield* client.handleServerNotification("item/autoApprovalReview/completed", (payload) =>
+        // Codex holds the reviewed call until its reviewer model answers, so the thread
+        // says so instead of looking idle or waiting on the user.
+        const emitAutoReviewNotice = Effect.fnUntraced(function* (
+          context: ActiveCodexTurnContext,
+          payload:
+            | CodexSchema.V2ItemGuardianApprovalReviewStartedNotification
+            | CodexSchema.V2ItemGuardianApprovalReviewCompletedNotification,
+        ) {
+          const nativeItemId = `auto-review:${payload.reviewId}`;
+          const { ordinal, startedAt } = yield* resolveItemPosition(
+            context,
+            nativeItemId,
+            DateTime.makeUnsafe(payload.startedAtMs),
+          );
+          const completedAt =
+            "completedAtMs" in payload ? DateTime.makeUnsafe(payload.completedAtMs) : startedAt;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.projectionThreadId,
+              runId: context.projectionRunId,
+              nodeId: context.providerNodeId,
+              providerThreadId: context.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: codexNativeItemRef(nativeItemId),
+              parentItemId: null,
+              ordinal,
+              type: "system_notice",
+              status: "completed",
+              title: "Automatic approval review",
+              message: codexAutoReviewMessage(
+                payload.action,
+                "completedAtMs" in payload ? payload.review.status : "inProgress",
+              ),
+              level: "info",
+              startedAt,
+              completedAt,
+              updatedAt: completedAt,
+            },
+          });
+        });
+
+        yield* client.handleServerNotification("item/autoApprovalReview/started", (payload) =>
           Effect.gen(function* () {
-            const rationale = trimText(payload.review.rationale);
-            if (payload.review.status !== "denied" || !payload.targetItemId || !rationale) return;
             const resolved = yield* resolveItemEventContext(payload.turnId);
             if (resolved === undefined) return;
+            yield* emitAutoReviewNotice(resolved.context, payload);
+          }),
+        );
+
+        yield* client.handleServerNotification("item/autoApprovalReview/completed", (payload) =>
+          Effect.gen(function* () {
+            const resolved = yield* resolveItemEventContext(payload.turnId);
+            if (resolved === undefined) return;
+            yield* emitAutoReviewNotice(resolved.context, payload);
+            const rationale = trimText(payload.review.rationale);
+            if (payload.review.status !== "denied" || !payload.targetItemId || !rationale) return;
             (resolved.context.autoReviewDenials ??= new Map()).set(
               payload.targetItemId,
               `Auto-review denied this command: ${rationale}`,
