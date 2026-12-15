@@ -155,7 +155,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
+    update(animate: boolean, openRow?: Element | null) {
       if (disposed) return;
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
@@ -302,6 +302,33 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           }
         }
         released = null;
+      }
+      let followed = openRow ?? null;
+      while (followed !== null && followed.parentElement !== parent) {
+        followed = followed.parentElement;
+      }
+      const before = followed instanceof HTMLElement ? positions?.get(followed) : undefined;
+      const after = followed instanceof HTMLElement ? next.get(followed) : undefined;
+      // A reorder the user did not make, such as a send lifting a project folder, can carry the
+      // open row off screen. Follow it only within its section: settling must not scroll.
+      if (
+        scroller !== null &&
+        before !== undefined &&
+        after !== undefined &&
+        before.section === after.section &&
+        before.top !== after.top
+      ) {
+        const listTop = parent.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        const onScreen = (top: number, height: number) =>
+          top < scroller.clientHeight && top + height > 0;
+        const afterTop = listTop + after.top;
+        if (
+          onScreen(listTop + shift + before.top, before.height) &&
+          !onScreen(afterTop, after.height)
+        ) {
+          scroller.scrollTop +=
+            afterTop < 0 ? afterTop : afterTop + after.height - scroller.clientHeight;
+        }
       }
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
