@@ -19,7 +19,9 @@ setCustomExtension("cu", "cuda");
 setCustomExtension("cuh", "cuda");
 
 // Pierre maps these to no language, though Highlights bundles a lexer for each.
-for (const extension of ["hxx", "ipp", "tpp", "inl"]) setCustomExtension(extension, "cpp");
+for (const extension of ["hxx", "ipp", "tpp", "inl"]) {
+  setCustomExtension(extension, "cpp");
+}
 setCustomExtension("gradle", "groovy");
 setCustomExtension("edn", "clojure");
 setCustomExtension("mustache", "handlebars");
