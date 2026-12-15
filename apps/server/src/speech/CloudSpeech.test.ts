@@ -291,3 +291,35 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
 );
+
+it.effect("keeps what the provider said on a failed transcription, for the server trace", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>();
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("openai-key"));
+    const failure = Effect.flip(
+      service
+        .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "en",
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+    );
+    upstream.mockRejectedValueOnce(new TypeError("fetch failed"));
+    expect((yield* failure).cause).toBeDefined();
+    upstream.mockResolvedValueOnce(new Response("upstream overloaded", { status: 500 }));
+    expect((yield* failure).cause).toBeDefined();
+    upstream.mockResolvedValueOnce(Response.json({ transcript: "hello" }));
+    expect((yield* failure).cause).toBeDefined();
+  }),
+);
