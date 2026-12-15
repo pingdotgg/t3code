@@ -95,3 +95,20 @@ it.effect("disables Draw on image when an editable image fails to load, as apps/
     yield* play.expect(HtmlLocator.role("button", { name: "Draw on image" })).toBeDisabled();
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect(
+  "puts the image's name, Draw on image and Close in one row above it, as apps/web (#54707)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Preview, {});
+      yield* play.click(HtmlLocator.role("button", { name: "Editable preview" }));
+      const header = Locator.attr("data-lightbox-header", "");
+      yield* play.expect(Locator.inside(header, Locator.text("shot.png"))).toExist();
+      yield* play
+        .expect(Locator.inside(header, HtmlLocator.role("button", { name: "Draw on image" })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(header, HtmlLocator.role("button", { name: "Close image preview" })))
+        .toExist();
+    }).pipe(Effect.provide(testLayer)),
+);

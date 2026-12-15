@@ -918,22 +918,30 @@ export const ImageLightboxRelay = Html.component({
                             ? m(msg("Expanded video preview"))
                             : m(msg("Expanded image preview")),
                         ),
-                      dialog
-                        .initialFocus(dialog.close(h.button))
-                        .attr("aria-label", closeLabel)
-                        .attr("title", closeLabel)
-                        .class(BUTTON, "end-4 top-4")
-                        .children(icon(h, X)),
-                      h.div.key(`${index}:${item?.src ?? ""}:${failed}`).children(media),
+                      // apps/web: while drawing, the header hides and only Cancel drawing shows.
+                      drawing !== null &&
+                        h.div.class("absolute end-0 top-0 z-20").children(
+                          Button(h, {
+                            size: "icon",
+                            variant: "media-close",
+                            element: dialog.initialFocus(dialog.close(h.button)),
+                          })
+                            .attr("aria-label", closeLabel)
+                            .attr("title", closeLabel)
+                            .children(icon(h, X)),
+                        ),
+                      // apps/web: the name and the image's actions sit above it, beside Close.
                       h.div
+                        .attr("data-lightbox-header", "")
                         .class(
-                          "mt-2 flex max-w-[92vw] items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10",
+                          "mb-2 flex w-full min-w-[min(14rem,92vw)] items-center gap-2 contain-inline-size",
+                          drawing !== null && "invisible",
                         )
                         .children(
                           h.span
                             .attr("aria-live", "polite")
                             .attr("aria-atomic", "true")
-                            .class("truncate")
+                            .class("me-auto truncate text-sm font-medium text-white/90")
                             .children(
                               item === undefined
                                 ? ""
@@ -941,21 +949,6 @@ export const ImageLightboxRelay = Html.component({
                                   ? `${item.name} (${index + 1}/${items.length})`
                                   : item.name,
                             ),
-                          item?.edit !== undefined &&
-                            !video &&
-                            Button(h, {
-                              size: "icon-micro",
-                              variant: drawing !== null ? "default" : "overlay",
-                              disabled: failed || drawing?.saving === true,
-                              onPress: Msg.PressedDrawOnImage(),
-                            })
-                              .ref(DrawButtonRef)
-                              .attr("aria-label", drawLabel)
-                              .attr("aria-pressed", drawing !== null ? "true" : "false")
-                              .attr("title", drawLabel)
-                              .children(
-                                LucideIcon(h, Pencil, { size: 12 }).attr("class", "size-3"),
-                              ),
                           model.attachable &&
                             Button(h, {
                               size: "icon-micro",
@@ -976,7 +969,29 @@ export const ImageLightboxRelay = Html.component({
                                   "size-3",
                                 ),
                               ),
+                          item?.edit !== undefined &&
+                            !video &&
+                            Button(h, {
+                              size: "icon",
+                              variant: "media-close",
+                              disabled: failed,
+                              onPress: Msg.PressedDrawOnImage(),
+                            })
+                              .ref(DrawButtonRef)
+                              .attr("aria-label", drawLabel)
+                              .attr("title", drawLabel)
+                              .children(LucideIcon(h, Pencil, { size: 16 })),
+                          drawing === null &&
+                            Button(h, {
+                              size: "icon",
+                              variant: "media-close",
+                              element: dialog.initialFocus(dialog.close(h.button)),
+                            })
+                              .attr("aria-label", closeLabel)
+                              .attr("title", closeLabel)
+                              .children(icon(h, X)),
                         ),
+                      h.div.key(`${index}:${item?.src ?? ""}:${failed}`).children(media),
                       gallery &&
                         h.button
                           .attr("type", "button")
