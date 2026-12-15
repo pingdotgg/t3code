@@ -150,11 +150,20 @@ function isRootBooleanFlag(arg: string): boolean {
   return false;
 }
 
-function makeSubcommandStub(name: string, description?: string, unlisted?: boolean) {
+function makeSubcommandStub(
+  name: string,
+  description?: string,
+  shortDescription?: string,
+  unlisted?: boolean,
+) {
   const base = Command.make(name);
   const described =
     description === undefined ? base : base.pipe(Command.withDescription(description));
-  return unlisted ? described.pipe(Command.unlisted) : described;
+  const withShort =
+    shortDescription === undefined
+      ? described
+      : described.pipe(Command.withShortDescription(shortDescription));
+  return unlisted ? withShort.pipe(Command.unlisted) : withShort;
 }
 
 type LoadedCliSubcommand =
@@ -197,6 +206,7 @@ type CliSubcommand = LoadedCliSubcommand | ReturnType<typeof makeSubcommandStub>
 interface LazySubcommandDescriptor {
   readonly name: string;
   readonly description?: string;
+  readonly shortDescription?: string;
   readonly unlisted?: boolean;
   readonly load: () => Promise<LoadedCliSubcommand>;
 }
@@ -226,6 +236,7 @@ function makeSubcommandEntries(
     },
     {
       name: "serve",
+      shortDescription: "Run T3 Code in this terminal, with no browser.",
       description:
         "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
       load: () => import("./cli/server.ts").then((m) => m.serveCommand),
@@ -284,6 +295,7 @@ function makeSubcommandEntries(
     },
     {
       name: "up",
+      shortDescription: "Set up remote access and the T3 Code background service.",
       description:
         "Set up remote access and the T3 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
       load: () => import("./cli/up.ts").then((m) => m.upCommand),
@@ -444,7 +456,12 @@ async function buildCli({
       if (selection.loadAll || entry.name === selection.targetSubcommand) {
         return entry.load();
       }
-      return makeSubcommandStub(entry.name, entry.description, entry.unlisted);
+      return makeSubcommandStub(
+        entry.name,
+        entry.description,
+        entry.shortDescription,
+        entry.unlisted,
+      );
     }),
   );
 
