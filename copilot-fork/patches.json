@@ -516,7 +516,7 @@
       "pr": 43675,
       "title": "fix(antigravity): isolate per-session app-data directories so concurrent threads stop resuming each other",
       "url": "https://github.com/pingdotgg/t3code/pull/43675",
-      "reviewedHeadSha": "ade284d8dc793877d274fd8a66af38ea11768028",
+      "reviewedHeadSha": "3b4046e780a08b794a51bb4589dc835baca098e1",
       "status": "skipped",
       "skipReason": "Large (+1652/-36) Antigravity-only summary-store directory isolation unrelated to Copilot ACP."
     },
@@ -882,7 +882,7 @@
       "pr": 46935,
       "title": "fix(antigravity): route swarm worker tool calls off the coordinator timeline",
       "url": "https://github.com/pingdotgg/t3code/pull/46935",
-      "reviewedHeadSha": "f8d1f29b6fbc394c5107419584323e4f986fa21c",
+      "reviewedHeadSha": "98beca84f4f306d5d705a6f602e28e41e63fb7e8",
       "status": "skipped",
       "skipReason": "Antigravity-specific swarm worker timeline routing (+1016/-19, factory:stopped-no-bug-on-base); does not affect Copilot or generic ACP Registry behavior."
     },
@@ -1012,7 +1012,7 @@
       "pr": 50768,
       "title": "perf(server): load provider adapters and SDKs on first use",
       "url": "https://github.com/pingdotgg/t3code/pull/50768",
-      "reviewedHeadSha": "bc7857883609a85373e1c7f0f0badd2f0735bfe2",
+      "reviewedHeadSha": "c2da856d3531236de8f2dff58ff5016c7d57b505",
       "status": "skipped",
       "skipReason": "Invasive (+4467/-3254) cross-provider lazy-loading refactor, unapproved upstream."
     },
@@ -1028,7 +1028,7 @@
       "pr": 48887,
       "title": "fix(server): restart Antigravity ACP workers that boot with an empty model catalog",
       "url": "https://github.com/pingdotgg/t3code/pull/48887",
-      "reviewedHeadSha": "847148510c0e5b58936efc13d167d65d849676ca",
+      "reviewedHeadSha": "7632ed5216b50ca09ebe75fd30e433e4d05b228b",
       "status": "skipped",
       "skipReason": "Antigravity-specific empty model catalog worker restart (+300/-5); unrelated to Copilot ACP."
     },
@@ -1117,8 +1117,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/52897",
       "title": "fix(acp-registry): Copilot follow-ups steer by interrupt and restart again",
       "status": "skipped",
-      "reviewedHeadSha": "5158ea19551ba4c825443981c9baff257b8d10ba",
-      "skipReason": "Post-2026-12-04 revert of Copilot supportsSteeringByInterruptRestart: false (#26695) with unresolved CodeRabbit Major finding that prompt-cancel steering kills active Copilot background subagents."
+      "reviewedHeadSha": "da451ca59b8aec4cdfd558e02b01946210cdacae",
+      "skipReason": "Removes Copilot supportsSteeringByInterruptRestart: false without a <1.0.106 version guard (risking background subagent termination on older installs) and stopped in upstream pipeline; superseded in direction by native non-cancelling _session/steering in Copilot CLI >=1.0.125 (pingdotgg/t3code#56005)."
     },
     {
       "pr": 53028,
@@ -1135,7 +1135,73 @@
       "status": "skipped",
       "reviewedHeadSha": "e43553694b481358cb7192cac8ca6744d393fc84",
       "skipReason": "Unreviewed <1-day-old MCP-over-ACP draft request-scoped message extension (+398/-46); Copilot CLI uses HTTP MCP rather than mcp/message."
+    },
+    {
+      "pr": 56145,
+      "title": "fix(acp): accept omitted form mode and nullable or inferred elicitation field types",
+      "url": "https://github.com/pingdotgg/t3code/pull/56145",
+      "reviewedHeadSha": "70778473d4de18d0446e9161d9a28f36fc793a64",
+      "forkCommits": ["fbc9db5abf"],
+      "status": "integrated",
+      "notes": "Normalizes MCP/ACP elicitation/create form requests in effect-acp and provider-acp when mode is omitted alongside requestedSchema, unwraps single-non-null nullable primitive type arrays (e.g. ['string', 'null']), infers string/array field types from enum/oneOf/anyOf/items, supports anyOf titled choices, and preserves own __proto__ property keys."
+    },
+    {
+      "pr": 55956,
+      "title": "fix(acp): show exit details instead of \"Provider turn failed.\" when runtime terminates",
+      "url": "https://github.com/pingdotgg/t3code/pull/55956",
+      "reviewedHeadSha": "0f9e4adf9a9186cd2326e3089b1a55e0b95022fd",
+      "forkCommits": ["11e2f0d766"],
+      "status": "integrated",
+      "notes": "Forwards AcpError from onTermination into handleRuntimeTerminationAtGeneration in provider-acp, wrapping it in ProviderAdapterEventStreamError so unexpected ACP process exits surface exit code/signal (with raw stderr secrets kept out of user-facing messages) and log orchestration-v2.acp-runtime-terminated."
+    },
+    {
+      "pr": 56005,
+      "title": "fix(acp-registry): steer running turns when the agent advertises support",
+      "url": "https://github.com/pingdotgg/t3code/pull/56005",
+      "reviewedHeadSha": "cf5a26cce4c8205b3de06259eb4e206a91173acc",
+      "status": "skipped",
+      "skipReason": "Opened <24h ago (2026-12-14) with an unresolved CodeRabbit Major race finding (holdsAgentRequests fails to hold question/permission requests overlapping original prompt completion, cancelling the projected request while leaving the adapter waiting) and pending human approval on pre-standard _session/steering vs ACP #1261; re-audit when head updates."
+    },
+    {
+      "pr": 55915,
+      "title": "fix(usage): render provider-bound HTTP quotas in native limit pools with ACP icons",
+      "url": "https://github.com/pingdotgg/t3code/pull/55915",
+      "reviewedHeadSha": "4f5d2af6082c1f1fd8a67330e5b496d474b01313",
+      "status": "skipped",
+      "skipReason": "Opened <24h ago (2026-12-14) UI/usage-pool presentation refactor (+529/-33 across web, mobile, mobile-nitro, shared, contracts) with an unresolved CodeRabbit finding on native Codex session-suppression bleeding into HTTP quotas (usageLimits.ts:539) and paused reviews."
+    },
+    {
+      "pr": 54698,
+      "title": "fix(server): Antigravity profile links the user's MCP OAuth tokens",
+      "url": "https://github.com/pingdotgg/t3code/pull/54698",
+      "reviewedHeadSha": "31224a553058254e50e2a4c75d22fb532d66a826",
+      "status": "skipped",
+      "skipReason": "Antigravity-only profile OAuth token symlink change (antigravityAuthSupport.ts) gated on human credential-sharing review; unrelated to Copilot ACP."
+    },
+    {
+      "pr": 55951,
+      "title": "fix(server): force file token storage for Antigravity Google sign-in",
+      "url": "https://github.com/pingdotgg/t3code/pull/55951",
+      "reviewedHeadSha": "1d24bea5d2bd9dd7fb06905cf31d73c5ce8fc76c",
+      "status": "skipped",
+      "skipReason": "Antigravity-only Google sign-in token storage change (antigravityAuthSupport.ts) gated on human credential-storage review; unrelated to Copilot ACP."
+    },
+    {
+      "pr": 54371,
+      "title": "fix(antigravity): keep the model list when a thread resumes offline",
+      "url": "https://github.com/pingdotgg/t3code/pull/54371",
+      "reviewedHeadSha": "a2ac41e658995b4532a8472efb5762789eaa9251",
+      "status": "skipped",
+      "skipReason": "Conflicting Antigravity-only offline model catalog retention (AntigravityProvider.ts); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 54439,
+      "title": "fix(acp): warn when Plan replaces native Auto",
+      "url": "https://github.com/pingdotgg/t3code/pull/54439",
+      "reviewedHeadSha": "4962f05e847eb1432a8c83df5e4fe54a95ca4de0",
+      "status": "skipped",
+      "skipReason": "Conflicting Antigravity single-mode Auto->Plan replacement warning with unresolved replay-test finding; Copilot CLI does not replace native Auto with Plan."
     }
   ],
-  "lastAuditedAt": "2026-12-11T13:44:39Z"
+  "lastAuditedAt": "2026-12-15T14:26:36Z"
 }
