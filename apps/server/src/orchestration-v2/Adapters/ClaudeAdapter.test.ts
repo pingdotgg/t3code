@@ -4348,6 +4348,36 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #56543 Claude's PowerShell tool is a shell command like Bash
+  it.effect.each(["Bash", "PowerShell"])("records a Claude %s call as a command", (toolName) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("List this folder");
+      const id = `${toolName}-call`;
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: toolName, input: { command: "Get-ChildItem" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "README.md" },
+          { toolUseResult: { stdout: "README.md", stderr: "", interrupted: false } },
+        ),
+      );
+      yield* h.finishTurn("Listed");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        status: "completed",
+        input: "Get-ChildItem",
+        output: "README.md",
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("renders an MCP tool's ui:// resource as an app and serves listTools / callTool", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
