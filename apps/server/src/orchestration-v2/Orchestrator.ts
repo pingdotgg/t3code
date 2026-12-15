@@ -689,32 +689,32 @@ function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs"
  * Auto-drained agent messages continue active work; explicit queue starts reset it.
  */
 function wakeWorkStartedAt(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents" | "messages">,
   trigger: Pick<
     OrchestrationV2ConversationMessage,
-    "createdBy" | "creationSource" | "senderThreadId"
+    "createdBy" | "creationSource" | "senderThreadId" | "notification" | "delegatedCompletion"
   > & {
-    readonly notification?: unknown;
-    readonly delegatedCompletion?: unknown;
     readonly restartContinuationOfRunId?: RunId | undefined;
   },
+  requestedAt: DateTime.Utc,
   delivery: "immediate" | "automatic-queue" | "explicit-queue" = "immediate",
 ): Pick<OrchestrationV2Run, "workStartedAt"> {
+  const fromMcpAgent =
+    trigger.createdBy === "agent" &&
+    trigger.creationSource === "mcp" &&
+    trigger.senderThreadId !== undefined &&
+    delivery !== "explicit-queue";
+  const senderTasks = fromMcpAgent
+    ? projection.subagents.filter(
+        (subagent) =>
+          subagent.origin === "app_owned" && subagent.childThreadId === trigger.senderThreadId,
+      )
+    : [];
   if (
     trigger.notification === undefined &&
     trigger.delegatedCompletion === undefined &&
     trigger.restartContinuationOfRunId === undefined &&
-    !(
-      trigger.createdBy === "agent" &&
-      trigger.creationSource === "mcp" &&
-      trigger.senderThreadId !== undefined &&
-      (delivery === "automatic-queue" ||
-        (delivery === "immediate" &&
-          projection.subagents.some(
-            (subagent) =>
-              subagent.origin === "app_owned" && subagent.childThreadId === trigger.senderThreadId,
-          )))
-    )
+    !(fromMcpAgent && (delivery === "automatic-queue" || senderTasks.length > 0))
   ) {
     return {};
   }
@@ -724,7 +724,20 @@ function wakeWorkStartedAt(
       (left, right) =>
         DateTime.Order(right.startedAt, left.startedAt) || right.run.ordinal - left.run.ordinal,
     )[0]?.run;
-  return previous === undefined ? {} : { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
+  if (previous === undefined) return {};
+  if (trigger.restartContinuationOfRunId === undefined) {
+    const delegatedParentRunId = trigger.delegatedCompletion?.parentRunId;
+    const continuesWork =
+      delegatedParentRunId !== undefined || senderTasks.length > 0
+        ? delegatedParentRunId === previous.id ||
+          (delegatedParentRunId !== undefined &&
+            projection.messages.find((message) => message.id === previous.userMessageId)
+              ?.delegatedCompletion?.parentRunId === delegatedParentRunId) ||
+          senderTasks.some((task) => task.runId === previous.id)
+        : previous.completedAt === null || !DateTime.isLessThan(previous.completedAt, requestedAt);
+    if (!continuesWork) return {};
+  }
+  return { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
@@ -3454,6 +3467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             delegatedCompletion: queuedMessage.delegatedCompletion,
             restartContinuationOfRunId: queuedRun.restartContinuationOfRunId,
           },
+          queuedRun.requestedAt,
           queueDelivery,
         ),
       };
@@ -9697,7 +9711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...wakeWorkStartedAt(projection, command),
+        ...wakeWorkStartedAt(projection, command, now),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
       };
@@ -10562,7 +10576,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-      ...wakeWorkStartedAt(projection, command),
+      ...wakeWorkStartedAt(projection, command, now),
       ...output,
     };
     const attempt: OrchestrationV2RunAttempt = {

@@ -162,6 +162,54 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("[#53893] starts a fresh activity clock for wakes requested after completion", () => {
+    const story = Story.make({ name: "lifecycle-wake-activity-clock" });
+    const thread = Thread.ref("wake-activity-clock");
+    const wake = (text: string) =>
+      Thread.queue(thread, text, {
+        createdBy: "agent",
+        creationSource: "provider",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background activity updated",
+        },
+      });
+    const freshClock = Story.shell(thread, (shell) => {
+      assert.ok(shell.activityRunStartedAt && shell.latestRunStartedAt);
+      assert.equal(
+        DateTime.formatIso(shell.activityRunStartedAt),
+        DateTime.formatIso(shell.latestRunStartedAt),
+      );
+    });
+    return story(
+      Story.runningTurn(thread, "start background work"),
+      Story.advance("1 second"),
+      Story.when(wake("queued wake")),
+      Story.runs(thread, ["running", "queued"]),
+      Story.advance("1 second"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "queued wake"),
+      Story.projection(thread, ({ runs: [original, queuedWake] }) => {
+        assert.ok(original?.startedAt);
+        assert.deepEqual(queuedWake?.workStartedAt, original.startedAt);
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...["first idle wake", "second idle wake"].flatMap((text) => [
+        Story.advance("12 hours"),
+        Story.when(wake(text)),
+        ...Story.turnStarts(thread, text),
+        freshClock,
+        Story.emit(Provider.turnCompleted(thread)),
+      ]),
+      Story.advance("1 second"),
+      Story.when(Thread.send(thread, "manual follow-up")),
+      Story.turnStarts(thread, "manual follow-up"),
+      freshClock,
+      Story.emit(Provider.turnCompleted(thread)),
+    );
+  });
+
   it.effect("settles past held automatic messages but preserves a held user queue", () => {
     const story = Story.make({ name: "lifecycle-settle-held-queue" });
     const t1 = Thread.ref("settle-held");
