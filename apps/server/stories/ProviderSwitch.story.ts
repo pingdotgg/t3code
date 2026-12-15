@@ -324,10 +324,24 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.call(codex.rollbackThread, { threadId: parent }),
         Story.succeed(codex.rollbackThread),
 
+        // A scheduled fresh-session run must not act as a /clear boundary or block side-chat
+        // handoff redelivery when the side chat later switches providers.
+        Story.when(
+          Thread.send(side, "scheduled side check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:side-check"),
+          }),
+        ),
+        Story.turnStarts(side, /scheduled side check/),
+        Story.emit(Provider.assistantMessage(side, "SCHEDULED_SIDE_OK")),
+        Story.emit(Provider.turnCompleted(side)),
+
         // Switching the side chat to Claude defers side-chat framing across a leading slash command
         // and hands over parent history, side chat turns, and framing on the first real prompt.
         Story.when(Thread.switchProvider(side, claudeModel)),
         Story.when(Thread.send(side, "/status")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
         Story.call(codex.unloadThread, { threadId: side }),
         Story.succeed(codex.unloadThread),
         Story.turnStarts(side, "/status", { provider: claude }),
