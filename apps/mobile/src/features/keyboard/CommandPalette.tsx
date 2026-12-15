@@ -803,6 +803,7 @@ export function CommandPalette(props: {
               </View>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The palette is a modal with no navigation header to register with. */}
               <LegendList
+                onTouchStart={search.settle}
                 ref={listRef}
                 data={results}
                 extraData={{

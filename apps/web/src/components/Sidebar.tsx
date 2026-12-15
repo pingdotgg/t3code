@@ -3679,6 +3679,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ref={searchResultsListRef}
                   id="sidebar-thread-search-results"
                   role="listbox"
+                  onPointerMove={threadSearch.settle}
+                  onPointerDown={threadSearch.settle}
+                  onWheel={threadSearch.settle}
                   aria-label={gt`Thread search results`}
                   className="flex flex-col gap-px"
                 >

@@ -121,8 +121,9 @@ export function useThreadSearch(
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
-  /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
+  /** Locks after interaction, the final response render, or the settle timeout. */
   readonly isSettled: boolean;
+  readonly settle: () => void;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
@@ -223,6 +224,9 @@ export function useThreadSearch(
     query: visible.query,
     isPending,
     isSettled,
+    settle: () => {
+      if (shownKey !== null) setSettledKey(shownKey);
+    },
     failed,
   };
 }
