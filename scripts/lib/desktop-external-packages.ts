@@ -4,6 +4,8 @@ const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = [
   "@crowecawcaw/xa11y",
   "electron-webauthn",
   "ffi-rs",
+  "koffi",
+  "@koromix/",
   "@yuuang/",
   // Playwright reads its runtime bundle/driver from disk; inlining cannot replace those files.
   "playwright-core",

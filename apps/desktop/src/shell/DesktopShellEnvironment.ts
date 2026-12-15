@@ -5,8 +5,10 @@ import {
   listLoginShellCandidates,
   mergePathValues,
   readUserLoginShell,
+  readWindowsRegistryPath,
   setWindowsPath,
   windowsEnvironmentValueCommand,
+  WindowsPathRegistry,
 } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -395,6 +397,10 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     budget: ProbeBudget,
   ): Effect.fn.Return<EnvironmentPatch, never, ChildProcessSpawner.ChildProcessSpawner> {
     if (names.length === 0) return {};
+    if (!options.loadProfile && names.length === 1 && names[0] === "PATH") {
+      const PATH = yield* readWindowsRegistryPath(env);
+      if (PATH !== undefined) return { PATH };
+    }
 
     const args = [
       "-NoLogo",
@@ -666,6 +672,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const windowsPath = yield* WindowsPathRegistry;
   const scope = yield* Scope.Scope;
   const env = process.env;
   const isLinuxAppImage =
@@ -743,6 +750,7 @@ export const make = Effect.gen(function* () {
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provideService(WindowsPathRegistry, windowsPath),
   );
   // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
   const awaitsUserShell = listUserShells(inherited).length > 0;
