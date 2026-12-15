@@ -336,64 +336,47 @@ describe("acpRegistrySnapshotReadiness", () => {
     ]);
   });
 
-  it("distinguishes unprobed null capabilities from authoritative empty ones", () => {
-    const unprobed = buildCheckedAcpRegistrySnapshot({
-      ...identity,
-      settings: decodeSettings({ agentId: "test-agent" }),
-      checkedAt: "2026-08-13T10:00:00.000Z",
-      inspection: {
-        status: "ready",
-        agentId: "test-agent",
-        version: "1.0.0",
-        distribution: "npx",
-      },
-    });
-    expect(unprobed.models[0]?.capabilities).toBeNull();
-
-    const probed = providerWithModels(
-      [
-        { id: "current", name: "Current", description: null },
-        { id: "other", name: "Other", description: null },
+  it("keeps cached options unless the agent reports the current model has none", () => {
+    const listed = {
+      currentModelId: "current",
+      availableModels: [
+        { modelId: "current", name: "Current" },
+        { modelId: "other", name: "Other" },
       ],
-      "current",
-    );
-    expect(probed.models.find((model) => model.slug === "current")?.capabilities).toEqual({
-      optionDescriptors: [],
-    });
-    expect(probed.models.find((model) => model.slug === "other")?.capabilities).toBeNull();
+    };
+    const optionsFor = (provider: ServerProvider, slug: string) =>
+      provider.models.find((model) => model.slug === slug)?.capabilities;
+    const base = providerWithModels([], null);
 
-    const withEmptyLearned = withAcpRegistryLearnedModelOptions(probed, new Map([["other", []]]));
-    expect(withEmptyLearned.models.find((model) => model.slug === "other")?.capabilities).toEqual({
-      optionDescriptors: [],
-    });
-
-    const advertised = applyAcpRegistryLiveConfiguration(
-      probed,
-      normalizeAcpRegistryLiveConfiguration(
-        [
-          {
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            type: "select" as const,
-            currentValue: "high",
-            options: [{ value: "high", name: "High" }],
-          },
-        ],
-        undefined,
-        {
-          currentModelId: "current",
-          availableModels: [
-            { modelId: "current", name: "Current" },
-            { modelId: "glm", name: "GLM", _meta: { supportsReasoningEffort: false } },
-          ],
-        },
-      ),
+    // Session setup that omits `configOptions` says nothing about the current model.
+    const omitted = applyAcpRegistryLiveConfiguration(
+      base,
+      normalizeAcpRegistryLiveConfiguration([], undefined, listed),
       [],
     );
-    expect(advertised.models.find((model) => model.slug === "glm")?.capabilities).toEqual({
-      optionDescriptors: [],
-    });
+    expect(optionsFor(omitted, "current")).toBeNull();
+    expect(optionsFor(omitted, "other")).toBeNull();
+
+    const modelSelect = {
+      id: "model",
+      name: "Model",
+      category: "model" as const,
+      type: "select" as const,
+      currentValue: "current",
+      options: [
+        { value: "current", name: "Current" },
+        { value: "other", name: "Other" },
+      ],
+    };
+    const reported = applyAcpRegistryLiveConfiguration(
+      base,
+      normalizeAcpRegistryLiveConfiguration([modelSelect], undefined, null),
+      [],
+    );
+    expect(optionsFor(reported, "current")).toEqual({ optionDescriptors: [] });
+    expect(
+      optionsFor(withAcpRegistryLearnedModelOptions(reported, new Map([["other", []]])), "other"),
+    ).toEqual({ optionDescriptors: [] });
   });
 
   it("projects discovery without claiming authentication when no login methods are advertised", () => {
@@ -875,7 +858,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Stream.filter((snapshot) => effortBySlug(snapshot) === expected),
           Stream.runHead,
         );
-      const session = (currentModelId: string) =>
+      const session = (currentModelId: string, modelBDeclinesReasoning = false) =>
         normalizeAcpRegistryLiveConfiguration(
           [
             {
@@ -895,7 +878,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             currentModelId,
             availableModels: [
               { modelId: "model-a", name: "model-a" },
-              { modelId: "model-b", name: "model-b" },
+              {
+                modelId: "model-b",
+                name: "model-b",
+                ...(modelBDeclinesReasoning ? { _meta: { supportsReasoningEffort: false } } : {}),
+              },
             ],
           },
         );
@@ -916,6 +903,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       expect(effortBySlug(yield* instance.snapshot.getSnapshot)).toBe(
         "model-a:effort,model-b:effort",
       );
+
+      // A model that now declines reasoning loses the levels learned for it.
+      const declined = yield* waitFor("model-a:effort,model-b:").pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-a", true));
+      yield* Fiber.join(declined);
     }),
   );
 

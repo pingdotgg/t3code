@@ -169,15 +169,18 @@ function modelsFromDiscovery(
   discovery:
     | Pick<
         AcpRegistryLiveConfiguration,
-        "models" | "currentModelId" | "configOptions" | "modelOptionIds"
+        "models" | "currentModelId" | "configOptions" | "modelOptionIds" | "modelsFromModelSelect"
       >
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
+  // As in `acpRegistryCurrentModelOptions`, an empty report without a model select is a
+  // placeholder (setup may omit `configOptions`), so cached options stay.
   const capabilities =
-    discovery === undefined
+    discovery === undefined ||
+    (discovery.configOptions.length === 0 && discovery.modelsFromModelSelect !== true)
       ? null
       : discovery.configOptions.length === 0
         ? EMPTY_CAPABILITIES
@@ -749,6 +752,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       if (reported !== undefined) {
         yield* learnedModelOptions.learn(reported.modelId, reported.options, "live");
       }
+      yield* learnedModelOptions.forgetDeclinedReasoning(configuration.models);
       return withAcpRegistryLearnedModelOptions(
         applyAcpRegistryLiveConfiguration(provider, configuration, effectiveConfig.customModels),
         yield* learnedModelOptions.get,
@@ -892,7 +896,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         (input) =>
           probeAcpRegistryConfiguration(input).pipe(
             Effect.tap((result) =>
-              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
+              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true).pipe(
+                Effect.andThen(learnedModelOptions.forgetDeclinedReasoning(result.probe.models)),
+              ),
             ),
           ),
       ).pipe(
