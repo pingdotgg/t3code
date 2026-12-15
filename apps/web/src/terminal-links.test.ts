@@ -370,6 +370,17 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
+    ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
+    ["./app.log: 3: not found in cache", "./app.log"],
+    ["./app.log: 3: started", "./app.log"],
+  ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: line.indexOf(":") },
+    ]);
+  });
+
+  it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
   ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
