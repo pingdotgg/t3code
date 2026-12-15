@@ -323,6 +323,43 @@ export function reduceCommandPaletteSearchState(
   }
 }
 
+/** A key the palette input acts on instead of editing its text. */
+export interface CommandPaletteHeldKey {
+  readonly key: string;
+  readonly code: string;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+}
+
+/**
+ * Whether a key pressed while the views load is kept for them: Enter, list navigation and
+ * the shortcuts the palette input claims while it is open.
+ */
+export function isCommandPaletteHeldKey(
+  event: Pick<KeyboardEvent<HTMLInputElement>, keyof CommandPaletteHeldKey | "keyCode"> & {
+    readonly nativeEvent: { readonly isComposing: boolean };
+  },
+  command: KeybindingCommand | null,
+): boolean {
+  // A key that confirms or moves through IME candidates is part of typing.
+  if (event.nativeEvent.isComposing || event.keyCode === 229) return false;
+  if (event.key === "Enter") return true;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    return !(event.ctrlKey || event.shiftKey || event.altKey || event.metaKey);
+  }
+  return (
+    command === "chat.find" ||
+    command === "chat.new" ||
+    command === "chat.newLocal" ||
+    command === "chat.newWithoutProject" ||
+    command === "thread.pin" ||
+    command === "thread.copyReference" ||
+    (command !== null && THREAD_JUMP_KEYBINDING_COMMANDS.some((jump) => jump === command))
+  );
+}
+
 /** Backspace in an empty submenu steps back a level instead of editing. */
 export function isSubmenuBackKey(
   event: Pick<

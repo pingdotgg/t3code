@@ -235,6 +235,7 @@ import {
   ADD_PROJECT_ENTRY_GROUP,
   NEW_THREAD_IN_GROUP,
   isSubmenuBackKey,
+  type CommandPaletteHeldKey,
   type CommandPaletteSearchState,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
@@ -338,7 +339,7 @@ export function CommandPaletteViews(props: CommandPaletteViewsProps) {
       initialContext={props.initialContext}
       initialSearch={props.initialSearch}
       initialSelection={props.initialSelection}
-      submitOnLoad={props.submitOnLoad}
+      heldKeys={props.heldKeys}
     />
   );
 }
@@ -353,7 +354,7 @@ function OpenCommandPaletteDialog(props: {
   readonly initialContext: CommandPaletteReturnContext | undefined;
   readonly initialSearch: CommandPaletteSearchState;
   readonly initialSelection: PendingInputSelection | null;
-  readonly submitOnLoad: boolean;
+  readonly heldKeys: ReadonlyArray<CommandPaletteHeldKey>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -397,15 +398,25 @@ function OpenCommandPaletteDialog(props: {
   // Entering or leaving browse mode remounts the input, as does loading these views; carry the caret across it.
   const remountSelectionRef = useRef(props.initialSelection);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const submitOnLoadRef = useRef(props.submitOnLoad);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Enter pressed while the views loaded has to go through the input's key handling, which exists only once this view has mounted.
+  const [heldKeys] = useState(() => props.heldKeys);
+  const [replayedKeys, setReplayedKeys] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keys pressed while the views loaded go through the input's own key handling, one per commit so each sees what the one before it changed.
   useEffect(() => {
-    if (!submitOnLoadRef.current) return;
-    submitOnLoadRef.current = false;
-    inputRef.current?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-    );
-  }, []);
+    const heldKey = heldKeys[replayedKeys];
+    if (!heldKey) return;
+    let current = true;
+    // Deferred so a discarded effect pass (StrictMode) cannot press the key twice.
+    queueMicrotask(() => {
+      if (!current) return;
+      inputRef.current?.dispatchEvent(
+        new KeyboardEvent("keydown", { ...heldKey, bubbles: true, cancelable: true }),
+      );
+      setReplayedKeys(replayedKeys + 1);
+    });
+    return () => {
+      current = false;
+    };
+  }, [heldKeys, replayedKeys]);
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);

@@ -3,6 +3,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
 } from "@t3tools/client-runtime/state/projects";
+import { useAtomValue } from "@effect/atom-react";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -22,10 +23,12 @@ import {
 } from "../commandPaletteStore";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { MessageResolver } from "../i18n/messages";
+import { resolveShortcutCommand } from "../keybindings";
 import { trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import { cn } from "../lib/utils";
 import { restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
 import { useEnvironments } from "../state/environments";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import {
@@ -34,9 +37,11 @@ import {
   createCommandPaletteSearchState,
   getCommandPaletteInputPlaceholder,
   getEnvironmentBrowsePlatform,
+  isCommandPaletteHeldKey,
   isSubmenuBackKey,
   NEW_THREAD_IN_GROUP,
   reduceCommandPaletteSearchState,
+  type CommandPaletteHeldKey,
   type CommandPaletteOpenIntent,
   type CommandPaletteReturnContext,
   type CommandPaletteSearchState,
@@ -67,9 +72,11 @@ export interface CommandPaletteViewsProps extends CommandPaletteSessionProps {
   readonly initialSearch: CommandPaletteSearchState;
   /** The caret or selection the loading input held, so the next edit lands where it would have. */
   readonly initialSelection: PendingInputSelection | null;
-  /** Enter was pressed on this search while the views loaded. */
-  readonly submitOnLoad: boolean;
+  /** Keys pressed on this search while the views loaded, for the loaded input to act on in order. */
+  readonly heldKeys: ReadonlyArray<CommandPaletteHeldKey>;
 }
+
+const NO_HELD_KEYS: ReadonlyArray<CommandPaletteHeldKey> = [];
 
 type CommandPaletteViews = (props: CommandPaletteViewsProps) => ReactNode;
 
@@ -218,8 +225,12 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
   const [isComposing, setIsComposing] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [selection, setSelection] = useState<PendingInputSelection | null>(null);
-  // The search Enter was pressed on; any later edit or step back replaces it and drops the Enter.
-  const [submitted, setSubmitted] = useState<CommandPaletteSearchState | null>(null);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  // Kept with the search they were pressed on; any later edit or step back replaces it and drops them.
+  const [held, setHeld] = useState<{
+    readonly search: CommandPaletteSearchState;
+    readonly keys: ReadonlyArray<CommandPaletteHeldKey>;
+  } | null>(null);
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
   const [workspaceFolderOwner] = useState(() =>
@@ -273,7 +284,7 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
         {...props}
         initialSearch={search}
         initialSelection={selection}
-        submitOnLoad={submitted === search}
+        heldKeys={held?.search === search ? held.keys : NO_HELD_KEYS}
       />
     );
   }
@@ -354,12 +365,18 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
             ? { startAddon: <FolderIcon /> }
             : {}),
         onKeyDown: (event) => {
-          const modified = event.ctrlKey || event.shiftKey || event.altKey || event.metaKey;
-          // Enter that confirms an IME candidate is part of typing, not a submit.
-          if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-            if (modified) return;
+          const command = resolveShortcutCommand(event, keybindings, {
+            platform: navigator.platform,
+            context: { modelPickerOpen: false, editableFocus: true },
+          });
+          if (isCommandPaletteHeldKey(event, command)) {
             event.preventDefault();
-            setSubmitted(search);
+            const { key, code, ctrlKey, shiftKey, altKey, metaKey } = event;
+            const heldKey = { key, code, ctrlKey, shiftKey, altKey, metaKey };
+            setHeld((current) => ({
+              search,
+              keys: current?.search === search ? [...current.keys, heldKey] : [heldKey],
+            }));
             return;
           }
           if (!isSubmenuBackKey(event, search)) return;

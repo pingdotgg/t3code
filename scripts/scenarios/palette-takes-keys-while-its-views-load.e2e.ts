@@ -4,7 +4,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "The command palette takes typing, Enter, Backspace and IME input while its views load",
+  "The command palette takes typing, navigation, shortcuts and IME input while its views load",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
@@ -69,6 +69,45 @@ test(
       await browser.evaluate(() => (window as unknown as { groveApplied: number }).groveApplied),
     ).toBe(1);
     await app.screenshot("entered-theme-applied");
+
+    // What two steps down the theme list selects once the views are there.
+    const pickSecondTheme = async () => {
+      await browser.keyboard.press("ControlOrMeta+Alt+a");
+      await expect(input).toHaveAttribute("placeholder", "Search...");
+      await browser.keyboard.press("ArrowDown");
+      await browser.keyboard.press("ArrowDown");
+      await browser.keyboard.press("Enter");
+    };
+    await pickSecondTheme();
+    await expect(palette).toBeHidden();
+    await expect.poll(themeId).not.toBe("grove");
+    const secondTheme = await themeId();
+    await browser.keyboard.press("ControlOrMeta+Alt+a");
+    await browser.keyboard.type("Grove");
+    await palette.getByRole("option", "Grove").waitFor();
+    await browser.keyboard.press("Enter");
+    await expect.poll(themeId).toBe("grove");
+
+    holdViews();
+    await t3.open(thread);
+    await screen.getByText("Start", { exact: true }).waitFor();
+    await pickSecondTheme();
+    await expect(loading).toBeVisible();
+    expect(await themeId()).toBe("grove");
+    await loadViews();
+    await expect(palette).toBeHidden();
+    await expect.poll(themeId).toBe(secondTheme);
+
+    holdViews();
+    await t3.open(thread);
+    await screen.getByText("Start", { exact: true }).waitFor();
+    await browser.keyboard.press("ControlOrMeta+k");
+    await expect(loading).toBeVisible();
+    await browser.keyboard.press("ControlOrMeta+f");
+    await loadViews();
+    await expect(palette).toBeHidden();
+    await expect(screen.getByRole("searchbox", "Find in thread")).toBeVisible();
+    await app.screenshot("find-opened-after-load");
 
     holdViews();
     await t3.open(thread);
