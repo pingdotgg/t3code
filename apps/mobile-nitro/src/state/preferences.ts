@@ -4,7 +4,6 @@ import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
@@ -57,12 +56,12 @@ export function loadPreferences(): void {
   try {
     raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
   } catch {
-    raw = undefined;
+    // A failed read might hide an opt-out. An empty file decodes with telemetry off.
+    raw = "";
   }
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
-  applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
@@ -74,14 +73,33 @@ export function readPreferences(): Preferences {
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   const next = { ...readPreferences(), ...patch };
-  appAtomRegistry.set(preferencesAtom, next);
+  // The telemetry level shows and counts only after it is on disk, so a failed write neither
+  // looks like a choice nor rides along with a later save.
+  const { telemetryTier, telemetryTierUpdatedAt } = readPreferences();
+  appAtomRegistry.set(preferencesAtom, { ...next, telemetryTier, telemetryTierUpdatedAt });
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
-  if (patch.connectionTracesEnabled !== undefined) {
-    setConnectionTracesEnabled(patch.connectionTracesEnabled);
-  }
+  const setsTelemetry =
+    patch.telemetryTier !== undefined || patch.telemetryTierUpdatedAt !== undefined;
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(() => {
+      // A save that does not set the level writes the one committed when its turn comes, so it
+      // cannot write back a level that an earlier save in the queue replaced.
+      const committed = readPreferences();
+      const telemetry = {
+        telemetryTier: setsTelemetry ? next.telemetryTier : committed.telemetryTier,
+        telemetryTierUpdatedAt: setsTelemetry
+          ? next.telemetryTierUpdatedAt
+          : committed.telemetryTierUpdatedAt,
+      };
+      return t3Platform()
+        .writeCacheFile(PREFERENCES_FILE, encodePreferences({ ...next, ...telemetry }))
+        .then(() => {
+          if (setsTelemetry) {
+            appAtomRegistry.set(preferencesAtom, { ...readPreferences(), ...telemetry });
+          }
+        });
+    });
   return writes;
 }

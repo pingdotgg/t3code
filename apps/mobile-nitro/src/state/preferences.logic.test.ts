@@ -14,8 +14,11 @@ describe("decodePreferences", () => {
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
-    expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
-    expect(decodePreferences("[1,2]")).toEqual(DEFAULT_PREFERENCES);
+    // A file that exists but cannot be read may hold an opt-out, so telemetry reads Off.
+    const unreadable = { ...DEFAULT_PREFERENCES, telemetryTier: "off" };
+    expect(decodePreferences("{not json")).toEqual(unreadable);
+    expect(decodePreferences("[1,2]")).toEqual(unreadable);
+    expect(decodePreferences("")).toEqual(unreadable);
   });
 
   it("keeps valid fields and defaults invalid ones", () => {
@@ -41,6 +44,15 @@ describe("decodePreferences", () => {
       codeWordBreak: true,
       usageLimitsShowUsed: true,
     });
+  });
+
+  it("never reads an opt-out as the default telemetry level", () => {
+    const tierOf = (saved: object) => decodePreferences(JSON.stringify(saved)).telemetryTier;
+    expect(tierOf({})).toBe("minimal");
+    // The switch from before the three levels.
+    expect(tierOf({ connectionTracesEnabled: false })).toBe("off");
+    expect(tierOf({ connectionTracesEnabled: false, telemetryTier: "full" })).toBe("full");
+    expect(tierOf({ telemetryTier: "none" })).toBe("off");
   });
 
   it("round-trips what it writes", () => {
@@ -118,6 +130,8 @@ describe("decodePreferences", () => {
       },
       threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
       connectionTracesEnabled: false,
+      telemetryTier: "full",
+      telemetryTierUpdatedAt: "2026-12-08T00:00:00.000Z",
       threadListWorkingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
       threadListToggledGroups: ["group-1", "settled:group-2"],

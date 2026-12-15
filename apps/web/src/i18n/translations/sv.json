@@ -3527,6 +3527,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Av",
+  "990b6a78dc878559": "Minimal",
+  "d4c47b2921ebb786": "Fullständig",
+  "928306326d4ebe04": "Skickar inga användningsdata, felrapporter eller diagnostikdata.",
+  "e2975947d89f00fb": "Skickar grundläggande användningsdata, till exempel vilka leverantörer och modeller du använder.",
+  "22f223ff60f70712": "Skickar även felrapporter, prestandadata och namn på egna modeller.",
+  "501567d807c92c56": "T3 Code är öppen källkod. Telemetrin visar oss hur många som använder det och vilka leverantörer och modeller de använder.",
   "f5655e9e3559a718": "Arbetar",
   "8f87dd57633cf866": "Behöver godkännande",
   "775c4a4f12684201": "Behöver din input",
@@ -13133,6 +13140,7 @@
   "43849f5989514f7f": "Konfigurera dina agenter.",
   "5305bbc5e369b63b": ["Konfigurera dina agenter på ", ["computer"], "."],
   "379879dcccc4b8de": "Installera, logga in, klistra in en kod.",
+  "da747dbbf25cb77b": ["Inte ändrat: ", ["names"], "."],
   "1c91c20dd24869e1": ["Kunde inte aktivera ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivera: ", ["agent"]],
@@ -13229,17 +13237,13 @@
   ],
   "e91952ce5869d80c": "nu",
   "216ab7514aea1d61": "Starta utan agent",
-  "3ea437f214bc0c1d": "Tillbaka",
-  "b089e0792d542bed": [
-    "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Se",
+  "eaedd21a082e28dd": [
+    "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Öppna Inställningar för att ändra nivån eller stänga av det. Mer information finns i",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "integritetspolicyn"
-    },
-    " för att välja bort det."
+    { "t": "a", "i": 1, "c": "integritetspolicyn" },
+    "."
   ],
+  "3ea437f214bc0c1d": "Tillbaka",
   "b33f35083757b42c": [
     "Se",
     " ",
@@ -19096,6 +19100,7 @@
   "62510e88066336b3": "Återställ språk till standard",
   "3f671ca6449aa067": "Återställ tidsformat till standard",
   "f2450e56e5c042ec": "Format för tidsstämplar",
+  "63d8ab81051a8bf2": "Integritet och telemetri",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter för promptar på flera rader"],
   "1c1ab7ec5097e10c": ["Alltid ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Visa formaterad Markdown medan du skriver.",
@@ -20255,6 +20260,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Låst av ", ["source"]],
+  "7f88501bdc37dd74": "Äldre version",
+  "91918dfbe73ab070": "Pausad tills inloggningsskalet svarar",
+  "97f824a265ee1e18": "Telemetri är avstängt på den här datorn.",
+  "6cbc054cf15f1091": "Stänga av telemetri?",
+  "c80d8d0fee52ffa6": ["Använda telemetrinivån ", ["level"], "?"],
+  "f9a8bf7a0e75f97a": ["Gäller: ", ["names"], "."],
+  "688280f8a1e75025": "Stäng av",
+  "0ee7299e06421f87": ["Använd ", ["level"]],
+  "2521a9e6a981eb30": "Telemetrinivå",
+  "5fbc215fa4304404": "Skicka mer även från",
+  "22b99825e8a1eb24": "Läs mer",
+  "16d979b18d797ea4": "Tillämpa överallt",
   "97585565390197f6": "Kasta",
   "9d751177d2dfe094": "Anslut",
   "1be0173cb31a7f78": "Använd den",
@@ -21183,6 +21201,8 @@
   "f1c5283ef348ebb4": "tråd tidsgräns aktivitet sidofält",
   "06fc34ffaa476b64": "avisering ljud varning slutförd indata godkännande skrivbord",
   "e53926e46882fb86": "avisering toast popup slutförd indata godkännande fel",
+  "6cb68f069d92ec24": "Telemetri",
+  "5d54f2709400fd46": "integritet analys användningsdata spårning välja bort diagnostik kraschrapporter av minimal fullständig",
   "5ac8ffe5a0115823": "språk lokal översättning svenska swedish english engelska deutsch tyska español spanska français franska português portugisiska brasil brasiliansk kinesiska 中文 japanska 日本語 koreanska 한국어 ryska русский sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "tidsstämpel klocka språk system webbläsare os 12 timmar 24 timmar",
   "91e5a5c66217e7d0": "utdata token stycke buffrad vänta omgång äldre",

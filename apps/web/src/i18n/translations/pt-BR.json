@@ -3558,6 +3558,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Desativada",
+  "990b6a78dc878559": "Mínima",
+  "d4c47b2921ebb786": "Completa",
+  "928306326d4ebe04": "Não envia dados de uso, relatórios de erros nem diagnósticos.",
+  "e2975947d89f00fb": "Envia dados básicos de uso, como os provedores e modelos que você usa.",
+  "22f223ff60f70712": "Também envia relatórios de erros, dados de desempenho e nomes de modelos personalizados.",
+  "501567d807c92c56": "O T3 Code é de código aberto. A telemetria nos mostra quantas pessoas o usam e quais provedores e modelos elas utilizam.",
   "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
@@ -13232,6 +13239,7 @@
   "43849f5989514f7f": "Configure seus agentes.",
   "5305bbc5e369b63b": ["Configure seus agentes em ", ["computer"], "."],
   "379879dcccc4b8de": "Instale, entre, cole um código.",
+  "da747dbbf25cb77b": ["Não alterado: ", ["names"], "."],
   "1c91c20dd24869e1": ["Não foi possível ativar ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Ativar: ", ["agent"]],
@@ -13328,17 +13336,13 @@
   ],
   "e91952ce5869d80c": "agora",
   "216ab7514aea1d61": "Começar sem agente",
-  "3ea437f214bc0c1d": "Voltar",
-  "b089e0792d542bed": [
-    "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para recusar, consulte a",
+  "eaedd21a082e28dd": [
+    "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para mudar o nível ou desativar, abra os Ajustes. Para mais detalhes, consulte a",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidade"
-    },
+    { "t": "a", "i": 1, "c": "política de privacidade" },
     "."
   ],
+  "3ea437f214bc0c1d": "Voltar",
   "b33f35083757b42c": [
     "Consulte a",
     " ",
@@ -19236,6 +19240,7 @@
   "62510e88066336b3": "Redefinir o idioma para o padrão",
   "3f671ca6449aa067": "Redefinir o formato de horário para o padrão",
   "f2450e56e5c042ec": "Formato de horário",
+  "63d8ab81051a8bf2": "Privacidade e telemetria",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de várias linhas"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter sempre"],
   "0c806b0d379af99e": "Mostra o Markdown formatado enquanto você digita.",
@@ -20395,6 +20400,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Bloqueada por ", ["source"]],
+  "7f88501bdc37dd74": "Versão antiga",
+  "91918dfbe73ab070": "Pausada até o shell de login responder",
+  "97f824a265ee1e18": "A telemetria está desativada neste computador.",
+  "6cbc054cf15f1091": "Desativar a telemetria?",
+  "c80d8d0fee52ffa6": ["Usar a telemetria ", ["level"], "?"],
+  "f9a8bf7a0e75f97a": ["Aplica-se a: ", ["names"], "."],
+  "688280f8a1e75025": "Desativar",
+  "0ee7299e06421f87": ["Usar ", ["level"]],
+  "2521a9e6a981eb30": "Nível de telemetria",
+  "5fbc215fa4304404": "Enviar mais também de",
+  "22b99825e8a1eb24": "Saiba mais",
+  "16d979b18d797ea4": "Aplicar em todos",
   "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usar",
@@ -21321,6 +21339,8 @@
   "f1c5283ef348ebb4": "thread tempo limite atividade barra lateral",
   "06fc34ffaa476b64": "notificação som alerta conclusão resposta aprovação desktop",
   "e53926e46882fb86": "notificação aviso pop-up conclusão resposta aprovação falha",
+  "6cb68f069d92ec24": "Telemetria",
+  "5d54f2709400fd46": "privacidade análise dados de uso rastreamento desativar diagnósticos relatórios de falhas desativada mínima completa",
   "5ac8ffe5a0115823": "idioma localidade tradução inglês english deutsch alemão español espanhol français francês português portuguese brasil brasileiro chinês 中文 japonês 日本語 coreano 한국어 russo русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "horário relógio localidade sistema navegador so 12 horas 24 horas",
   "91e5a5c66217e7d0": "saída token parágrafo em buffer aguardar turno legado",

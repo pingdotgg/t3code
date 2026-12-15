@@ -3581,6 +3581,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Désactivée",
+  "990b6a78dc878559": "Minimale",
+  "d4c47b2921ebb786": "Complète",
+  "928306326d4ebe04": "N’envoie aucune donnée d’utilisation, aucun rapport d’erreur ni diagnostic.",
+  "e2975947d89f00fb": "Envoie des données d’utilisation de base, comme les fournisseurs et les modèles que vous utilisez.",
+  "22f223ff60f70712": "Envoie aussi des rapports d’erreur, des données de performance et les noms des modèles personnalisés.",
+  "501567d807c92c56": "T3 Code est open source. La télémétrie nous indique combien de personnes l’utilisent et quels fournisseurs et modèles elles utilisent.",
   "f5655e9e3559a718": "En cours",
   "8f87dd57633cf866": "Approbation requise",
   "775c4a4f12684201": "Attend votre réponse",
@@ -13270,6 +13277,7 @@
   "43849f5989514f7f": "Configurez vos agents.",
   "5305bbc5e369b63b": ["Configurez vos agents sur ", ["computer"], "."],
   "379879dcccc4b8de": "Installez, connectez-vous, collez un code.",
+  "da747dbbf25cb77b": ["Non modifié : ", ["names"], "."],
   "1c91c20dd24869e1": ["Impossible d’activer ", ["agent"]],
   "3389f948f6b748a9": [["action"], " : ", ["agent"]],
   "1f0fe4c400e5f57d": ["Activer : ", ["agent"]],
@@ -13366,17 +13374,13 @@
   ],
   "e91952ce5869d80c": "maintenant",
   "216ab7514aea1d61": "Commencer sans agent",
-  "3ea437f214bc0c1d": "Retour",
-  "b089e0792d542bed": [
-    "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
+  "eaedd21a082e28dd": [
+    "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour changer le niveau ou la désactiver, ouvrez les Réglages. Pour en savoir plus, consultez la",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "politique de confidentialité"
-    },
+    { "t": "a", "i": 1, "c": "politique de confidentialité" },
     "."
   ],
+  "3ea437f214bc0c1d": "Retour",
   "b33f35083757b42c": [
     "Consultez la",
     " ",
@@ -19306,6 +19310,7 @@
   "62510e88066336b3": "Réinitialiser la langue à la valeur par défaut",
   "3f671ca6449aa067": "Réinitialiser le format de l’heure à la valeur par défaut",
   "f2450e56e5c042ec": "Format de l’horodatage",
+  "63d8ab81051a8bf2": "Confidentialité et télémétrie",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter pour les prompts multilignes"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter toujours"],
   "0c806b0d379af99e": "Affiche le Markdown mis en forme pendant la saisie.",
@@ -20465,6 +20470,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Verrouillée par ", ["source"]],
+  "7f88501bdc37dd74": "Ancienne version",
+  "91918dfbe73ab070": "En pause jusqu’à la réponse de son shell de connexion",
+  "97f824a265ee1e18": "La télémétrie est désactivée sur cet ordinateur.",
+  "6cbc054cf15f1091": "Désactiver la télémétrie ?",
+  "c80d8d0fee52ffa6": ["Utiliser la télémétrie ", ["level"], " ?"],
+  "f9a8bf7a0e75f97a": ["S’applique à : ", ["names"], "."],
+  "688280f8a1e75025": "Désactiver",
+  "0ee7299e06421f87": ["Utiliser ", ["level"]],
+  "2521a9e6a981eb30": "Niveau de télémétrie",
+  "5fbc215fa4304404": "Envoyer aussi davantage depuis",
+  "22b99825e8a1eb24": "En savoir plus",
+  "16d979b18d797ea4": "Appliquer partout",
   "97585565390197f6": "Abandonner",
   "9d751177d2dfe094": "Connexion",
   "1be0173cb31a7f78": "L’utiliser",
@@ -21413,6 +21431,8 @@
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
+  "6cb68f069d92ec24": "Télémétrie",
+  "5d54f2709400fd46": "confidentialité analytique données d’utilisation suivi désactivation diagnostics rapports de plantage désactivée minimale complète",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "horodatage horloge locale système navigateur os 12 heures 24 heures",
   "91e5a5c66217e7d0": "sortie jeton paragraphe mis en tampon attendre tour ancien",

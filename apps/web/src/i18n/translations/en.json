@@ -3471,6 +3471,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Off",
+  "990b6a78dc878559": "Minimal",
+  "d4c47b2921ebb786": "Full",
+  "928306326d4ebe04": "Sends no usage data, error reports or diagnostics.",
+  "e2975947d89f00fb": "Sends basic usage data, such as the providers and models you use.",
+  "22f223ff60f70712": "Also sends error reports, performance data and custom model names.",
+  "501567d807c92c56": "T3 Code is open source. Telemetry tells us how many people use it and which providers and models they use.",
   "f5655e9e3559a718": "Working",
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
@@ -12982,6 +12989,7 @@
   "43849f5989514f7f": "Set up your agents.",
   "5305bbc5e369b63b": ["Set up your agents on ", ["computer"], "."],
   "379879dcccc4b8de": "Install, sign in, paste a code.",
+  "da747dbbf25cb77b": ["Not changed: ", ["names"], "."],
   "1c91c20dd24869e1": ["Could not turn on ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Turn on: ", ["agent"]],
@@ -13078,17 +13086,13 @@
   ],
   "e91952ce5869d80c": "now",
   "216ab7514aea1d61": "Start without an agent",
-  "3ea437f214bc0c1d": "Back",
-  "b089e0792d542bed": [
-    "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
+  "eaedd21a082e28dd": [
+    "T3 Code collects pseudonymous product usage data to improve the app. To change the level or turn it off, open Settings. For details, see the",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "privacy policy"
-    },
+    { "t": "a", "i": 1, "c": "privacy policy" },
     "."
   ],
+  "3ea437f214bc0c1d": "Back",
   "b33f35083757b42c": [
     "See the",
     " ",
@@ -18982,6 +18986,7 @@
   "62510e88066336b3": "Reset language to default",
   "3f671ca6449aa067": "Reset time format to default",
   "f2450e56e5c042ec": "Timestamp format",
+  "63d8ab81051a8bf2": "Privacy & telemetry",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter for multiline prompts"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter always"],
   "0c806b0d379af99e": "Show formatted Markdown as you type.",
@@ -20134,6 +20139,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Locked by ", ["source"]],
+  "7f88501bdc37dd74": "Older version",
+  "91918dfbe73ab070": "Paused until its login shell answers",
+  "97f824a265ee1e18": "Telemetry is off on this computer.",
+  "6cbc054cf15f1091": "Turn telemetry off?",
+  "c80d8d0fee52ffa6": ["Use ", ["level"], " telemetry?"],
+  "f9a8bf7a0e75f97a": ["Applies to: ", ["names"], "."],
+  "688280f8a1e75025": "Turn off",
+  "0ee7299e06421f87": ["Use ", ["level"]],
+  "2521a9e6a981eb30": "Telemetry level",
+  "5fbc215fa4304404": "Also send more from",
+  "22b99825e8a1eb24": "Learn more",
+  "16d979b18d797ea4": "Apply everywhere",
   "97585565390197f6": "Discard",
   "9d751177d2dfe094": "Connect",
   "1be0173cb31a7f78": "Use it",
@@ -21033,6 +21051,8 @@
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
+  "6cb68f069d92ec24": "Telemetry",
+  "5d54f2709400fd46": "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",
   "91e5a5c66217e7d0": "output token paragraph buffered wait turn legacy",

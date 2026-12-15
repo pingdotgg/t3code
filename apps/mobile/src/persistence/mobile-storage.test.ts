@@ -1,5 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { beforeEach, vi } from "vite-plus/test";
 
 const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
@@ -18,15 +21,24 @@ const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
   };
 });
 
-vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync,
+  setItemAsync,
+  deleteItemAsync: async (key: string) => {
+    values.delete(key);
+  },
+}));
 vi.mock("expo-crypto", () => ({ randomUUID: uuidv4 }));
 
 import "../lib/uuid";
 
+import * as MobileDatabase from "./mobile-database";
+import * as MobilePreferences from "./mobile-preferences";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import * as MobileStorage from "./mobile-storage";
 
 const deviceIdKey = "t3code.agent-awareness.device-id";
+const isDatabaseError = Schema.is(MobileDatabase.MobileDatabaseError);
 const makeStorage = MobileStorage.make().pipe(Effect.provide(MobileSecureStorage.layer));
 
 beforeEach(() => {
@@ -64,6 +76,81 @@ describe("mobile device identity", () => {
       expect(yield* storage.loadOrCreateAgentAwarenessDeviceId).toBe("existing-device");
       expect(uuidv4).not.toHaveBeenCalled();
       expect(setItemAsync).not.toHaveBeenCalled();
+    }),
+  );
+});
+
+describe("mobile telemetry preferences", () => {
+  const fallbackKey = "t3code.preferences.fallback";
+  const full = JSON.stringify({
+    telemetryTier: "full",
+    telemetryTierUpdatedAt: "2026-12-08T00:00:00.000Z",
+  });
+
+  const preferences = (payload?: string | MobileDatabase.MobileDatabaseError) => {
+    let row = typeof payload === "string" ? { payload, updatedAt: 10 } : undefined;
+    const database = Layer.succeed(MobileDatabase.MobileDatabase, {
+      loadCache: () => Effect.succeedNone,
+      listCache: () => Effect.succeed([]),
+      saveCache: () => Effect.void,
+      removeCache: () => Effect.void,
+      clearCacheKind: () => Effect.void,
+      clearEnvironmentCache: () => Effect.void,
+      clearAllCaches: Effect.void,
+      inspectCaches: Effect.succeed([]),
+      loadPreferencesJson: isDatabaseError(payload)
+        ? Effect.fail(payload)
+        : Effect.sync(() => Option.fromUndefinedOr(row)),
+      savePreferencesJson: (payload, updatedAt) =>
+        Effect.sync(() => {
+          row = { payload, updatedAt };
+        }),
+    });
+    return MobilePreferences.MobilePreferencesStore.pipe(
+      Effect.provide(
+        MobilePreferences.layer.pipe(
+          Layer.provide(Layer.merge(database, MobileSecureStorage.layer)),
+        ),
+      ),
+    );
+  };
+
+  it.effect("distinguishes a missing preference from an unreadable opt-out", () =>
+    Effect.gen(function* () {
+      const first = yield* preferences();
+      expect((yield* first.load).telemetryTier).toBeUndefined();
+      const saved = yield* preferences(full);
+      expect((yield* saved.load).telemetryTier).toBe("full");
+      const blank = yield* preferences(" ");
+      expect(yield* blank.load).toEqual({ telemetryTier: "off" });
+    }),
+  );
+
+  it.effect("never replaces a possible opt-out with Full from the other store", () =>
+    Effect.gen(function* () {
+      const unavailable = yield* preferences(
+        new MobileDatabase.MobileDatabaseError({ operation: "open", cause: "disk" }),
+      );
+      expect(yield* unavailable.load).toEqual({ telemetryTier: "off" });
+      values.set(fallbackKey, JSON.stringify({ payload: full, updatedAt: 5 }));
+      expect(yield* unavailable.load).toEqual({ telemetryTier: "off" });
+
+      const saved = yield* preferences(full);
+      getItemAsync.mockRejectedValueOnce(new Error("locked"));
+      expect(yield* saved.load).toEqual({ telemetryTier: "off" });
+      values.set(fallbackKey, "{broken");
+      expect(yield* saved.load).toEqual({ telemetryTier: "off" });
+      expect(values.get(fallbackKey)).toBe("{broken");
+    }),
+  );
+
+  it.effect("keeps Off on disk after an unrelated save with an unreadable database row", () =>
+    Effect.gen(function* () {
+      values.set(fallbackKey, JSON.stringify({ payload: full, updatedAt: 5 }));
+      const store = yield* preferences("{broken");
+      expect(yield* store.load).toEqual({ telemetryTier: "off" });
+      yield* store.savePatch({ codeWordBreak: true });
+      expect(yield* store.load).toEqual({ telemetryTier: "off", codeWordBreak: true });
     }),
   );
 });

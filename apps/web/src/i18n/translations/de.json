@@ -3593,6 +3593,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Aus",
+  "990b6a78dc878559": "Minimal",
+  "d4c47b2921ebb786": "Vollständig",
+  "928306326d4ebe04": "Sendet keine Nutzungsdaten, Fehlerberichte oder Diagnosedaten.",
+  "e2975947d89f00fb": "Sendet grundlegende Nutzungsdaten, etwa welche Anbieter und Modelle du verwendest.",
+  "22f223ff60f70712": "Sendet zusätzlich Fehlerberichte, Leistungsdaten und die Namen eigener Modelle.",
+  "501567d807c92c56": "T3 Code ist Open Source. Die Telemetrie zeigt uns, wie viele Menschen es nutzen und welche Anbieter und Modelle sie verwenden.",
   "f5655e9e3559a718": "Arbeitet",
   "8f87dd57633cf866": "Genehmigung nötig",
   "775c4a4f12684201": "Braucht deine Eingabe",
@@ -13337,6 +13344,7 @@
   "43849f5989514f7f": "Richte deine Agenten ein.",
   "5305bbc5e369b63b": ["Richte deine Agenten auf ", ["computer"], " ein."],
   "379879dcccc4b8de": "Installieren, anmelden, Code einfügen.",
+  "da747dbbf25cb77b": ["Nicht geändert: ", ["names"], "."],
   "1c91c20dd24869e1": [["agent"], " konnte nicht aktiviert werden"],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivieren: ", ["agent"]],
@@ -13439,17 +13447,13 @@
   ],
   "e91952ce5869d80c": "jetzt",
   "216ab7514aea1d61": "Ohne Agenten starten",
-  "3ea437f214bc0c1d": "Zurück",
-  "b089e0792d542bed": [
-    "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
+  "eaedd21a082e28dd": [
+    "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Um die Stufe zu ändern oder sie auszuschalten, öffne die Einstellungen. Details stehen in der",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Datenschutzerklärung"
-    },
+    { "t": "a", "i": 1, "c": "Datenschutzerklärung" },
     "."
   ],
+  "3ea437f214bc0c1d": "Zurück",
   "b33f35083757b42c": [
     "Siehe",
     " ",
@@ -19275,6 +19279,7 @@
   "62510e88066336b3": "Sprache auf Standard zurücksetzen",
   "3f671ca6449aa067": "Uhrzeitformat auf Standard zurücksetzen",
   "f2450e56e5c042ec": "Zeitstempelformat",
+  "63d8ab81051a8bf2": "Datenschutz & Telemetrie",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter für mehrzeilige Prompts"],
   "1c1ab7ec5097e10c": ["Immer ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Formatiertes Markdown beim Tippen anzeigen.",
@@ -20438,6 +20443,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Gesperrt durch ", ["source"]],
+  "7f88501bdc37dd74": "Ältere Version",
+  "91918dfbe73ab070": "Pausiert, bis die Login-Shell antwortet",
+  "97f824a265ee1e18": "Die Telemetrie ist auf diesem Computer ausgeschaltet.",
+  "6cbc054cf15f1091": "Telemetrie ausschalten?",
+  "c80d8d0fee52ffa6": ["Telemetriestufe „", ["level"], "“ verwenden?"],
+  "f9a8bf7a0e75f97a": ["Gilt für: ", ["names"], "."],
+  "688280f8a1e75025": "Ausschalten",
+  "0ee7299e06421f87": ["„", ["level"], "“ verwenden"],
+  "2521a9e6a981eb30": "Telemetriestufe",
+  "5fbc215fa4304404": "Auch mehr senden von",
+  "22b99825e8a1eb24": "Mehr erfahren",
+  "16d979b18d797ea4": "Überall anwenden",
   "97585565390197f6": "Verwerfen",
   "9d751177d2dfe094": "Verbinden",
   "1be0173cb31a7f78": "Verwenden",
@@ -21375,6 +21393,8 @@
   "f1c5283ef348ebb4": "thread zeitlimit aktivität seitenleiste",
   "06fc34ffaa476b64": "benachrichtigung ton hinweis abschluss eingabe genehmigung desktop",
   "e53926e46882fb86": "benachrichtigung toast popup abschluss eingabe genehmigung fehler",
+  "6cb68f069d92ec24": "Telemetrie",
+  "5d54f2709400fd46": "datenschutz analyse nutzungsdaten tracking abmelden opt out diagnose absturzberichte aus minimal vollständig",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "zeitstempel uhr gebietsschema system browser betriebssystem 12 stunden 24 stunden",
   "91e5a5c66217e7d0": "ausgabe token absatz gepuffert warten turn runde legacy",

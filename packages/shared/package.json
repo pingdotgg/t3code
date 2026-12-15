@@ -302,6 +302,10 @@
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
     },
+    "./telemetryScrub": {
+      "types": "./src/telemetryScrub.ts",
+      "import": "./src/telemetryScrub.ts"
+    },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"
