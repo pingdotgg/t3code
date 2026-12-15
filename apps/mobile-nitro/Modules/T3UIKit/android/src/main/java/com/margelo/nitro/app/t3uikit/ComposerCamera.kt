@@ -23,6 +23,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
@@ -99,6 +100,7 @@ internal class ComposerCamera(
       .build(),
   )
   private var recording: Recording? = null
+  private var switchToVideo: (() -> Unit)? = null
   private var permission: ActivityResultLauncher<String>? = null
 
   fun show() {
@@ -219,12 +221,23 @@ internal class ComposerCamera(
           CameraSelector.DEFAULT_BACK_CAMERA
         } else CameraSelector.DEFAULT_FRONT_CAMERA
         val live = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
-        val group = UseCaseGroup.Builder()
-          .addUseCase(live)
-          .addUseCase(imageCapture)
-          .addUseCase(videoCapture)
-        preview.viewPort?.let { group.setViewPort(it) }
-        provider.bindToLifecycle(dialog, selector, group.build())
+        fun bind(vararg captures: UseCase) {
+          val group = UseCaseGroup.Builder().addUseCase(live)
+          captures.forEach { group.addUseCase(it) }
+          preview.viewPort?.let { group.setViewPort(it) }
+          provider.bindToLifecycle(dialog, selector, group.build())
+        }
+        try {
+          bind(imageCapture, videoCapture)
+        } catch (_: IllegalArgumentException) {
+          // Some cameras support each capture mode with preview, but not all three streams.
+          provider.unbind(live, imageCapture, videoCapture)
+          bind(imageCapture)
+          switchToVideo = {
+            provider.unbind(live, imageCapture)
+            bind(videoCapture)
+          }
+        }
         preview.previewStreamState.observe(dialog) {
           if (it == PreviewView.StreamState.STREAMING) dispatch(Event.Streaming)
         }
@@ -306,6 +319,7 @@ internal class ComposerCamera(
       PackageManager.PERMISSION_GRANTED
     ) return fail(Error("Microphone access was denied."))
     shutter.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    switchToVideo?.invoke()
     val output = FileOutputOptions.Builder(video)
       .setFileSizeLimit(options.maxVideoBytes.toLong())
       .build()
