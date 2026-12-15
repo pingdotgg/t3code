@@ -1,9 +1,11 @@
 import { Command, Component } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 
 type Pure = Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never };
@@ -207,6 +209,28 @@ function memoryStorage(): Storage {
  */
 export const storedAtom = <S extends Pure>(key: string, schema: S, defaultValue: () => S["Type"]) =>
   Atom.kvs({ runtime: storageRuntime, key, schema, defaultValue }).pipe(Atom.keepAlive);
+
+/**
+ * What other tabs write to `key` in localStorage (null where they remove it or clear storage); a
+ * `storedAtom` does not hear them by itself.
+ */
+export const otherTabWrites = (key: string): Stream.Stream<string | null> =>
+  Stream.callback<string | null>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof window === "undefined") return null;
+        const listener = (event: StorageEvent) => {
+          if (event.key === key || event.key === null) Queue.offerUnsafe(queue, event.newValue);
+        };
+        window.addEventListener("storage", listener);
+        return listener;
+      }),
+      (listener) =>
+        Effect.sync(() => {
+          if (listener !== null) window.removeEventListener("storage", listener);
+        }),
+    ).pipe(Effect.asVoid),
+  );
 
 /**
  * A synchronous read of what `storedAtom(key, schema, …)` saved, for a listener that runs outside

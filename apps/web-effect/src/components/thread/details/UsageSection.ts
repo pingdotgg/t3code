@@ -33,7 +33,7 @@ import type { M } from "gt-i18n";
 import { DEFAULT_USAGE_PREFERENCES, usagePreferences } from "../../../domain/usage/usageModel.ts";
 import { I18n } from "../../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../../i18n/messages.ts";
-import { storedAtom } from "../../../lib/storage.ts";
+import { otherTabWrites, storedAtom } from "../../../lib/storage.ts";
 import { formatUpcomingTimestamp } from "../../../lib/time.ts";
 import { AppRoute } from "../../../routes.ts";
 import { LiveClientSettings } from "../../../queries/LiveClientSettings.ts";
@@ -92,6 +92,8 @@ export const UsageSectionMessage = UiSchema.TaggedEnum({
     open: Schema.Boolean,
     groupKeys: Schema.Array(Schema.String),
   },
+  /** Another tab saved which provider rows are closed (apps/web's useLocalStorage follows it). */
+  ChangedLimitGroupsElsewhere: { raw: Schema.NullOr(Schema.String) },
 });
 type UsageSectionMessage = typeof UsageSectionMessage.Type;
 type H = Html.H<UsageSectionMessage>;
@@ -521,6 +523,9 @@ const CollapsedLimitGroups = Schema.Union([
 ]);
 type CollapsedLimitGroups = typeof CollapsedLimitGroups.Type;
 const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);
+const decodeCollapsedLimits = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.toCodecJson(CollapsedLimitGroups)),
+);
 
 /** apps/web's saved provider rows, per thread environment and agent: which ones are closed. */
 export const CollapsedLimits = UiAtom.family(
@@ -904,6 +909,17 @@ export const UsageSection = Html.component({
             },
           ),
         ),
+      ChangedLimitGroupsElsewhere: ($, { raw }) => {
+        const value = raw === null ? {} : Option.getOrNull(decodeCollapsedLimits(raw));
+        return value === null
+          ? $.model
+          : $.run(
+              CollapsedLimits.set(
+                collapsedLimitsKey($.props.environmentId, $.props.providerInstanceId),
+                value,
+              ),
+            );
+      },
       CompletedSaveAccess: ($, { error }) =>
         error === null
           ? $.evolve({ accessOpen: false })
@@ -918,6 +934,15 @@ export const UsageSection = Html.component({
             ),
     },
     subscriptions: ({ props }) => [
+      props.showUsage &&
+        Subscription.make(
+          "collapsed-limits-elsewhere",
+          collapsedLimitsKey(props.environmentId, props.providerInstanceId),
+          (key) =>
+            otherTabWrites(key).pipe(
+              Stream.map((raw) => UsageSectionMessage.ChangedLimitGroupsElsewhere({ raw })),
+            ),
+        ),
       props.showUsage &&
         Subscription.make(
           "usage-access",
