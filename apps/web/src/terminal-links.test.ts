@@ -218,6 +218,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
   });
 
+  it.each([
+    ["lua: main.lua:12: attempt to call a nil value (global 'foo')", "main.lua:12"],
+    ["\tmain.lua:12: in main chunk", "main.lua:12"],
+  ])("opens the Lua file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
     "leaves the makefile in %j unlinked",
     (line) => {
