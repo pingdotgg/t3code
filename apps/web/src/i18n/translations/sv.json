@@ -11883,6 +11883,8 @@
   "baf64071cc2e04c5": "Om du skickar ett meddelande stannar den här i stället.",
   "a7035bda0397843c": "Det gick inte att avbryta flytten",
   "7741c39a6118bd1b": "Behåll den här",
+  "93bd7cf5a02734da": ["Väntar på att ", ["machine"], " ska bekräfta flytten"],
+  "7afdb5afe2112ad2": "Tråden är skrivskyddad tills flytten har bekräftats. Om flytten stannar av kontrollerar du anslutningen och loggar in med kontot som startade flytten.",
   "9fc74d4e879282e0": ["Flyttas till ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Den här tråden fortsätter på ", ["machine"]],
   "99203222db28dd1c": "Den här kopian är skrivskyddad.",

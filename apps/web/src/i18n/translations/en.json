@@ -11755,6 +11755,8 @@
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "a7035bda0397843c": "Could not cancel the move",
   "7741c39a6118bd1b": "Keep it here",
+  "93bd7cf5a02734da": ["Waiting for ", ["machine"], " to confirm the move"],
+  "7afdb5afe2112ad2": "This thread is read-only until the move is confirmed. If it stalls, check the connection and sign in with the account that started the move.",
   "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "99203222db28dd1c": "This copy is read-only.",

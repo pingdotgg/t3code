@@ -11955,6 +11955,8 @@
   "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
   "7741c39a6118bd1b": "Manter aqui",
+  "93bd7cf5a02734da": ["Aguardando a confirmação da transferência por ", ["machine"]],
+  "7afdb5afe2112ad2": "Esta conversa fica em modo somente leitura até a confirmação da transferência. Se a transferência travar, verifique a conexão e entre com a conta que iniciou a transferência.",
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Esta thread continua em ", ["machine"]],
   "99203222db28dd1c": "Esta cópia é somente leitura.",

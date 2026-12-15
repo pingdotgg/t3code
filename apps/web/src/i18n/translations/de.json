@@ -12073,6 +12073,8 @@
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
+  "93bd7cf5a02734da": ["Warten auf die Bestätigung des Umzugs durch ", ["machine"]],
+  "7afdb5afe2112ad2": "Bis der Umzug bestätigt ist, ist dieser Chat schreibgeschützt. Falls es nicht weitergeht, prüfe die Verbindung und melde dich mit dem Konto an, das den Umzug gestartet hat.",
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
