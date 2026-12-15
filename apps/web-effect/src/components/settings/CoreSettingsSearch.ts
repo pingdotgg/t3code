@@ -334,7 +334,6 @@ const KEYBINDING_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> =
       to: "keybindings",
       searchTerms: [command, ...defaultKeys],
       secondary: true,
-      ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
     };
   });
 

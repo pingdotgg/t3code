@@ -41,6 +41,14 @@ describe("keybinding rows match apps/web", () => {
     assert.include(commands, "navigation.forward");
   });
 
+  it("lists commands with no shortcut so search finds them (#56164)", () => {
+    const found = filterKeybindingRows(rows, "thread.regenerateTitle", undefined, MAC);
+    assert.deepStrictEqual(
+      found.map((row) => [row.command, row.binding, row.isUnassigned]),
+      [["thread.regenerateTitle", null, true]],
+    );
+  });
+
   it("finds a row by the shortcut it shows, not only the stored key", () => {
     const found = filterKeybindingRows(rows, "⌘K", undefined, MAC).map((row) => row.command);
     assert.include(found, "commandPalette.toggle");

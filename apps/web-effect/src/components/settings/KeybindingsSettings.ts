@@ -9,6 +9,7 @@ import {
   EditorId,
   KeybindingCommand,
   type KeybindingWhenNode,
+  type ResolvedKeybindingRule,
 } from "@t3tools/contracts";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
@@ -299,7 +300,7 @@ function saveArgs(input: {
     command: input.command,
     key: input.key.trim(),
     ...(when ? { when } : {}),
-    ...(input.replace ? { replace: rowKeybindingTarget(input.replace) } : {}),
+    ...(input.replace?.binding ? { replace: rowKeybindingTarget(input.replace) } : {}),
   };
 }
 
@@ -316,9 +317,9 @@ function isBareEscape(press: {
 type H = Html.H<KeybindingsSettingsMessage>;
 type Msg = KeybindingsSettingsMessage;
 
-function ShortcutPill(h: H, row: KeybindingRow) {
+function ShortcutPill(h: H, binding: ResolvedKeybindingRule) {
   return KbdGroup(h).children(
-    shortcutKeyCaps(row.binding.shortcut, currentPlatform()).map((cap, index) =>
+    shortcutKeyCaps(binding.shortcut, currentPlatform()).map((cap, index) =>
       Kbd(h, { tone: "foreground", size: "small" }).key(`${cap}-${index}`).children(cap),
     ),
   );
@@ -705,7 +706,7 @@ function WhenControl(
 
 function RowMenu(h: H, m: M, row: KeybindingRow, open: boolean, saving: boolean) {
   const canReset = row.source === "Custom" && row.defaultKey !== null;
-  const canUnassign = row.source === "Default" && !row.isUnassigned;
+  const canUnassign = row.source === "Default" && !row.isUnassigned && row.binding !== null;
   const canRemove = row.source !== "Default" && !row.isUnassigned;
   const items = [
     ...(canReset ? [{ value: "reset", label: m(msg("Reset to default")) }] : []),
@@ -851,21 +852,26 @@ function KeybindingRowView(
                   "aria-label",
                   m(
                     msg`Edit shortcut for ${{ command: label }}: ${{
-                      shortcut: row.isUnassigned
-                        ? m(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`)
-                        : formatShortcutLabel(row.binding.shortcut, currentPlatform()),
+                      shortcut:
+                        row.isUnassigned || !row.binding
+                          ? m(
+                              msg({
+                                context: "keyboard shortcut with no key assigned",
+                              })`Unassigned`,
+                            )
+                          : formatShortcutLabel(row.binding.shortcut, currentPlatform()),
                     }}`,
                   ),
                 )
                 .class("-mr-1.5")
                 .children(
-                  row.isUnassigned
+                  row.isUnassigned || !row.binding
                     ? h.span
                         .class("text-sm text-muted-foreground")
                         .children(
                           m(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
                         )
-                    : ShortcutPill(h, row),
+                    : ShortcutPill(h, row.binding),
                 )
             : KeyRecorder(h, m, m(msg`Keybinding for ${{ command: label }}`), draft),
         ),
@@ -1202,7 +1208,7 @@ export const KeybindingsSettings = Html.component({
       },
       PressedUnassign: ($, { rowId }) => {
         const row = findRow($.model, rowId);
-        if (!row || row.source !== "Default") return $;
+        if (!row?.binding || row.source !== "Default") return $;
         return $.evolve({ saving: true, error: null, menuRowId: null }).run(
           SaveKeybinding.make(
             saveArgs({ command: row.command, key: row.key, when: "false", replace: row }),
