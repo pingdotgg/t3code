@@ -122,7 +122,7 @@ private fun CharSequence.cellLabel(): String? {
   if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
   val label = SpannableStringBuilder(this)
   for (image in images) {
-    val alt = HybridT3MarkdownView.imageAltText(image.alt).ifBlank { "image" }
+    val alt = image.alt.trim().ifEmpty { "image" }
     label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
   }
   for (code in codes) {
@@ -136,7 +136,7 @@ private fun CharSequence.cellLabel(): String? {
 }
 
 internal class TableSegment(
-  val source: String,
+  private val source: String,
   private val rows: List<List<CharSequence>>,
   private val alignments: List<Layout.Alignment>,
   override val quoteDepth: Int,
@@ -467,14 +467,13 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
 
 /** Draws a table's shared grid and takes the taps on the links in its cells. */
 private class TableGridView(context: Context) : View(context) {
-  var segment: TableSegment? = null
+  var grid: TableGrid? = null
     set(value) {
       if (field === value) return
-      rows.beforeChange(value)
+      if (value == null) rows.clearFocus()
       field = value
       changedRows = true
     }
-  private val grid get() = segment?.grid
   private var changedRows = false
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
@@ -489,18 +488,14 @@ private class TableGridView(context: Context) : View(context) {
 
   // The table is drawn on one canvas. Expose one stop per nonempty row.
   private val rows = object : ExploreByTouchHelper(this) {
-    private var hovered = INVALID_ID
-
     override fun getVisibleVirtualViews(ids: MutableList<Int>) {
       grid?.accessibleRows?.forEachIndexed { index, row -> if (row != null) ids.add(index) }
     }
 
     override fun getVirtualViewAt(x: Float, y: Float): Int {
-      val index = if (x < 0 || y < 0) null else grid?.accessibleRows?.indexOfFirst {
-        it?.bounds?.contains(x.toInt(), y.toInt()) == true
-      }
-      hovered = index?.takeIf { it >= 0 } ?: INVALID_ID
-      return hovered
+      if (x < 0 || y < 0) return INVALID_ID
+      val index = grid?.accessibleRows?.indexOfFirst { it?.bounds?.contains(x.toInt(), y.toInt()) == true }
+      return index?.takeIf { it >= 0 } ?: INVALID_ID
     }
 
     override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
@@ -516,39 +511,18 @@ private class TableGridView(context: Context) : View(context) {
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, args: Bundle?) = false
 
-    // Rebinding can replace the table under the reader without a focus or hover exit.
-    fun beforeChange(next: TableSegment?) {
+    fun clearFocus() {
       val focused = accessibilityFocusedVirtualViewId
-      if (focused == INVALID_ID && hovered == INVALID_ID) return
-      val previous = segment
-      val continuing = previous != null && next != null && next.source.startsWith(previous.source)
-      fun removed(id: Int) =
-        id != INVALID_ID && (!continuing || next?.grid?.accessibleRows?.getOrNull(id) == null)
-      if (removed(focused)) {
+      if (focused != INVALID_ID) {
         getAccessibilityNodeProvider(this@TableGridView)?.performAction(
           focused, AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null,
         )
       }
-      if (removed(hovered)) endHover()
-    }
-
-    private fun endHover() {
-      val exit = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_HOVER_EXIT, 0f, 0f, 0)
-      if (dispatchHoverEvent(exit)) hovered = INVALID_ID
-      exit.recycle()
-    }
-
-    fun hover(event: MotionEvent): Boolean {
-      // Touch exploration may have been switched off during the last hover.
-      if (event.action == MotionEvent.ACTION_HOVER_ENTER && hovered != INVALID_ID) endHover()
-      val handled = dispatchHoverEvent(event)
-      if (handled && event.action == MotionEvent.ACTION_HOVER_EXIT) hovered = INVALID_ID
-      return handled
     }
   }
 
   override fun onDetachedFromWindow() {
-    rows.beforeChange(null)
+    rows.clearFocus()
     super.onDetachedFromWindow()
   }
 
@@ -558,7 +532,7 @@ private class TableGridView(context: Context) : View(context) {
   }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
-    rows.hover(event) || super.dispatchHoverEvent(event)
+    rows.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
   init {
     ViewCompat.setAccessibilityDelegate(this, rows)
@@ -663,6 +637,7 @@ private class TableGridView(context: Context) : View(context) {
 internal class TableView(context: Context) : ViewGroup(context) {
   private val gridView = TableGridView(context)
   private val scrollView = BlockScrollView(context)
+  private var segment: TableSegment? = null
 
   init {
     scrollView.addView(gridView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -671,9 +646,10 @@ internal class TableView(context: Context) : ViewGroup(context) {
 
   fun bind(next: TableSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
     gridView.callbacks = callbacks
-    if (gridView.segment === next && gridView.tableStyle === style) return
+    if (segment === next && gridView.tableStyle === style) return
+    segment = next
     gridView.tableStyle = style
-    gridView.segment = next
+    gridView.grid = next.grid
     gridView.requestLayout()
     gridView.invalidate()
     scrollView.scrollTo(0, 0)
@@ -681,12 +657,13 @@ internal class TableView(context: Context) : ViewGroup(context) {
   }
 
   fun unbind() {
-    gridView.segment = null
+    segment = null
+    gridView.grid = null
     gridView.callbacks = null
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-    val shown = gridView.segment?.grid
+    val shown = segment?.grid
     val natural = shown?.width ?: 0
     val width = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
       natural

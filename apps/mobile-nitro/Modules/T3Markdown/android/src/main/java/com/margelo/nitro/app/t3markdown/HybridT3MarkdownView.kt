@@ -56,7 +56,6 @@ import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.lang.ref.WeakReference
 import java.text.BreakIterator
-import java.util.BitSet
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -633,21 +632,11 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
-    private const val ESCAPE_OR_CODE =
+    private const val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
         // 2: inline code
-        "|`([^`]+)`"
-
-    private const val AUTOLINK =
-      "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
-        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>"
-
-    private const val ENTITY =
-      "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
-
-    private const val INLINE_PATTERN =
-      ESCAPE_OR_CODE +
+        "|`([^`]+)`" +
         // 3: image alt, 4/5: its destination
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
@@ -660,10 +649,13 @@ private constructor(
         // 12/13: emphasis; an underscore inside a word (snake_case) is text
         "|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)" +
         "|(?<![A-Za-z0-9_])_([^_\\n]+)_(?![A-Za-z0-9_])" +
-        AUTOLINK +
+        // 14: <scheme:autolink>, 15: <mail@autolink>
+        "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
+        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
         // 16: bare URL
         "|(https?://[^\\s<>()]+)" +
-        ENTITY
+        // 17: a character reference
+        "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
     private val INLINE_RE = Regex(INLINE_PATTERN)
 
@@ -694,67 +686,6 @@ private constructor(
       val codePoint = (if (hex) name.substring(2).toIntOrNull(16) else name.substring(1).toIntOrNull()) ?: return null
       if (codePoint <= 0 || codePoint > 0x10FFFF || codePoint in 0xD800..0xDFFF) return null
       return String(Character.toChars(codePoint))
-    }
-
-    // The image parser already stopped at the first ]. Retrying links at each [ is quadratic.
-    private val IMAGE_ALT_RE = Regex(ESCAPE_OR_CODE + "|(\\*+|_+|~~)" + AUTOLINK + ENTITY)
-
-    // CommonMark's rule of three depends on the original run, even after a partial match.
-    private data class AltRun(val marker: Char, val remainder: Int, val canClose: Boolean) {
-      fun matches(char: Char, length: Int, canOpen: Boolean): Boolean =
-        marker == char && (marker == '~' || !(canClose || canOpen) ||
-          remainder == 0 || (remainder + length) % 3 != 0)
-    }
-
-    internal fun imageAltText(alt: String): String {
-      val text = StringBuilder(alt.length)
-      // Group equivalent openers so an unmatched closer never scans the whole label.
-      val open = mutableMapOf<AltRun, ArrayDeque<Int>>()
-      val paired = BitSet()
-      var start = 0
-      for (match in IMAGE_ALT_RE.findAll(alt)) {
-        val range = match.range
-        text.append(alt, start, range.first)
-        start = range.last + 1
-        val groups = match.groups
-        val run = groups[3]?.value
-        if (run == null) {
-          val literal = groups[1]?.value ?: groups[2]?.value ?: groups[4]?.value ?: groups[5]?.value
-          text.append(literal ?: groups[6]?.let { decodeEntity(it.value) } ?: match.value)
-          continue
-        }
-
-        // Match from the inside out. Escapes and code never enter the stack.
-        val marker = run.first()
-        val before = alt.getOrNull(range.first - 1)
-        val after = alt.getOrNull(start)
-        val canClose = before != null && !before.isWhitespace() && !(marker == '_' && after?.isLetterOrDigit() == true)
-        val canOpen = after != null && !after.isWhitespace() && !(marker == '_' && before?.isLetterOrDigit() == true)
-        var remaining = run.length
-        while (canClose && remaining > 0) {
-          var opener = -1
-          for ((key, positions) in open) {
-            if (positions.isNotEmpty() && key.matches(marker, run.length, canOpen)) {
-              opener = maxOf(opener, positions.last())
-            }
-          }
-          if (opener < 0) break
-          paired.set(opener)
-          // Intervening unmatched markers stay literal. They cannot close across this pair.
-          for (positions in open.values) {
-            while (positions.isNotEmpty() && positions.last() >= opener) positions.removeLast()
-          }
-          remaining--
-        }
-        if (canOpen && remaining > 0) {
-          val positions = open.getOrPut(AltRun(marker, run.length % 3, canClose)) { ArrayDeque() }
-          repeat(remaining) { positions.addLast(text.length + it) }
-        }
-        text.append(run, 0, remaining)
-      }
-      text.append(alt, start, alt.length)
-      if (paired.isEmpty) return text.toString()
-      return text.filterIndexed { index, _ -> !paired[index] }.toString()
     }
 
     private val CODE_TOKEN_RE = Regex(
@@ -1225,9 +1156,7 @@ private constructor(
             i++
           }
           beginView()
-          // A chunk can end halfway through CRLF. Keep the table prefix stable for accessibility focus.
-          val source = lines.subList(tableStart, i).joinToString("\n").removeSuffix("\r")
-          out.emit(TableSegment(source, rows, columns, quoteDepth, style, density))
+          out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density))
           afterList = false
           continue
         }
