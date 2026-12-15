@@ -118,6 +118,9 @@ interface PanelCtxValue {
     ThreadId,
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
+  // Paging unmounts rows, so explicit workflow and phase toggles live with the panel.
+  readonly expansion: ReadonlyMap<string, boolean>;
+  readonly setExpanded: (key: string, open: boolean) => void;
   readonly stoppingId: string | null;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
@@ -548,10 +551,8 @@ function SubagentRowItem(props: {
   const { row } = props;
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
   const depth = props.depthOverride ?? row.depth;
-  const [workflowExpanded, setWorkflowExpanded] = useState(
-    workflowGroup !== null && row.subtreeActive,
-  );
-  const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
+  const [activeAtMount] = useState(row.subtreeActive);
+  const workflowExpanded = workflowGroup !== null && (ctx.expansion.get(row.key) ?? activeAtMount);
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -837,7 +838,7 @@ function SubagentRowItem(props: {
               }
               onClick={(event) => {
                 event.stopPropagation();
-                setWorkflowExpanded((value) => !value);
+                ctx.setExpanded(row.key, !workflowExpanded);
               }}
             >
               <ChevronDownIcon
@@ -890,15 +891,14 @@ function SubagentRowItem(props: {
       {workflowGroup !== null && workflowExpanded && providerInstanceId ? (
         <div className="flex flex-col">
           {phases.map((phase) => {
-            const isOpen = phaseOpen.get(phase.index) ?? phase.state === "running";
+            const phaseKey = `${row.key}\u0000${phase.index}`;
+            const isOpen = ctx.expansion.get(phaseKey) ?? phase.state === "running";
             return (
               <div key={phase.index} className="flex flex-col">
                 <button
                   type="button"
                   aria-expanded={isOpen}
-                  onClick={() =>
-                    setPhaseOpen((current) => new Map(current).set(phase.index, !isOpen))
-                  }
+                  onClick={() => ctx.setExpanded(phaseKey, !isOpen)}
                   style={{ paddingLeft: `${0.5 + Math.min(depth + 1, 3) * 1.25}rem` }}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
                 >
@@ -961,6 +961,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(() => new Map());
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const overview = deriveThreadSubagentsOverview({
@@ -1050,6 +1051,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
+          expansion,
+          setExpanded: (key, open) => setExpansion((current) => new Map(current).set(key, open)),
           stoppingId,
           canOperate,
           canOperateWorkflow,
