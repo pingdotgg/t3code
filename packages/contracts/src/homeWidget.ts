@@ -170,7 +170,11 @@ export const HomeWidgetApplyEditsInput = Schema.Struct({
 });
 export type HomeWidgetApplyEditsInput = typeof HomeWidgetApplyEditsInput.Type;
 
-export const HomeWidgetApplyEditsResult = Schema.Struct({ applied: Schema.Int });
+export const HomeWidgetApplyEditsResult = Schema.Struct({
+  applied: Schema.Int,
+  /** The widget's version with the taps in, when any applied. */
+  updatedAt: Schema.optional(Schema.String),
+});
 export type HomeWidgetApplyEditsResult = typeof HomeWidgetApplyEditsResult.Type;
 
 export class HomeWidgetError extends Schema.TaggedError<HomeWidgetError>()("HomeWidgetError", {

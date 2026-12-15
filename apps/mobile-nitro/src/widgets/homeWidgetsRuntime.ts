@@ -122,8 +122,11 @@ export function publishHomeWidgets(
 const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(HomeWidgetEdits));
 let syncing = false;
 let syncAgain = false;
-/** The widget version each key's taps were last sent against, until a newer snapshot arrives. */
-const sentVersions = new Map<string, string>();
+/**
+ * Per key, the oldest widget version that can show its last send: the version the server
+ * returned, or, when the send failed and may still have landed, any newer than the one sent.
+ */
+const confirmFrom = new Map<string, { readonly version: string; readonly inclusive: boolean }>();
 
 /**
  * Sends the phone's toggles and counters to their servers, which skip taps on elements an agent
@@ -167,12 +170,17 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
       if (live.has(key.slice(0, key.lastIndexOf("/")))) done.set(key, edit.rev);
       continue;
     }
-    // Only a live list newer than our last send can confirm a tap. A cached one (say, from
-    // disk after a restart) or one from before the send would make a tap that returns an element
-    // to that older value look landed, so until then every tap is sent.
-    const moved = sentVersions.get(key) !== entry.updatedAt;
-    if (moved) sentVersions.delete(key);
-    const fresh = moved && entry.environmentId !== undefined && live.has(entry.environmentId);
+    // Only a live list that includes our last send can confirm a tap. A cached one (say, from
+    // disk after a restart) or one an agent published mid-send would make a tap that returns an
+    // element to that older value look landed, so until then every tap is sent. Versions are
+    // ISO timestamps that the server keeps increasing, so they compare as strings.
+    const from = confirmFrom.get(key);
+    const caughtUp =
+      from === undefined ||
+      entry.updatedAt > from.version ||
+      (from.inclusive && entry.updatedAt === from.version);
+    if (caughtUp) confirmFrom.delete(key);
+    const fresh = caughtUp && entry.environmentId !== undefined && live.has(entry.environmentId);
     const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit, fresh);
     // Taps stay until the snapshot shows them, so the widget never steps from an older value.
     if (unsynced.items.length === 0 && unsynced.counters.length === 0) {
@@ -190,8 +198,10 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
     );
     // A failed send may still have been applied (a lost response), so it counts too. Only a
     // success that applied nothing leaves the snapshot current, since nothing moved the version.
-    if (outcome._tag === "Failure" || outcome.value.applied > 0) {
-      sentVersions.set(key, entry.updatedAt);
+    if (outcome._tag === "Failure") {
+      confirmFrom.set(key, { version: entry.updatedAt, inclusive: false });
+    } else if (outcome.value.updatedAt !== undefined) {
+      confirmFrom.set(key, { version: outcome.value.updatedAt, inclusive: true });
     }
   }
   if (done.size > 0) t3Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);

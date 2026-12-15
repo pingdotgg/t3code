@@ -258,25 +258,25 @@ const make = Effect.gen(function* () {
         WHERE widget_id = ${id}
       `;
       const [row] = yield* decodeRows(rows);
-      if (row === undefined) return 0;
+      if (row === undefined) return { applied: 0 };
       const { elements, applied } = applyPhoneEdits(row.elements, { items, counters });
-      if (applied === 0) return 0;
+      if (applied === 0) return { applied };
       const elementsJson = yield* encodeElements(elements);
+      const updatedAt = nextUpdatedAt(row.updatedAt, now);
       yield* sql`
         UPDATE home_widgets
-        SET elements_json = ${elementsJson}, updated_at = ${nextUpdatedAt(row.updatedAt, now)}
+        SET elements_json = ${elementsJson}, updated_at = ${updatedAt}
         WHERE widget_id = ${id}
       `;
-      return applied;
+      return { applied, updatedAt };
     });
-    const applied = yield* sql.withTransaction(write).pipe(
+    return yield* sql.withTransaction(write).pipe(
       Effect.mapError((cause) =>
         fail("Could not save the widget's changes.", { widgetId: id, cause }),
       ),
-      Effect.tap((applied) => (applied === 0 ? Effect.void : notifyChanged)),
+      Effect.tap(({ applied }) => (applied === 0 ? Effect.void : notifyChanged)),
       Effect.uninterruptible,
     );
-    return { applied };
   });
 
   return HomeWidgetService.of({ list, subscribeList, set, delete: remove, applyEdits });
