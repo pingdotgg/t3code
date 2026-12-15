@@ -16,17 +16,12 @@
       "import": "./src/web.ts"
     }
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@types/react": "catalog:",
-    "react": "catalog:",
-    "vite-plus": "catalog:"
+    "react": "catalog:"
   },
   "peerDependencies": {
     "react": "catalog:"

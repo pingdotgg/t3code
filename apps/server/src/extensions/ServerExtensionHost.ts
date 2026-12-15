@@ -205,7 +205,7 @@ export const make = Effect.fnUntraced(function* (
 });
 
 /** The build's extension: `@t3tools/extension/*` as the bundler resolved it. */
-export const layer = Layer.effect(
+const layer = Layer.effect(
   ServerExtensionHost,
   make(BUILD_EXTENSION, registerServerExtension as RegisterServerExtension),
 );

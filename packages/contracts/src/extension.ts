@@ -26,7 +26,7 @@ export const BUILD_EXTENSION = (() => {
 })();
 
 /** The extension's RPCs; empty without one. Merged into `WsRpcGroup` at runtime only. */
-export const ExtensionRpcGroup = BUILD_EXTENSION?.rpcs ?? RpcGroup.make();
+const ExtensionRpcGroup = BUILD_EXTENSION?.rpcs ?? RpcGroup.make();
 
 const scopeFor = (access: ExtensionAccess): AuthEnvironmentScope =>
   access === "write" ? AuthOrchestrationOperateScope : AuthOrchestrationReadScope;

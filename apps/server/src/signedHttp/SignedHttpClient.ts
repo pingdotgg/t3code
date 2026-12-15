@@ -54,7 +54,7 @@ const fail = (
   });
 
 /** `base` plus `path` and a key-sorted query; refuses any path that could leave `base`. */
-export const signedRequestUrl = (base: string, request: SignedHttpRequest): string => {
+const signedRequestUrl = (base: string, request: SignedHttpRequest): string => {
   const { path } = request;
   if (!path.startsWith("/") || path.startsWith("//") || /[?#\\]/u.test(path)) {
     throw new Error(`A signed request path must be a plain absolute path, got "${path}".`);
@@ -72,7 +72,7 @@ export const signedRequestUrl = (base: string, request: SignedHttpRequest): stri
 const quoted = (value: string) => value.replaceAll(/["\r\n\\]/gu, "_");
 
 /** One multipart body, serialized here so the bytes signed are the bytes sent. */
-export const encodeMultipart = (parts: ReadonlyArray<SignedHttpMultipartPart>) => {
+const encodeMultipart = (parts: ReadonlyArray<SignedHttpMultipartPart>) => {
   const boundary = `----signed${bytesToHex(randomBytes(16))}`;
   const chunks: Array<Uint8Array> = [];
   for (const part of parts) {
