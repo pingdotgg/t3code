@@ -64,8 +64,7 @@ If you cannot tell why a divergence exists, say so in the PR body and ask rather
 ### Migration rules (apps/server/src/persistence)
 
 - Upstream migrations sync as-is, keeping their own ids. `Migrations.ts` and every file under `apps/server/src/persistence/Migrations/` must stay byte-identical to upstream. If either conflicts during a sync, take upstream's side wholesale rather than hand-merging.
-- The fork currently carries no schema of its own.
-- If fork-only schema is ever needed again, it must live on a separate ledger table, never in `Migrations.ts`, so fork and upstream migration ids can never collide.
+- Fork-only schema lives in `ForkMigrations.ts` on its own `fork_sql_migrations` ledger table, never in `Migrations.ts`, so fork and upstream migration ids can never collide. When upstream changes the migrator API, adapt `ForkMigrations.ts` to it rather than touching upstream's files.
 
 ## 4. Verify
 
