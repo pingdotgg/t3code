@@ -61,26 +61,18 @@ describe("usageCustomWindow", () => {
     ).toBeNull();
   });
 
-  it("distinguishes a repeated DST wall-clock hour in custom labels", () => {
+  it.each([
+    ["America/New_York", "2026-11-01T05:15:00.000Z", "2026-11-01T06:15:00.000Z", "01:15"],
+    // Troll falls back two hours, so the repeat is not in the adjacent bucket.
+    ["Antarctica/Troll", "2026-10-25T00:15:00.000Z", "2026-10-25T02:15:00.000Z", "02:15"],
+  ])("distinguishes a repeated DST wall-clock hour in %s", (timeZone, first, second, wall) => {
     const now = new Date(Date.UTC(2026, 10, 15, 12, 0));
-    // 2026-11-01 01:15 happens twice in America/New_York (EDT then EST).
-    const first = formatCustomHourShort(
-      "2026-11-01T05:15:00.000Z",
-      "America/New_York",
-      false,
-      "en",
-      now,
+    const labels = [first, second].map((hour) =>
+      formatCustomHourShort(hour, timeZone, false, "en", now),
     );
-    const second = formatCustomHourShort(
-      "2026-11-01T06:15:00.000Z",
-      "America/New_York",
-      false,
-      "en",
-      now,
-    );
-    expect(first).toContain("01:15");
-    expect(second).toContain("01:15");
-    expect(first).not.toBe(second);
+    expect(labels[0]).toContain(wall);
+    expect(labels[1]).toContain(wall);
+    expect(labels[0]).not.toBe(labels[1]);
   });
 
   it("plots the last local day before an end at midnight", () => {

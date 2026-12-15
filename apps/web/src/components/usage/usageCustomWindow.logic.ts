@@ -127,7 +127,8 @@ function isRepeatedWallMinute(date: Date, timeZone: string | undefined): boolean
       hourCycle: "h23",
     });
     const wall = wallFormat.format(date);
-    return [-HOUR_MS, HOUR_MS].some(
+    // Antarctica/Troll falls back two hours; every other zone falls back by one or less.
+    return [-2 * HOUR_MS, -HOUR_MS, HOUR_MS, 2 * HOUR_MS].some(
       (offset) => wallFormat.format(new Date(date.getTime() + offset)) === wall,
     );
   } catch {
