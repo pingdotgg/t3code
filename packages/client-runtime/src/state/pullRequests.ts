@@ -402,6 +402,36 @@ function settleEdit(
   }
 }
 
+export type PullRequestArtifactSelection = {
+  readonly revision: string;
+  readonly page: number;
+  readonly expanded: number | null;
+};
+
+export function pullRequestArtifactPage(
+  target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  pr: PullRequestDetail | null,
+  selection: PullRequestArtifactSelection | null,
+) {
+  if (!pr?.capabilities.artifacts) return null;
+  const url = sourceControlClients.get(pr.provider).changeRequestArtifactsUrl?.(pr.url);
+  if (!url) return null;
+  const revision = `${url}:${pr.headSha}`;
+  const current = selection?.revision === revision ? selection : null;
+  return {
+    url,
+    provider: pr.provider,
+    revision,
+    expanded: current?.expanded ?? null,
+    target: {
+      environmentId: target.environmentId,
+      input: { ...target.input, headSha: pr.headSha, page: current?.page ?? 1 },
+    },
+  };
+}
+
+export type PullRequestArtifactPage = NonNullable<ReturnType<typeof pullRequestArtifactPage>>;
+
 function pullRequestReference(input: PullRequestRef): PullRequestRef {
   const { projectId, host, repository, number, expectedAccountId } = input;
   return {

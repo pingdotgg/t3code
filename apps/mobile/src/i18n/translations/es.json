@@ -1155,6 +1155,8 @@
   "f4cb675704a7484e": "Recarga los cambios antes de añadir comentarios de línea.",
   "f54278ce75bb9ab5": "Ir al archivo",
   "0ad6e26fba455611": "Archivos modificados",
+  "21143872c444ccc5": "No se pudieron cargar los artefactos",
+  "3a72b1fe5eb40903": "No hay artefactos para esta revisión",
   "61ae015856b50086": "No se pudieron cargar los cambios",
   "7bd4bc60d5154717": "Cargando cambios",
   "0a0fade1731c8f3d": "No hay cambios de texto",
@@ -1309,6 +1311,7 @@
   "f1a92226021b1db2": "Privado",
   "635cf59a04929016": ["Actualizado hace ", ["time"]],
   "d87f14c8d9a1e099": "Resumen",
+  "bbb056dfb2f5537f": "Artefactos",
   "1fbb9b3b758e0d32": "Guía",
   "abe99a26b344810d": "Aprobar flujos de trabajo",
   "b0476c8482e006fa": [
@@ -1646,8 +1649,9 @@
   "d7035804eab40896": "Ninguna actividad coincide con estos filtros.",
   "cbe632ee7db74b5b": "Hay más actividad disponible en el proveedor.",
   "9cafaac53d033b63": "Permitir ediciones de los mantenedores",
-  "6c11dd8210bcc746": "Ver artefactos",
   "30eb15110eddb5cc": ["Abrir en ", ["provider"]],
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Siguiente",
   "78b926809086135f": "Eliminando…",
   "7d0b5223ec4c79e0": "Vuelve a conectarte para eliminar esta rama.",
   "6c9068d271f17f91": [

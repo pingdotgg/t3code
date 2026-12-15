@@ -62,6 +62,11 @@ import {
 } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestArtifactPage,
+  type PullRequestArtifactPage,
+  type PullRequestArtifactSelection,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestReviewKey,
@@ -124,6 +129,7 @@ import { pullRequestTimelineRows } from "./PullRequestTimeline";
 import {
   PullRequestActionToolbar,
   PullRequestCardGroup,
+  PullRequestCardRow,
   usePullRequestVerticalControls,
 } from "./PullRequestControls";
 import {
@@ -143,7 +149,7 @@ import { usePullRequestFilesSection } from "./PullRequestFiles";
 import { usePullRequestMaintainerEdits } from "./usePullRequestMaintainerEdits";
 import { PullRequestDescription } from "./PullRequestDescription";
 import { PullRequestMediaVisibleContext } from "./PullRequestMedia";
-import { PullRequestMarkdownRepository } from "./PullRequestMarkdown";
+import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
 import {
   PullRequestStatusMenu,
   PullRequestChecksRow,
@@ -422,6 +428,88 @@ function PullRequestOverview(props: {
   );
 }
 
+function PullRequestArtifacts({
+  view,
+  onSelect,
+}: {
+  readonly view: PullRequestArtifactPage;
+  readonly onSelect: (selection: PullRequestArtifactSelection) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { url, revision, expanded, target } = view;
+  const { page } = target.input;
+  const select = (page: number, expanded: number | null) => onSelect({ revision, page, expanded });
+  const { data, error, refresh, isPending } = useEnvironmentQuery(
+    composerPullRequests.artifacts(target),
+  );
+  return (
+    <View className="gap-3">
+      {error ? (
+        <PullRequestCardGroup>
+          <PullRequestCardRow
+            title={gt`Could not load artifacts`}
+            detail={error}
+            value={gt`Retry`}
+            icon="arrow.clockwise"
+            onPress={isPending ? undefined : refresh}
+            last
+          />
+        </PullRequestCardGroup>
+      ) : !data || !data.items.length ? (
+        <Text className="py-6 text-center text-sm text-foreground-muted">
+          {data ? gt`No artifacts for this revision` : gt`Loading…`}
+        </Text>
+      ) : null}
+      {data?.items.map((item) => {
+        const open = item.markdown !== null && expanded === item.number;
+        const openLink = () => void tryOpenExternalUrl(`${url}/${item.number}`, "pull-request");
+        return (
+          <PullRequestCardGroup key={item.number}>
+            <PullRequestCardRow
+              title={item.name}
+              icon={item.markdown === null ? "arrow.up.right" : "doc.text"}
+              detail={[item.author && `@${item.author}`, item.commitSha?.slice(0, 7)]
+                .filter(Boolean)
+                .join(" · ")}
+              expanded={item.markdown === null ? undefined : open}
+              onPress={
+                item.markdown === null ? openLink : () => select(page, open ? null : item.number)
+              }
+              last={!open}
+            />
+            {open ? (
+              <View className="gap-3 p-4">
+                <PullRequestMarkdown markdown={item.markdown} />
+                <Button
+                  label={openOnProviderLabel(view.provider, messages)}
+                  tone="text"
+                  icon="arrow.up.right"
+                  onPress={openLink}
+                />
+              </View>
+            ) : null}
+          </PullRequestCardGroup>
+        );
+      })}
+      {page > 1 || data?.hasNextPage ? (
+        <View className="flex-row justify-between">
+          <Button
+            label={gt`Previous`}
+            disabled={page === 1}
+            onPress={() => select(page - 1, null)}
+          />
+          <Button
+            label={gt`Next`}
+            disabled={!data?.hasNextPage}
+            onPress={() => select(page + 1, null)}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const NO_TAB_ROWS: ReadonlyArray<{ readonly key: string; readonly content: ReactNode }> = [];
 
 function usePullRequestToolbarHeight(bottomInset: number) {
@@ -444,19 +532,36 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const params = useMemo(() => pullRequestParams(route.params), [route.params]);
   usePullRequestEnvironmentFallback(params);
   const connected = usePullRequestConnected(params.environmentId);
-  const [chosenSection, setSection] = useState<"overview" | "activity" | "guide">(() => {
-    const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
-    return kind === "timeline" || kind === "commits" ? "activity" : "overview";
-  });
+  const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
+    () => {
+      const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
+      return kind === "timeline" || kind === "commits" ? "activity" : "overview";
+    },
+  );
   const requestedSection = useRef(chosenSection);
   const [listAnimationsReady, setListAnimationsReady] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const filesContent = usePullRequestFilesSection(params);
+  const target = useMemo(() => requestTarget(params), [params]);
+  const detailAtom = composerPullRequests.detail(target);
+  const result = useEnvironmentQuery(detailAtom);
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
+  const pullRefresh = usePullToRefresh(detailAtom);
+  const { refresh: refreshDetail } = result;
+  useFocusEffect(refreshDetail);
+  const pr = usePullRequestLiveChecks(params, result.data);
+  const summary = params.initialSummary;
+  const identity = pr ?? summary;
+  const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
+  const artifacts = useMemo(
+    () => pullRequestArtifactPage(target, result.data, pickedArtifact),
+    [target, result.data, pickedArtifact],
+  );
   const guidesEnabled = useReviewGuidesEnabled(params);
   // The guide tab goes away while guides are off and overview stands in. The pick is kept, so
   // guides coming back (a settings reload, a reconnect) return to the guide the user chose.
   const shown = (tab: typeof chosenSection) =>
-    !guidesEnabled && tab === "guide" ? "overview" : tab;
+    (tab === "guide" && !guidesEnabled) || (tab === "artifacts" && !artifacts) ? "overview" : tab;
   const section = shown(chosenSection);
   const activity = usePullRequestActivityFilter(parsePullRequestAnchor(params.navigationUrl)?.kind);
   const activityFilter = activity.filter;
@@ -477,9 +582,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [listRefs] = useState(() => {
     const listRef = (tab: typeof section) => (list: LegendListRef | null) => {
       scrollViews.current[tab] = list;
+      if (tab === "artifacts" && list && currentScrollOffset.current.tab === tab)
+        list.scrollToOffset({ offset: currentScrollOffset.current.offset, animated: false });
     };
     return {
       overview: listRef("overview"),
+      artifacts: listRef("artifacts"),
       guide: listRef("guide"),
       activity: listRef("activity"),
     };
@@ -571,15 +679,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const descriptionY = useRef(0);
   const pendingDescriptionJump = useRef(false);
   const pendingFilesJump = useRef(false);
-  const detailAtom = composerPullRequests.detail(requestTarget(params));
-  const result = useEnvironmentQuery(detailAtom);
-  const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
-  const pullRefresh = usePullToRefresh(detailAtom);
-  const { refresh: refreshDetail } = result;
-  useFocusEffect(refreshDetail);
-  const pr = usePullRequestLiveChecks(params, result.data);
-  const summary = params.initialSummary;
-  const identity = pr ?? summary;
   const project = useProject(
     scopeProjectRef(EnvironmentId.make(params.environmentId), ProjectId.make(params.projectId)),
   );
@@ -596,7 +695,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       : null);
   const definition = sourceControlClients.get(identity?.provider);
   const terminology = definition.changeRequest;
-  const artifactsUrl = pr && definition.changeRequestArtifactsUrl?.(pr.url);
   const permissions = usePullRequestPermissions(params, pr);
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
   const action = usePullRequestAction(params, pr);
@@ -621,12 +719,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       gt`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? pr.repository }}? Local branches and worktrees are not changed.`,
     );
   const stack = usePullRequestStack(params, pr);
-  const refreshActivity = useAtomRefresh(composerPullRequests.activity(requestTarget(params)));
-  const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(requestTarget(params)));
+  const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
+  const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(target));
   const registry = use(RegistryContext);
-  const refresh = () =>
-    pullRefresh.onRefresh(async (signal) => {
-      const target = requestTarget(params);
+  const refresh = async () => {
+    await pullRefresh.onRefresh(async (signal) => {
       await runAtomCommand(
         registry,
         composerPullRequests.invalidate,
@@ -639,6 +736,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       refreshActivity();
       filesContent.refresh();
     });
+    if (section !== "artifacts" || !artifacts) return;
+    const latest = registry.get(detailAtom);
+    if (latest._tag === "Success" && latest.value.headSha === artifacts.target.input.headSha)
+      registry.refresh(composerPullRequests.artifacts(artifacts.target));
+  };
   const jumpToFiles = () => {
     scrollViews.current.overview?.scrollToIndex({
       index: 0,
@@ -722,16 +824,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
               disabled: maintainerEdits.saving,
               subtitle: maintainerEdits.subtitle,
               onPress: maintainerEdits.toggle,
-            },
-          ]
-        : []),
-      ...(artifactsUrl
-        ? [
-            {
-              id: "artifacts",
-              title: gt`View artifacts`,
-              icon: "arrow.up.right",
-              onPress: () => void tryOpenExternalUrl(artifactsUrl, "pull-request"),
             },
           ]
         : []),
@@ -834,6 +926,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       ) : null}
     </View>
   );
+  const artifactBody =
+    section === "artifacts" && artifacts ? (
+      <PullRequestArtifacts view={artifacts} onSelect={setPickedArtifact} />
+    ) : null;
   const guideBody = guidesEnabled ? (
     <View>
       <PullRequestGuideContent params={params} visible={section === "guide"} />
@@ -853,6 +949,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       />
     </View>
   );
+  const tabBodies = {
+    overview: overviewBody,
+    artifacts: artifactBody,
+    guide: guideBody,
+    activity: activityBody,
+  };
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
       <View className="flex-1 android:bg-header ios:bg-screen">
@@ -865,8 +967,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           menus={verticalControls ? undefined : [pullRequestMenu]}
         />
         <ScreenContent onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}>
-          {(["overview", "guide", "activity"] as const)
-            .filter((tab) => tab !== "guide" || guidesEnabled)
+          {(["overview", "artifacts", "guide", "activity"] as const)
+            .filter((tab) => tabBodies[tab] !== null)
             .map((tab) => (
               <View
                 key={tab}
@@ -945,12 +1047,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                   data={[
                     {
                       key: `${tab}:body`,
-                      content:
-                        tab === "overview"
-                          ? overviewBody
-                          : tab === "guide"
-                            ? guideBody
-                            : activityBody,
+                      content: tabBodies[tab],
                     },
                     // Each tab has its own list, so rows keep their own keys and, unchanged,
                     // their identity: a list re-renders only the rows that changed.
@@ -965,7 +1062,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                   keyExtractor={(row) => row.key}
                   getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
                   // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
-                  itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
+                  itemLayoutAnimation={
+                    tab === "overview" || tab === "artifacts" ? undefined : PR_ROW_LAYOUT
+                  }
                   onLoad={() => setListAnimationsReady(true)}
                   renderItem={({ item }) => (
                     <Animated.View
@@ -1016,6 +1115,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                             <SegmentedControl
                               options={[
                                 { value: "overview", label: gt`Overview` },
+                                ...(artifacts
+                                  ? [{ value: "artifacts" as const, label: gt`Artifacts` }]
+                                  : []),
                                 ...(guidesEnabled
                                   ? [
                                       {

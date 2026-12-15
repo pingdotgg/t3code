@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
   filterPullRequestActivity,
@@ -18,7 +18,12 @@ import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  pullRequestArtifactPage,
+  type PullRequestArtifactPage,
+  type PullRequestArtifactSelection,
+} from "@t3tools/client-runtime/state/pull-requests";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   PullRequestActivity,
@@ -130,7 +135,8 @@ import {
 } from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
-import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
+import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
   type GuideNotice,
@@ -176,6 +182,7 @@ type Rows = {
     readonly fresh: boolean;
   };
   description: { readonly pr: PullRequestDetail };
+  artifacts: PullRequestArtifactPage;
   workflowRuns: { readonly pr: PullRequestDetail };
   filesHeading: { readonly summary: string };
   file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
@@ -219,6 +226,7 @@ type ScreenActions = {
   readonly setFilter: (filter: ActivityFilter) => void;
   readonly openFile: (path: string) => void;
   readonly loadMoreFiles: () => void;
+  readonly selectArtifact: (selection: PullRequestArtifactSelection) => void;
   readonly guideNoticeAction: () => void;
   readonly openGuideStop: (position: number) => void;
   readonly rewriteGuide: () => void;
@@ -301,6 +309,92 @@ function FilesHeading(props: Rows["filesHeading"]) {
       <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
         {props.summary}
       </Text>
+    </View>
+  );
+}
+
+function Artifacts({ url, provider, revision, expanded, target }: PullRequestArtifactPage) {
+  const { selectArtifact } = useScreenActions();
+  const { page } = target.input;
+  const select = (page: number, expanded: number | null) =>
+    selectArtifact({ revision, page, expanded });
+  const atom = pullRequests.artifacts(target);
+  const result = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  const data = AsyncResult.getOrElse(result, () => null);
+  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20, gap: 12 }}>
+      {error ? (
+        <CardGroup>
+          <CardRow
+            title={m(msg("Could not load artifacts"))}
+            detail={error}
+            value={m(msg("Retry"))}
+            icon="arrow.clockwise"
+            onPress={result.waiting ? undefined : refresh}
+          />
+        </CardGroup>
+      ) : !data || !data.items.length ? (
+        <Text color={theme.secondary} fontSize={14} textAlign="center" layout={{ paddingTop: 24 }}>
+          {data ? m(msg("No artifacts for this revision")) : m(msg("Loading…"))}
+        </Text>
+      ) : null}
+      {data?.items.map((item) => {
+        const open = item.markdown !== null && expanded === item.number;
+        const openLink = () => openUrl(`${url}/${item.number}`);
+        return (
+          <CardGroup key={item.number}>
+            <CardRow
+              title={item.name}
+              icon={item.markdown === null ? "arrow.up.right" : "doc.text"}
+              detail={
+                [item.author && `@${item.author}`, item.commitSha?.slice(0, 7)]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+              expanded={item.markdown === null ? undefined : open}
+              onPress={
+                item.markdown === null ? openLink : () => select(page, open ? null : item.number)
+              }
+            />
+            {open ? (
+              <View layout={{ padding: 16 }}>
+                <ForgeMarkdown text={item.markdown} />
+              </View>
+            ) : null}
+            {open ? (
+              <CardRow
+                icon="arrow.up.right"
+                title={m(msg`Open on ${{ provider: sourceControlClients.get(provider).label }}`)}
+                onPress={openLink}
+              />
+            ) : null}
+          </CardGroup>
+        );
+      })}
+      {page > 1 || data?.hasNextPage ? (
+        <View layout={{ flexDirection: "row", gap: 12 }}>
+          <View layout={{ flex: 1 }}>
+            <PrimaryButton
+              label={m(msg("Previous"))}
+              tone="secondary"
+              enabled={page > 1}
+              onPress={() => select(page - 1, null)}
+            />
+          </View>
+          <View layout={{ flex: 1 }}>
+            <PrimaryButton
+              label={m(msg("Next"))}
+              tone="secondary"
+              enabled={!!data?.hasNextPage}
+              onPress={() => select(page + 1, null)}
+            />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -460,6 +554,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.stack === right.data.stack &&
     left.data.fresh === right.data.fresh,
   description: (left, right) => left.data.pr === right.data.pr,
+  artifacts: (left, right) => left.data === right.data,
   workflowRuns: (left, right) => left.data.pr === right.data.pr,
   filesHeading: (left, right) => left.data.summary === right.data.summary,
   file: (left, right) =>
@@ -514,6 +609,7 @@ const renderers: ListRenderers<Rows> = {
   agent: ({ item }) => <AgentRow pr={item.data.pr} />,
   stack: ({ item }) => <PullRequestStackCard number={item.data.number} />,
   description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
+  artifacts: ({ item }) => <Artifacts {...item.data} />,
   workflowRuns: ({ item }) => <WorkflowRunsRow pr={item.data.pr} />,
   filesHeading: ({ item }) => <FilesHeading summary={item.data.summary} />,
   file: ({ item }) => <FileRow {...item.data} />,
@@ -704,7 +800,15 @@ export function PullRequestScreen() {
   const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
   const [chosenSection, setSection] = useState<Section>("overview");
   const guidesEnabled = useReviewGuidesEnabled(params);
-  const section = chosenSection === "guide" && !guidesEnabled ? "overview" : chosenSection;
+  const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
+  const artifacts = useMemo(
+    () => pullRequestArtifactPage(target, baseDetail, pickedArtifact),
+    [target, baseDetail, pickedArtifact],
+  );
+  const section =
+    (chosenSection === "guide" && !guidesEnabled) || (chosenSection === "artifacts" && !artifacts)
+      ? "overview"
+      : chosenSection;
   const guide = useReviewGuide(params, section === "guide");
   const stackState = usePullRequestStack(params, pr);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -911,6 +1015,8 @@ export function PullRequestScreen() {
         { type: "workflowRuns", key: "workflow-runs", data: { pr } },
       );
       appendChangedFiles(items, pr.changedFiles);
+    } else if (section === "artifacts" && artifacts) {
+      items.push({ type: "artifacts", key: "artifacts", data: artifacts });
     } else if (section === "guide") {
       items.push(...guideRows);
     } else if (activity === null) {
@@ -970,6 +1076,7 @@ export function PullRequestScreen() {
   }, [
     activity,
     activityError,
+    artifacts,
     detailError,
     settings,
     diff.error,
@@ -1024,9 +1131,16 @@ export function PullRequestScreen() {
       pullRequests.invalidate,
       { environmentId: target.environmentId, input: { reference: target.input } },
       { reportFailure: false },
-    ).finally(() => {
+    ).finally(async () => {
       refreshPullRequest(params);
       diff.refresh();
+      if (section === "artifacts" && artifacts) {
+        const latest = await executeAtomQuery(appAtomRegistry, pullRequests.detail(target), {
+          reportFailure: false,
+        });
+        if (latest._tag === "Success" && latest.value.headSha === artifacts.target.input.headSha)
+          appAtomRegistry.refresh(pullRequests.artifacts(artifacts.target));
+      }
       setRefreshing(false);
     });
   };
@@ -1038,7 +1152,6 @@ export function PullRequestScreen() {
       : null;
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
   const definition = sourceControlClients.get(link?.provider);
-  const artifactsUrl = pr && definition.changeRequestArtifactsUrl?.(pr.url);
   const menuItems: MenuItem[] = [
     ...(permissions.verdicts.length > 0
       ? [
@@ -1091,16 +1204,6 @@ export function PullRequestScreen() {
             disabled: maintainerEdits.saving,
             subtitle: maintainerEdits.subtitle,
             onPress: maintainerEdits.toggle,
-          },
-        ]
-      : []),
-    ...(artifactsUrl
-      ? [
-          {
-            id: "artifacts",
-            title: m(msg("View artifacts")),
-            icon: "arrow.up.right",
-            onPress: () => openUrl(artifactsUrl),
           },
         ]
       : []),
@@ -1173,6 +1276,7 @@ export function PullRequestScreen() {
       }),
     [],
   );
+  const artifactsEnabled = !!artifacts;
   const overview: OverviewContextValue = useMemo(
     () => ({
       params,
@@ -1182,6 +1286,7 @@ export function PullRequestScreen() {
       action,
       section,
       selectSection: setSection,
+      artifactsEnabled,
       guidesEnabled,
       stack: stackState,
       expanded,
@@ -1191,6 +1296,7 @@ export function PullRequestScreen() {
       action,
       activity,
       expanded,
+      artifactsEnabled,
       guidesEnabled,
       params,
       permissions,
@@ -1213,6 +1319,7 @@ export function PullRequestScreen() {
       },
       openFile,
       loadMoreFiles: diff.loadMore,
+      selectArtifact: setPickedArtifact,
       guideNoticeAction: () => {
         if (guideNoticeState(guide, m).kind === "unavailable") guide.refresh();
         else void guide.write();
