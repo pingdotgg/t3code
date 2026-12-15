@@ -330,7 +330,13 @@ it.effect("keeps the status-specific reason when the provider's error body stall
   Effect.gen(function* () {
     let bodyRead!: () => void;
     const reading = new Promise<void>((resolve) => (bodyRead = resolve));
+    let sent!: () => void;
+    const sending = new Promise<void>((resolve) => (sent = resolve));
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
     const upstream = vi.fn<typeof fetch>(async () => {
+      sent();
+      await answered;
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => controller.enqueue(new TextEncoder().encode('{"error":')),
         pull: () => bodyRead(),
@@ -355,6 +361,10 @@ it.effect("keeps the status-specific reason when the provider's error body stall
         speechLanguage: "en",
       })
       .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip, Effect.forkChild);
+    // Headers arrive just before the transcription deadline, then the body stalls.
+    yield* Effect.promise(() => sending);
+    yield* TestClock.adjust("119 seconds");
+    answer();
     yield* Effect.promise(() => reading);
     yield* TestClock.adjust("2 minutes");
     const error = yield* Fiber.join(fiber);
