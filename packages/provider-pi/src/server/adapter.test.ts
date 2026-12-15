@@ -2239,6 +2239,10 @@ describe("PiAdapter", () => {
         pi.agentStart,
         pi.assistantStart,
         pi.textEnd("Let me look"),
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "toolcall_start", contentIndex: 1 },
+        },
         toolUse,
         pi.assistantStart,
         pi.textEnd("Answer"),
@@ -2251,20 +2255,20 @@ describe("PiAdapter", () => {
       );
       yield* fake.emit(pi.settled());
       yield* turn.awaitTerminal();
-      const phases = new Map(
+      // A finished reply without its phase would show Thinking below it until the next update.
+      assert.deepEqual(
         harness
           .eventsOf("turn_item.updated")
           .flatMap((e) =>
             e.turnItem.type === "assistant_message"
-              ? [[e.turnItem.text, e.turnItem.phase] as const]
+              ? [[e.turnItem.text, e.turnItem.streaming, e.turnItem.phase]]
               : [],
           ),
-      );
-      assert.deepEqual(
-        [...phases],
         [
-          ["Let me look", undefined],
-          ["Answer", "final_answer"],
+          ["Let me look", true, undefined],
+          ["Let me look", false, undefined],
+          ["Answer", true, undefined],
+          ["Answer", false, "final_answer"],
         ],
       );
     }),

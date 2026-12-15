@@ -355,6 +355,8 @@ interface PiStreamItemState {
   published: boolean;
   /** The text of a message Pi ended with stopReason "stop": the model's answer, not narration. */
   finalAnswer: boolean;
+  /** Pi ended the block; it stays open until a later block or message_end says what it was. */
+  ended: boolean;
   readonly startedAt: DateTime.Utc;
 }
 
@@ -1506,6 +1508,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           flushScheduled: false,
           published: false,
           finalAnswer: false,
+          ended: false,
           startedAt,
         };
         turn.streamItems.set(nativeItemId, item);
@@ -1517,6 +1520,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         Effect.suspend(() => {
           if (item.completed) return Effect.void;
           item.completed = true;
+          item.ended = false;
           if (text !== undefined && text.length > 0) item.text = text;
           // A block that was shown and then started again empty still replaces what it showed.
           return item.text.trim().length === 0 && !item.published
@@ -2647,6 +2651,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const delta = event["assistantMessageEvent"];
             const deltaType = recordString(delta, "type");
             const contentIndex = recordNumber(delta, "contentIndex") ?? 0;
+            // Text followed by another block of its message was narration, not the answer.
+            for (const item of turn.streamItems.values()) {
+              if (item.ended && item.nativeItemId !== streamItemId(turn, contentIndex)) {
+                yield* completeStreamItem(turn, item);
+              }
+            }
             if (deltaType === "text_start" || deltaType === "thinking_start") {
               // A provider that reconnects mid-block starts it again; its earlier text is abandoned.
               const restarted = turn.streamItems.get(streamItemId(turn, contentIndex));
@@ -2669,11 +2679,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 deltaType === "text_end" ? "assistant_message" : "reasoning",
                 contentIndex,
               );
-              yield* completeStreamItem(
-                turn,
-                item,
-                recordString(delta, "content") ?? recordString(delta, "thinking"),
-              );
+              const text = recordString(delta, "content") ?? recordString(delta, "thinking");
+              if (item.kind === "reasoning") {
+                yield* completeStreamItem(turn, item, text);
+                return;
+              }
+              // Only message_end says whether this text was the answer or narration before a tool
+              // call, and clients show Thinking below a finished reply that is not marked as the
+              // answer. So the text stays open until then and completes once, with its phase.
+              if (item.completed) return;
+              item.ended = true;
+              if (text !== undefined && text.length > 0) item.text = text;
+              if (item.text.trim().length > 0) yield* emitStreamItem(turn, item, true);
               return;
             }
             return;
@@ -2698,20 +2715,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
-            // Only the end of a message says whether its text was the answer or narration before
-            // a tool call. Clients keep Thinking below a finished reply until they know.
             const answer =
               recordString(message, "stopReason") === "stop"
                 ? Array.from(turn.streamItems.values()).findLast(
                     (item) =>
                       item.kind === "assistant_message" &&
+                      !item.completed &&
                       item.nativeItemId.startsWith(messageItemPrefix(turn)),
                   )
                 : undefined;
-            const answerShown = answer?.completed === true && answer.published;
             if (answer !== undefined) answer.finalAnswer = true;
             yield* completeOpenStreamItems(turn);
-            if (answer !== undefined && answerShown) yield* emitStreamItem(turn, answer, false);
             const reportedProvider = recordString(message, "provider");
             const reportedModelId = recordString(message, "model");
             if (reportedProvider && reportedModelId) {
