@@ -57,6 +57,8 @@ function isTrailingCharacterEscaped(line: string): boolean {
   return backslashes % 2 === 1;
 }
 
+// ASCII-only `literal`, `**/literal` and `*suffix` rules compare the same on UTF-16 and UTF-8,
+// so they can skip encoding the path.
 function compileFastMatcher(tokens: ReadonlyArray<Token>) {
   const start = tokens[0]?.type === "folders" ? (tokens[1]?.type === "star" ? 2 : 1) : 0;
   let literal = "";
