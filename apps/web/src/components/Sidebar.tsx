@@ -3731,6 +3731,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         searchQuery={threadSearchQuery}
                         searchMatchQuery={threadSearch.query}
                         onHighlight={() => {
+                          if (activeSearchResultIndex === index) return;
                           setScrollActiveSearchResult(false);
                           setIsKeyboardSearchHighlight(false);
                           setActiveSearchResultIndex(index);
