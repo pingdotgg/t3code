@@ -27,7 +27,6 @@ export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepErro
 import * as RemoteEnvironmentAuthorization from "../../src/authorization/service.ts";
 import * as ConnectionLayer from "../../src/connection/layer.ts";
 import type {
-  ConnectionTarget,
   NetworkStatus,
   PreparedConnection,
   SupervisorConnectionState,
@@ -531,5 +530,3 @@ export const settle = (turns = 6): StoryStep => ({
       }
     }),
 });
-
-export const expectTarget = (target: ConnectionTarget) => target;
