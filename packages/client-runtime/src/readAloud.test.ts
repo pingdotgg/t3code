@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   createReadAloudController,
   createReadAloudWarmup,
@@ -492,6 +493,20 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   expect(speeds).toEqual([1.25]);
   controller.stop();
   expect(controller.setSpeed(1.5)).toBeNull();
+
+  // A tap in unspaced Chinese or Japanese reads from the tapped word's sentence, not the paragraph.
+  seekable = false;
+  for (const [cjk, tapped, sentence] of [
+    ["测试通过了。现在可以合并。", "合并", "现在可以合并。"],
+    ["「成功！」次に進みます。", "進み", "次に進みます。"],
+  ] as const) {
+    void controller.start(cjk, cjk, settings);
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+    const from = readAloudTapAtShown(cjk, cjk, cjk.indexOf(tapped))?.from;
+    void controller.seek(cjk, from ?? -1);
+    await vi.waitFor(() => expect(texts.at(-1)).toBe(sentence));
+    controller.stop();
+  }
 });
 
 it("reads a speed change made while speech is prepared from where that speech starts", async () => {
