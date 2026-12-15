@@ -23652,5 +23652,7 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "23edd74adb632742": "Split view",
+  "8f26e3a2605b17dc": "New session"
 }
