@@ -20578,6 +20578,8 @@
   "b885cead8901c361": "Tytuł okna czytnika ekranu",
   "6e01051c277edcf0": "Streamowanie odpowiedzi",
   "bcc780e6b128c078": "Sprawdzanie aktualizacji dostawców",
+  "43ce31475247915b": "Automatycznie aktualizuj CLI dostawców",
+  "f1dda22dd1fee9bf": "Instaluj nowsze narzędzia CLI dostawców, gdy żaden agent nie pracuje. Wymaga sprawdzania aktualizacji dostawców; przypięte lub ręcznie zainstalowane CLI pozostają bez zmian.",
   "57f49234792f5ab8": "Kontynuuj wątki po restartach",
   "786cf46a0c226dc5": "Aktywność w tle",
   "ed2b58aa84b4ca1c": "Nie usypiaj podczas pracy agentów",
