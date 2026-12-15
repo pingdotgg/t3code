@@ -418,7 +418,10 @@ const decodeUserMessageEventMeta = Schema.decodeUnknownOption(
   Schema.Struct({ [COPILOT_META_KEY]: Schema.Struct({ eventId: Schema.String }) }),
 );
 
-/** The SDK's exclusive boundary must keep messages sent into the retained turn. */
+/**
+ * The SDK's exclusive boundary must keep messages sent into the retained turn. Copilot names the
+ * `source` of the ones it injects; `parentAgentTaskId` is no sign, every user message carries it.
+ */
 export function copilotSdkForkBoundary(
   history: ReadonlyArray<SessionEvent>,
   turnEventId: string,
@@ -434,7 +437,7 @@ export function copilotSdkForkBoundary(
         event.data?.delivery !== "steering" &&
         event.data?.clientTurnId !== COPILOT_STEER_TURN_ID &&
         event.data?.isAutopilotContinuation !== true &&
-        event.data?.parentAgentTaskId === undefined,
+        (event.data?.source === undefined || event.data.source === "user"),
     )?.id;
 }
 
