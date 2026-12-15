@@ -2100,7 +2100,7 @@ export interface AcpPromptSteerBoundary {
     readonly previousPromptSettled: boolean;
     readonly hasPendingSteers: boolean;
     readonly hasAssistantReply: boolean;
-  }) => "finalize_prior_reply" | "defer" | "none";
+  }) => "finalize_prior_reply" | "defer" | "defer_step" | "defer_reply" | "none";
   /** Called for each root-session update before projection. */
   readonly onSessionUpdate: (input: {
     readonly notification: EffectAcpSchema.SessionNotification;
@@ -2108,19 +2108,24 @@ export interface AcpPromptSteerBoundary {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "mark_reply_complete" | "release_deferred" | "finalize_reply" | "none";
+  }) =>
+    | "mark_reply_complete"
+    | "mark_step_complete"
+    | "release_deferred"
+    | "finalize_reply"
+    | "none";
   /** Called for a root-session `session/request_permission` before emitting its question or approval item. */
   readonly onPermissionRequest?: (input: {
     readonly request: EffectAcpSchema.RequestPermissionRequest;
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "release_deferred" | "none";
+  }) => "release_deferred" | "finalize_reply" | "none";
   /** Called before emitting a non-permission user-input request (e.g. `elicitation/create`). */
   readonly onUserInputRequest?: (input: {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
-  }) => "release_deferred" | "none";
+  }) => "release_deferred" | "finalize_reply" | "none";
   /** Called when the adapter learns another provider reply is pending or resuming. */
   readonly onReplyResumed?: () => void;
 }
@@ -4675,6 +4680,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        const finalizeLatestReply = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const reply = lastAssistantReply(context);
+          if (reply !== null && reply.text.trim().length > 0) {
+            yield* finalizePreSteerReply(context, reply);
+          }
+        });
+
         const applySteerBoundaryUpdate = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           notification: EffectAcpSchema.SessionNotification,
@@ -4697,13 +4709,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.completedPreSteerStep = {
               reply: reply !== null && reply.text.trim().length > 0 ? reply : null,
             };
+          } else if (action === "mark_step_complete") {
+            context.completedPreSteerStep = { reply: null };
+            if (
+              update.sessionUpdate === "plan" ||
+              update.sessionUpdate === "plan_update" ||
+              update.sessionUpdate === "plan_removed"
+            ) {
+              yield* closeTextStreams(context);
+              context.closingAssistantSegments.length = 0;
+            }
           } else if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
           } else if (action === "finalize_reply") {
-            const reply = lastAssistantReply(context);
-            if (reply !== null && reply.text.trim().length > 0) {
-              yield* finalizePreSteerReply(context, reply);
-            }
+            yield* finalizeLatestReply(context);
           }
         });
 
@@ -4722,6 +4741,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
+          } else if (action === "finalize_reply") {
+            yield* finalizeLatestReply(context);
           }
         });
 
@@ -4736,6 +4757,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
+          } else if (action === "finalize_reply") {
+            yield* finalizeLatestReply(context);
           }
         });
 
@@ -13217,19 +13240,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
                   if (trackSteer && context.steerBoundary !== undefined) {
                     const existingReply = lastAssistantReply(context);
+                    const hasAssistantReply =
+                      existingReply !== null &&
+                      existingReply.finalAnswer !== true &&
+                      existingReply.text.trim().length > 0;
                     const decision = context.steerBoundary.onSteerQueued({
                       previousPromptSettled: previousPromptSettled || wasPromptSettled,
                       hasPendingSteers: context.pendingPromptSteers.length > 0,
-                      hasAssistantReply:
-                        existingReply !== null &&
-                        existingReply.finalAnswer !== true &&
-                        existingReply.text.trim().length > 0,
+                      hasAssistantReply,
                     });
-                    if (decision === "finalize_prior_reply" && existingReply !== null) {
+                    if (decision === "finalize_prior_reply") {
                       // Close and mark the finished prior reply before the steer prompt launches
                       // so an immediate steer chunk cannot merge into the previous segment.
-                      yield* finalizePreSteerReply(context, existingReply);
-                    } else if (decision === "defer") {
+                      if (existingReply !== null) {
+                        yield* finalizePreSteerReply(context, existingReply);
+                      }
+                    } else if (decision !== "none") {
                       pendingSteer = {
                         messageId: turnInput.message.messageId,
                         dispatched,
@@ -13238,6 +13264,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         released: false,
                       };
                       context.pendingPromptSteers.push(pendingSteer);
+                      if (decision === "defer_step" || decision === "defer_reply") {
+                        context.completedPreSteerStep = {
+                          reply:
+                            decision === "defer_reply" && hasAssistantReply ? existingReply : null,
+                        };
+                      }
                     }
                   }
                   if (previousPromptSettled) {

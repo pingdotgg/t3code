@@ -1962,6 +1962,85 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       ).pipe(Layer.provideMerge(layerSession));
     })();
 
+    const replayPersistedItems = Effect.fn("replayPersistedItems")(function* (input: {
+      readonly agy: Effect.Success<ReturnType<typeof openSteerHarness>>;
+      readonly runId: RunId;
+      readonly providerThreadId: AdapterHarness.TurnHandle["providerThread"]["id"];
+      readonly providerTurnId: NonNullable<OrchestrationV2TurnItem["providerTurnId"]>;
+      readonly stages: ReadonlyArray<{
+        readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
+        readonly steer?: { readonly id: MessageId; readonly text: string };
+      }>;
+    }) {
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const { agy } = input;
+      const providerSessionId = agy.harness.session.providerSession.id;
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId: agy.threadId }),
+            type: "thread.created",
+            threadId: agy.threadId,
+            occurredAt: now,
+            payload: {
+              ...agy.thread.appThread,
+              projectId: ProjectId.make("project-antigravity-wake"),
+              worktreePath: null,
+              branchPullRequest: null,
+              activeOrderKey: null,
+            },
+          },
+        ],
+      });
+      const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
+        ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: agy.instanceId,
+          threadId: agy.threadId,
+          event,
+        });
+      for (const stage of input.stages) {
+        if (stage.steer !== undefined) {
+          const steerItem: OrchestrationV2TurnItem = {
+            id: idAllocator.derive.userTurnItem({ messageId: stage.steer.id }),
+            threadId: agy.threadId,
+            runId: input.runId,
+            nodeId: null,
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: stage.steer.id,
+            inputIntent: "steer",
+            text: stage.steer.text,
+            attachments: [],
+          };
+          yield* ingest({
+            type: "turn_item.updated",
+            driver: ProviderDriverKind.make("antigravity"),
+            turnItem: steerItem,
+          });
+        }
+        for (const event of stage.events) yield* ingest(event);
+      }
+      return [
+        ...(yield* projectionStore.getThreadSnapshot(agy.threadId)).projection.turnItems,
+      ].sort((a, b) => a.ordinal - b.ordinal);
+    });
+
     it.effect(
       "orders a mid-reasoning steer after the first final reply in persisted projections",
       () =>
@@ -1997,70 +2076,16 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             [steerId, "completed", true],
           ]);
 
-          const now = yield* DateTime.now;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const providerSessionId = agy.harness.session.providerSession.id;
-          yield* eventSink.write({
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId: agy.threadId }),
-                type: "thread.created",
-                threadId: agy.threadId,
-                occurredAt: now,
-                payload: {
-                  ...agy.thread.appThread,
-                  projectId: ProjectId.make("project-antigravity-wake"),
-                  worktreePath: null,
-                  branchPullRequest: null,
-                  activeOrderKey: null,
-                },
-              },
-            ],
-          });
-          const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
-            ingestor.ingestNormalized({
-              providerSessionId,
-              providerInstanceId: agy.instanceId,
-              threadId: agy.threadId,
-              event,
-            });
-          for (const event of beforeSteer) yield* ingest(event);
-          const steerItem: OrchestrationV2TurnItem = {
-            id: idAllocator.derive.userTurnItem({ messageId: steerId }),
-            threadId: agy.threadId,
+          const items = yield* replayPersistedItems({
+            agy,
             runId: turn.runId,
-            nodeId: null,
             providerThreadId: turn.providerThread.id,
             providerTurnId,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 0,
-            status: "completed",
-            title: null,
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "user_message",
-            createdBy: "user",
-            creationSource: "web",
-            messageId: steerId,
-            inputIntent: "steer",
-            text: "Also check the second case",
-            attachments: [],
-          };
-          yield* ingest({
-            type: "turn_item.updated",
-            driver: ProviderDriverKind.make("antigravity"),
-            turnItem: steerItem,
+            stages: [
+              { events: beforeSteer },
+              { steer: { id: steerId, text: "Also check the second case" }, events: afterSteer },
+            ],
           });
-          for (const event of afterSteer) yield* ingest(event);
-
-          const items = [
-            ...(yield* projectionStore.getThreadSnapshot(agy.threadId)).projection.turnItems,
-          ].sort((a, b) => a.ordinal - b.ordinal);
           const firstReplyItem = items.find(
             (i) => i.type === "assistant_message" && i.text === firstAnswer,
           );
@@ -2080,6 +2105,291 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           assert.equal(persistedSteer?.status, "completed");
           assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
           assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
+        }).pipe(Effect.provide(layerIngest)),
+    );
+
+    type SteerHarness = Effect.Success<ReturnType<typeof openSteerHarness>>;
+    type SendSteer = (
+      text: string,
+    ) => Effect.Effect<
+      MessageId,
+      ProviderAdapter.ProviderAdapterError | AdapterHarness.AdapterHarnessWaitError
+    >;
+
+    const AGY_PLAN = {
+      sessionUpdate: "plan",
+      entries: [{ content: "Inspect handler", priority: "high", status: "in_progress" }],
+    } satisfies EffectAcpSchema.SessionUpdate;
+
+    it.effect.each([
+      {
+        label:
+          "keeps pre- and post-steer narration out of final_answer around usage_update -> tool_call",
+        preToolText: "Let me inspect the handler first.",
+        postToolText: "Got it, running the follow-up tool.",
+        run: Effect.fn("case.narrationTools")(function* (agy: SteerHarness, steer: SendSteer) {
+          yield* agy.send(u.thought("Planning step 1."));
+          yield* agy.send(u.msg("Let me inspect the handler first."));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message",
+          );
+          yield* steer("Also verify the retry path");
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.tc("call_1", "read handler", "read", "in_progress"));
+          yield* agy.send(u.tcu("call_1", "completed"));
+          yield* agy.send(u.thought("Reading the steer."));
+          yield* agy.send(u.msg("Got it, running the follow-up tool."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.tc("call_2", "read retry", "read", "in_progress"));
+          yield* agy.send(u.tcu("call_2", "completed"));
+          yield* agy.send(u.msg("Both paths look good."));
+          yield* agy.send(AGY_USAGE);
+        }),
+        lastPreSteerTool: "call_1",
+        answer: "Both paths look good.",
+      },
+      {
+        label: "orders multiple steers sent during an active tool before the reply answering both",
+        run: Effect.fn("case.duringTool")(function* (agy: SteerHarness, steer: SendSteer) {
+          yield* agy.send(u.thought("Running tests."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(
+            u.tc("call_cmd", "run tests", "execute", "in_progress", { CommandLine: "vp test" }),
+          );
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "command_execution",
+          );
+          yield* steer("Also check the dark theme");
+          yield* steer("And keep the header compact");
+          yield* agy.send(
+            u.tcu("call_cmd", "completed", { rawOutput: { output: "ok", exit_code: 0 } }),
+          );
+          yield* agy.send(u.thought("Addressing both requests."));
+          yield* agy.send(u.msg("Updated both the dark theme and header."));
+          yield* agy.send(AGY_USAGE);
+        }),
+        lastPreSteerTool: "call_cmd",
+        answer: "Updated both the dark theme and header.",
+      },
+      {
+        label:
+          "keeps narration non-final when a steer lands between usage_update and a same-step plan",
+        preToolText: "Here is the checklist I am about to record before checking the code.",
+        run: Effect.fn("case.afterUsagePlan")(function* (agy: SteerHarness, steer: SendSteer) {
+          yield* agy.send(u.thought("Drafting steps."));
+          yield* agy.send(
+            u.msg("Here is the checklist I am about to record before checking the code."),
+          );
+          yield* agy.send(AGY_USAGE);
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message",
+          );
+          yield* steer("Focus on the steer path");
+          yield* agy.send(AGY_PLAN);
+          yield* agy.send(u.thought("Focusing on the steer path."));
+          yield* agy.send(u.msg("Checked the steer path."));
+          yield* agy.send(AGY_USAGE);
+        }),
+        expectPlanBeforeSteer: true,
+        answer: "Checked the steer path.",
+      },
+      {
+        label: "releases a steer before a silent tool-only post-steer step",
+        run: Effect.fn("case.silentPostSteerTool")(function* (agy: SteerHarness, steer: SendSteer) {
+          yield* agy.send(u.thought("Inspecting."));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "reasoning",
+          );
+          yield* steer("Also inspect config.ts");
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.tc("call_1", "read a.ts", "read", "in_progress"));
+          yield* agy.send(u.tcu("call_1", "completed"));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.tc("call_2", "read config.ts", "read", "in_progress"));
+          yield* agy.send(u.tcu("call_2", "completed"));
+          yield* agy.send(u.msg("Inspected both files."));
+          yield* agy.send(AGY_USAGE);
+        }),
+        lastPreSteerTool: "call_1",
+        firstPostSteerTool: "call_2",
+        answer: "Inspected both files.",
+      },
+      {
+        label: "holds a mid-tool steer across sibling tools and an in-tool permission prompt",
+        run: Effect.fn("case.siblingAndPermission")(function* (
+          agy: SteerHarness,
+          steer: SendSteer,
+          turn: AdapterHarness.TurnHandle,
+        ) {
+          yield* agy.send(u.thought("Running step 1 tools."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.tc("call_1", "read a.ts", "read", "in_progress"));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "dynamic_tool",
+          );
+          yield* steer("Skip linting after this");
+          const permFiber = yield* agy
+            .controller()
+            .requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: { toolCallId: "interaction_1", title: "Continue?", status: "pending" },
+              options: [
+                { optionId: "1", name: "Yes", kind: "allow_once" },
+                { optionId: "2", name: "No", kind: "allow_once" },
+              ],
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          const req = yield* turn.awaitRequest();
+          const questionItem = agy.harness.turnItems().find((i) => i.type === "user_input_request");
+          yield* turn.respond(
+            questionItem?.type === "user_input_request"
+              ? { requestId: req.id, answers: { [questionItem.questions[0]!.id]: ["Yes"] } }
+              : { requestId: req.id, decision: "accept" },
+          );
+          yield* Fiber.join(permFiber);
+          yield* agy.send(u.tcu("call_1", "completed"));
+          yield* agy.send(u.tc("call_2", "read b.ts", "read", "in_progress"));
+          yield* agy.send(u.tcu("call_2", "completed"));
+          yield* agy.send(u.msg("Skipped linting."));
+          yield* agy.send(AGY_USAGE);
+        }),
+        lastPreSteerTool: "call_2",
+        answer: "Skipped linting.",
+      },
+    ])(
+      "$label",
+      ({
+        run,
+        preToolText,
+        postToolText,
+        lastPreSteerTool,
+        firstPostSteerTool,
+        expectPlanBeforeSteer,
+        answer,
+      }) =>
+        Effect.gen(function* () {
+          const agy = yield* openSteerHarness();
+          const turn = yield* agy.thread.startTurn("prompt 1");
+          const providerTurnId = (yield* turn.awaitStarted()).id;
+          const steerRecords: Array<{
+            readonly id: MessageId;
+            readonly text: string;
+            readonly offset: number;
+          }> = [];
+          const steer = Effect.fn("sendSteer")(function* (text: string) {
+            const id = MessageId.make(`message-antigravity-steer-${steerRecords.length + 1}`);
+            steerRecords.push({ id, text, offset: agy.harness.events().length });
+            yield* turn.steer(text, { messageId: id });
+            return id;
+          });
+
+          yield* run(agy, steer, turn);
+          yield* agy.releaseSteer;
+          yield* turn.awaitTerminal();
+
+          const allEvents = agy.harness.events();
+          for (const rec of steerRecords) {
+            assert.deepEqual(
+              steerEvents(allEvents).filter(([id]) => id === rec.id),
+              [
+                [rec.id, "pending", false],
+                [rec.id, "completed", true],
+              ],
+            );
+          }
+
+          const firstSteerCompletedIdx = allEvents.findIndex(
+            (e) =>
+              e.type === "steer.updated" &&
+              e.messageId === steerRecords[0]!.id &&
+              e.status === "completed",
+          );
+          const lastSteerCompletedIdx = allEvents.findIndex(
+            (e) =>
+              e.type === "steer.updated" &&
+              e.messageId === steerRecords.at(-1)!.id &&
+              e.status === "completed",
+          );
+          if (lastPreSteerTool !== undefined) {
+            const toolDoneIdx = allEvents.findIndex(
+              (e) =>
+                e.type === "turn_item.updated" &&
+                e.turnItem.status === "completed" &&
+                e.turnItem.nativeItemRef?.nativeId === lastPreSteerTool,
+            );
+            assert.isAbove(toolDoneIdx, -1);
+            assert.isBelow(toolDoneIdx, firstSteerCompletedIdx);
+          }
+          if (expectPlanBeforeSteer === true) {
+            const planIdx = allEvents.findIndex((e) => e.type === "plan.updated");
+            assert.isAbove(planIdx, -1);
+            assert.isBelow(planIdx, firstSteerCompletedIdx);
+          }
+          if (firstPostSteerTool !== undefined) {
+            const postToolIdx = allEvents.findIndex(
+              (e) =>
+                e.type === "turn_item.updated" &&
+                e.turnItem.nativeItemRef?.nativeId === firstPostSteerTool,
+            );
+            assert.isBelow(lastSteerCompletedIdx, postToolIdx);
+          }
+
+          const stages: Array<{
+            readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
+            readonly steer?: { readonly id: MessageId; readonly text: string };
+          }> = [];
+          let cursor = 0;
+          for (const rec of steerRecords) {
+            stages.push({ events: allEvents.slice(cursor, rec.offset) });
+            cursor = rec.offset;
+            stages.push({ events: [], steer: { id: rec.id, text: rec.text } });
+          }
+          stages.push({ events: allEvents.slice(cursor) });
+
+          const items = yield* replayPersistedItems({
+            agy,
+            runId: turn.runId,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId,
+            stages,
+          });
+          const persistedSteers = steerRecords.map((rec) =>
+            items.find((i) => i.type === "user_message" && i.messageId === rec.id),
+          );
+          const answerItem = items.find((i) => i.type === "assistant_message" && i.text === answer);
+          assert.isDefined(answerItem);
+          for (const [idx, s] of persistedSteers.entries()) {
+            assert.isDefined(s);
+            assert.equal(s?.status, "completed");
+            assert.isBelow(s!.ordinal, answerItem!.ordinal);
+            if (idx > 0) assert.isBelow(persistedSteers[idx - 1]!.ordinal, s!.ordinal);
+          }
+          if (lastPreSteerTool !== undefined) {
+            const toolItem = items.find((i) => i.nativeItemRef?.nativeId === lastPreSteerTool);
+            assert.isDefined(toolItem);
+            assert.isBelow(toolItem!.ordinal, persistedSteers[0]!.ordinal);
+          }
+          if (firstPostSteerTool !== undefined) {
+            const postToolItem = items.find(
+              (i) => i.nativeItemRef?.nativeId === firstPostSteerTool,
+            );
+            assert.isDefined(postToolItem);
+            assert.isBelow(persistedSteers.at(-1)!.ordinal, postToolItem!.ordinal);
+          }
+          for (const narration of [preToolText, postToolText]) {
+            if (narration === undefined) continue;
+            const item = items.find((i) => i.type === "assistant_message" && i.text === narration);
+            assert.isDefined(item);
+            assert.notEqual(
+              item?.type === "assistant_message" ? item.phase : undefined,
+              "final_answer",
+            );
+          }
         }).pipe(Effect.provide(layerIngest)),
     );
 
