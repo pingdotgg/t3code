@@ -761,7 +761,7 @@ export function extractInlineCodeSpans(text: string): string[] {
  * with that container. A full parse would be exact but costs about 100x this scan, which runs on
  * every streamed chunk.
  */
-export function visitMarkdownLines(
+function visitMarkdownLines(
   text: string,
   visit: (
     line: string,
@@ -1105,20 +1105,6 @@ function visitLinkTails(
       visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
-}
-
-/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
-export function maskMultilineCodeSpans(text: string): string {
-  if (!text.includes("`") || !text.includes("\n")) return text;
-  let masked = "";
-  let cursor = 0;
-  visitLinkTails(text, undefined, (start, end) => {
-    const span = text.slice(start, end);
-    if (!span.includes("\n")) return;
-    masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
-    cursor = end;
-  });
-  return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {

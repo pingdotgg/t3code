@@ -27,7 +27,6 @@ import {
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
@@ -61,11 +60,11 @@ import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
-  extractInlineMarkdownImageUrls,
-  inlineVideoLinks,
+  extractInlineMarkdownImages,
   joinLinksJson,
   markdownLinkUrls,
   markdownParts,
+  nativeMarkdownDocument,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -83,7 +82,6 @@ import {
   buildMessageImageGallery,
   type MessageImageContext,
   type MessageImageGallery,
-  type ResolvedMessageMedia,
   resolveMessageMedia,
 } from "./messageImageSource.ts";
 import {
@@ -584,9 +582,9 @@ function openImageInPreview(
     return;
   }
   if (fallback.uri !== undefined) {
-    openImagePreview(navigation, { environmentId, title: fallback.title, url: fallback.uri }, [
-      thumbnail,
-    ]);
+    const item = index === undefined ? undefined : gallery.items[index];
+    const uri = item && "url" in item ? item.url : fallback.uri;
+    openImagePreview(navigation, { environmentId, title: fallback.title, url: uri }, [thumbnail]);
   }
 }
 
@@ -622,9 +620,9 @@ function InlineResolvedMarkdown(props: {
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
-  readonly onLinkPress: (url: string) => void;
+  readonly onLinkPress: (url: string, video?: MarkdownImage) => void;
   readonly linkMenusJson: string;
-  readonly onLinkMenuAction: (url: string, id: string) => void;
+  readonly onLinkMenuAction: (url: string, id: string, video?: MarkdownImage) => void;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths: boolean | undefined;
@@ -647,9 +645,60 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
+  const { rewrittenText, hrefByRenderedUrl, hrefBySerializedUrl } = useMemo(() => {
+    const hrefByRenderedUrl = new Map<string, string>();
+    const hrefBySerializedUrl = new Map<string, string>();
+    const rewrittenText = rewriteInlineMarkdownImageUrls(
+      props.text,
+      signedByHref,
+      (href, url, markdownUrl) => {
+        if (!hrefByRenderedUrl.has(url)) hrefByRenderedUrl.set(url, href);
+        if (!hrefBySerializedUrl.has(markdownUrl)) hrefBySerializedUrl.set(markdownUrl, href);
+      },
+    );
+    return { rewrittenText, hrefByRenderedUrl, hrefBySerializedUrl };
+  }, [props.text, signedByHref]);
+  const {
+    onImagePress: handleImagePress,
+    renderImage: renderOriginalImage,
+    onLinkPress: handleLinkPress,
+    onLinkMenuAction: handleLinkMenuAction,
+  } = props;
+  const onLinkPress = useCallback(
+    (url: string, video?: MarkdownImage) => {
+      const authored =
+        video === undefined
+          ? undefined
+          : { ...video, url: hrefByRenderedUrl.get(video.url) ?? video.url };
+      handleLinkPress(authored?.url ?? url, authored);
+    },
+    [handleLinkPress, hrefByRenderedUrl],
+  );
+  const onLinkMenuAction = useCallback(
+    (url: string, id: string, video?: MarkdownImage) => {
+      const authored =
+        video === undefined
+          ? undefined
+          : { ...video, url: hrefByRenderedUrl.get(video.url) ?? video.url };
+      handleLinkMenuAction(authored?.url ?? url, id, authored);
+    },
+    [handleLinkMenuAction, hrefByRenderedUrl],
+  );
+  const onImagePress = useCallback(
+    (url: string) =>
+      handleImagePress(hrefByRenderedUrl.get(url) ?? hrefBySerializedUrl.get(url) ?? url),
+    [hrefByRenderedUrl, hrefBySerializedUrl, handleImagePress],
+  );
+  const renderImage = useCallback(
+    (image: MarkdownImage, index: number) =>
+      renderOriginalImage(
+        {
+          ...image,
+          url: hrefByRenderedUrl.get(image.url) ?? image.url,
+        },
+        index,
+      ),
+    [hrefByRenderedUrl, renderOriginalImage],
   );
 
   return (
@@ -667,14 +716,14 @@ function InlineResolvedMarkdown(props: {
       <Markdown
         text={rewrittenText}
         streaming={props.streaming}
-        onLinkPress={props.onLinkPress}
+        onLinkPress={onLinkPress}
         linkMenusJson={props.linkMenusJson}
-        onLinkMenuAction={props.onLinkMenuAction}
+        onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
-        renderImage={props.renderImage}
+        onImagePress={onImagePress}
+        renderImage={renderImage}
       />
     </>
   );
@@ -732,12 +781,39 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
   const openLink = useThreadLinkPress(threadRef, directory);
+  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const mediaContext = useMemo<MessageImageContext>(
+    () => ({
+      environmentId: threadRef.environmentId,
+      threadId: threadRef.threadId,
+      workspaceRoot,
+      directory,
+    }),
+    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+  );
   // apps/mobile: a model mention says what it is, a skill mention opens its instructions.
   const onLinkPress = useCallback(
-    (url: string) => {
+    (url: string, video?: MarkdownImage) => {
       const mention = mentionTarget?.(url) ?? null;
       if (mention === null) {
-        openLink(url);
+        const media =
+          video === undefined ? null : resolveMessageMedia(video.url, video.alt, mediaContext);
+        if (
+          media?.kind === "direct-video" &&
+          messageLinkTarget(media.uri, readEnvironmentPreviewTunnelOff(threadRef.environmentId))
+            .kind === "loopback"
+        ) {
+          openLink(media.uri);
+        } else if (media?.kind === "direct-video" || media?.kind === "environment-video") {
+          navigation.push("VideoPreview", {
+            environmentId: threadRef.environmentId,
+            title: media.title,
+            media: { name: media.name, mimeType: media.mimeType },
+            ...(media.kind === "direct-video"
+              ? { url: media.uri }
+              : { resource: media.resource, srcFragment: media.srcFragment }),
+          });
+        } else openLink(url);
       } else if (mention.kind === "model") {
         void showAlert(mention.title, mention.details);
       } else if (mention.instructionsPath !== undefined) {
@@ -749,40 +825,38 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
       }
     },
-    [mentionTarget, openLink, navigation, threadRef],
+    [mentionTarget, openLink, navigation, threadRef, mediaContext],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
-
-  const mediaContext = useMemo<MessageImageContext>(
-    () => ({
-      environmentId: threadRef.environmentId,
-      threadId: threadRef.threadId,
-      workspaceRoot,
-      directory,
-    }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+  // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
+  const linkMenusJson = useMemo(
+    () =>
+      props.streaming ? "" : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m),
+    [props.streaming, text, threadRef, directory, workspaceRoot, m],
+  );
+  const onLinkMenuAction = useCallback(
+    (url: string, id: string, video?: MarkdownImage) =>
+      runLinkMenuAction(id, url, threadRef, directory, (target) =>
+        id === "open-file" ? openLink(target) : onLinkPress(target, video),
+      ),
+    [threadRef, directory, onLinkPress, openLink],
   );
 
-  const { gallery, inlineAssets, videoLinks } = useMemo(() => {
-    const parts = markdownParts(text);
+  const { gallery, inlineAssets } = useMemo(() => {
+    const parts = markdownParts(text, windowsDrivePaths);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
-    const videos = new Map<
-      string,
-      Extract<ResolvedMessageMedia, { kind: "direct-video" | "environment-video" }>
-    >();
     const seenNested = new Set<string>();
     for (const part of parts) {
       if (part.kind === "image") {
         images.push(part.image);
       } else {
-        for (const href of extractInlineMarkdownImageUrls(part.text)) {
+        for (const image of part.images ??
+          extractInlineMarkdownImages(part.text, undefined, true)) {
+          const href = image.url;
           if (seenNested.has(href)) continue;
           seenNested.add(href);
-          const resolved = resolveMessageMedia(href, "", mediaContext);
-          if (resolved.kind === "direct-video" || resolved.kind === "environment-video") {
-            videos.set(href, resolved);
-          } else if (resolved.kind === "environment-image") {
+          const resolved = resolveMessageMedia(href, image.alt, mediaContext);
+          if (resolved.kind === "environment-image") {
             nestedAssets.push({
               href,
               resource: resolved.resource,
@@ -796,64 +870,26 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
-            images.push({ url: href, alt: "" });
+            images.push(image);
           }
         }
       }
     }
     return {
-      gallery: buildMessageImageGallery(images, mediaContext),
+      gallery: buildMessageImageGallery(
+        images,
+        mediaContext,
+        nativeMarkdownDocument(text, windowsDrivePaths).imageUrlByHref,
+      ),
       inlineAssets: nestedAssets,
-      videoLinks: videos.size ? inlineVideoLinks(text, videos) : null,
     };
-  }, [text, mediaContext]);
-
-  const openInlineLink = useCallback(
-    (href: string) => {
-      const target = videoLinks?.targets.get(href);
-      const video = target?.video;
-      if (video?.kind === "direct-video") {
-        navigation.push("VideoPreview", {
-          url: video.uri,
-          name: video.name,
-          mimeType: video.mimeType,
-        });
-        return;
-      }
-      onLinkPress(target?.href ?? href);
-    },
-    [navigation, onLinkPress, videoLinks],
-  );
-
-  const linkMenusJson = useMemo(() => {
-    const links = props.streaming
-      ? ""
-      : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m);
-    if (!videoLinks?.aliases.length) return links;
-    // Default menus copy the rendered destination, even during streaming.
-    const items = [
-      { id: "open-video", label: m(msg("Open link")), icon: "arrow.up.right.square" },
-      { id: "copy-video", label: m(msg("Copy link")), icon: "doc.on.doc" },
-    ];
-    if (Platform.OS === "ios") {
-      items.push({ id: "share-video", label: m(msg("Share link")), icon: "square.and.arrow.up" });
-    }
-    return joinLinksJson(JSON.stringify(videoLinks.aliases.map((url) => ({ url, items }))), links);
-  }, [props.streaming, text, videoLinks, threadRef, directory, workspaceRoot, m]);
-  const onLinkMenuAction = useCallback(
-    (url: string, id: string) => {
-      const target = videoLinks?.targets.get(url);
-      if (id === "open-video") return openInlineLink(url);
-      if (id === "copy-video" && target) return copyText(target.href);
-      if (id === "share-video" && target) return shareUrl(target.href);
-      runLinkMenuAction(id, url, threadRef, directory, onLinkPress);
-    },
-    [videoLinks, openInlineLink, threadRef, directory, onLinkPress],
-  );
+  }, [text, mediaContext, windowsDrivePaths]);
 
   const onImagePress = useCallback(
     (href: string) => {
-      const resolved = resolveMessageMedia(href, "", mediaContext);
+      const index = gallery.indexByUrl.get(href);
+      const title = index === undefined ? "" : (gallery.items[index]?.title ?? "");
+      const resolved = resolveMessageMedia(href, title, mediaContext);
       if (resolved.kind === "environment-image") {
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
@@ -904,11 +940,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
-        text={videoLinks?.text ?? text}
+        text={text}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
-        onLinkPress={openInlineLink}
+        onLinkPress={onLinkPress}
         linkMenusJson={linkMenusJson}
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
@@ -922,9 +958,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
-      text={videoLinks?.text ?? text}
+      text={text}
       streaming={props.streaming}
-      onLinkPress={openInlineLink}
+      onLinkPress={onLinkPress}
       linkMenusJson={linkMenusJson}
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}
@@ -1038,11 +1074,14 @@ function MessageImage(props: {
   }
 
   if (resolved.kind === "direct-image") {
+    const index = gallery.indexByUrl.get(image.url);
+    const item = index === undefined ? undefined : gallery.items[index];
+    const uri = item && "url" in item ? item.url : resolved.uri;
     return (
       <DirectMessageImage
         environmentId={threadRef.environmentId}
         sourceUrl={image.url}
-        uri={resolved.uri}
+        uri={uri}
         svg={resolved.svg}
         title={resolved.title}
         alt={resolved.alt}

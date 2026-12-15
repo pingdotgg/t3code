@@ -1,4 +1,5 @@
 import { Platform } from "nitro-ui-core";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
 
@@ -57,7 +58,11 @@ export function openImagePreview(
       watchAssetUrlState(params.environmentId, item.resource, (state) => {
         if (presentation !== token || state._tag === "Loading") return;
         // A cached URL can outlive its signature; the refresh after mount brings a live one.
-        if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
+        if (
+          state._tag === "Success" &&
+          state.expiresAt <= toServerClock(params.environmentId, Date.now())
+        )
+          return;
         updateImageViewer(index, state._tag === "Success" ? state.url : "");
       }),
     );

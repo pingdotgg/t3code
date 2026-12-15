@@ -25,6 +25,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
+import { toServerClock } from "../clock.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
@@ -101,7 +102,9 @@ export function assetUrlStateFromResult(
   return {
     _tag: "Success",
     url,
-    expiresAt: result.value.expiresAt,
+    get expiresAt() {
+      return result.value.expiresAt;
+    },
     ...(result.value.sourcePath !== undefined ? { sourcePath: result.value.sourcePath } : {}),
     ...(result.value.imageDimensions !== undefined
       ? { imageDimensions: result.value.imageDimensions }
@@ -242,7 +245,10 @@ export function makeRevisionedAssetUrlFamily(
         }
         const show = (value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>) => {
           const previous = shownByResource.get(resourceKey);
-          const shown = previous === undefined ? value : keepUnchangedFile(previous, value, now());
+          const shown =
+            previous === undefined
+              ? value
+              : keepUnchangedFile(previous, value, toServerClock(environmentId, now()));
           shownByResource.set(resourceKey, shown);
           return shown;
         };
@@ -311,7 +317,18 @@ export function createAssetEnvironmentAtoms<R, E>(
     const asset = yield* registry
       .run(local.environmentId, mint(local.environmentId, input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+    return {
+      ...asset,
+      relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href,
+      // Clock probes can correct either offset while this URL remains cached.
+      get expiresAt() {
+        return (
+          asset.expiresAt +
+          toServerClock(supervisor.target.environmentId, 0) -
+          toServerClock(local.environmentId, 0)
+        );
+      },
+    };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

@@ -139,7 +139,8 @@ let package = Package(
       name: "\(name)Core",
       dependencies: coreDependencies,
       path: ".",
-      exclude: excludes(in: ".", keeping: coreSources + [iconResources]) + reactOnlySources,
+      exclude: excludes(in: ".", keeping: coreSources + [iconResources]) + reactOnlySources
+        + ["\(enrm)/ios/utils/ENRMImageDownloader.m"],
       sources: coreSources,
       resources: [.copy(iconResources)],
       publicHeadersPath: "native/include",

@@ -1,15 +1,12 @@
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
-import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -277,24 +274,13 @@ function MaybeMediaMenu(props: {
   );
 }
 
-export function VideoPreviewScreen() {
-  const { url, name, mimeType } = useRoute().params as DetailRoutes["VideoPreview"];
-  const { top } = useSafeArea("top");
-  const theme = useTheme();
-  return (
-    <View layout={{ flex: 1, paddingTop: top }} style={{ background: theme.screen }}>
-      <NavigationBar title={{ text: name }} />
-      <VideoFilePreview url={url} media={{ name, mimeType }} autoplay />
-    </View>
-  );
-}
-
 /** Native video player for workspace files, attachments, and inline markdown/forge videos. */
 export function VideoFilePreview(props: {
   readonly url: string | null;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
+  readonly onRetry?: () => Promise<boolean>;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
 }) {
@@ -306,6 +292,11 @@ export function VideoFilePreview(props: {
   const [aspect, setAspect] = useState<number>(16 / 9);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
   const radius = props.cornerRadius ?? 12;
+  const retry = async () => {
+    if (props.onRetry !== undefined && !(await props.onRetry())) return;
+    setError(null);
+    setAttempt((value) => value + 1);
+  };
 
   if (props.url === null) {
     return (
@@ -346,10 +337,7 @@ export function VideoFilePreview(props: {
                 label={m(msg("Try again"))}
                 tone="secondary"
                 compact
-                onPress={() => {
-                  setError(null);
-                  setAttempt((value) => value + 1);
-                }}
+                onPress={() => void retry()}
               />
             </View>
           ) : (
@@ -402,14 +390,7 @@ export function VideoFilePreview(props: {
           <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
             {error}
           </Text>
-          <Button
-            label={m(msg("Try again"))}
-            tone="secondary"
-            onPress={() => {
-              setError(null);
-              setAttempt((value) => value + 1);
-            }}
-          />
+          <Button label={m(msg("Try again"))} tone="secondary" onPress={() => void retry()} />
         </View>
       ) : (
         <VideoPlayerView

@@ -119,7 +119,7 @@ final class T3NativeImageViewer: NSObject {
       }
       urls[index] = url
       load(index, retry: false)
-    } else if let url, url != urls[index], loads[index] != nil {
+    } else if let url, url != urls[index], !decoded.contains(index) && !failedLoads.contains(index) {
       pendingUrls[index] = url
     } else if let url, url != urls[index], failedLoads.contains(index) {
       urls[index] = url
@@ -154,18 +154,24 @@ final class T3NativeImageViewer: NSObject {
     failedLoads.remove(index)
     let title = titles[index]
     loads[index] = Task { @MainActor [self] in
-      defer { loads[index] = nil }
+      var retryReplacement = false
+      defer {
+        loads[index] = nil
+        if retryReplacement, !finished { load(index, retry: true) }
+      }
       do {
         let file = try await Self.prepareFile(url: url, title: title)
         guard !finished, !Task.isCancelled else { Self.remove(file); return }
-        pendingUrls[index] = nil
         if let previous = files[index] { Self.remove(previous) }
         files[index] = file
         decoded.remove(index)
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
-        if let next = pendingUrls.removeValue(forKey: index) { urls[index] = next }
+        if let next = pendingUrls.removeValue(forKey: index) {
+          urls[index] = next
+          retryReplacement = true
+        }
         failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }
@@ -194,8 +200,10 @@ final class T3NativeImageViewer: NSObject {
     let task = Task { @MainActor [self] in
       await previous?.value
       var settled = false
+      var retryReplacement = false
       defer {
         decodes[index] = nil
+        if retryReplacement, !finished { load(index, retry: true) }
         // Paged away and back while this run waited: it was cancelled, so the page asks again.
         if !settled, !finished, isNearCurrent(index), !decoded.contains(index) { decode(index) }
       }
@@ -212,16 +220,22 @@ final class T3NativeImageViewer: NSObject {
         guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
       }
       settled = true
-      if let image = image ?? (isSVG ? source.flatMap(Self.render(_:)) : nil) {
+      if let image {
+        pendingUrls[index] = nil
         decoded.insert(index)
         controller?.setImage(image, at: index, full: true)
       } else {
-        // A corrupt download or an SVG whose thumbnail is scrolled away; retrying downloads it again.
-        // A file that is not an image must not reach Share.
-        if !isSVG {
-          Self.remove(file)
-          files[index] = nil
+        if isSVG, let placeholder = source.flatMap(Self.render(_:)) {
+          controller?.setImage(placeholder, at: index, full: false)
         }
+        // A thumbnail cannot establish that the downloaded original is an image.
+        Self.remove(file)
+        files[index] = nil
+        if let next = pendingUrls.removeValue(forKey: index) {
+          urls[index] = next
+          retryReplacement = true
+        }
+        failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }
     }
@@ -262,6 +276,13 @@ final class T3NativeImageViewer: NSObject {
     return response.mimeType
   }
 
+  nonisolated private static func containsSVG(_ file: URL) -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+    defer { try? handle.close() }
+    guard let prefix = try? handle.read(upToCount: 256) else { return false }
+    return prefix.range(of: Data("<svg".utf8)) != nil
+  }
+
   /// Copies the original into its own directory, named for sharing and with the extension its bytes call for.
   nonisolated private static func prepareFile(url: URL, title: String) async throws -> URL {
     try Task.checkCancellation()
@@ -278,7 +299,7 @@ final class T3NativeImageViewer: NSObject {
         CGImageSourceGetCount(image) > 0, let imageType = CGImageSourceGetType(image),
         let detectedType = UTType(imageType as String) {
         type = detectedType
-      } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" {
+      } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" || containsSVG(download) {
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
       }
