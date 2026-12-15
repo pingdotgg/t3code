@@ -233,6 +233,11 @@ describe("promptStashStore", () => {
       const tabA = await import("./promptStashStore");
       vi.resetModules();
       const tabB = await import("./promptStashStore");
+      const seenOnLoad = async () => {
+        vi.resetModules();
+        const tab = await import("./promptStashStore");
+        return tab.usePromptStashStore.getState().entries[0];
+      };
 
       tabA.usePromptStashStore.getState().stashEntry({
         ...makeEntry({
@@ -249,6 +254,35 @@ describe("promptStashStore", () => {
         .entries.find((entry) => entry.id === "encoding-image");
       expect(seenByB?.pendingImageCount).toBe(1);
       expect(seenByB?.unreadableImageNames ?? []).toEqual([]);
+      expect((await seenOnLoad())?.pendingImageCount).toBe(1);
+
+      const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
+      tabA.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
+        sourceImageIds: finalized.map((image) => image.id),
+        attachments: finalized,
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      expect(tabB.usePromptStashStore.getState().takeEntry("encoding-image").entry).toMatchObject({
+        attachments: finalized,
+        pendingImageCount: 0,
+      });
+
+      // A tab that closed mid-save holds no lock, so its image is reported lost, not saving.
+      sharedStorage.setItem(
+        PROMPT_STASH_STORAGE_KEY,
+        JSON.stringify({
+          version: 2,
+          state: { entries: [{ ...makeEntry({ id: "closed-tab" }), pendingImageCount: 1 }] },
+        }),
+      );
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      await navigator.locks.request(`${PROMPT_STASH_STORAGE_KEY}:encoding:closed-tab`, () => {});
+      expect(tabB.usePromptStashStore.getState().entries[0]).toMatchObject({
+        pendingImageCount: 0,
+        unreadableImageNames: ["image 1 (not saved before reload)"],
+      });
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
@@ -271,6 +305,10 @@ describe("promptStashStore", () => {
       });
       vi.resetModules();
       const afterReload = await import("./promptStashStore");
+      // Reloading frees the old page's lock; the new page then sees the encoder is gone.
+      const lockName = `${PROMPT_STASH_STORAGE_KEY}:encoding:pending-image`;
+      await navigator.locks.request(lockName, { steal: true }, () => {});
+      await navigator.locks.request(lockName, () => {});
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
       expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");

@@ -42,7 +42,7 @@ type PersistedPromptStashState = typeof PersistedPromptStashState.Type;
 
 const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPromptStashState);
 
-// Encoders cannot survive reload; clear orphaned counts so entries remain restorable.
+// Encoders cannot survive their tab; clear orphaned counts so entries remain restorable.
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
   let prompt = entry.prompt;
@@ -97,6 +97,37 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 
 const unpersistedFinalizedEntryIds = new Set<string>();
 
+// A Web Lock is released when its tab closes or crashes, so other tabs can tell an image that
+// is still being encoded from one whose encoder is gone. Insecure origins have no locks; there
+// another tab's pending image counts as orphaned at once.
+const encodingLocks = typeof navigator === "undefined" ? undefined : navigator.locks;
+const encodingLockName = (entryId: string) => `${PROMPT_STASH_STORAGE_KEY}:encoding:${entryId}`;
+const releaseOwnEncoding = new Map<string, () => void>();
+const watchedEncodingEntryIds = new Set<string>();
+
+function beginOwnEncoding(entryId: string): void {
+  const held = new Promise<void>((resolve) => releaseOwnEncoding.set(entryId, resolve));
+  encodingLocks?.request(encodingLockName(entryId), () => held).catch(() => {});
+}
+
+function endOwnEncoding(entryId: string): void {
+  releaseOwnEncoding.get(entryId)?.();
+  releaseOwnEncoding.delete(entryId);
+}
+
+// Granted once the encoding tab finalizes or dies; storage then says which one happened.
+function watchOtherTabEncoding(entryId: string): void {
+  if (!encodingLocks || watchedEncodingEntryIds.has(entryId)) return;
+  watchedEncodingEntryIds.add(entryId);
+  const settle = () => {
+    if (!watchedEncodingEntryIds.delete(entryId)) return;
+    usePromptStashStore.setState((state) => ({
+      entries: latestEntries(state.entries, entryId),
+    }));
+  };
+  encodingLocks.request(encodingLockName(entryId), settle).catch(settle);
+}
+
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   written: boolean;
@@ -111,6 +142,10 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
       }),
     );
     unpersistedFinalizedEntryIds.clear();
+    // Held until the images are in storage: until then this tab has the only copy.
+    for (const entry of entries) {
+      if (!entry.pendingImageCount) endOwnEncoding(entry.id);
+    }
     return { written: true, durable: storageIsDurable };
   } catch (error) {
     console.error("[PROMPT-STASH] Could not persist stash (storage quota?).", error);
@@ -132,33 +167,38 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
   }
 }
 
-function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
-  return readStoredEntries()?.map(clearOrphanedPendingImages) ?? null;
-}
-
 /**
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
+ * An image another tab is encoding stays pending until that tab's lock frees (`abandonedEntryId`).
  */
-function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<PromptStashEntry> {
+function latestEntries(
+  memory: ReadonlyArray<PromptStashEntry>,
+  abandonedEntryId?: string,
+): ReadonlyArray<PromptStashEntry> {
   const stored = readStoredEntries();
   if (!stored) return memory;
   const storedIds = new Set(stored.map((entry) => entry.id));
   for (const id of unpersistedFinalizedEntryIds) {
     if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
   }
+  for (const id of releaseOwnEncoding.keys()) {
+    if (!storedIds.has(id)) endOwnEncoding(id);
+  }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
   return stored.map((entry) => {
     const local = memoryById.get(entry.id);
     if (
       local &&
-      (local.pendingImageCount ||
-        entry.pendingImageCount ||
-        unpersistedFinalizedEntryIds.has(entry.id))
+      (releaseOwnEncoding.has(entry.id) ||
+        unpersistedFinalizedEntryIds.has(entry.id) ||
+        (entry.pendingImageCount && !local.pendingImageCount))
     ) {
       return local;
     }
-    return clearOrphanedPendingImages(entry);
+    return encodingLocks && entry.id !== abandonedEntryId
+      ? entry
+      : clearOrphanedPendingImages(entry);
   });
 }
 
@@ -200,6 +240,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!written) {
       return { full: false, written: false, durable: false };
     }
+    if (entry.pendingImageCount) beginOwnEncoding(entry.id);
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
   },
@@ -210,6 +251,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
     unpersistedFinalizedEntryIds.delete(entryId);
+    endOwnEncoding(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
   },
@@ -247,10 +289,14 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   try {
     baseStashStorage.removeItem(LEGACY_PROMPT_STASH_STORAGE_KEY);
   } catch {}
-  const persisted = readPersistedEntries();
-  if (persisted) {
-    usePromptStashStore.setState({ entries: persisted });
-  }
+  usePromptStashStore.subscribe(({ entries }) => {
+    for (const entry of entries) {
+      if (entry.pendingImageCount && !releaseOwnEncoding.has(entry.id)) {
+        watchOtherTabEncoding(entry.id);
+      }
+    }
+  });
+  usePromptStashStore.setState({ entries: latestEntries([]) });
   // Storage events fire only for other tabs' writes; a null key means storage was cleared.
   if (storageIsDurable && typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
@@ -262,5 +308,5 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 
 export function writePromptStashStorageForTest(raw: string): void {
   baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, raw);
-  usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] });
+  usePromptStashStore.setState({ entries: latestEntries([]) });
 }
