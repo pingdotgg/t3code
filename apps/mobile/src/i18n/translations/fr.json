@@ -8068,6 +8068,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
+  "8419c31b2a41633a": "Cette demande de secret n’existe pas.",
+  "3c16d6e54c777caf": "Cette demande de secret est destinée à quelqu’un d’autre.",
+  "8734936c5103fe3d": "Cette demande de secret a déjà reçu une réponse.",
+  "90e678309899f113": "Cette demande de secret a été annulée.",
+  "bdf742d23d47f761": "Cette demande de secret a expiré. Demandez au bot de la refaire.",
+  "b7b2d51080f983ad": "Cette demande de secret a été révoquée : son bot est désactivé ou supprimé.",
+  "045c9363e47784ef": "Impossible d’enregistrer le secret. Réessayez.",
   "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "faf9a54c3da0cfa0": "Hub d’appareils",

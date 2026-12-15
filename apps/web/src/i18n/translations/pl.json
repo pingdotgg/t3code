@@ -3872,6 +3872,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "8419c31b2a41633a": "Nie ma takiej prośby o sekret.",
+  "3c16d6e54c777caf": "Ta prośba o sekret jest dla kogoś innego.",
+  "8734936c5103fe3d": "Na tę prośbę o sekret już odpowiedziano.",
+  "90e678309899f113": "Ta prośba o sekret została anulowana.",
+  "bdf742d23d47f761": "Ta prośba o sekret wygasła. Poproś bota, aby poprosił ponownie.",
+  "b7b2d51080f983ad": "Ta prośba o sekret została cofnięta: jej bot jest wyłączony lub usunięty.",
+  "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Hub urządzeń",
@@ -11386,6 +11393,39 @@
   "2d182ed5d79396fe": "AGENTS.md i MEMORY.md w folderze mózgu. Inni mogą je czytać, ale nie edytować.",
   "e7d35c9928d3ed3f": "Ten bot pracuje w folderze projektu, więc nie ma osobnej pamięci dla każdej osoby.",
   "6ebc59f64c761a49": "Jeszcze nic.",
+  "48fc82312af79518": "Ten bot",
+  "65d5ae66e04f6777": ["Prośba o sekret od ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " potrzebuje sekretu"
+  ],
+  "618b05dc65f54a89": [
+    "Wysyłany tylko do ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", dla ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Wygasa o ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Przechowywany bezpiecznie i nigdy niewidoczny na czacie.",
+  "7d31bb9e55843ab2": "Aby podać ten sekret, potrzebujesz uprawnień do zmiany ustawień tutaj.",
   "7df78f54a045b44b": "Na które wiadomości trzeba dziś odpowiedzieć?",
   "2ece074985643b4c": "Pomóż mi przygotować się do następnego spotkania.",
   "7100bd1b7d388e31": "Co ostatnio zmieniło się w tym projekcie?",

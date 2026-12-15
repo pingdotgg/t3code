@@ -7876,6 +7876,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
+  "8419c31b2a41633a": "There is no such secret request.",
+  "3c16d6e54c777caf": "This secret request is for someone else.",
+  "8734936c5103fe3d": "This secret request was already answered.",
+  "90e678309899f113": "This secret request was cancelled.",
+  "bdf742d23d47f761": "This secret request expired. Ask the bot to request it again.",
+  "b7b2d51080f983ad": "This secret request was revoked: its bot is off or gone.",
+  "045c9363e47784ef": "Could not save the secret. Try again.",
   "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",

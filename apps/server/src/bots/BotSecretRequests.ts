@@ -102,6 +102,7 @@ interface RequestRow {
   readonly single_use: number;
   readonly state: string;
   readonly expires_at: string;
+  readonly thread_id: string | null;
   readonly bot_name: string | null;
   readonly bot_enabled: number | null;
 }
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
       expiresAt: row.expires_at as BotSecretRequest["expiresAt"],
       singleUse: row.single_use === 1,
       state: row.state as BotSecretRequestState,
+      ...(row.thread_id === null ? {} : { threadId: row.thread_id as ThreadId }),
     };
     return request;
   });

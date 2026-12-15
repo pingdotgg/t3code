@@ -8029,6 +8029,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "8419c31b2a41633a": "Diese Geheimnis-Anfrage gibt es nicht.",
+  "3c16d6e54c777caf": "Diese Geheimnis-Anfrage ist für jemand anderen.",
+  "8734936c5103fe3d": "Diese Geheimnis-Anfrage wurde bereits beantwortet.",
+  "90e678309899f113": "Diese Geheimnis-Anfrage wurde abgebrochen.",
+  "bdf742d23d47f761": "Diese Geheimnis-Anfrage ist abgelaufen. Bitte den Bot, sie erneut zu stellen.",
+  "b7b2d51080f983ad": "Diese Geheimnis-Anfrage wurde widerrufen: Ihr Bot ist aus oder gelöscht.",
+  "045c9363e47784ef": "Das Geheimnis konnte nicht gespeichert werden. Versuche es erneut.",
   "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
   "faf9a54c3da0cfa0": "Geräte-Hub",

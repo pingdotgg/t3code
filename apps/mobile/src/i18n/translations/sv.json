@@ -7952,6 +7952,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "8419c31b2a41633a": "Det finns ingen sådan begäran om hemlighet.",
+  "3c16d6e54c777caf": "Den här begäran om hemlighet är till någon annan.",
+  "8734936c5103fe3d": "Den här begäran om hemlighet har redan besvarats.",
+  "90e678309899f113": "Den här begäran om hemlighet avbröts.",
+  "bdf742d23d47f761": "Den här begäran om hemlighet har gått ut. Be boten att begära den igen.",
+  "b7b2d51080f983ad": "Den här begäran om hemlighet har återkallats: dess bot är avstängd eller borttagen.",
+  "045c9363e47784ef": "Det gick inte att spara hemligheten. Försök igen.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
   "faf9a54c3da0cfa0": "Enhetshubb",

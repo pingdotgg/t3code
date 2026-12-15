@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type Bot,
+  type BotSecretRequest,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -18,6 +19,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { BotSecretRequestCards } from "../bots/BotSecretRequestCards";
 import { botUpsertInput, EMPTY_BOT_DRAFT } from "../bots/botEditor.logic";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { BotsSection } from "./BotsSettings";
@@ -80,6 +82,9 @@ const state = vi.hoisted(() => ({
   acceptSkill: vi.fn(),
   discardSkill: vi.fn(),
   setBehaviours: vi.fn(),
+  secretRequests: [] as BotSecretRequest[],
+  answerSecret: vi.fn(),
+  cancelSecret: vi.fn(),
 }));
 const allowed = Atom.make(true);
 
@@ -98,11 +103,19 @@ vi.mock("../../state/bots", () => ({
     removeSkill: { run: vi.fn(), permissionAtom: () => allowed },
     setBehaviours: { run: state.setBehaviours, permissionAtom: () => allowed },
     runProactiveNow: { run: vi.fn(), permissionAtom: () => allowed },
+    secretRequests: () => "secretRequests",
+    answerSecretRequest: { run: state.answerSecret, permissionAtom: () => allowed },
+    cancelSecretRequest: { run: state.cancelSecret, permissionAtom: () => allowed },
   },
 }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
-    data: atom === "skills" ? skillsResult : { bots: state.bots },
+    data:
+      atom === "skills"
+        ? skillsResult
+        : atom === "secretRequests"
+          ? { requests: state.secretRequests }
+          : { bots: state.bots },
     error: null,
     isPending: false,
     refresh: () => {},
@@ -191,7 +204,29 @@ function setup() {
   state.acceptSkill.mockReset().mockResolvedValue(success(skillsResult));
   state.discardSkill.mockReset().mockResolvedValue(success(skillsResult));
   state.setBehaviours.mockReset().mockResolvedValue(success(skillsResult));
+  state.secretRequests = [];
+  state.answerSecret.mockReset();
+  state.cancelSecret.mockReset();
 }
+
+const BOT_CHAT = ThreadId.make("bot-chat");
+const SECRET = "glsa_never_shown_0123456789";
+
+const secretRequest = (overrides: Partial<BotSecretRequest> = {}): BotSecretRequest => ({
+  requestId: "bsr_pending",
+  actorPersonId: "owner",
+  botRef: { _tag: "local", environmentId, botId: bot.id },
+  environmentId,
+  keyName: "GRAFANA_API_KEY",
+  serviceTitle: "Grafana",
+  approvedHost: "grafana.example.com",
+  accessRecipients: [{ label: "Helper", ref: { _tag: "local", environmentId, botId: bot.id } }],
+  expiresAt: "2099-01-01T00:30:00.000Z",
+  singleUse: true,
+  state: "pending",
+  threadId: BOT_CHAT,
+  ...overrides,
+});
 
 const level = (ability: string, name: string) =>
   page.getByRole("group", { name: `${ability} access level` }).getByRole("button", { name });
@@ -649,5 +684,69 @@ describe("BotsSection", () => {
         behaviours: { ...skillsResult.behaviours, intro: { enabled: true } },
       },
     });
+  });
+
+  it("shows a bot's pending secret request in settings and cancels it", async () => {
+    setup();
+    state.secretRequests = [
+      secretRequest({ threadId: ThreadId.make("another-chat") }),
+      secretRequest({ requestId: "bsr_expired", expiresAt: "2020-01-01T00:00:00.000Z" }),
+    ];
+    state.cancelSecret.mockResolvedValue(success({ request: secretRequest() }));
+    await using _ = await render(<BotsSection />);
+    const card = page.getByRole("form", { name: "Secret request from Helper" });
+    await expect.element(card).toBeVisible();
+    // The expired request is not shown at all.
+    expect(page.getByRole("form", { name: "Secret request from Helper" }).all()).toHaveLength(1);
+    await expect.element(card.getByText("GRAFANA_API_KEY")).toBeVisible();
+    await expect.element(card.getByText("grafana.example.com")).toBeVisible();
+    await userEvent.click(card.getByRole("button", { name: "Cancel" }));
+    expect(state.cancelSecret).toHaveBeenCalledWith({
+      environmentId,
+      input: { requestId: "bsr_pending" },
+    });
+    await expect.element(card).not.toBeInTheDocument();
+  });
+});
+
+describe("BotSecretRequestCards", () => {
+  it("shows the chat's request, saves the value only through answer, and never shows it", async () => {
+    setup();
+    state.secretRequests = [
+      secretRequest(),
+      secretRequest({ requestId: "bsr_other_chat", threadId: ThreadId.make("another-chat") }),
+      secretRequest({ requestId: "bsr_expired", expiresAt: "2020-01-01T00:00:00.000Z" }),
+    ];
+    state.answerSecret
+      .mockResolvedValueOnce({ _tag: "Failure", cause: Cause.fail(new Error(SECRET)) })
+      .mockResolvedValueOnce(success({ request: secretRequest({ state: "fulfilled" }) }));
+    await using screen = await render(
+      <BotSecretRequestCards environmentId={environmentId} botId={bot.id} threadId={BOT_CHAT} />,
+    );
+    const card = page.getByRole("form", { name: "Secret request from Helper" });
+    await expect.element(card).toBeVisible();
+    expect(page.getByRole("form", { name: "Secret request from Helper" }).all()).toHaveLength(1);
+    const input = card.getByLabelText("Grafana needs a secret");
+    await expect.element(input).toHaveAttribute("type", "password");
+    await userEvent.fill(input, SECRET);
+
+    // A transport failure keeps the value to retry, but its text never reaches the page.
+    await userEvent.click(card.getByRole("button", { name: "Save" }));
+    await expect
+      .element(card.getByRole("alert"))
+      .toHaveTextContent("Could not save the secret. Try again.");
+    expect(screen.container.textContent).not.toContain(SECRET);
+    await expect.element(input).toHaveValue(SECRET);
+
+    await userEvent.click(card.getByRole("button", { name: "Save" }));
+    expect(state.answerSecret).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { requestId: "bsr_pending", value: SECRET },
+    });
+    await expect.element(card).not.toBeInTheDocument();
+    expect(screen.container.textContent).not.toContain(SECRET);
+    for (const field of screen.container.querySelectorAll("input")) {
+      expect(field.value).not.toContain(SECRET);
+    }
   });
 });

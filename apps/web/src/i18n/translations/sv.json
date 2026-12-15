@@ -3207,6 +3207,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "8419c31b2a41633a": "Det finns ingen sådan begäran om hemlighet.",
+  "3c16d6e54c777caf": "Den här begäran om hemlighet är till någon annan.",
+  "8734936c5103fe3d": "Den här begäran om hemlighet har redan besvarats.",
+  "90e678309899f113": "Den här begäran om hemlighet avbröts.",
+  "bdf742d23d47f761": "Den här begäran om hemlighet har gått ut. Be boten att begära den igen.",
+  "b7b2d51080f983ad": "Den här begäran om hemlighet har återkallats: dess bot är avstängd eller borttagen.",
+  "045c9363e47784ef": "Det gick inte att spara hemligheten. Försök igen.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
   "faf9a54c3da0cfa0": "Enhetshubb",
@@ -10376,6 +10383,39 @@
   "2d182ed5d79396fe": "AGENTS.md och MEMORY.md i hjärnmappen. Andra kan läsa dem men inte redigera dem.",
   "e7d35c9928d3ed3f": "Den här boten arbetar i en projektmapp, så det finns inget separat minne per person.",
   "6ebc59f64c761a49": "Inget än.",
+  "48fc82312af79518": "Den här boten",
+  "65d5ae66e04f6777": ["Begäran om hemlighet från ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " behöver en hemlighet"
+  ],
+  "618b05dc65f54a89": [
+    "Skickas bara till ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", för ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Går ut kl. ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Lagras säkert och visas aldrig i chatten.",
+  "7d31bb9e55843ab2": "Du behöver behörighet att ändra inställningar här för att ange den här hemligheten.",
   "7df78f54a045b44b": "Vilka meddelanden behöver jag svara på i dag?",
   "2ece074985643b4c": "Hjälp mig att förbereda mig inför nästa möte.",
   "7100bd1b7d388e31": "Vad har ändrats i projektet på sistone?",
