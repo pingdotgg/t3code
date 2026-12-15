@@ -1748,7 +1748,11 @@ function resolveThreadAction(
   });
   if (action.startsWith("group:")) {
     const id = action.slice("group:".length);
-    const group = props.threads.find((candidate) => candidate.group?.id === id)?.group;
+    // A member that joined from an older client may lack the group's icon.
+    const copies = props.threads.flatMap((candidate) =>
+      candidate.group?.id === id ? [candidate.group] : [],
+    );
+    const group = copies.find((copy) => copy.icon !== undefined) ?? copies[0];
     return group === undefined
       ? { kind: "none" }
       : ops(
