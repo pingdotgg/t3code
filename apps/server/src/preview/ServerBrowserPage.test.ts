@@ -234,6 +234,21 @@ describe("server browser element refs", () => {
       "inside iframe",
     );
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
+
+    // Non-US characters use insertText, so there is no keyup to wait for after input.
+    await page
+      .frameLocator("iframe")
+      .getByRole("textbox")
+      .evaluate((field) =>
+        field.setAttribute("oninput", "parent.document.querySelector('input').focus()"),
+      );
+    await expect(ServerBrowserPage.type(page, { locator, text: "📖draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.frameLocator("iframe").getByRole("textbox").inputValue()).toBe(
+      "inside iframe📖",
+    );
+    expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
   it("types into a field that builds its value from keydown, with and without clear", async () => {
@@ -264,6 +279,45 @@ describe("server browser element refs", () => {
     await ServerBrowserPage.type(page, { locator: "#t", text: "one\r\ntwo" });
     expect(await page.locator("#t").inputValue()).toBe("one\ntwo");
     expect(await page.locator("#sent").inputValue()).toBe("");
+  });
+
+  it("clears just the targeted paragraph while the editor holds focus", async () => {
+    await page.setContent("<div contenteditable><p id=p>old</p><p>keep</p><input value=old></div>");
+    await ServerBrowserPage.type(page, { locator: "#p", clear: true, text: "new" });
+    expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
+    await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
+    expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
+  it("stops typing when clearing the target or typing a character moves focus", async () => {
+    await page.setContent(
+      `<label for=a>Title</label><input id=a value=old oninput="b.focus()"><input id=b value=keep onkeydown="this.value+=event.key">`,
+    );
+    await expect(
+      ServerBrowserPage.type(page, { locator: "text=Title", clear: true, text: "draft" }),
+    ).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: expect.stringContaining("0 of 5"),
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    expect(await page.locator("#a").inputValue()).toBe("");
+    await page.locator("#a").focus();
+    await expect(ServerBrowserPage.type(page, { text: "draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: expect.stringContaining("1 of 5"),
+    });
+    expect(await page.locator("#a").inputValue()).toBe("d");
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    // Focus can move during the last keydown, before the browser inserts the character.
+    await page.setContent(`<input id=a onkeydown="b.focus()"><input id=b value=keep>`);
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+    await ServerBrowserPage.type(page, { text: "!" });
+    expect(await page.locator("#b").inputValue()).toContain("!");
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
