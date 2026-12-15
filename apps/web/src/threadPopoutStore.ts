@@ -259,11 +259,15 @@ const cancelPendingOpens = new Set<() => void>();
  * could not be made; a request that another one overtakes is not a failure. `popOutThread`
  * reports a failure to the user.
  */
+/** Where on the screen a dragged-out thread was dropped. */
+export type ScreenPoint = { readonly screenX: number; readonly screenY: number };
+
 export async function openThreadPopout(
   threadRef: ScopedThreadRef,
   // The caller imports the chat. The EPUB preview page bundles this store too, and an import()
   // here makes Rolldown move the main page's modules into extra eagerly loaded chunks.
   loadChat: () => Promise<typeof import("./components/threadPopoutChat")>,
+  at?: ScreenPoint,
 ): Promise<boolean> {
   if (revealThreadPopout(threadRef)) return true;
   const key = scopedThreadKey(threadRef);
@@ -284,7 +288,8 @@ export async function openThreadPopout(
     const name = `t3-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
-    const child = window.open("about:blank", name, "popup");
+    const position = at ? `,left=${Math.round(at.screenX)},top=${Math.round(at.screenY)}` : "";
+    const child = window.open("about:blank", name, `popup${position}`);
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
     const stopMirroringDocument = mirrorDocumentStyles(child.document);

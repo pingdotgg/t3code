@@ -299,6 +299,28 @@ function buildConnectingSplashDataUrl(
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
+/** A pop-out dropped outside the main window opens there, kept inside that display's work area. */
+export function resolvePopoutBounds(
+  features: string,
+  size: { readonly width: number; readonly height: number },
+  workAreaAt: (point: { x: number; y: number }) => Electron.Rectangle,
+): { x: number; y: number } | null {
+  const read = (name: string) => {
+    const match = new RegExp(`(?:^|,)\\s*${name}=(-?\\d+)`).exec(features);
+    return match ? Number(match[1]) : null;
+  };
+  const left = read("left");
+  const top = read("top");
+  if (left === null || top === null) return null;
+  const area = workAreaAt({ x: left, y: top });
+  const clamp = (value: number, start: number, length: number, extent: number) =>
+    Math.max(start, Math.min(value, start + length - extent));
+  return {
+    x: clamp(left, area.x, area.width, size.width),
+    y: clamp(top, area.y, area.height, size.height),
+  };
+}
+
 export function isSameOriginRendererNavigation(input: {
   readonly applicationUrl: string;
   readonly navigationUrl: string;
@@ -831,11 +853,19 @@ export const make = Effect.gen(function* () {
         return openWebLink(details);
       }
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+      const width = Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width);
+      const height = Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height);
+      const position = resolvePopoutBounds(
+        details.features,
+        { width, height },
+        (point) => Electron.screen.getDisplayNearestPoint(point).workArea,
+      );
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width),
-          height: Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height),
+          width,
+          height,
+          ...position,
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,

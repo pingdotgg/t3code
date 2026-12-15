@@ -1054,3 +1054,34 @@ describe("DesktopWindow", () => {
       }),
   );
 });
+
+describe("resolvePopoutBounds", () => {
+  const size = { width: 1080, height: 800 };
+  const right = () => ({ x: 1920, y: 0, width: 1920, height: 1040 });
+
+  it("is null without a position", () => {
+    assert.strictEqual(DesktopWindow.resolvePopoutBounds("popup", size, right), null);
+  });
+
+  it("opens at the dropped point", () => {
+    assert.deepStrictEqual(
+      DesktopWindow.resolvePopoutBounds("popup,left=2000,top=100", size, right),
+      { x: 2000, y: 100 },
+    );
+  });
+
+  it("shifts back inside the display's work area", () => {
+    assert.deepStrictEqual(
+      DesktopWindow.resolvePopoutBounds("popup,left=3700,top=900", size, right),
+      { x: 2760, y: 240 },
+    );
+  });
+
+  it("keeps a monitor left of the primary", () => {
+    const left = () => ({ x: -1920, y: 0, width: 1920, height: 1080 });
+    assert.deepStrictEqual(
+      DesktopWindow.resolvePopoutBounds("popup,left=-1500,top=50", size, left),
+      { x: -1500, y: 50 },
+    );
+  });
+});
