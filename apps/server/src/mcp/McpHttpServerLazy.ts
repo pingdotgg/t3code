@@ -29,27 +29,31 @@ export const layer = HttpRouter.use((router) =>
     );
     let pending: Deferred.Deferred<McpHttpHandler, McpHttpError> | undefined;
 
-    const getHandler = Effect.fn("McpHttpServerLazy.getHandler")(function* () {
-      if (pending === undefined) {
-        const deferred = yield* Deferred.make<McpHttpHandler, McpHttpError>();
-        pending = deferred;
-        yield* Deferred.complete(
-          deferred,
-          loadMcpHandler().pipe(
-            Effect.provideContext(services),
-            Scope.provide(serverScope),
-            Effect.tapCause(() =>
-              Effect.sync(() => {
-                if (pending === deferred) pending = undefined;
-              }),
-            ),
+    // Check, publish and fork with no yield point and no interruption, so concurrent first
+    // requests share one load and a published Deferred always has a fiber completing it.
+    const startLoad = Effect.suspend(() => {
+      if (pending !== undefined) return Effect.succeed(pending);
+      const deferred = Deferred.makeUnsafe<McpHttpHandler, McpHttpError>();
+      pending = deferred;
+      return Deferred.complete(
+        deferred,
+        loadMcpHandler().pipe(
+          Effect.provideContext(services),
+          Scope.provide(serverScope),
+          Effect.tapCause(() =>
+            Effect.sync(() => {
+              if (pending === deferred) pending = undefined;
+            }),
           ),
-        ).pipe(Effect.forkIn(serverScope));
-      }
-      return yield* Deferred.await(pending);
-    });
+        ),
+      ).pipe(Effect.interruptible, Effect.forkIn(serverScope), Effect.as(deferred));
+    }).pipe(Effect.uninterruptible);
 
-    const routeHandler = getHandler().pipe(Effect.flatten);
+    const routeHandler = startLoad.pipe(
+      Effect.flatMap(Deferred.await),
+      Effect.withSpan("McpHttpServerLazy.getHandler"),
+      Effect.flatten,
+    );
     for (const method of MCP_HTTP_METHODS) {
       yield* router.add(method, MCP_HTTP_PATH, routeHandler);
     }
