@@ -72,6 +72,18 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 let prewarmHost: T3MarkdownView | null = null;
+const MAX_PREWARMED_MARKDOWN_KEYS = 256;
+const prewarmedMarkdownKeys = new Set<string>();
+
+function markMarkdownPrewarmed(key: string): boolean {
+  if (prewarmedMarkdownKeys.has(key)) return false;
+  if (prewarmedMarkdownKeys.size >= MAX_PREWARMED_MARKDOWN_KEYS) {
+    const oldest = prewarmedMarkdownKeys.values().next().value;
+    if (oldest !== undefined) prewarmedMarkdownKeys.delete(oldest);
+  }
+  prewarmedMarkdownKeys.add(key);
+  return true;
+}
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(
@@ -91,6 +103,8 @@ export function prewarmMarkdown(
   const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
+  const cacheKey = `${options?.splitImages ? "1" : "0"}\u0000${width}\u0000${styleJson}\u0000${fileColor}\u0000${text}`;
+  if (!markMarkdownPrewarmed(cacheKey)) return;
   if (options?.splitImages) {
     const parts = markdownParts(text);
     for (const part of parts) {
