@@ -392,6 +392,38 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["src/a.ts-12-  const x = 1;", "src/a.ts-12-", "src/a.ts:12"],
+    ["./src/a.ts-12-const x = 1;", "./src/a.ts-12-const", "./src/a.ts:12"],
+    ["/repo/src/a.ts-3-}", "/repo/src/a.ts-3-", "/repo/src/a.ts:3"],
+    ["./src/a.ts-12-// comment", "./src/a.ts-12-//", "./src/a.ts:12"],
+    ["./src/a.ts-12-//comment", "./src/a.ts-12-//comment", "./src/a.ts:12"],
+  ])("offers the location of the grep context line %s as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
+    ]);
+  });
+
+  it("reads no context line from a dashed folder or a name before a colon", () => {
+    expect(
+      extractTerminalLinks("/repo/build.v1-2-debug/src/a.cs:12:3")[0]?.fallback,
+    ).toBeUndefined();
+    expect(extractTerminalLinks("/repo/a.ts-12-backup:hello")[0]?.fallback).toEqual({
+      text: "/repo/a.ts-12-backup",
+      end: 20,
+    });
+    expect(extractTerminalLinks("./src/a.css:.mt-2-5{")[0]?.fallback).toEqual({
+      text: "./src/a.css",
+      end: 11,
+    });
+  });
+
+  it.each([
     "PATH=/usr/local/bin:/usr/bin",
     "-v /tmp/app.sock:/run/app.sock:ro",
     "/opt/node-v20.1.0:/usr/bin",
