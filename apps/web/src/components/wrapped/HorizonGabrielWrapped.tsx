@@ -380,21 +380,8 @@ function CoverBeat({ model, vp }: BeatProps) {
         }
       >
         {!portrait && model.environmentLabels.length > 0 ? (
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 }}>
-            {model.environmentLabels.map((label) => (
-              <span
-                key={label}
-                style={{
-                  padding: "4px 10px",
-                  borderRadius: 8,
-                  background: "rgba(244,239,230,0.07)",
-                  border: "1px solid rgba(244,239,230,0.12)",
-                  color: "rgba(244,239,230,0.82)",
-                }}
-              >
-                {label}
-              </span>
-            ))}
+          <div style={{ color: "rgba(244,239,230,0.7)" }}>
+            {model.environmentLabels.join(" · ")}
           </div>
         ) : null}
         <b>{rangeStr}</b>

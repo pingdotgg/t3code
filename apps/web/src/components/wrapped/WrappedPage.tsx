@@ -167,17 +167,17 @@ function WrappedLaunchScreen({
               </T>
             )}
           </div>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-col items-end gap-1.5">
             {environments.map((env) => {
               const isDone = env.summary !== null && !env.isPending;
               const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
               return (
-                <span
+                <div
                   key={env.environmentId}
-                  className="inline-flex items-center gap-2 rounded-[10px] border border-[#F4EFE6]/10 bg-[#F4EFE6]/[0.06] px-3 py-1.5 font-mono text-xs font-semibold tracking-[0.06em] text-[#F4EFE6]/90 uppercase"
+                  className="inline-flex items-center gap-2.5 font-mono text-xs font-semibold tracking-[0.08em] text-[#F4EFE6]/90 uppercase"
                 >
                   <span
-                    className={cn("size-2 rounded-full", isLoading && "animate-pulse")}
+                    className={cn("size-1.5 rounded-full", isLoading && "animate-pulse")}
                     style={{
                       backgroundColor: isDone
                         ? "#6EE7B7"
@@ -188,14 +188,14 @@ function WrappedLaunchScreen({
                   />
                   <span>{env.label}</span>
                   <span
-                    className="text-[10px]"
+                    className="text-[11px]"
                     style={{
                       color: isDone ? "#6EE7B7" : isLoading ? "#A5B4FC" : "rgba(244,239,230,0.4)",
                     }}
                   >
                     {isDone ? <T>Ready</T> : isLoading ? <T>Pulling</T> : <T>Offline</T>}
                   </span>
-                </span>
+                </div>
               );
             })}
           </div>
@@ -226,15 +226,15 @@ function WrappedLaunchScreen({
           </svg>
         </div>
 
-        {/* Mobile device pills */}
-        <div className="flex flex-wrap items-center gap-2 sm:hidden">
+        {/* Mobile device list */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
           {environments.map((env) => {
             const isDone = env.summary !== null && !env.isPending;
             const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
             return (
               <span
                 key={env.environmentId}
-                className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#F4EFE6]/10 bg-[#F4EFE6]/[0.07] px-2.5 py-1 font-mono text-[11px] font-semibold tracking-[0.06em] text-[#F4EFE6]/90 uppercase"
+                className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold tracking-[0.08em] text-[#F4EFE6]/85 uppercase"
               >
                 <span
                   className={cn("size-1.5 rounded-full", isLoading && "animate-pulse")}
