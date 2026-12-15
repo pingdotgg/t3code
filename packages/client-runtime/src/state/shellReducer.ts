@@ -178,6 +178,25 @@ export function applyShellStreamThreadPatch(
   return next === undefined ? existing : (next as OrchestrationV2ThreadShell);
 }
 
+function applyActiveThreadPatch(
+  snapshot: OrchestrationV2ShellSnapshot,
+  event: Extract<ShellStreamEvent, { readonly kind: "thread.patched" }>,
+): OrchestrationV2ShellSnapshot | null {
+  const existingIndex = snapshot.threads.findIndex((thread) => thread.id === event.threadId);
+  if (existingIndex === -1) return null;
+  const existing = snapshot.threads[existingIndex]!;
+  const patched = applyShellStreamThreadPatch(existing, event.patch);
+  if (patched === existing) {
+    return { ...snapshot, snapshotSequence: event.sequence };
+  }
+  return {
+    ...snapshot,
+    threads: replaceAt(snapshot.threads, existingIndex, patched),
+    archivedThreads: removeById(snapshot.archivedThreads, event.threadId),
+    snapshotSequence: event.sequence,
+  };
+}
+
 export function applyShellStreamEvent(
   snapshot: OrchestrationV2ShellSnapshot,
   event: ShellStreamEvent,
@@ -248,19 +267,7 @@ export function applyShellStreamEvent(
           snapshotSequence: event.sequence,
         };
       }
-      const existingIndex = snapshot.threads.findIndex((thread) => thread.id === event.threadId);
-      if (existingIndex === -1) return snapshot;
-      const existing = snapshot.threads[existingIndex]!;
-      const patched = applyShellStreamThreadPatch(existing, event.patch);
-      if (patched === existing) {
-        return { ...snapshot, snapshotSequence: event.sequence };
-      }
-      return {
-        ...snapshot,
-        threads: replaceAt(snapshot.threads, existingIndex, patched),
-        archivedThreads: removeById(snapshot.archivedThreads, event.threadId),
-        snapshotSequence: event.sequence,
-      };
+      return applyActiveThreadPatch(snapshot, event) ?? snapshot;
     }
     case "thread.removed":
       return {
@@ -318,27 +325,10 @@ export function applyShellStreamEventsWithStatus(
       event.location === "active" &&
       event.sequence > snapshot.snapshotSequence
     ) {
-      const existingIndex = snapshot.threads.findIndex((thread) => thread.id === event.threadId);
-      if (existingIndex === -1) {
-        return { snapshot, missingPatchTarget: true };
-      }
-      const existing = snapshot.threads[existingIndex]!;
-      const patched = applyShellStreamThreadPatch(existing, event.patch);
-      if (patched === existing) {
-        return {
-          snapshot: { ...snapshot, snapshotSequence: event.sequence },
-          missingPatchTarget: false,
-        };
-      }
-      return {
-        snapshot: {
-          ...snapshot,
-          threads: replaceAt(snapshot.threads, existingIndex, patched),
-          archivedThreads: removeById(snapshot.archivedThreads, event.threadId),
-          snapshotSequence: event.sequence,
-        },
-        missingPatchTarget: false,
-      };
+      const next = applyActiveThreadPatch(snapshot, event);
+      return next === null
+        ? { snapshot, missingPatchTarget: true }
+        : { snapshot: next, missingPatchTarget: false };
     }
     return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
   }

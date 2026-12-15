@@ -211,9 +211,8 @@ const THREAD_STRUCTURE_IGNORED_KEYS: ReadonlySet<string> = new Set([
 function isBlankText(text: string): boolean {
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
-    if (code > 32 && code !== 160 && code !== 0xfeff && !/\s/.test(text[index]!)) {
-      return false;
-    }
+    if (code === 32 || (code >= 9 && code <= 13)) continue;
+    if (code < 128 || !/\s/.test(text[index]!)) return false;
   }
   return true;
 }

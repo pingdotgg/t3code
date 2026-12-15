@@ -113,7 +113,7 @@ function withIdleOnlyClientPings(
       // Only arm ping timeout once a Ping frame is actually sent, so suppressed
       // ticks or background-tab timer throttling never time out an unprobed socket.
       const pingLoop = Effect.gen(function* () {
-        for (;;) {
+        while (!closed) {
           const now = clock.monotonicTimeNanosUnsafe();
           if (firstPingSentNanos !== undefined) {
             const timeoutAt = maxBigInt(
@@ -121,18 +121,16 @@ function withIdleOnlyClientPings(
               firstPingSentNanos + probeReplyWindowNanos,
             );
             if (now >= timeoutAt) {
-              if (!closed) {
-                closed = true;
-                options.onPingTimeout();
-                yield* Queue.fail(
-                  inbound,
-                  new Socket.SocketError({
-                    reason: new Socket.SocketReadError({
-                      cause: new Error("ping timeout"),
-                    }),
+              closed = true;
+              options.onPingTimeout();
+              yield* Queue.fail(
+                inbound,
+                new Socket.SocketError({
+                  reason: new Socket.SocketReadError({
+                    cause: new Error("ping timeout"),
                   }),
-                );
-              }
+                }),
+              );
               return;
             }
             const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
@@ -164,14 +162,19 @@ function withIdleOnlyClientPings(
             yield* Queue.failCause(inbound, exit.cause);
             return;
           }
+          if (closed) return;
           lastInboundNanos = clock.monotonicTimeNanosUnsafe();
           firstPingSentNanos = undefined;
           lastPingSentNanos = undefined;
-          yield* Queue.offer(inbound, exit.value);
+          if (!(yield* Queue.offer(inbound, exit.value))) return;
         }
       });
 
-      yield* Effect.addFinalizer(() => Queue.shutdown(inbound));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          closed = true;
+        }).pipe(Effect.andThen(Queue.shutdown(inbound))),
+      );
       yield* Effect.forkScoped(pingLoop);
       yield* Effect.forkScoped(readerPump);
 

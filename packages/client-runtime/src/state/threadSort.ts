@@ -31,29 +31,24 @@ export type SettledThreadTimestampInput = Pick<
   "settledAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
 >;
 
-function resolveThreadActivityTimestampEntry(
+function maxTimestampMs(current: number, iso: string | null | undefined): number {
+  if (iso == null) return current;
+  const parsed = toSortableTimestamp(iso);
+  return parsed !== null && parsed > current ? parsed : current;
+}
+
+function resolveThreadActivityTimestampMs(
   thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestRun" | "updatedAt">,
-): { readonly iso: string; readonly ms: number } | null {
-  let latest: string | null = null;
-  let latestMs = Number.NEGATIVE_INFINITY;
-  const check = (candidate: string | null | undefined) => {
-    if (candidate == null) return;
-    const parsed = toSortableTimestamp(candidate);
-    if (parsed !== null && parsed > latestMs) {
-      latest = candidate;
-      latestMs = parsed;
-    }
-  };
-  check(thread.latestUserMessageAt);
+): number {
+  let latestMs = maxTimestampMs(Number.NEGATIVE_INFINITY, thread.latestUserMessageAt);
   const run = thread.latestRun;
   if (run != null) {
-    check(run.requestedAt);
-    check(run.startedAt);
-    check(run.completedAt);
+    latestMs = maxTimestampMs(latestMs, run.requestedAt);
+    latestMs = maxTimestampMs(latestMs, run.startedAt);
+    latestMs = maxTimestampMs(latestMs, run.completedAt);
   }
-  if (latest !== null) return { iso: latest, ms: latestMs };
-  const updatedMs = toSortableTimestamp(thread.updatedAt);
-  return updatedMs === null ? null : { iso: thread.updatedAt, ms: updatedMs };
+  if (latestMs !== Number.NEGATIVE_INFINITY) return latestMs;
+  return toSortableTimestamp(thread.updatedAt) ?? 0;
 }
 
 export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInput): string | null {
@@ -66,7 +61,22 @@ export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInpu
 export function resolveThreadActivityTimestamp(
   thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestRun" | "updatedAt">,
 ): string | null {
-  return resolveThreadActivityTimestampEntry(thread)?.iso ?? null;
+  let latest: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const candidate of [
+    thread.latestUserMessageAt,
+    thread.latestRun?.requestedAt,
+    thread.latestRun?.startedAt,
+    thread.latestRun?.completedAt,
+  ]) {
+    const parsed = toSortableTimestamp(candidate ?? undefined);
+    if (candidate != null && parsed !== null && parsed > latestMs) {
+      latest = candidate;
+      latestMs = parsed;
+    }
+  }
+  if (latest !== null) return latest;
+  return toSortableTimestamp(thread.updatedAt) === null ? null : thread.updatedAt;
 }
 
 export function sortSettledThreads<T extends SettledThreadTimestampInput & { readonly id: string }>(
@@ -80,7 +90,7 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
       }
       return {
         thread,
-        timestampMs: resolveThreadActivityTimestampEntry(thread)?.ms ?? 0,
+        timestampMs: resolveThreadActivityTimestampMs(thread),
       };
     })
     .sort(

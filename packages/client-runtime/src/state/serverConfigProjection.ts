@@ -75,7 +75,12 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
   }
   // Decoded settings carry Durations, which are fresh instances on every push.
   if (Equal.isEqual(next)) return (Equal.equals(previous, next) ? previous : next) as T;
-  if (Object.getPrototypeOf(next) !== Object.prototype) return next;
+  if (
+    Object.getPrototypeOf(previous) !== Object.prototype ||
+    Object.getPrototypeOf(next) !== Object.prototype
+  ) {
+    return next;
+  }
   const before = previous as Record<string, unknown>;
   const after = next as Record<string, unknown>;
   let beforeCount = 0;
@@ -101,7 +106,13 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
     }
   }
   if (merged !== undefined) return merged as T;
-  if (afterCount !== beforeCount) return after as T;
+  if (afterCount !== beforeCount) {
+    const pruned: Record<string, unknown> = {};
+    for (const key in after) {
+      if (Object.hasOwn(after, key)) pruned[key] = before[key];
+    }
+    return pruned as T;
+  }
   return previous as T;
 }
 
