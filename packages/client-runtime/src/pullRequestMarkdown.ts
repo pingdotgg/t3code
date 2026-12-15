@@ -351,8 +351,9 @@ function mediaTableAt(
 }
 
 // A row written with both outer pipes. A backtick or backslash may hide a pipe from the split
-// below, so a table with either is left to the Markdown parser.
-const PIPE_ROW_PATTERN = /^ {0,3}\|([^`\\]*)\|[ \t]*\r?$/u;
+// below, so a table with either is left to the Markdown parser. So is an indented row: it may
+// belong to a list item, which lifting the table would cut in two.
+const PIPE_ROW_PATTERN = /^\|([^`\\]*)\|[ \t]*\r?$/u;
 const PIPE_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/u;
 
 /**
@@ -380,7 +381,7 @@ function pipeMediaTableAt(
     const cells = PIPE_ROW_PATTERN.exec(line)?.[1]!.split("|");
     if (cells?.length !== columns || end - start >= TABLE_MAX_LINES) return null;
     const row: PullRequestBodyTableCell[] = [];
-    let cellOffset = offset + line.indexOf("|") + 1;
+    let cellOffset = offset + 1;
     for (const cell of cells) {
       const text = cell.trim();
       const media = end > start && text.length > 0;
@@ -622,9 +623,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       }
     }
 
-    const pipeTable = line.trimStart().startsWith("|")
-      ? pipeMediaTableAt(lines, index, lineStart)
-      : null;
+    const pipeTable = line.startsWith("|") ? pipeMediaTableAt(lines, index, lineStart) : null;
     if (pipeTable !== null) {
       flushMarkdown();
       segments.push({ id: `table:${segments.length}`, kind: "table", rows: pipeTable.rows });
