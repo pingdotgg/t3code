@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
+import { setUpdateEverythingRun } from "./updateEverythingRun";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -155,5 +157,33 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it("shows the release notes on hover while a confirmed update downloads", async () => {
+    setup({
+      ...nightlyUpdate([
+        { version: "0.0.50-nightly.2", items: ["Faster thread search"], totalItems: 1 },
+      ]),
+      status: "downloading",
+      downloadPercent: 42,
+    });
+    setUpdateEverythingRun(() => ({
+      localVersion: "0.0.50-nightly.2",
+      phase: "servers",
+      restartAt: null,
+      machines: [],
+    }));
+    try {
+      await using screen = await render(
+        <AppAtomRegistryProvider>
+          <SidebarUpdatePill />
+        </AppAtomRegistryProvider>,
+      );
+      await userEvent.hover(screen.getByRole("button", { name: "Downloading 42%" }));
+
+      await expect.element(page.getByText("Faster thread search")).toBeVisible();
+    } finally {
+      setUpdateEverythingRun(() => null);
+    }
   });
 });
