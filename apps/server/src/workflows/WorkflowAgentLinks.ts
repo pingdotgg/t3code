@@ -322,12 +322,16 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        const activity = yield* call(
+        // Only a diagnostic: one short try, so it cannot eat a settle deadline's last seconds.
+        const activity = yield* callPeer(
           environment,
           "t3_thread_read",
           OrchestratorMcpThreadReadResult,
           { threadId: turn.threadId, view: "activity", limit: 50, runLimit: 1 },
-        ).pipe(Effect.option);
+        ).pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.orElseSucceed(() => Option.none()),
+        );
         const error = Option.getOrUndefined(activity)?.items.findLast(
           (item) => item.type === "error" && item.runId === turnId,
         )?.text;

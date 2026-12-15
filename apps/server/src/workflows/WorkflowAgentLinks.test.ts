@@ -420,6 +420,23 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     );
     assert.equal(result.ending, "failed");
     assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
+
+    // The error is only a diagnostic: a refused read is not retried and keeps the status.
+    const busy = peer({
+      t3_thread_wait: [{ ...waited, timedOut: false }],
+      t3_thread_read: [
+        run("failed"),
+        new OrchestratorMcpFailure({ code: "orchestration_error", message: "HTTP 429" }),
+      ],
+    });
+    const plain = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      busy.layer,
+    );
+    assert.deepStrictEqual(plain, { ending: "failed", detail: "failed", reply: "" });
+    assert.equal(busy.calls.filter((call) => call.tool === "t3_thread_read").length, 2);
   }),
 );
 
