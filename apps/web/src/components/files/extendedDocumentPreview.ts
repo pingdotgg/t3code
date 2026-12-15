@@ -1217,7 +1217,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
-      else if (word === "listtext") state.listText = true;
+      // WordPad and older Word versions write list markers as \pntext.
+      else if (word === "listtext" || word === "pntext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
         const code = arg < 0 ? arg + 65536 : arg;
