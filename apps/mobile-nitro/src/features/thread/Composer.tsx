@@ -640,9 +640,10 @@ export function Composer(props: {
   });
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
-  const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
+  // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
-  const { cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined);
+  const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
+  const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = new Map(
     (local.provider ? resolveProviderSkillsForCwd(local.provider, cwd) : [])
@@ -1418,6 +1419,10 @@ export function Composer(props: {
         trigger={editable ? trigger : null}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
+        picks={picks}
+        local={local}
+        project={project}
+        cwd={cwd}
         onEdit={menuEdit}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
