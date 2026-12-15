@@ -400,6 +400,10 @@ describe("extractTerminalLinks", () => {
       text: "/repo/a.ts-12-backup",
       end: 20,
     });
+    expect(extractTerminalLinks("./src/a.css:.mt-2-5{")[0]?.fallback).toEqual({
+      text: "./src/a.css",
+      end: 11,
+    });
   });
 
   it.each([

@@ -82,9 +82,8 @@ const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
-// The `-12-` that `grep -C` and `rg -C` put after the file name on a context line. The source
-// after it holds no colon or single slash, so a dashed folder such as `v1-2-x/` is not read as one.
-const CONTEXT_LINE_POSITION_PATTERN = /(\.[\p{L}\p{N}_]+)-(\d+)-[^\\/:]*(?:[\\/]*|\/[/*][^:]*)$/u;
+// The `-12-` that `grep -C` and `rg -C` put after the file name on a context line.
+const CONTEXT_LINE_POSITION_PATTERN = /^(.*?\.[\p{L}\p{N}_]+)-(\d+)-/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 // The `:line 29` that .NET stack frames put there; the candidate stops at the space, so the
@@ -259,6 +258,18 @@ function separateMarkdownLinkDestinations(line: string): string {
   });
 }
 
+// The name ends in the last segment before any `//` or `/*` comment in the source, and a colon
+// means grep's `name:text` instead. Each step scans `text` once: hover runs this every frame.
+function toContextLineLocation(text: string): string {
+  const drive = /^[A-Za-z]:/u.test(text) ? 2 : 0;
+  if (text.includes(":", drive)) return text;
+  const comment = text.search(/\/[/*]/u);
+  const head = (comment === -1 ? text : text.slice(0, comment)).replace(/[\\/]+$/u, "");
+  const segment = Math.max(head.lastIndexOf("/"), head.lastIndexOf("\\")) + 1;
+  const match = CONTEXT_LINE_POSITION_PATTERN.exec(head.slice(segment));
+  return match ? `${head.slice(0, segment)}${match[1]}:${match[2]}` : text;
+}
+
 function collectMatches(
   line: string,
   kind: TerminalLinkKind,
@@ -306,14 +317,14 @@ function collectMatches(
         : trimmed;
     const located =
       kind === "path" && quotedPath === undefined
-        ? text
-            .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
-            .replace(BRACKETED_POSITION_PATTERN, toPosition)
-            .replace(CONTEXT_LINE_POSITION_PATTERN, "$1:$2")
-            .replace(LINE_WORD_PATTERN, (word) => {
-              const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
-              return row ? `:${row[1]}` : word;
-            })
+        ? toContextLineLocation(
+            text
+              .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
+              .replace(BRACKETED_POSITION_PATTERN, toPosition),
+          ).replace(LINE_WORD_PATTERN, (word) => {
+            const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
+            return row ? `:${row[1]}` : word;
+          })
         : text;
     const frame =
       kind === "path" && quotedPath === undefined
