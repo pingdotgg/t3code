@@ -1,5 +1,4 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell uses bespoke obsidian cinema palette and fluid clamp() display sizes */
-import { buildWrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { Loader2Icon, XIcon } from "lucide-react";
@@ -8,7 +7,7 @@ import { useState } from "react";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 
-import { useWrapped } from "../../state/wrapped";
+import { resolveWrappedTimeZone, useWrapped, WRAPPED_YEAR } from "../../state/wrapped";
 import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
 import { HorizonGabrielWrapped } from "./HorizonGabrielWrapped";
@@ -18,12 +17,6 @@ function resolveInitialVersion(): WrappedVersion {
   if (typeof window === "undefined") return "horizon";
   const v = new URLSearchParams(window.location.search).get("v");
   return v === "gabriel" || v === "graphic" || v === "v2" ? "gabriel" : "horizon";
-}
-
-const WRAPPED_YEAR = 2026;
-
-function resolveLocalTimeZone(): string {
-  return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
 function T3HeaderMark() {
@@ -224,7 +217,7 @@ function NoPromptsScreen({
 
 export function WrappedPage() {
   const navigate = useNavigate();
-  const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
+  const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
   const [ignoredOffline, setIgnoredOffline] = useState(false);
   const [version, setVersion] = useState<WrappedVersion>(resolveInitialVersion);
   const [beatIndex, setBeatIndex] = useState(0);
@@ -253,11 +246,11 @@ export function WrappedPage() {
     );
   }
 
-  if (live.merged === null) {
+  if (live.storyModel === null) {
     return <ScanningScreen environments={live.environments} onClose={handleClose} />;
   }
 
-  const model = buildWrappedStoryModel(live.merged);
+  const model = live.storyModel;
   if (model.isEmpty) {
     return <NoPromptsScreen onNewThread={handleClose} onClose={handleClose} />;
   }

@@ -17,6 +17,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -26,15 +27,71 @@ import * as UsageService from "../usage/UsageService.ts";
 const MAX_ACTIVE_TURN_SECONDS = 12 * 60 * 60;
 const MAX_TOP_PROJECTS = 8;
 const MAX_TOP_MODELS = 12;
+const DEFAULT_USAGE_CACHE_MS = 60_000;
+const MS_PER_DAY = 86_400_000;
+const MS_PER_MINUTE = 60_000;
 
-interface LocalDateParts {
-  readonly year: number;
-  readonly day: UsageDay;
-  readonly hour: number;
-  readonly minute: number;
+interface OffsetSegment {
+  readonly startUtcMs: number;
+  readonly endUtcMs: number;
+  readonly offsetMs: number;
 }
 
-function createLocalDateFormatter(timeZone: string) {
+interface FastYearCalendar {
+  readonly year: number;
+  readonly timeZone: string;
+  readonly yearStartUtcMs: number;
+  readonly yearEndUtcMs: number;
+  readonly utcStartIso: string;
+  readonly utcEndIso: string;
+  readonly localYearStartMs: number;
+  readonly dayStrings: readonly UsageDay[];
+  readonly segments: readonly OffsetSegment[];
+  readonly toLocalPacked: (utcMs: number) => number;
+}
+
+const yearCalendarCache = new Map<string, FastYearCalendar>();
+
+function resolveUtcOffsetMs(formatter: Intl.DateTimeFormat, utcMs: number): number {
+  const flooredSecMs = Math.floor(utcMs / 1000) * 1000;
+  const parts = formatter.formatToParts(flooredSecMs);
+  let y = 0;
+  let m = 1;
+  let d = 1;
+  let h = 0;
+  let min = 0;
+  let sec = 0;
+  for (const part of parts) {
+    if (part.type === "year") y = Number.parseInt(part.value, 10);
+    else if (part.type === "month") m = Number.parseInt(part.value, 10);
+    else if (part.type === "day") d = Number.parseInt(part.value, 10);
+    else if (part.type === "hour") {
+      const parsed = Number.parseInt(part.value, 10);
+      h = parsed === 24 ? 0 : parsed;
+    } else if (part.type === "minute") min = Number.parseInt(part.value, 10);
+    else if (part.type === "second") sec = Number.parseInt(part.value, 10);
+  }
+  const asUtcMs = Date.UTC(y, m - 1, d, h, min, sec);
+  return asUtcMs - flooredSecMs;
+}
+
+function localMidnightToUtcMs(formatter: Intl.DateTimeFormat, year: number): number {
+  const targetLocalMs = Date.UTC(year, 0, 1, 0, 0, 0);
+  let guess = targetLocalMs - resolveUtcOffsetMs(formatter, targetLocalMs);
+  for (let i = 0; i < 3; i++) {
+    const offset = resolveUtcOffsetMs(formatter, guess);
+    const next = targetLocalMs - offset;
+    if (next === guess) break;
+    guess = next;
+  }
+  return guess;
+}
+
+function getFastYearCalendar(year: number, timeZone: string): FastYearCalendar {
+  const cacheKey = `${year}\0${timeZone}`;
+  const cached = yearCalendarCache.get(cacheKey);
+  if (cached) return cached;
+
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -42,37 +99,97 @@ function createLocalDateFormatter(timeZone: string) {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hourCycle: "h23",
   });
-  return (isoTimestamp: string): LocalDateParts | null => {
-    const ms = Date.parse(isoTimestamp);
-    if (!Number.isFinite(ms)) return null;
-    const parts = formatter.formatToParts(ms);
-    let year = "";
-    let month = "";
-    let day = "";
-    let hour = "";
-    let minute = "";
-    for (const part of parts) {
-      if (part.type === "year") year = part.value;
-      else if (part.type === "month") month = part.value;
-      else if (part.type === "day") day = part.value;
-      else if (part.type === "hour") hour = part.value;
-      else if (part.type === "minute") minute = part.value;
+
+  const yearStartUtcMs = localMidnightToUtcMs(formatter, year);
+  const yearEndUtcMs = localMidnightToUtcMs(formatter, year + 1);
+  const localYearStartMs = Date.UTC(year, 0, 1, 0, 0, 0);
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const dayCount = isLeap ? 366 : 365;
+
+  const monthLengths = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const dayStrings: UsageDay[] = new Array(dayCount);
+  let dayIdx = 0;
+  for (let m = 0; m < 12; m++) {
+    const mm = String(m + 1).padStart(2, "0");
+    const len = monthLengths[m]!;
+    for (let d = 1; d <= len; d++) {
+      dayStrings[dayIdx++] = UsageDay.make(`${year}-${mm}-${String(d).padStart(2, "0")}`);
     }
-    const yearNum = Number.parseInt(year, 10);
-    const hourNum = Number.parseInt(hour, 10);
-    const minuteNum = Number.parseInt(minute, 10);
-    if (!Number.isFinite(yearNum) || !Number.isFinite(hourNum) || !Number.isFinite(minuteNum)) {
-      return null;
+  }
+
+  // Scan the year in 6h steps to capture exact DST transitions (0–2 per year).
+  const stepMs = 6 * 3_600_000;
+  const segments: OffsetSegment[] = [];
+  let segStart = yearStartUtcMs;
+  let segOffset = resolveUtcOffsetMs(formatter, yearStartUtcMs);
+
+  for (let t = yearStartUtcMs + stepMs; t <= yearEndUtcMs; t += stepMs) {
+    const probe = Math.min(t, yearEndUtcMs);
+    const off = resolveUtcOffsetMs(formatter, probe);
+    if (off !== segOffset) {
+      let lo = Math.max(segStart, probe - stepMs);
+      let hi = probe;
+      while (hi - lo > 1000) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (resolveUtcOffsetMs(formatter, mid) === segOffset) lo = mid;
+        else hi = mid;
+      }
+      segments.push({ startUtcMs: segStart, endUtcMs: hi, offsetMs: segOffset });
+      segStart = hi;
+      segOffset = off;
     }
-    return {
-      year: yearNum,
-      day: UsageDay.make(`${year}-${month}-${day}`),
-      hour: hourNum === 24 ? 0 : hourNum,
-      minute: minuteNum,
-    };
+  }
+  segments.push({ startUtcMs: segStart, endUtcMs: yearEndUtcMs, offsetMs: segOffset });
+
+  // Fast-path closure for single-offset timezones (UTC, Asia/Kolkata, Asia/Tokyo, etc.).
+  const seg0 = segments[0]!;
+  const singleOffset = segments.length === 1;
+  const toLocalPacked = singleOffset
+    ? (utcMs: number): number => {
+        if (utcMs < yearStartUtcMs || utcMs >= yearEndUtcMs) return -1;
+        const delta = utcMs + seg0.offsetMs - localYearStartMs;
+        const dayIndex = Math.floor(delta / MS_PER_DAY);
+        if (dayIndex < 0 || dayIndex >= dayCount) return -1;
+        const minuteOfDay = Math.floor((delta - dayIndex * MS_PER_DAY) / MS_PER_MINUTE);
+        return (dayIndex << 11) | minuteOfDay;
+      }
+    : (utcMs: number): number => {
+        if (utcMs < yearStartUtcMs || utcMs >= yearEndUtcMs) return -1;
+        let offsetMs = seg0.offsetMs;
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i]!;
+          if (utcMs < seg.endUtcMs) {
+            offsetMs = seg.offsetMs;
+            break;
+          }
+        }
+        const delta = utcMs + offsetMs - localYearStartMs;
+        const dayIndex = Math.floor(delta / MS_PER_DAY);
+        if (dayIndex < 0 || dayIndex >= dayCount) return -1;
+        const minuteOfDay = Math.floor((delta - dayIndex * MS_PER_DAY) / MS_PER_MINUTE);
+        return (dayIndex << 11) | minuteOfDay;
+      };
+
+  const calendar: FastYearCalendar = {
+    year,
+    timeZone,
+    yearStartUtcMs,
+    yearEndUtcMs,
+    utcStartIso: DateTime.formatIso(DateTime.makeUnsafe(yearStartUtcMs)),
+    utcEndIso: DateTime.formatIso(DateTime.makeUnsafe(yearEndUtcMs)),
+    localYearStartMs,
+    dayStrings,
+    segments,
+    toLocalPacked,
   };
+  if (yearCalendarCache.size > 64) {
+    yearCalendarCache.clear();
+  }
+  yearCalendarCache.set(cacheKey, calendar);
+  return calendar;
 }
 
 function extractPullRequestKeys(payload: Record<string, unknown>): ReadonlyArray<string> {
@@ -293,26 +410,30 @@ function aggregateUsageSummaryForWrapped(summary: UsageSummary): WrappedUsageSta
   };
 }
 
-interface ThreadRow {
+interface ThreadProjectedRow {
   readonly threadId: string;
   readonly projectId: string;
   readonly title: string;
   readonly runtimeMode: string;
   readonly interactionMode: string;
   readonly createdAt: string;
-  readonly payloadJson: string;
+  readonly relationship: string | null;
+  readonly hasDelegatedFrom: number;
+  readonly hasWorktree: number;
+  readonly hasGuestShare: number;
+  readonly prJson: string | null;
 }
 
 interface RunRow {
   readonly threadId: string;
-  readonly status: string;
-  readonly requestedAt: string;
-  readonly completedAt: string | null;
+  readonly statusCode: number;
+  readonly startMs: number;
+  readonly endMs: number | null;
 }
 
-interface TurnDurationRow {
-  readonly startedAt: string | null;
-  readonly completedAt: string | null;
+interface TurnAggregateRow {
+  readonly activeAgentSeconds: number;
+  readonly longestTurnSeconds: number;
 }
 
 interface CountRow {
@@ -335,6 +456,24 @@ interface ProjectRow {
   readonly title: string;
 }
 
+interface WatermarkRow {
+  readonly eventSeq: number;
+  readonly threadRowId: number;
+  readonly runRowId: number;
+  readonly workflowRowId: number;
+  readonly scheduledCount: number;
+}
+
+interface CachedSqliteEntry {
+  readonly watermark: string;
+  readonly stats: WrappedOrchestrationStats;
+}
+
+interface CachedUsageEntry {
+  readonly stats: WrappedUsageStats;
+  readonly fetchedAtMs: number;
+}
+
 export class WrappedService extends Context.Service<
   WrappedService,
   {
@@ -348,19 +487,37 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const usageService = yield* UsageService.UsageService;
 
-  const readSqliteStats = Effect.fn("WrappedService.readSqliteStats")(function* (
-    year: number,
-    formatLocal: (iso: string) => LocalDateParts | null,
+  const sqliteCache = new Map<string, CachedSqliteEntry>();
+  const sqliteInFlight = new Map<string, Deferred.Deferred<CachedSqliteEntry, WrappedReadError>>();
+  const usageCache = new Map<string, CachedUsageEntry>();
+  const usageInFlight = new Map<string, Deferred.Deferred<CachedUsageEntry, never>>();
+
+  const readSqliteWatermark = Effect.fn("WrappedService.readSqliteWatermark")(function* () {
+    const rows = yield* sql<WatermarkRow>`
+      SELECT
+        (SELECT COALESCE(MAX(sequence), 0) FROM orchestration_v2_events) AS "eventSeq",
+        (SELECT COALESCE(MAX(rowid), 0) FROM orchestration_v2_projection_threads) AS "threadRowId",
+        (SELECT COALESCE(MAX(rowid), 0) FROM orchestration_v2_projection_runs) AS "runRowId",
+        (SELECT COALESCE(MAX(rowid), 0) FROM workflow_runs) AS "workflowRowId",
+        (SELECT COALESCE(SUM(run_count), 0) FROM scheduled_tasks) AS "scheduledCount"
+    `.pipe(Effect.mapError((cause) => new WrappedReadError({ stage: "sqlite", cause })));
+    const r = rows[0];
+    if (!r) return "0:0:0:0:0";
+    return `${r.eventSeq}:${r.threadRowId}:${r.runRowId}:${r.workflowRowId}:${r.scheduledCount}`;
+  });
+
+  const computeSqliteStats = Effect.fn("WrappedService.computeSqliteStats")(function* (
+    calendar: FastYearCalendar,
   ) {
-    const startMs = yield* Clock.currentTimeMillis;
-    // Widen UTC bounds by 1 day on each side so every IANA timezone boundary is included before exact local-year filtering.
-    const utcStart = `${year - 1}-12-31T00:00:00.000Z`;
-    const utcEnd = `${year + 1}-01-02T00:00:00.000Z`;
+    const utcStart = calendar.utcStartIso;
+    const utcEnd = calendar.utcEndIso;
+    const dayCount = calendar.dayStrings.length;
+    const toLocalPacked = calendar.toLocalPacked;
 
     const [
       threadRows,
       runRows,
-      turnRows,
+      turnAggRows,
       userMessageRows,
       turnItemCountRows,
       transferCountRows,
@@ -370,7 +527,8 @@ const make = Effect.gen(function* () {
       workflowCountRows,
       scheduledTaskCountRows,
     ] = yield* Effect.all([
-      sql<ThreadRow>`
+      // Guard json_extract with fast C-level instr() checks to skip JSON parsing on rows without each field.
+      sql<ThreadProjectedRow>`
         SELECT
           thread_id AS "threadId",
           project_id AS "projectId",
@@ -378,31 +536,88 @@ const make = Effect.gen(function* () {
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           created_at AS "createdAt",
-          payload_json AS "payloadJson"
+          CASE
+            WHEN instr(payload_json, '"relationshipToParent"') > 0
+            THEN json_extract(payload_json, '$.lineage.relationshipToParent')
+            ELSE NULL
+          END AS "relationship",
+          CASE
+            WHEN instr(payload_json, '"delegatedFrom"') > 0
+              AND json_extract(payload_json, '$.delegatedFrom') IS NOT NULL
+            THEN 1 ELSE 0
+          END AS "hasDelegatedFrom",
+          CASE
+            WHEN instr(payload_json, '"worktreePath"') > 0
+              AND json_type(payload_json, '$.worktreePath') = 'text'
+              AND length(json_extract(payload_json, '$.worktreePath')) > 0
+            THEN 1 ELSE 0
+          END AS "hasWorktree",
+          CASE
+            WHEN instr(payload_json, '"guestShare"') > 0
+              AND json_extract(payload_json, '$.guestShare') IS NOT NULL
+            THEN 1 ELSE 0
+          END AS "hasGuestShare",
+          CASE
+            WHEN instr(payload_json, 'PullRequest') > 0 OR instr(payload_json, 'pullRequests') > 0
+            THEN json_object(
+              'pullRequests', json_extract(payload_json, '$.pullRequests'),
+              'linkedPullRequest', json_extract(payload_json, '$.linkedPullRequest'),
+              'branchPullRequest', json_extract(payload_json, '$.branchPullRequest')
+            )
+            ELSE NULL
+          END AS "prJson"
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
           AND created_at >= ${utcStart}
           AND created_at < ${utcEnd}
       `,
+      // Covered by orchestration_v2_projection_runs_wrapped_idx(requested_at, completed_at, thread_id, status).
+      // Return numeric epoch ms and integer status codes to avoid allocating 300k+ strings across SQLite->V8.
       sql<RunRow>`
         SELECT
           thread_id AS "threadId",
-          status,
-          requested_at AS "requestedAt",
-          completed_at AS "completedAt"
+          CASE
+            WHEN status = 'completed' THEN 1
+            WHEN status = 'interrupted' OR status = 'cancelled' THEN 2
+            ELSE 0
+          END AS "statusCode",
+          CAST(unixepoch(requested_at, 'subsec') * 1000 AS INTEGER) AS "startMs",
+          CASE
+            WHEN completed_at IS NOT NULL THEN CAST(unixepoch(completed_at, 'subsec') * 1000 AS INTEGER)
+            ELSE NULL
+          END AS "endMs"
         FROM orchestration_v2_projection_runs
         WHERE requested_at >= ${utcStart}
           AND requested_at < ${utcEnd}
       `,
-      sql<TurnDurationRow>`
+      // Aggregated directly inside SQLite using partial covering index orchestration_v2_projection_provider_turns_wrapped_idx.
+      sql<TurnAggregateRow>`
         SELECT
-          started_at AS "startedAt",
-          completed_at AS "completedAt"
+          COALESCE(
+            SUM(
+              MIN(
+                CAST(unixepoch(completed_at, 'subsec') - unixepoch(started_at, 'subsec') AS INTEGER),
+                ${MAX_ACTIVE_TURN_SECONDS}
+              )
+            ),
+            0
+          ) AS "activeAgentSeconds",
+          COALESCE(
+            MAX(
+              CASE
+                WHEN CAST(unixepoch(completed_at, 'subsec') - unixepoch(started_at, 'subsec') AS INTEGER) <= ${MAX_ACTIVE_TURN_SECONDS}
+                THEN CAST(unixepoch(completed_at, 'subsec') - unixepoch(started_at, 'subsec') AS INTEGER)
+                ELSE 0
+              END
+            ),
+            0
+          ) AS "longestTurnSeconds"
         FROM orchestration_v2_projection_provider_turns
         WHERE started_at IS NOT NULL
           AND completed_at IS NOT NULL
           AND started_at >= ${utcStart}
           AND started_at < ${utcEnd}
+          AND completed_at > started_at
       `,
       // Uses covering index `orchestration_v2_projection_messages_latest_user_idx` (role='user', thread_id, updated_at).
       sql<CountRow>`
@@ -469,7 +684,8 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.mapError((cause) => new WrappedReadError({ stage: "sqlite", cause })));
 
     const projectTitles = new Map<string, string>();
-    for (const row of projectRows) {
+    for (let i = 0; i < projectRows.length; i++) {
+      const row = projectRows[i]!;
       projectTitles.set(row.projectId, row.title);
     }
 
@@ -488,21 +704,17 @@ const make = Effect.gen(function* () {
     const distinctPrs = new Set<string>();
     const threadMeta = new Map<string, { projectId: string; title: string; isSubagent: boolean }>();
     const projectStats = new Map<string, { threads: number; runs: number }>();
-    const dailyMap = new Map<UsageDay, { runs: number; threads: number }>();
+    const dailyThreads = new Int32Array(dayCount);
+    const dailyRuns = new Int32Array(dayCount);
 
-    for (const row of threadRows) {
-      const local = formatLocal(row.createdAt);
-      if (local === null || local.year !== year) continue;
+    for (let i = 0; i < threadRows.length; i++) {
+      const row = threadRows[i]!;
+      const createdMs = Date.parse(row.createdAt);
+      const packed = toLocalPacked(createdMs);
+      if (packed < 0) continue;
 
-      const payload = parseJsonObject(row.payloadJson);
-      const lineage =
-        payload && typeof payload.lineage === "object" && payload.lineage !== null
-          ? (payload.lineage as Record<string, unknown>)
-          : null;
-      const relationship = lineage?.relationshipToParent;
-      const isSubagent =
-        relationship === "subagent" || (payload !== null && payload.delegatedFrom != null);
-      const isFork = relationship === "fork";
+      const isSubagent = row.relationship === "subagent" || row.hasDelegatedFrom === 1;
+      const isFork = row.relationship === "fork";
 
       threadMeta.set(row.threadId, {
         projectId: row.projectId,
@@ -517,13 +729,13 @@ const make = Effect.gen(function* () {
         if (firstThreadAt === null || row.createdAt < firstThreadAt) {
           firstThreadAt = row.createdAt;
         }
-        const proj = projectStats.get(row.projectId) ?? { threads: 0, runs: 0 };
+        let proj = projectStats.get(row.projectId);
+        if (proj === undefined) {
+          proj = { threads: 0, runs: 0 };
+          projectStats.set(row.projectId, proj);
+        }
         proj.threads += 1;
-        projectStats.set(row.projectId, proj);
-
-        const dayEntry = dailyMap.get(local.day) ?? { runs: 0, threads: 0 };
-        dayEntry.threads += 1;
-        dailyMap.set(local.day, dayEntry);
+        dailyThreads[packed >> 11] = (dailyThreads[packed >> 11] ?? 0) + 1;
 
         if (row.runtimeMode === "full-access") fullAccessThreads += 1;
         else if (row.runtimeMode === "approval-required") approvalRequiredThreads += 1;
@@ -533,17 +745,18 @@ const make = Effect.gen(function* () {
       }
 
       if (isFork) forkThreads += 1;
-      if (payload && typeof payload.worktreePath === "string" && payload.worktreePath.length > 0) {
-        worktreeThreads += 1;
-      }
-      if (payload && payload.guestShare != null) {
-        sharedThreads += 1;
-      }
-      if (payload) {
-        const prKeys = extractPullRequestKeys(payload);
-        if (prKeys.length > 0) {
-          threadsWithPullRequests += 1;
-          for (const key of prKeys) distinctPrs.add(key);
+      if (row.hasWorktree === 1) worktreeThreads += 1;
+      if (row.hasGuestShare === 1) sharedThreads += 1;
+      if (row.prJson !== null) {
+        const prPayload = parseJsonObject(row.prJson);
+        if (prPayload !== null) {
+          const prKeys = extractPullRequestKeys(prPayload);
+          if (prKeys.length > 0) {
+            threadsWithPullRequests += 1;
+            for (let k = 0; k < prKeys.length; k++) {
+              distinctPrs.add(prKeys[k]!);
+            }
+          }
         }
       }
     }
@@ -551,86 +764,103 @@ const make = Effect.gen(function* () {
     let totalRuns = 0;
     let completedRuns = 0;
     let interruptedRuns = 0;
-    let lastActivityAt: string | null = null;
-    const hourlyRuns = Array.from({ length: 24 }, () => 0);
+    let lastActivityTs = -1;
+    const hourlyRunsTyped = new Int32Array(24);
+    const minuteHistogram = new Uint32Array(1440);
     const runsPerThread = new Map<string, number>();
-    const promptMinutes: number[] = [];
-    const sweepEvents: Array<{
-      readonly ts: number;
-      readonly delta: 1 | -1;
-      readonly isSubagent: boolean;
-      readonly iso: string;
-    }> = [];
+    // Packed sweep-line keys: ts * 4 + code (0=threadEnd, 1=subagentEnd, 2=threadStart, 3=subagentStart).
+    // Ascending numeric sort processes endings (0,1) before starts (2,3) at equal timestamps with zero heap objects.
+    const sweepKeys = new Float64Array(runRows.length * 2);
+    let sweepLen = 0;
+    const maxTurnMs = MAX_ACTIVE_TURN_SECONDS * 1000;
 
-    for (const row of runRows) {
-      const local = formatLocal(row.requestedAt);
-      if (local === null || local.year !== year) continue;
+    for (let i = 0; i < runRows.length; i++) {
+      const row = runRows[i]!;
+      const startTs = row.startMs;
+      const packed = toLocalPacked(startTs);
+      if (packed < 0) continue;
 
       totalRuns += 1;
-      if (row.completedAt !== null || row.status === "completed") {
+      const endTs = row.endMs;
+      if (endTs !== null || row.statusCode === 1) {
         completedRuns += 1;
       }
-      if (row.status === "interrupted" || row.status === "cancelled") {
+      if (row.statusCode === 2) {
         interruptedRuns += 1;
       }
-      const activityTs = row.completedAt ?? row.requestedAt;
-      if (lastActivityAt === null || activityTs > lastActivityAt) {
-        lastActivityAt = activityTs;
+      const activityTs = endTs !== null ? endTs : startTs;
+      if (activityTs > lastActivityTs) {
+        lastActivityTs = activityTs;
       }
 
-      hourlyRuns[local.hour] = (hourlyRuns[local.hour] ?? 0) + 1;
-      promptMinutes.push(local.hour * 60 + local.minute);
-      const dayEntry = dailyMap.get(local.day) ?? { runs: 0, threads: 0 };
-      dayEntry.runs += 1;
-      dailyMap.set(local.day, dayEntry);
+      const dayIdx = packed >> 11;
+      const minuteOfDay = packed & 0x7ff;
+      const hour = (minuteOfDay / 60) | 0;
+      hourlyRunsTyped[hour] = (hourlyRunsTyped[hour] ?? 0) + 1;
+      minuteHistogram[minuteOfDay] = (minuteHistogram[minuteOfDay] ?? 0) + 1;
+      dailyRuns[dayIdx] = (dailyRuns[dayIdx] ?? 0) + 1;
 
       runsPerThread.set(row.threadId, (runsPerThread.get(row.threadId) ?? 0) + 1);
 
       const meta = threadMeta.get(row.threadId);
       const isSubagent = meta?.isSubagent ?? false;
       if (meta && !isSubagent) {
-        const proj = projectStats.get(meta.projectId) ?? { threads: 0, runs: 0 };
+        let proj = projectStats.get(meta.projectId);
+        if (proj === undefined) {
+          proj = { threads: 0, runs: 0 };
+          projectStats.set(meta.projectId, proj);
+        }
         proj.runs += 1;
-        projectStats.set(meta.projectId, proj);
       }
 
-      if (row.completedAt !== null) {
-        const startTs = Date.parse(row.requestedAt);
-        const endTs = Date.parse(row.completedAt);
-        if (Number.isFinite(startTs) && Number.isFinite(endTs) && endTs > startTs) {
-          const cappedEnd = Math.min(endTs, startTs + MAX_ACTIVE_TURN_SECONDS * 1000);
-          sweepEvents.push(
-            { ts: startTs, delta: 1, isSubagent, iso: row.requestedAt },
-            { ts: cappedEnd, delta: -1, isSubagent, iso: row.completedAt },
-          );
-        }
+      if (endTs !== null && endTs > startTs) {
+        const cappedEnd = Math.min(endTs, startTs + maxTurnMs);
+        const subBit = isSubagent ? 1 : 0;
+        sweepKeys[sweepLen++] = startTs * 4 + (2 | subBit);
+        sweepKeys[sweepLen++] = cappedEnd * 4 + subBit;
       }
     }
+    const lastActivityAt =
+      lastActivityTs >= 0 ? DateTime.formatIso(DateTime.makeUnsafe(lastActivityTs)) : null;
 
-    // Sweep-line peak concurrency: process endings (-1) before starts (+1) at equal timestamps.
-    sweepEvents.sort((a, b) => a.ts - b.ts || a.delta - b.delta);
+    const activeSweep = sweepKeys.subarray(0, sweepLen);
+    activeSweep.sort();
+
     let activeThreads = 0;
     let activeSubagents = 0;
     let peakConcurrentAgents = 0;
     let peakConcurrentThreads = 0;
     let peakConcurrentSubagents = 0;
-    let peakConcurrentAt: string | null = null;
-    for (const ev of sweepEvents) {
-      if (ev.isSubagent) activeSubagents += ev.delta;
-      else activeThreads += ev.delta;
+    let peakConcurrentTs = -1;
+    for (let i = 0; i < sweepLen; i++) {
+      const key = activeSweep[i]!;
+      const code = key % 4;
+      const delta = code >= 2 ? 1 : -1;
+      if ((code & 1) === 1) activeSubagents += delta;
+      else activeThreads += delta;
       const total = activeThreads + activeSubagents;
       if (total > peakConcurrentAgents) {
         peakConcurrentAgents = total;
         peakConcurrentThreads = activeThreads;
         peakConcurrentSubagents = activeSubagents;
-        peakConcurrentAt = ev.iso;
+        peakConcurrentTs = (key - code) / 4;
       }
     }
+    const peakConcurrentAt =
+      peakConcurrentTs >= 0 ? DateTime.formatIso(DateTime.makeUnsafe(peakConcurrentTs)) : null;
 
+    // Exact median from O(1440) minute histogram — avoids O(N log N) sort over 100k+ timestamps.
     let medianPromptMinute: number | null = null;
-    if (promptMinutes.length > 0) {
-      promptMinutes.sort((a, b) => a - b);
-      medianPromptMinute = promptMinutes[Math.floor(promptMinutes.length / 2)] ?? null;
+    if (totalRuns > 0) {
+      const targetIndex = Math.floor(totalRuns / 2);
+      let seen = 0;
+      for (let m = 0; m < 1440; m++) {
+        seen += minuteHistogram[m]!;
+        if (seen > targetIndex) {
+          medianPromptMinute = m;
+          break;
+        }
+      }
     }
 
     let deepestThread: WrappedOrchestrationStats["deepestThread"] = null;
@@ -642,22 +872,9 @@ const make = Effect.gen(function* () {
       }
     }
 
-    let activeAgentSeconds = 0;
-    let longestTurnSeconds = 0;
-    for (const row of turnRows) {
-      if (row.startedAt === null || row.completedAt === null) continue;
-      const local = formatLocal(row.startedAt);
-      if (local === null || local.year !== year) continue;
-      const startTs = Date.parse(row.startedAt);
-      const endTs = Date.parse(row.completedAt);
-      if (!Number.isFinite(startTs) || !Number.isFinite(endTs) || endTs <= startTs) continue;
-      const durationSec = Math.floor((endTs - startTs) / 1000);
-      const capped = Math.min(durationSec, MAX_ACTIVE_TURN_SECONDS);
-      activeAgentSeconds += capped;
-      if (durationSec <= MAX_ACTIVE_TURN_SECONDS && durationSec > longestTurnSeconds) {
-        longestTurnSeconds = durationSec;
-      }
-    }
+    const turnAgg = turnAggRows[0];
+    const activeAgentSeconds = Number(turnAgg?.activeAgentSeconds ?? 0);
+    const longestTurnSeconds = Number(turnAgg?.longestTurnSeconds ?? 0);
 
     const turnItemCounts = new Map<string, number>();
     for (const row of turnItemCountRows) {
@@ -687,13 +904,20 @@ const make = Effect.gen(function* () {
       .toSorted((a, b) => b.runs - a.runs || b.threads - a.threads)
       .slice(0, MAX_TOP_PROJECTS);
 
-    const dailyActivity: WrappedDailyActivity[] = Array.from(dailyMap.entries())
-      .map(([day, stats]) => ({
-        day,
-        runs: stats.runs,
-        threads: stats.threads,
-      }))
-      .toSorted((a, b) => a.day.localeCompare(b.day));
+    const dailyActivity: WrappedDailyActivity[] = [];
+    for (let d = 0; d < dayCount; d++) {
+      const runs = dailyRuns[d]!;
+      const threads = dailyThreads[d]!;
+      if (runs > 0 || threads > 0) {
+        dailyActivity.push({
+          day: calendar.dayStrings[d]!,
+          runs,
+          threads,
+        });
+      }
+    }
+
+    const hourlyRuns = Array.from(hourlyRunsTyped);
 
     const stats: WrappedOrchestrationStats = {
       userThreads,
@@ -748,11 +972,107 @@ const make = Effect.gen(function* () {
       hourlyRuns,
     };
 
+    return stats;
+  });
+
+  const readSqliteStatsCached = Effect.fn("WrappedService.readSqliteStatsCached")(function* (
+    calendar: FastYearCalendar,
+  ) {
+    const startMs = yield* Clock.currentTimeMillis;
+    const key = `${calendar.year}\0${calendar.timeZone}`;
+    const watermark = yield* readSqliteWatermark();
+    const cached = sqliteCache.get(key);
+    if (cached !== undefined && cached.watermark === watermark) {
+      return {
+        stats: cached.stats,
+        sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
+      };
+    }
+
+    const existing = sqliteInFlight.get(key);
+    if (existing !== undefined) {
+      const entry = yield* Deferred.await(existing);
+      return {
+        stats: entry.stats,
+        sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
+      };
+    }
+
+    const deferred = yield* Deferred.make<CachedSqliteEntry, WrappedReadError>();
+    sqliteInFlight.set(key, deferred);
+    const entry = yield* computeSqliteStats(calendar).pipe(
+      Effect.map((stats): CachedSqliteEntry => ({ watermark, stats })),
+      Effect.tap((computed) =>
+        Effect.sync(() => {
+          if (sqliteCache.size > 32) sqliteCache.clear();
+          sqliteCache.set(key, computed);
+        }),
+      ),
+      Effect.tap((computed) => Deferred.succeed(deferred, computed)),
+      Effect.tapError((error) => Deferred.fail(deferred, error)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          sqliteInFlight.delete(key);
+        }),
+      ),
+    );
+
     return {
-      stats,
+      stats: entry.stats,
       sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
     };
   });
+
+  const fetchUsageStatsSingleFlight = Effect.fn("WrappedService.fetchUsageStatsSingleFlight")(
+    function* (input: WrappedSummaryInput, key: string) {
+      const existing = usageInFlight.get(key);
+      if (existing !== undefined) {
+        return yield* Deferred.await(existing);
+      }
+
+      const deferred = yield* Deferred.make<CachedUsageEntry, never>();
+      usageInFlight.set(key, deferred);
+
+      const entry = yield* usageService
+        .readSummary({
+          sinceDay: UsageDay.make(`${input.year}-01-01`),
+          untilDay: UsageDay.make(`${input.year}-12-31`),
+          timeZone: input.timeZone,
+          resolution: "day",
+          ...(input.provisional !== undefined ? { provisional: input.provisional } : {}),
+          ...(input.awaitRefresh !== undefined ? { awaitRefresh: input.awaitRefresh } : {}),
+          ...(input.maxStaleMs !== undefined ? { maxStaleMs: input.maxStaleMs } : {}),
+        })
+        .pipe(
+          Effect.catchTags({
+            UsageReadError: () => Effect.succeed(null),
+          }),
+          Effect.zipWith(Clock.currentTimeMillis, (summary, now): CachedUsageEntry => ({
+            stats:
+              summary === null
+                ? emptyUsageStats("unavailable")
+                : aggregateUsageSummaryForWrapped(summary),
+            fetchedAtMs: now,
+          })),
+          Effect.tap((computed) =>
+            Effect.sync(() => {
+              if (computed.stats.status === "ok" || computed.stats.status === "provisional") {
+                if (usageCache.size > 32) usageCache.clear();
+                usageCache.set(key, computed);
+              }
+            }),
+          ),
+          Effect.tap((computed) => Deferred.succeed(deferred, computed)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              usageInFlight.delete(key);
+            }),
+          ),
+        );
+
+      return entry;
+    },
+  );
 
   const readUsageStats = Effect.fn("WrappedService.readUsageStats")(function* (
     input: WrappedSummaryInput,
@@ -763,28 +1083,35 @@ const make = Effect.gen(function* () {
         usageMs: 0,
       };
     }
-    const startMs = yield* Clock.currentTimeMillis;
-    const summary = yield* usageService
-      .readSummary({
-        sinceDay: UsageDay.make(`${input.year}-01-01`),
-        untilDay: UsageDay.make(`${input.year}-12-31`),
-        timeZone: input.timeZone,
-        resolution: "day",
-        ...(input.provisional !== undefined ? { provisional: input.provisional } : {}),
-        ...(input.awaitRefresh !== undefined ? { awaitRefresh: input.awaitRefresh } : {}),
-        ...(input.maxStaleMs !== undefined ? { maxStaleMs: input.maxStaleMs } : {}),
-      })
-      .pipe(
-        Effect.catchTags({
-          UsageReadError: () => Effect.succeed(null),
-        }),
-      );
 
+    const startMs = yield* Clock.currentTimeMillis;
+    const key = `${input.year}\0${input.timeZone}`;
+    const maxStaleMs = input.maxStaleMs ?? DEFAULT_USAGE_CACHE_MS;
+    const cached = usageCache.get(key);
+
+    if (cached !== undefined && input.awaitRefresh !== true) {
+      const ageMs = startMs - cached.fetchedAtMs;
+      if (ageMs <= maxStaleMs && cached.stats.status === "ok") {
+        return {
+          stats: cached.stats,
+          usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
+        };
+      }
+      if (input.provisional === true) {
+        // Return warm usage instantly while refreshing in the background.
+        yield* Effect.forkDetach(
+          fetchUsageStatsSingleFlight({ ...input, provisional: false, awaitRefresh: true }, key),
+        );
+        return {
+          stats: { ...cached.stats, status: "provisional" as const },
+          usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
+        };
+      }
+    }
+
+    const entry = yield* fetchUsageStatsSingleFlight(input, key);
     return {
-      stats:
-        summary === null
-          ? emptyUsageStats("unavailable")
-          : aggregateUsageSummaryForWrapped(summary),
+      stats: entry.stats,
       usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
     };
   });
@@ -793,13 +1120,13 @@ const make = Effect.gen(function* () {
     input: WrappedSummaryInput,
   ) {
     const totalStartMs = yield* Clock.currentTimeMillis;
-    const formatLocal = yield* Effect.try({
-      try: () => createLocalDateFormatter(input.timeZone),
+    const calendar = yield* Effect.try({
+      try: () => getFastYearCalendar(input.year, input.timeZone),
       catch: (cause) => new WrappedReadError({ stage: "validation", cause }),
     });
 
     const [sqliteResult, usageResult] = yield* Effect.all(
-      [readSqliteStats(input.year, formatLocal), readUsageStats(input)],
+      [readSqliteStatsCached(calendar), readUsageStats(input)],
       { concurrency: 2 },
     );
 

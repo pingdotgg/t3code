@@ -23,6 +23,7 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { usePrefetchWrapped } from "~/state/wrapped";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -214,16 +215,24 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  onIntent,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  onIntent?: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton
+            aria-label={label}
+            onClick={onClick}
+            onMouseEnter={onIntent}
+            onFocus={onIntent}
+            size="icon"
+          >
             {icon}
           </SidebarMenuButton>
         }
@@ -272,6 +281,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     }
     void navigate({ to: "/usage" });
   };
+
+  const prefetchWrapped = usePrefetchWrapped();
 
   const handleWrappedClick = () => {
     closeMobileSidebar();
@@ -337,6 +348,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<GiftIcon />}
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
+            onIntent={prefetchWrapped}
           />
         </>
       )}

@@ -2335,21 +2335,32 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
         emit: (value: WrappedSummary) => Effect.Effect<void>,
-        previous: Option.Option<WrappedSummary>,
+        _previous: Option.Option<WrappedSummary>,
       ) {
-        if (Option.isNone(previous) && input.includeUsage !== false) {
-          const sqliteOnly = yield* request(WS_METHODS.serverGetWrappedSummary, {
+        const maxStaleMs = input.maxStaleMs ?? USAGE_MAX_STALE_MS;
+        if (input.includeUsage === false) {
+          return yield* request(WS_METHODS.serverGetWrappedSummary, {
             ...input,
-            includeUsage: false,
-          }).pipe(Effect.option);
-          if (Option.isSome(sqliteOnly)) {
-            yield* emit(sqliteOnly.value);
-          }
+            maxStaleMs,
+          });
         }
+        // Single-pass provisional fetch: warm server caches return final data in one RPC (<1ms).
+        // Only issue a background refresh if usage is still computing.
+        const initial = yield* request(WS_METHODS.serverGetWrappedSummary, {
+          ...input,
+          provisional: true,
+          maxStaleMs,
+        });
+        if (initial.usage.status !== "provisional") {
+          return initial;
+        }
+        yield* emit(initial);
         return yield* request(WS_METHODS.serverGetWrappedSummary, {
           ...input,
-          maxStaleMs: input.maxStaleMs ?? USAGE_MAX_STALE_MS,
-        });
+          provisional: false,
+          awaitRefresh: true,
+          maxStaleMs,
+        }).pipe(Effect.orElseSucceed(() => initial));
       }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
