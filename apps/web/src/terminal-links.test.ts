@@ -260,6 +260,7 @@ describe("extractTerminalLinks", () => {
     "│   on my main.tf line 5, in resource",
     "In my deploy.sh line 3:",
     "  In deploy.sh line 3:",
+    "In notes.md line 4, the heading changed",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
   ])("leaves the bare name in %j unlinked", (line) => {
