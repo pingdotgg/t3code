@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
@@ -110,7 +110,7 @@ function stableStringify(value: unknown): string {
 }
 
 function expandExpectedString(value: string): string {
-  return value.replaceAll("<workspace>", replayWorkspace);
+  return value.replaceAll("<workspace>", () => replayWorkspace);
 }
 
 function matchesExpected(expected: unknown, actual: unknown): boolean {

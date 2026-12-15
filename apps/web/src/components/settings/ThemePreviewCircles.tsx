@@ -173,8 +173,8 @@ export function ThemePreviewCircles({
               <button
                 aria-label={
                   mode === "light"
-                    ? gt("Use {label} light mode", { label })
-                    : gt("Use {label} dark mode", { label })
+                    ? gt`Use ${{ label }} light mode`
+                    : gt`Use ${{ label }} dark mode`
                 }
                 aria-pressed={isPicked}
                 className={cn(
@@ -209,7 +209,7 @@ export function ThemePreviewCircles({
                 ) : null}
               </button>
             }
-            label={mode === "light" ? gt("Use for light mode only") : gt("Use for dark mode only")}
+            label={mode === "light" ? gt`Use for light mode only` : gt`Use for dark mode only`}
           />
         );
       })}

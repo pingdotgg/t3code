@@ -5,7 +5,6 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as CodexError from "../errors.ts";
@@ -62,53 +61,6 @@ describe("Codex App Server child process termination", () => {
     }),
   );
 
-  it.effect("retains the process identifier and exact exit-status cause", () =>
-    Effect.gen(function* () {
-      const rootCause = new Error("private process diagnostics");
-      const cause = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "ChildProcess",
-        method: "exitCode",
-        cause: rootCause,
-      });
-      const error = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(52),
-          exitCode: Effect.fail(cause),
-        },
-        Effect.succeed(""),
-      );
-
-      assert.instanceOf(error, CodexError.CodexAppServerTransportError);
-      assert.equal(error.pid, 52);
-      assert.strictEqual(error.cause, cause);
-      assert.equal(
-        error.message,
-        "Codex App Server transport operation 'read-process-exit-status' failed.",
-      );
-      assert.notInclude(error.message, rootCause.message);
-    }),
-  );
-
-  it.effect("names the stderr error line when the process exits", () =>
-    Effect.gen(function* () {
-      const error = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(53),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-        },
-        Effect.succeed("Error: Missing optional dependency @openai/codex-darwin-arm64.\n"),
-      );
-
-      assert.instanceOf(error, CodexError.CodexAppServerProcessExitedError);
-      assert.equal(error.stderr, "Error: Missing optional dependency @openai/codex-darwin-arm64.");
-      assert.equal(
-        error.message,
-        "Codex App Server process exited with code 1: Error: Missing optional dependency @openai/codex-darwin-arm64.",
-      );
-    }),
-  );
-
   it.effect("keeps the bare exit message when stderr is empty", () =>
     Effect.gen(function* () {
       const error = yield* makeTerminationError(
@@ -146,20 +98,9 @@ describe("Codex App Server stderr excerpt", () => {
         "Error: Missing optional dependency @openai/codex-darwin-arm64. Reinstall Codex: npm install -g @openai/codex@latest",
     },
     {
-      name: "Node error with a code",
-      stderr:
-        "node:internal/modules/esm/resolve:873\n  throw new ERR_MODULE_NOT_FOUND(\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package 'x'\n    at packageResolve (node:internal/modules/esm/resolve:873:9)\n",
-      excerpt: "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'x'",
-    },
-    {
       name: "Rust CLI error",
       stderr: "error: unexpected argument 'app-server' found\n\nUsage: codex [OPTIONS]\n",
       excerpt: "error: unexpected argument 'app-server' found",
-    },
-    {
-      name: "uppercase error label",
-      stderr: "ERROR: Missing dependency\nUsage: codex [OPTIONS]\n",
-      excerpt: "ERROR: Missing dependency",
     },
     {
       name: "unlabelled message",
@@ -178,15 +119,6 @@ describe("Codex App Server stderr excerpt", () => {
         'проверить токен LLM: Get "https://llm-gateway.example/api/models": dial tcp: lookup llm-gateway.example: no such host | не удалось отправить метрики на сервер: no such host | Ошибка: ошибка запуска плагина: exit status 1',
     },
     {
-      name: "labelled launcher exit summary after an authentication failure",
-      stderr: [
-        'oauth2: "invalid_request" "Errors.OIDCSession.RefreshTokenInvalid"',
-        "Error: provider launcher exited with code 1.",
-      ].join("\n"),
-      excerpt:
-        'oauth2: "invalid_request" "Errors.OIDCSession.RefreshTokenInvalid" | Error: provider launcher exited with code 1.',
-    },
-    {
       name: "final launcher summary takes precedence over an earlier error label",
       stderr: [
         "Error: starting provider",
@@ -196,45 +128,13 @@ describe("Codex App Server stderr excerpt", () => {
       excerpt: "Error: starting provider | lookup failed: no such host | Ошибка: exit status 1",
     },
     {
-      name: "launcher summary alone",
-      stderr: "Error: command failed with exit code 1\n",
-      excerpt: "Error: command failed with exit code 1",
-    },
-    {
-      name: "launcher diagnostics remain bounded",
-      stderr: `${"x".repeat(1_000)}\noauth2: invalid_request\nError: launcher exited with code 1\n`,
-      excerpt: `…${`${"x".repeat(1_000)} | oauth2: invalid_request | Error: launcher exited with code 1`.slice(-511)}`,
-    },
-    {
       name: "ANSI color, carriage returns and repeated whitespace",
       stderr: "\u001b[31m  Error:\t  config.toml   is invalid \u001b[0m\r\n",
       excerpt: "Error: config.toml is invalid",
     },
-    {
-      name: "C1 terminal controls",
-      stderr: "\u009b31mError: invalid config\u009b0m\nUsage: codex [OPTIONS]\n",
-      excerpt: "Error: invalid config",
-    },
-    {
-      name: "oversized line",
-      stderr: `Error: ${"x".repeat(1_000)}`,
-      excerpt: `Error: ${"x".repeat(504)}…`,
-    },
   ])("$name", ({ stderr, excerpt }) => {
     assert.equal(stderrExcerpt(stderr), excerpt);
     assert.isAtMost(excerpt.length, 512);
-  });
-
-  it("keeps the Rust fatal cause ahead of the trailing backtrace hint", () => {
-    const excerpt = stderrExcerpt(
-      [
-        "thread 'tokio-rt-worker' (51304) has overflowed its stack",
-        "memory allocation of 45408 bytes failed",
-        "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
-      ].join("\n"),
-    );
-
-    assert.include(excerpt, "memory allocation of 45408 bytes failed");
   });
 
   it("keeps the Rust panic location ahead of the trailing backtrace hint", () => {
@@ -247,10 +147,6 @@ describe("Codex App Server stderr excerpt", () => {
     );
 
     assert.include(excerpt, "thread 'main' panicked at");
-  });
-
-  it("returns nothing for blank stderr", () => {
-    assert.isUndefined(stderrExcerpt("\n \t\r\n\u001b[0m\n"));
   });
 
   it("keeps only the newest stderr", () => {

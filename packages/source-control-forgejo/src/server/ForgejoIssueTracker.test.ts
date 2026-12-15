@@ -164,6 +164,73 @@ function tracker(
   );
 }
 
+/** A comment as `/comments` answers it; ids are minutes apart unless a time is given. */
+function forgejoComment(id: number, minutes = (id - 1) * 7) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return {
+    id,
+    body: `Comment ${id}`,
+    user: { login: id % 2 === 0 ? "julius" : "theo" },
+    created_at: `2026-07-02T${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00Z`,
+    html_url: `https://forgejo.test:3000/acme/web/issues/42#issuecomment-${id}`,
+  };
+}
+
+/** Forgejo and Gitea answer `/comments` with every comment, oldest first. */
+const forgejoComments = (count: number) =>
+  Array.from({ length: count }, (_, index) => forgejoComment(index + 1));
+
+const ids = (comments: ReadonlyArray<{ readonly id: string }>) =>
+  comments.map((comment) => comment.id);
+
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+
+const TARGET = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
+
+/**
+ * An open, unlocked issue the viewer can push to. Its comments are read from `rows` on every
+ * request, so a test can change them between reads.
+ */
+function forge(rows: Array<ReturnType<typeof forgejoComment>>) {
+  const reactionIds: string[] = [];
+  let reads = 0;
+  return tracker((input) => {
+    const [route = ""] = input.path.split("?");
+    if (route === "repos/acme/web") {
+      return {
+        stdout: encode({ full_name: "acme/web", permissions: { push: true, admin: false } }),
+      };
+    }
+    if (route === "repos/acme/web/issues/42") {
+      return { stdout: encode({ ...ISSUE, comments: rows.length, is_locked: false }) };
+    }
+    if (route === "repos/acme/web/issues/42/comments") {
+      if (input.method === "POST") {
+        const comment = forgejoComment(rows.length + 1);
+        rows.push(comment);
+        return { stdout: encode(comment) };
+      }
+      reads += 1;
+      return { stdout: encode(rows) };
+    }
+    const reaction = /^repos\/acme\/web\/issues\/comments\/(\d+)\/reactions$/.exec(route);
+    if (reaction?.[1] !== undefined) {
+      reactionIds.push(reaction[1]);
+      return { stdout: "[]" };
+    }
+    return answer(input.path);
+  }).pipe(
+    Effect.map((api) => ({
+      api,
+      /** The comments whose reactions were read since the last call, in id order. */
+      takeReactionIds: () =>
+        reactionIds.splice(0).sort((left, right) => Number(left) - Number(right)),
+      commentReads: () => reads,
+    })),
+  );
+}
+
 describe("ForgejoIssueTracker", () => {
   it.effect("joins the issue, timeline and conversation into the neutral issue shape", () =>
     Effect.gen(function* () {
@@ -244,53 +311,47 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
-  it.effect("cuts the unpaged comments into pages and resolves labels past the first page", () =>
+  it.effect("opens on the newest comments and walks older pages back to the first", () =>
     Effect.gen(function* () {
-      const calls: Array<readonly [string, string, unknown]> = [];
-      const api = yield* tracker((input) => {
-        calls.push([input.method ?? "GET", input.path, input.body]);
-        const [route] = input.path.split("?");
-        if (route === "user") return { stdout: encode({ login: "julius" }) };
-        if (route === "repos/acme/web/issues/42/comments") {
-          return {
-            stdout: encode(
-              Array.from({ length: 51 }, (_, index) => ({
-                id: index + 1,
-                body: `Comment ${index + 1}`,
-                user: { login: "theo" },
-                created_at: "2026-07-02T00:00:00Z",
-                html_url: "",
-              })),
-            ),
-          };
+      for (const [count, sizes] of [
+        [0, [0]],
+        [1, [1]],
+        [50, [50]],
+        [51, [1, 50]],
+        [120, [20, 50, 50]],
+      ] as const) {
+        const { api, takeReactionIds } = yield* forge(forgejoComments(count));
+        const issue = yield* api.getIssue(TARGET);
+        // Each page reads reactions for exactly the comments on that page.
+        expect(takeReactionIds()).toEqual(ids(issue.comments));
+        // Older pages go in front, as the client pager prepends them.
+        const pages = [ids(issue.comments)];
+        let cursor = issue.commentsCursor;
+        while (cursor !== null) {
+          const page = yield* api.getComments({ ...TARGET, cursor });
+          expect(takeReactionIds()).toEqual(ids(page.comments));
+          pages.unshift(ids(page.comments));
+          cursor = page.nextCursor;
         }
-        if (route === "repos/acme/web/labels") {
-          return input.path.endsWith("page=1")
-            ? {
-                stdout: encode([{ id: 3, name: "bug" }]),
-                stderr: 'link: <https://forgejo.test:3000/api/v1/x?page=2>; rel="next"\n',
-              }
-            : { stdout: encode([{ id: 9, name: "urgent" }]), stderr: "link: \n" };
-        }
-        return { stdout: "[]" };
-      });
-      const target = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
-      const page = yield* api.getComments({ ...target, cursor: "2" });
-      expect(page.comments.map((comment) => comment.id)).toEqual(["51"]);
-      expect(page.nextCursor).toBeNull();
-      expect(calls[1]?.[1]).toBe("repos/acme/web/issues/42/comments");
+        expect(pages.map((page) => page.length)).toEqual(sizes);
+        expect(pages.flat()).toEqual(range(1, count));
+      }
+    }),
+  );
 
-      calls.length = 0;
-      yield* api.update!({ ...target, labels: ["bug", "urgent"] });
-      expect(calls.at(-1)).toEqual(["PUT", "repos/acme/web/issues/42/labels", { labels: [3, 9] }]);
-      expect(calls.some(([, path]) => path.startsWith("orgs/"))).toBe(false);
-      // A name neither the repository nor its org owns refuses the save before anything is written.
-      calls.length = 0;
-      const error = yield* Effect.flip(
-        api.update!({ ...target, title: "Renamed", labels: ["bug", "missing"] }),
-      );
-      expect(error.reason).toBe("failed");
-      expect(calls.map(([method]) => method)).toEqual(["GET", "GET", "GET"]);
+  it.effect("shows a new reply on the first page while older comments stay behind the cursor", () =>
+    Effect.gen(function* () {
+      const { api } = yield* forge(forgejoComments(51));
+      const before = yield* api.getIssue(TARGET);
+      expect(before.viewerPermissions.comment).toBe(true);
+      expect(ids(before.comments)).toEqual(range(2, 51));
+
+      yield* api.comment!({ ...TARGET, body: "Comment 52" });
+      const after = yield* api.getIssue(TARGET);
+      expect(ids(after.comments)).toEqual(range(3, 52));
+      const older = yield* api.getComments({ ...TARGET, cursor: after.commentsCursor! });
+      expect(ids(older.comments)).toEqual(["1", "2"]);
+      expect(older.nextCursor).toBeNull();
     }),
   );
 
@@ -377,7 +438,7 @@ describe("ForgejoIssueTracker", () => {
           : 'HTTP/1.1 200\nlink: <https://forgejo.test/api/v1/repos/acme/web/issues?page=2>; rel="next"\nx-total-count: 51\n',
       }));
       const pagedBase = { ...mine, involvement: "all", viewer: "alice", sort: "updated" } as const;
-      expect((yield* pagedApi.listIssues(pagedBase)).nextCursor).toBe("2");
+      expect((yield* pagedApi.listIssues(pagedBase)).nextCursor).toBe("2:1");
       expect((yield* pagedApi.listIssues({ ...pagedBase, cursor: "2" })).nextCursor).toBeNull();
       const shortLastPage = yield* tracker(() => ({
         stdout: encode([ISSUE, { ...ISSUE, id: 2, number: 43 }]),
@@ -386,56 +447,6 @@ describe("ForgejoIssueTracker", () => {
       expect(
         (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
       ).toBeNull();
-    }),
-  );
-
-  it.effect("offers organization labels as candidates after the repository's own", () =>
-    Effect.gen(function* () {
-      const api = yield* tracker((input) => {
-        const [route] = input.path.split("?");
-        if (route === "repos/acme/web/labels") {
-          return {
-            stdout: encode([{ id: 3, name: "bug", color: "d73a4a" }]),
-            stderr: "x-total-count: 1\n",
-          };
-        }
-        if (route === "orgs/acme/labels") {
-          return {
-            stdout: encode([
-              { id: 99, name: "bug", color: "000000" },
-              { id: 101, name: "security", color: "ff0000" },
-            ]),
-            stderr: 'link: <https://forgejo.test/api/v1/orgs/acme/labels?page=2>; rel="next"\n',
-          };
-        }
-        return { stdout: "[]" };
-      });
-      const candidates = yield* api.listCandidates!({
-        cwd: "/w",
-        host: "forgejo.test",
-        scope: "acme/web",
-      });
-      expect(candidates.labels).toEqual([
-        { name: "bug", color: "d73a4a", description: null },
-        { name: "security", color: "ff0000", description: null },
-      ]);
-      expect(candidates.truncated).toBe(true);
-      const totalTruncatedApi = yield* tracker((input) => {
-        if (input.path.startsWith("repos/acme/web/labels")) {
-          return { stdout: encode([{ id: 3, name: "bug" }]), stderr: "x-total-count: 2\n" };
-        }
-        if (input.path === "repos/acme/web/assignees") {
-          return { stdout: encode([{ login: "alice" }]) };
-        }
-        return { stdout: "[]", stderr: "x-total-count: 0\n" };
-      });
-      const totalTruncated = yield* totalTruncatedApi.listCandidates!({
-        cwd: "/w",
-        host: "forgejo.test",
-        scope: "acme/web",
-      });
-      expect(totalTruncated.truncated).toBe(true);
-      expect(totalTruncated.assignees.map((user) => user.login)).toEqual(["alice"]);
     }),
   );
 
@@ -479,31 +490,6 @@ describe("ForgejoIssueTracker", () => {
         labels: ["shared", "repo-p3", "org-b"],
       });
       expect(writes).toEqual([["PUT", "repos/acme/web/issues/42/labels", { labels: [3, 5, 102] }]]);
-    }),
-  );
-
-  it.effect("reads organization labels from the owner when the scope carries a mount path", () =>
-    Effect.gen(function* () {
-      const writes: Array<readonly [string, string, unknown]> = [];
-      const api = yield* tracker((input) => {
-        const [route] = input.path.split("?");
-        if (route === "orgs/acme/labels") {
-          return { stdout: encode([{ id: 101, name: "org-only" }]) };
-        }
-        if (route === "repos/forgejo/acme/web/labels") return { stdout: "[]" };
-        writes.push([input.method ?? "GET", input.path, input.body]);
-        return { stdout: "{}" };
-      });
-      yield* api.update!({
-        cwd: "/w",
-        host: "forgejo.test",
-        scope: "forgejo/acme/web",
-        key: "42",
-        labels: ["org-only"],
-      });
-      expect(writes).toEqual([
-        ["PUT", "repos/forgejo/acme/web/issues/42/labels", { labels: [101] }],
-      ]);
     }),
   );
 

@@ -1,22 +1,22 @@
 import type { ProviderDriverKind, ProviderOptionDescriptor } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import { msg, T } from "gt-react";
+import { mSource, msg, T } from "gt-react";
 import { ZapIcon } from "lucide-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { UltrafastIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 import { ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 
 export function getTraitsSpeedDisplay(
   descriptor: ProviderOptionDescriptor,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { label: string; speedIcon: "fast" | "ultrafast" | null } | null {
   if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
     return {
       label:
         descriptor.currentValue === true
-          ? resolve(msg("Fast", { $context: "model speed" }))
-          : resolve(msg("Normal", { $context: "model speed" })),
+          ? resolve(msg({ context: "model speed" })`Fast`)
+          : resolve(msg({ context: "model speed" })`Normal`),
       speedIcon: descriptor.currentValue === true ? "fast" : null,
     };
   }
@@ -34,7 +34,7 @@ export function getTraitsSpeedDisplay(
     return {
       label:
         descriptor.options.find(({ id }) => id === currentValue)?.label ??
-        resolve(msg("Normal", { $context: "model speed" })),
+        resolve(msg({ context: "model speed" })`Normal`),
       speedIcon:
         ultrafastTier && currentValue === ultrafastTier.id
           ? "ultrafast"

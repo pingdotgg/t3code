@@ -5,14 +5,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import {
+  GitRefName,
   NonNegativeInt,
   requireSettingsSecretLiteral,
   SettingsSecretUnresolvedError,
   SourceControlProviderKind,
   TrimmedNonEmptyString,
+  trimAsciiWhitespace,
   type ServerSettings,
   type SourceControlProviderAuth,
   type SourceControlProviderInfo,
@@ -50,9 +53,9 @@ const BitbucketApiEnvConfig = Config.all({
   baseUrl: Config.String("T3CODE_BITBUCKET_API_BASE_URL").pipe(
     Config.withDefault(DEFAULT_API_BASE_URL),
   ),
-  accessToken: Config.String("T3CODE_BITBUCKET_ACCESS_TOKEN").pipe(Config.option),
+  accessToken: Config.Redacted("T3CODE_BITBUCKET_ACCESS_TOKEN").pipe(Config.option),
   email: Config.String("T3CODE_BITBUCKET_EMAIL").pipe(Config.option),
-  apiToken: Config.String("T3CODE_BITBUCKET_API_TOKEN").pipe(Config.option),
+  apiToken: Config.Redacted("T3CODE_BITBUCKET_API_TOKEN").pipe(Config.option),
 });
 
 // Server and Data Center use a different API; a custom Cloud endpoint must be explicit.
@@ -305,7 +308,7 @@ const RawBitbucketRepositorySchema = Schema.Struct({
   mainbranch: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
-        name: TrimmedNonEmptyString,
+        name: GitRefName,
       }),
     ),
   ),
@@ -317,7 +320,7 @@ const RawBitbucketBranchingModelSchema = Schema.Struct({
       branch: Schema.optional(
         Schema.NullOr(
           Schema.Struct({
-            name: Schema.optional(TrimmedNonEmptyString),
+            name: Schema.optional(GitRefName),
           }),
         ),
       ),
@@ -501,7 +504,7 @@ function defaultChangeRequestTargetBranch(input: {
     return repositoryMainBranch;
   }
 
-  const developmentBranch = development.branch?.name?.trim() ?? development.name?.trim() ?? "";
+  const developmentBranch = trimAsciiWhitespace(development.branch?.name ?? development.name ?? "");
   if (developmentBranch.length === 0 || developmentBranch === "null") {
     return repositoryMainBranch;
   }
@@ -536,7 +539,7 @@ function checkoutBranchName(input: {
 }
 
 function repositoryNameWithOwner(
-  repository: Schema.Schema.Type<typeof BitbucketPullRequestSchema>["source"]["repository"],
+  repository: (typeof BitbucketPullRequestSchema.Type)["source"]["repository"],
 ): string | null {
   const fullName = repository?.full_name?.trim() ?? "";
   return fullName.length > 0 ? fullName : null;
@@ -579,9 +582,9 @@ const resolveCredential = Effect.fn("BitbucketApi.resolveCredential")(function* 
   return (
     credentialFrom({ accessToken, email: settings.email, apiToken }) ??
     credentialFrom({
-      accessToken: Option.getOrElse(env.accessToken, () => ""),
+      accessToken: Option.getOrElse(Option.map(env.accessToken, Redacted.value), () => ""),
       email: Option.getOrElse(env.email, () => ""),
-      apiToken: Option.getOrElse(env.apiToken, () => ""),
+      apiToken: Option.getOrElse(Option.map(env.apiToken, Redacted.value), () => ""),
     })
   );
 });
