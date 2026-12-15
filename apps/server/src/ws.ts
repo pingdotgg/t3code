@@ -3246,6 +3246,7 @@ export const layerWsRpc = (
         [WS_METHODS.botsList]: () => bots.list(),
         [WS_METHODS.botsUpsert]: (input) => bots.upsert(input),
         [WS_METHODS.botsSetEnabled]: (input) => bots.setEnabled(input),
+        [WS_METHODS.botsAnswerOwnerGatewayOffer]: (input) => bots.answerOwnerGatewayOffer(input),
         [WS_METHODS.botsAuditList]: (input) => botSafety.auditList(input),
         [WS_METHODS.botsKillSwitch]: (input) => botSafety.killSwitch(input),
         // This host's app is its owner's, so its secret card answers as the owner.

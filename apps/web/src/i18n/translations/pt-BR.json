@@ -10273,6 +10273,11 @@
   "7be98b9ee17a635d": "Você ainda não adicionou nenhum servidor MCP.",
   "33b135da94fe3441": "Permitir que outras pessoas usem minhas ferramentas MCP por meio deste bot",
   "7156a3566179b6ae": "Essas ferramentas agem com suas próprias contas. Desativado, só as conversas que você inicia e suas rotinas podem usá-las.",
+  "f3b40996201726c2": "Oferta do gateway MCP",
+  "4255ec3a1d6b0083": "Usar seu gateway MCP?",
+  "014091f3f6a29034": "Este bot foi criado antes de os bots poderem usar seu gateway MCP, então ele só tem os servidores das próprias configurações. Ative para dar a ele seus servidores de Configurações → Servidores MCP, nas conversas que você inicia e nas suas rotinas.",
+  "f77d000c0710f066": "Ativar",
+  "40d6ad3430798ce8": "Não, obrigado",
   "24b2ae212a759825": "O intervalo mínimo é de 1 minuto.",
   "5f96fdd99c8cf3f9": "Insira a hora no formato HH:MM (24 horas).",
   "b50f971f593355a5": "Escolha uma data e hora válidas.",
@@ -14639,7 +14644,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Ativar",
   "867aad9fa51d58df": "Configurar todos",
   "d45aa3e45e1f98e3": [
     "Verificando ",

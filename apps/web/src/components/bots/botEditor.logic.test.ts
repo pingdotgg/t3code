@@ -10,8 +10,10 @@ import {
   botToDraft,
   botUpsertInput,
   EMPTY_BOT_DRAFT,
+  ownerGatewayOfferShown,
   ownerGatewayServers,
   ownerGatewayState,
+  setOwnerGatewayInherit,
   toggleOwnerGatewayServer,
 } from "./botEditor.logic";
 
@@ -79,8 +81,8 @@ it("lists the owner's enabled gateway servers, the project's overrides applied",
   expect(ownerGatewayServers(settings, projectId)).toEqual(["tracker", "trusphere"]);
 });
 
-it("inherits the owner's gateway by default, and saves the choices made", () => {
-  const legacy = botToDraft({
+const savedBot = (toolPolicy: Bot["toolPolicy"], extra: Partial<Bot> = {}) =>
+  ({
     id: "bot:1",
     name: "Inbox Triage",
     kind: "personal",
@@ -89,15 +91,32 @@ it("inherits the owner's gateway by default, and saves the choices made", () => 
     runtimeMode: "full-access",
     projectId: "project-1",
     workspaceStrategy: { type: "root" },
-    toolPolicy: { mcpServers: [], allow: [], deny: [] },
+    toolPolicy,
     wake: { mentions: true, directMessages: true, routines: true },
     enabled: true,
-  } as unknown as Bot);
-  const servers = ["glean", "sheets", "tailscale", "trusphere"];
-  expect(ownerGatewayState(legacy, servers).included).toEqual(servers);
-  expect(legacy.ownerGatewayShare).toBe(false);
+    ...extra,
+  }) as unknown as Bot;
 
-  const edited = { ...legacy, ...toggleOwnerGatewayServer(legacy, "tailscale") };
+it("gives a new bot the owner's gateway, and saves the choices made", () => {
+  const servers = ["glean", "sheets", "tailscale", "trusphere"];
+  const fresh = { ...EMPTY_BOT_DRAFT, name: "Inbox Triage" };
+  expect(ownerGatewayState(fresh, servers).included).toEqual(servers);
+  expect(fresh.ownerGatewayShare).toBe(false);
+  expect(botUpsertInput(fresh, selection).toolPolicy.ownerGateway).toEqual({
+    inherit: true,
+    exclude: [],
+    shareWithOthers: false,
+  });
+
+  const saved = botToDraft(
+    savedBot({
+      mcpServers: [],
+      allow: [],
+      deny: [],
+      ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
+    }),
+  );
+  const edited = { ...saved, ...toggleOwnerGatewayServer(saved, "tailscale") };
   expect(ownerGatewayState(edited, servers).included).toEqual(["glean", "sheets", "trusphere"]);
   expect(botUpsertInput(edited, selection).toolPolicy.ownerGateway).toEqual({
     inherit: true,
@@ -106,8 +125,39 @@ it("inherits the owner's gateway by default, and saves the choices made", () => 
   });
   const back = { ...edited, ...toggleOwnerGatewayServer(edited, "tailscale") };
   expect(back.ownerGatewayExclude).toEqual([]);
-  expect(ownerGatewayState({ ...legacy, ownerGatewayInherit: false }, servers).included).toEqual(
-    [],
-  );
-  expect(ownerGatewayState({ ...legacy, kind: "team" }, servers).available).toBe(false);
+  expect(ownerGatewayState({ ...saved, ownerGatewayInherit: false }, servers).included).toEqual([]);
+  expect(ownerGatewayState({ ...saved, kind: "team" }, servers).available).toBe(false);
+});
+
+it("keeps a bot made before the gateway setting as it was until its owner chooses", () => {
+  const servers = ["glean", "sheets"];
+  const legacy = botToDraft(savedBot({ mcpServers: ["sheets"], allow: [], deny: [] }));
+  expect(legacy.ownerGatewayInherit).toBe(false);
+  expect(ownerGatewayState(legacy, servers).included).toEqual([]);
+  // Saving it for any other change leaves the setting out, so the server keeps it unanswered.
+  expect("ownerGateway" in botUpsertInput(legacy, selection).toolPolicy).toBe(false);
+
+  const turnedOn = { ...legacy, ...setOwnerGatewayInherit(true) };
+  expect(ownerGatewayState(turnedOn, servers).included).toEqual(servers);
+  expect(botUpsertInput(turnedOn, selection).toolPolicy.ownerGateway).toEqual({
+    inherit: true,
+    exclude: [],
+    shareWithOthers: false,
+  });
+  const excluded = { ...legacy, ...toggleOwnerGatewayServer(legacy, "glean") };
+  expect(botUpsertInput(excluded, selection).toolPolicy.ownerGateway?.exclude).toEqual(["glean"]);
+});
+
+it("offers the gateway only to the owner of a Personal bot the server marks", () => {
+  const legacy = savedBot({ mcpServers: [], allow: [], deny: [] }, { ownerGatewayOffer: true });
+  expect(ownerGatewayOfferShown(legacy, true)).toBe(true);
+  expect(ownerGatewayOfferShown(legacy, false)).toBe(false);
+  expect(ownerGatewayOfferShown({ ...legacy, kind: "team" }, true)).toBe(false);
+  const answered = savedBot({
+    mcpServers: [],
+    allow: [],
+    deny: [],
+    ownerGateway: { inherit: false, exclude: [], shareWithOthers: false, offerDismissed: true },
+  });
+  expect(ownerGatewayOfferShown(answered, true)).toBe(false);
 });

@@ -10310,6 +10310,11 @@
   "7be98b9ee17a635d": "Tu n'as encore ajouté aucun serveur MCP.",
   "33b135da94fe3441": "Laisser d'autres personnes que moi utiliser mes outils MCP via ce bot",
   "7156a3566179b6ae": "Ces outils agissent avec tes propres comptes. Désactivé, seules les conversations que tu démarres et tes routines peuvent les utiliser.",
+  "f3b40996201726c2": "Proposition de passerelle MCP",
+  "4255ec3a1d6b0083": "Utiliser ta passerelle MCP ?",
+  "014091f3f6a29034": "Ce bot a été créé avant que les bots puissent utiliser ta passerelle MCP, il n'a donc que les serveurs de ses propres réglages. Active-la pour lui donner tes serveurs de Réglages → Serveurs MCP, dans les conversations que tu lances et dans tes routines.",
+  "f77d000c0710f066": "Activer",
+  "40d6ad3430798ce8": "Non merci",
   "24b2ae212a759825": "L’intervalle doit être d’au moins 1 minute.",
   "5f96fdd99c8cf3f9": "Saisissez l’heure au format HH:MM (24 h).",
   "b50f971f593355a5": "Choisissez une date et une heure valides.",
@@ -14692,7 +14697,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Activer",
   "867aad9fa51d58df": "Tout configurer",
   "d45aa3e45e1f98e3": [
     "Vérification de ",

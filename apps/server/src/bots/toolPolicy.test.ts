@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { DEFAULT_BOT_OWNER_GATEWAY } from "@t3tools/contracts";
 
 import {
   botBuiltInTools,
@@ -157,8 +158,28 @@ describe("bot skills", () => {
 
 describe("withOwnerGateway", () => {
   const gatewayServers = ["mempalace", "tailscale", "sheets", "trusphere", "glean", "t3-code"];
-  const plain = { mcpServers: [], allow: ["Read"], deny: [] };
+  /** A bot made since the setting existed: it stores the default. */
+  const plain = {
+    mcpServers: [],
+    allow: ["Read"],
+    deny: [],
+    ownerGateway: DEFAULT_BOT_OWNER_GATEWAY,
+  };
   const owner = { kind: "personal" as const, gatewayServers, ownerTurn: true };
+
+  it("leaves a bot made before the setting existed exactly as it was", () => {
+    const legacy = { mcpServers: ["sheets"], allow: ["Read", "mcp__sheets__get_values"], deny: [] };
+    assert.deepStrictEqual(withOwnerGateway(legacy, owner), legacy);
+    assert.deepStrictEqual(withOwnerGateway(legacy, { ...owner, ownerTurn: false }), legacy);
+  });
+
+  it("inherits nothing after the owner turned the offer down", () => {
+    const dismissed = {
+      ...plain,
+      ownerGateway: { inherit: false, exclude: [], shareWithOthers: false, offerDismissed: true },
+    };
+    assert.deepStrictEqual(withOwnerGateway(dismissed, owner), dismissed);
+  });
 
   it("gives a default bot every gateway server, with all of its tools", () => {
     const effective = withOwnerGateway(plain, owner);

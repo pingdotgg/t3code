@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   BotId,
+  DEFAULT_BOT_OWNER_GATEWAY,
   MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
@@ -36,7 +37,13 @@ const plainThreadId = ThreadId.make("thread:plain");
 const thread = (id: ThreadId) =>
   ({ id, runtimeMode: "full-access", interactionMode: "default" }) as OrchestrationV2AppThread;
 
-const toolPolicy = { mcpServers: [], allow: ["Read"], deny: [] };
+/** A bot made since `ownerGateway` existed stores the default. */
+const toolPolicy = {
+  mcpServers: [],
+  allow: ["Read"],
+  deny: [],
+  ownerGateway: DEFAULT_BOT_OWNER_GATEWAY,
+};
 
 const gateway = {
   name: "ops",
@@ -275,6 +282,12 @@ it.effect("attaches a bot's gateway server while its tools still need an allow g
   }).pipe(Effect.provide(layer(true, true))),
 );
 
+const legacyToolPolicy = {
+  mcpServers: ["sheets"],
+  allow: ["Read", "mcp__sheets__get_values"],
+  deny: [],
+};
+
 const gatewaySettings = (names: ReadonlyArray<string>) =>
   ServerSettings.layerTest({
     mcpServers: Object.fromEntries(
@@ -303,6 +316,19 @@ it.effect("gives an owner's turn every enabled server of the owner's MCP gateway
   }).pipe(
     Effect.provide(
       layer(true, false).pipe(Layer.provide(gatewaySettings(["trusphere", "glean", "disabled"]))),
+    ),
+  ),
+);
+
+it.effect("gives a bot made before the setting existed only its own servers, as before", () =>
+  Effect.gen(function* () {
+    const policy = (yield* resolve(botThreadId)).bot?.toolPolicy;
+    assert.deepStrictEqual(policy, legacyToolPolicy);
+  }).pipe(
+    Effect.provide(
+      layer(true, false, { toolPolicy: legacyToolPolicy }).pipe(
+        Layer.provide(gatewaySettings(["trusphere", "glean", "sheets"])),
+      ),
     ),
   ),
 );

@@ -1,7 +1,7 @@
 import {
   type BotKind,
   type BotToolPolicy,
-  DEFAULT_BOT_OWNER_GATEWAY,
+  LEGACY_BOT_OWNER_GATEWAY,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 
@@ -193,9 +193,10 @@ const serverConfigured = (policy: BotToolPolicy, server: string) =>
   policy.allow.some((glob) => glob.startsWith(`mcp__${server}__`));
 
 /**
- * Lays the owner's MCP gateway over a Personal bot's turn policy: every gateway server, all tools
- * allowed, unless excluded, wholly denied, already configured, T3's own or `reserved`. Only owner or
- * routine turns get it unless shared. Deny globs, hard nos and NEVER_FOR_BOTS still refuse calls.
+ * Lays the owner's MCP gateway over a Personal bot's turn policy when it inherits it (new bots do,
+ * older bots only once their owner opts in): every gateway server, all tools allowed, unless
+ * excluded, wholly denied, already configured, T3's own or `reserved`. Only owner or routine turns
+ * get it unless shared. Deny globs, hard nos and NEVER_FOR_BOTS still refuse calls.
  */
 export function withOwnerGateway(
   policy: BotToolPolicy,
@@ -207,7 +208,8 @@ export function withOwnerGateway(
     readonly reserved?: ReadonlyArray<string>;
   },
 ): BotToolPolicy {
-  const gateway = policy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY;
+  // A bot made before the setting existed keeps only its own servers until its owner opts in.
+  const gateway = policy.ownerGateway ?? LEGACY_BOT_OWNER_GATEWAY;
   if (input.kind !== "personal" || !gateway.inherit) return policy;
   if (!input.ownerTurn && !gateway.shareWithOthers) return policy;
   const inherited = [...new Set(input.gatewayServers)].filter(

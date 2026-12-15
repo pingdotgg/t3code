@@ -10087,6 +10087,11 @@
   "7be98b9ee17a635d": "You haven't added any MCP servers yet.",
   "33b135da94fe3441": "Let people other than me use my MCP tools through this bot",
   "7156a3566179b6ae": "These tools act with your own accounts. When off, only conversations you start, and your routines, can use them.",
+  "f3b40996201726c2": "MCP gateway offer",
+  "4255ec3a1d6b0083": "Use your MCP gateway?",
+  "014091f3f6a29034": "This bot was made before bots could use your MCP gateway, so it only has the servers in its own settings. Turn it on to give it your servers from Settings → MCP servers, in conversations you start and your routines.",
+  "f77d000c0710f066": "Turn on",
+  "40d6ad3430798ce8": "No thanks",
   "24b2ae212a759825": "Interval must be at least 1 minute.",
   "5f96fdd99c8cf3f9": "Enter time as HH:MM (24-hour).",
   "b50f971f593355a5": "Choose a valid date and time.",
@@ -14387,7 +14392,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Turn on",
   "867aad9fa51d58df": "Set up all",
   "d45aa3e45e1f98e3": [
     "Checking ",

@@ -22,6 +22,7 @@ import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "../../p
 import { botsEnvironment } from "../../state/bots";
 import { useProjects } from "../../state/entities";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/utils";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -132,6 +133,11 @@ export function BotEditorForm({
     reportFailure: false,
   });
   const settings = useEnvironmentSettings(environmentId);
+  const savedBots = useEnvironmentQuery(botsEnvironment.list({ environmentId, input: {} }));
+  const savedBot =
+    initial.id === null
+      ? undefined
+      : savedBots.data?.bots.find((candidate) => candidate.id === initial.id);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -385,6 +391,8 @@ export function BotEditorForm({
           selectedProject={selectedProject}
           configuredMcpNames={configuredMcpNames}
           ownerGatewayServers={gatewayServers}
+          environmentId={environmentId}
+          savedBot={savedBot}
         />
       )}
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border/70 pt-5">

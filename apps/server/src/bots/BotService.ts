@@ -26,6 +26,11 @@ import {
   type BotRunProactiveInput,
   type BotRunProactiveResult,
   type BotSetEnabledInput,
+  type BotAnswerOwnerGatewayOfferInput,
+  type BotOwnerGateway,
+  type BotToolPolicy,
+  DEFAULT_BOT_OWNER_GATEWAY,
+  LEGACY_BOT_OWNER_GATEWAY,
   type BotUpsertInput,
   type BotWakeResult,
   type OrchestrationV2DomainEvent,
@@ -147,6 +152,10 @@ export class BotService extends Context.Service<
     readonly upsert: (input: BotUpsertInput) => Effect.Effect<BotMutationResult, BotError>;
     /** Disabling is the kill switch: running turns stop and new wakes are refused. */
     readonly setEnabled: (input: BotSetEnabledInput) => Effect.Effect<BotMutationResult, BotError>;
+    /** The owner turns the MCP gateway on for a bot made before it, or turns the offer down. */
+    readonly answerOwnerGatewayOffer: (
+      input: BotAnswerOwnerGatewayOfferInput,
+    ) => Effect.Effect<BotMutationResult, BotError>;
     readonly delete: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
     readonly wake: (input: BotWakeInput) => Effect.Effect<BotWakeResult, BotError>;
     /** A wake from T3 Code's own UI, asked by the environment's owner. */
@@ -239,6 +248,10 @@ const sameAsker = (left: BotAsker, right: BotAsker) =>
 /** Owner of every bot made in this environment; channel adapters map people to it later. */
 const LOCAL_OWNER = "owner";
 
+/** A Personal bot made before `ownerGateway` existed, whose owner hasn't answered the offer. */
+const offersOwnerGateway = (bot: Bot) =>
+  bot.kind === "personal" && bot.toolPolicy.ownerGateway === undefined;
+
 /** How often due check-ins and proactive work are looked for; their own intervals are longer. */
 const BEHAVIOUR_SWEEP_INTERVAL = Duration.minutes(5);
 
@@ -325,7 +338,7 @@ const make = Effect.gen(function* () {
       isBrain(workspaceStrategy.worktreePath)
         ? workspaceStrategy.worktreePath
         : undefined;
-    return yield* decodeBot({
+    const bot = yield* decodeBot({
       id: row.bot_id,
       name: row.name,
       kind: row.kind,
@@ -356,6 +369,7 @@ const make = Effect.gen(function* () {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
+    return offersOwnerGateway(bot) ? { ...bot, ownerGatewayOffer: true } : bot;
   });
 
   // A wake reserves its conversation before launching so the first turn is fenced. Only
@@ -522,7 +536,14 @@ const make = Effect.gen(function* () {
                 ? existing.workspaceStrategy
                 : { type: "root" as const }),
           };
-    const toolPolicyJson = yield* encodeJson(input.toolPolicy).pipe(
+    // A new bot gets the owner's gateway. A save that leaves the choice out keeps the stored one, so
+    // a bot made before the setting existed stays as it was until its owner answers the offer.
+    const ownerGateway =
+      input.toolPolicy.ownerGateway ??
+      (existing === undefined ? DEFAULT_BOT_OWNER_GATEWAY : existing.toolPolicy.ownerGateway);
+    const toolPolicy: BotToolPolicy =
+      ownerGateway === undefined ? input.toolPolicy : { ...input.toolPolicy, ownerGateway };
+    const toolPolicyJson = yield* encodeJson(toolPolicy).pipe(
       Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
     );
     const { clientSecret, ...gatewaySettings } = input.gateway ?? {};
@@ -573,7 +594,7 @@ const make = Effect.gen(function* () {
       runtimeMode: input.runtimeMode,
       projectId,
       workspaceStrategy,
-      toolPolicy: input.toolPolicy,
+      toolPolicy,
       wake: input.wake,
       enabled: input.enabled,
       createdAt: existing?.createdAt ?? now,
@@ -690,6 +711,32 @@ const make = Effect.gen(function* () {
       return { bot: saved };
     },
   );
+
+  const answerOwnerGatewayOffer: BotService["Service"]["answerOwnerGatewayOffer"] = Effect.fn(
+    "BotService.answerOwnerGatewayOffer",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    const bot = yield* getBot(input.id);
+    // Answered already, or never offered (a team bot): nothing to change.
+    if (!offersOwnerGateway(bot)) return { bot };
+    const ownerGateway: BotOwnerGateway = input.accept
+      ? DEFAULT_BOT_OWNER_GATEWAY
+      : { ...LEGACY_BOT_OWNER_GATEWAY, offerDismissed: true };
+    return yield* upsert({
+      id: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
+      instructions: bot.instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: bot.runtimeMode,
+      projectId: bot.projectId,
+      workspaceStrategy: bot.workspaceStrategy,
+      toolPolicy: { ...bot.toolPolicy, ownerGateway },
+      wake: bot.wake,
+      enabled: bot.enabled,
+    });
+  });
 
   const remove: BotService["Service"]["delete"] = Effect.fn("BotService.delete")(function* (input) {
     yield* requireEnabledInSettings;
@@ -1445,6 +1492,7 @@ const make = Effect.gen(function* () {
     list,
     upsert,
     setEnabled,
+    answerOwnerGatewayOffer,
     delete: remove,
     wake,
     message,

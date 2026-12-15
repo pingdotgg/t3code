@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BotId,
   type BotUpsertInput,
+  DEFAULT_BOT_OWNER_GATEWAY,
   CommandId,
   MessageId,
   type OrchestrationV2RuntimeRequest,
@@ -1268,6 +1270,123 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
       );
     }),
   );
+  it.effect("gives a new bot the owner's gateway, and keeps an older bot's policy as it was", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const sql = yield* SqlClient.SqlClient;
+          const { bot } = yield* bots.upsert(botInput());
+          assert.deepStrictEqual(bot.toolPolicy.ownerGateway, DEFAULT_BOT_OWNER_GATEWAY);
+          assert.isUndefined(bot.ownerGatewayOffer);
+          // A bot saved before the setting existed: its stored policy has no ownerGateway.
+          const { bot: legacy } = yield* bots.upsert(botInput({ name: "Older" }));
+          yield* sql`UPDATE bot SET tool_policy_json = ${JSON.stringify(botInput().toolPolicy)}
+            WHERE bot_id = ${legacy.id}`;
+          const listed = (yield* bots.list()).bots.find((entry) => entry.id === legacy.id);
+          assert.isUndefined(listed?.toolPolicy.ownerGateway);
+          assert.isTrue(listed?.ownerGatewayOffer);
+          // Saving it from a client that doesn't know the setting keeps it as it was.
+          const renamed = yield* bots.upsert(botInput({ id: legacy.id, name: "Renamed" }));
+          assert.isUndefined(renamed.bot.toolPolicy.ownerGateway);
+          assert.isTrue(renamed.bot.ownerGatewayOffer);
+          // An explicit choice on save is kept, and ends the offer.
+          const chosen = yield* bots.upsert(
+            botInput({
+              id: legacy.id,
+              toolPolicy: {
+                ...botInput().toolPolicy,
+                ownerGateway: { inherit: false, exclude: [], shareWithOthers: false },
+              },
+            }),
+          );
+          assert.isFalse(chosen.bot.toolPolicy.ownerGateway?.inherit);
+          assert.isUndefined(chosen.bot.ownerGatewayOffer);
+        }),
+      );
+    }),
+  );
+
+  it.effect("turns the gateway on, or the offer down, once, and remembers the answer", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const sql = yield* SqlClient.SqlClient;
+          const legacyPolicy = JSON.stringify(botInput().toolPolicy);
+          const { bot: accepting } = yield* bots.upsert(botInput({ name: "Accepting" }));
+          const { bot: dismissing } = yield* bots.upsert(botInput({ name: "Dismissing" }));
+          const { bot: team } = yield* bots.upsert(botInput({ name: "Team", kind: "team" }));
+          const ids = [accepting.id, dismissing.id, team.id];
+          for (const id of ids) {
+            yield* sql`UPDATE bot SET tool_policy_json = ${legacyPolicy} WHERE bot_id = ${id}`;
+          }
+          const offers = () =>
+            bots
+              .list()
+              .pipe(
+                Effect.map(({ bots: listed }) =>
+                  Object.fromEntries(
+                    listed
+                      .filter((entry) => ids.includes(entry.id))
+                      .map((entry) => [entry.name, entry.ownerGatewayOffer === true]),
+                  ),
+                ),
+              );
+          assert.deepStrictEqual(yield* offers(), {
+            Accepting: true,
+            Dismissing: true,
+            Team: false,
+          });
+
+          const accepted = yield* bots.answerOwnerGatewayOffer({ id: accepting.id, accept: true });
+          assert.deepStrictEqual(accepted.bot.toolPolicy.ownerGateway, DEFAULT_BOT_OWNER_GATEWAY);
+          assert.strictEqual(accepted.bot.rulesRev, accepting.rulesRev + 1);
+          const dismissed = yield* bots.answerOwnerGatewayOffer({
+            id: dismissing.id,
+            accept: false,
+          });
+          assert.deepStrictEqual(dismissed.bot.toolPolicy.ownerGateway, {
+            inherit: false,
+            exclude: [],
+            shareWithOthers: false,
+            offerDismissed: true,
+          });
+          assert.deepStrictEqual(yield* offers(), {
+            Accepting: false,
+            Dismissing: false,
+            Team: false,
+          });
+
+          // A second answer changes nothing: the offer is gone for good.
+          const again = yield* bots.answerOwnerGatewayOffer({ id: dismissing.id, accept: true });
+          assert.isFalse(again.bot.toolPolicy.ownerGateway?.inherit);
+          // A team bot is never offered it.
+          const teamAnswer = yield* bots.answerOwnerGatewayOffer({ id: team.id, accept: true });
+          assert.isUndefined(teamAnswer.bot.toolPolicy.ownerGateway);
+          const stored = yield* sql<{ readonly bot_id: string; readonly tool_policy_json: string }>`
+            SELECT bot_id, tool_policy_json FROM bot`;
+          assert.include(
+            stored.find((row) => row.bot_id === dismissing.id)?.tool_policy_json ?? "",
+            '"offerDismissed":true',
+          );
+          assert.deepStrictEqual(
+            (yield* auditRows(accepting.id)).map((row) => row.subject),
+            ["create", `rules:${accepting.rulesRev + 1}`],
+          );
+          const missing = yield* bots
+            .answerOwnerGatewayOffer({ id: BotId.make("bot:missing"), accept: true })
+            .pipe(Effect.exit);
+          assert.include(JSON.stringify(missing), "not-found");
+        }),
+      );
+    }),
+  );
+
   it.effect("tells channels about every saved, toggled and deleted bot, after stopping turns", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

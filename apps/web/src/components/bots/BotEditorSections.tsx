@@ -1,5 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AbilityAccessLevel } from "@t3tools/contracts";
+import type { AbilityAccessLevel, Bot, EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   type LucideIcon,
@@ -115,6 +115,13 @@ function ControlRow({
   );
 }
 
+interface OwnerGatewayProps {
+  readonly ownerGatewayServers: ReadonlyArray<string>;
+  readonly environmentId: EnvironmentId;
+  /** The bot as the server reports it now; undefined while creating one. */
+  readonly savedBot: Bot | undefined;
+}
+
 interface SectionProps {
   readonly draft: BotDraft;
   readonly set: (patch: Partial<BotDraft>) => void;
@@ -165,10 +172,10 @@ function Abilities({
   set,
   canOperate,
   tools,
-  ownerGatewayServers,
+  ownerGateway,
 }: SectionProps & {
   readonly tools: ReturnType<typeof botToolState>;
-  readonly ownerGatewayServers: ReadonlyArray<string>;
+  readonly ownerGateway: OwnerGatewayProps;
 }) {
   const gt = useGT();
   const { allowLines, denyLines, activeMcpServers } = tools;
@@ -312,10 +319,12 @@ function Abilities({
         }
       />
       <BotOwnerGateway
+        environmentId={ownerGateway.environmentId}
+        savedBot={ownerGateway.savedBot}
         draft={draft}
         set={set}
         canOperate={canOperate}
-        gatewayServers={ownerGatewayServers}
+        gatewayServers={ownerGateway.ownerGatewayServers}
       />
     </Section>
   );
@@ -759,16 +768,20 @@ export function BotEditorSections({
   initial,
   configuredMcpNames,
   ownerGatewayServers,
+  environmentId,
+  savedBot,
   ...props
-}: SectionProps &
-  WorkspaceProps &
-  AdvancedProps & { readonly ownerGatewayServers: ReadonlyArray<string> }) {
+}: SectionProps & WorkspaceProps & AdvancedProps & OwnerGatewayProps) {
   const workspaceProfile = useClientSettings((clientSettings) => clientSettings.workspaceProfile);
   const showAdvanced = canViewBotAdvanced(workspaceProfile);
 
   return (
     <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/70">
-      <Abilities {...props} tools={tools} ownerGatewayServers={ownerGatewayServers} />
+      <Abilities
+        {...props}
+        tools={tools}
+        ownerGateway={{ ownerGatewayServers, environmentId, savedBot }}
+      />
       <Wake {...props} />
       <Safety {...props} />
       <Workspace {...props} projects={projects} selectedProject={selectedProject} />

@@ -10192,6 +10192,11 @@
   "7be98b9ee17a635d": "Du har inte lagt till några MCP-servrar än.",
   "33b135da94fe3441": "Låt andra än mig använda mina MCP-verktyg via den här boten",
   "7156a3566179b6ae": "De här verktygen agerar med dina egna konton. När det är av kan bara samtal du startar, och dina rutiner, använda dem.",
+  "f3b40996201726c2": "Erbjudande om MCP-gateway",
+  "4255ec3a1d6b0083": "Använda din MCP-gateway?",
+  "014091f3f6a29034": "Den här boten skapades innan botar kunde använda din MCP-gateway, så den har bara servrarna i sina egna inställningar. Slå på den för att ge den dina servrar från Inställningar → MCP-servrar, i samtal du startar och i dina rutiner.",
+  "f77d000c0710f066": "Aktivera",
+  "40d6ad3430798ce8": "Nej tack",
   "24b2ae212a759825": "Intervallet måste vara minst 1 minut.",
   "5f96fdd99c8cf3f9": "Ange tiden som HH:MM (24-timmarsformat).",
   "b50f971f593355a5": "Välj giltigt datum och klockslag.",
@@ -14543,7 +14548,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Aktivera",
   "867aad9fa51d58df": "Konfigurera alla",
   "d45aa3e45e1f98e3": [
     "Kontrollerar ",

@@ -1,20 +1,34 @@
+import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
 import { PlugIcon } from "lucide-react";
 
 import { Badge } from "../ui/badge";
 import { Switch } from "../ui/switch";
-import { ownerGatewayState, toggleOwnerGatewayServer, type BotDraft } from "./botEditor.logic";
+import {
+  ownerGatewayDraft,
+  ownerGatewayState,
+  setOwnerGatewayInherit,
+  toggleOwnerGatewayServer,
+  type BotDraft,
+} from "./botEditor.logic";
+import { BotOwnerGatewayOffer } from "./BotOwnerGatewayOffer";
 
 /**
- * The owner's MCP gateway (Settings → MCP servers) as this bot uses it: on by default, servers added
- * later included, each one excludable. Turns other people start get none of it unless shared.
+ * The owner's MCP gateway (Settings → MCP servers) as this bot uses it: on for new bots, servers
+ * added later included, each one excludable. Turns other people start get none of it unless shared.
+ * A bot made before the setting existed is off, and offered it once.
  */
 export function BotOwnerGateway({
+  environmentId,
+  savedBot,
   draft,
   set,
   canOperate,
   gatewayServers,
 }: {
+  readonly environmentId: EnvironmentId;
+  /** The bot as the server reports it now; undefined while creating one. */
+  readonly savedBot: Bot | undefined;
   readonly draft: BotDraft;
   readonly set: (patch: Partial<BotDraft>) => void;
   readonly canOperate: boolean;
@@ -37,6 +51,15 @@ export function BotOwnerGateway({
   const count = included.length;
   return (
     <div className="space-y-3 px-3 py-3.5 sm:px-4">
+      {savedBot === undefined ? null : (
+        <BotOwnerGatewayOffer
+          environmentId={environmentId}
+          bot={savedBot}
+          canOperate={canOperate}
+          // The server now stores the answer; the draft follows it, so a later save keeps it.
+          onAnswered={(answered) => set(ownerGatewayDraft(answered.toolPolicy.ownerGateway))}
+        />
+      )}
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
           <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
@@ -56,7 +79,7 @@ export function BotOwnerGateway({
         <Switch
           checked={draft.ownerGatewayInherit}
           disabled={!canOperate}
-          onCheckedChange={(checked) => set({ ownerGatewayInherit: Boolean(checked) })}
+          onCheckedChange={(checked) => set(setOwnerGatewayInherit(Boolean(checked)))}
           aria-label={gt`Use your MCP gateway`}
         />
       </div>
@@ -104,7 +127,9 @@ export function BotOwnerGateway({
           <Switch
             checked={draft.ownerGatewayShare}
             disabled={!canOperate}
-            onCheckedChange={(checked) => set({ ownerGatewayShare: Boolean(checked) })}
+            onCheckedChange={(checked) =>
+              set({ ownerGatewayShare: Boolean(checked), ownerGatewayChosen: true })
+            }
             aria-label={gt`Let people other than me use my MCP tools through this bot`}
           />
         </label>

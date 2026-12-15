@@ -1,5 +1,6 @@
 import type {
   Bot,
+  BotOwnerGateway,
   BotAvatarCharacter,
   BotAvatarColor,
   BotAvatarId,
@@ -12,7 +13,7 @@ import type {
   RuntimeMode,
   ServerSettings,
 } from "@t3tools/contracts";
-import { DEFAULT_BOT_OWNER_GATEWAY } from "@t3tools/contracts";
+import { DEFAULT_BOT_OWNER_GATEWAY, LEGACY_BOT_OWNER_GATEWAY } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import { botLocalMcpAllowed, checkBotGlobs, DEFAULT_BOT_ALLOW_GLOBS } from "./botAbilities.logic";
@@ -75,6 +76,11 @@ export interface BotDraft {
   readonly ownerGatewayExclude: ReadonlyArray<string>;
   /** Let turns other people start use the owner's gateway servers too. */
   readonly ownerGatewayShare: boolean;
+  /**
+   * Whether saving sends the gateway choice. False for a bot made before the setting existed until
+   * its owner changes it here, so another edit leaves the server's stored state (and offer) alone.
+   */
+  readonly ownerGatewayChosen: boolean;
   readonly wakeMentions: boolean;
   readonly wakeDirectMessages: boolean;
   readonly wakeRoutines: boolean;
@@ -162,6 +168,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   ownerGatewayInherit: DEFAULT_BOT_OWNER_GATEWAY.inherit,
   ownerGatewayExclude: DEFAULT_BOT_OWNER_GATEWAY.exclude,
   ownerGatewayShare: DEFAULT_BOT_OWNER_GATEWAY.shareWithOthers,
+  ownerGatewayChosen: true,
   wakeMentions: true,
   wakeDirectMessages: true,
   wakeRoutines: true,
@@ -169,6 +176,22 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   gateway: null,
   hadGateway: false,
 };
+
+/**
+ * A draft's gateway fields for what the server stores. A bot made before the setting existed stores
+ * nothing: off, and not sent on save until its owner changes it.
+ */
+export const ownerGatewayDraft = (
+  stored: BotOwnerGateway | undefined,
+): Pick<
+  BotDraft,
+  "ownerGatewayInherit" | "ownerGatewayExclude" | "ownerGatewayShare" | "ownerGatewayChosen"
+> => ({
+  ownerGatewayInherit: (stored ?? LEGACY_BOT_OWNER_GATEWAY).inherit,
+  ownerGatewayExclude: (stored ?? LEGACY_BOT_OWNER_GATEWAY).exclude,
+  ownerGatewayShare: (stored ?? LEGACY_BOT_OWNER_GATEWAY).shareWithOthers,
+  ownerGatewayChosen: stored !== undefined,
+});
 
 export const botToDraft = (bot: Bot): BotDraft => ({
   id: bot.id,
@@ -187,9 +210,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   allow: bot.toolPolicy.allow.join("\n"),
   deny: bot.toolPolicy.deny.join("\n"),
   mcpServers: bot.toolPolicy.mcpServers.join(", "),
-  ownerGatewayInherit: (bot.toolPolicy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY).inherit,
-  ownerGatewayExclude: (bot.toolPolicy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY).exclude,
-  ownerGatewayShare: (bot.toolPolicy.ownerGateway ?? DEFAULT_BOT_OWNER_GATEWAY).shareWithOthers,
+  ...ownerGatewayDraft(bot.toolPolicy.ownerGateway),
   wakeMentions: bot.wake.mentions,
   wakeDirectMessages: bot.wake.directMessages,
   wakeRoutines: bot.wake.routines,
@@ -229,11 +250,15 @@ export function botUpsertInput(
       mcpServers: splitList(draft.mcpServers),
       allow: splitLines(draft.allow),
       deny: splitLines(draft.deny),
-      ownerGateway: {
-        inherit: draft.ownerGatewayInherit,
-        exclude: [...new Set(draft.ownerGatewayExclude)].toSorted(),
-        shareWithOthers: draft.ownerGatewayShare,
-      },
+      ...(draft.ownerGatewayChosen
+        ? {
+            ownerGateway: {
+              inherit: draft.ownerGatewayInherit,
+              exclude: [...new Set(draft.ownerGatewayExclude)].toSorted(),
+              shareWithOthers: draft.ownerGatewayShare,
+            },
+          }
+        : {}),
     },
     wake: {
       mentions: draft.wakeMentions,
@@ -310,8 +335,24 @@ export function ownerGatewayState(draft: BotDraft, gatewayServers: ReadonlyArray
 export const toggleOwnerGatewayServer = (
   draft: BotDraft,
   name: string,
-): Pick<BotDraft, "ownerGatewayExclude"> => ({
+): Pick<BotDraft, "ownerGatewayExclude" | "ownerGatewayChosen"> => ({
   ownerGatewayExclude: draft.ownerGatewayExclude.includes(name)
     ? draft.ownerGatewayExclude.filter((entry) => entry !== name)
     : [...draft.ownerGatewayExclude, name],
+  ownerGatewayChosen: true,
 });
+
+/** Turns the gateway on or off, a choice the next save sends. */
+export const setOwnerGatewayInherit = (
+  inherit: boolean,
+): Pick<BotDraft, "ownerGatewayInherit" | "ownerGatewayChosen"> => ({
+  ownerGatewayInherit: inherit,
+  ownerGatewayChosen: true,
+});
+
+/**
+ * Whether to offer the gateway for a bot made before the setting existed. The server marks the
+ * bot until its owner answers; only someone who may change the bot (its owner, on this host) sees it.
+ */
+export const ownerGatewayOfferShown = (bot: Bot, canOperate: boolean) =>
+  canOperate && bot.kind === "personal" && bot.ownerGatewayOffer === true;
