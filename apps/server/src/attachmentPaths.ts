@@ -2,7 +2,7 @@
 import * as NodePath from "node:path";
 
 export function hasVersionedText(extension: string) {
-  return extension === ".rtf" || extension === ".odp";
+  return extension === ".rtf" || extension === ".odp" || extension === ".ipynb";
 }
 
 // Current first, followed by older sidecars that must still be removed with the attachment.
