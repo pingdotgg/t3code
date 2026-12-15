@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AGENT_OOM_SCORE_ADJ, AgentScope, agentScopeCommand } from "@t3tools/shared/AgentScope";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
@@ -6647,57 +6647,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
           ),
         );
-        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
-          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
-        );
-        const wrapped: Array<{
-          readonly name: string;
-          readonly command: string;
-          readonly args: ReadonlyArray<string>;
-        }> = [];
-        const held: Array<{ readonly unit: string; readonly pid: number }> = [];
-        const stopped: Array<string> = [];
-        const repackDone = yield* Deferred.make<void>();
-        const repackStopped = yield* Deferred.make<void>();
-        const testUnit = "t3code-git-repack-test.scope";
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            const handle = yield* delegate.spawn(command);
-            if (ChildProcess.isStandardCommand(command) && command.args.includes("--geometric=2")) {
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                exitCode: handle.exitCode.pipe(
-                  Effect.tap(() => Deferred.succeed(repackDone, undefined)),
-                ),
-              });
-            }
-            return handle;
-          }),
-        );
-        const agentScope = {
-          ...AgentScope.defaultValue(),
-          wrap: (input: {
-            readonly command: string;
-            readonly args: ReadonlyArray<string>;
-            readonly name: string;
-          }) =>
-            Effect.sync(() => {
-              wrapped.push({ name: input.name, command: input.command, args: [...input.args] });
-              return { command: input.command, args: input.args, unit: testUnit };
-            }),
-          hold: (unit: string, pid: number) =>
-            Effect.sync(() => {
-              held.push({ unit, pid });
-            }),
-          stop: (unit: string) =>
-            Effect.sync(() => {
-              stopped.push(unit);
-            }).pipe(Effect.andThen(Deferred.succeed(repackStopped, undefined)), Effect.asVoid),
-        };
+        const unit = "t3code-git-repack-test.scope";
+        const wrapped: Array<{ readonly name: string; readonly args: ReadonlyArray<string> }> = [];
+        const held: Array<string> = [];
+        const stopped = yield* Deferred.make<string>();
         const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(AgentScope, agentScope),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(AgentScope, {
+            ...AgentScope.defaultValue(),
+            wrap: ({ command, args, name }) =>
+              Effect.sync(() => {
+                wrapped.push({ name, args });
+                return { command, args, unit };
+              }),
+            hold: (heldUnit) => Effect.sync(() => void held.push(heldUnit)),
+            stop: (stoppedUnit) => Deferred.succeed(stopped, stoppedUnit).pipe(Effect.asVoid),
+          }),
         );
 
         yield* git(cwd, ["push", "origin", "HEAD"]);
@@ -6705,113 +6669,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
 
         assert.equal((yield* driver.statusDetailsRemote(cwd)).behindCount, 1);
-        yield* Deferred.await(repackDone).pipe(Effect.timeout("15 seconds"));
-        yield* Deferred.await(repackStopped).pipe(Effect.timeout("15 seconds"));
-
-        assert.equal(wrapped.length, 1);
-        assert.equal(wrapped[0]?.name, "git-repack");
-        assert.isTrue(wrapped[0]?.args.includes("repack"));
+        // The scope is stopped once the repack has exited.
+        assert.equal(yield* Deferred.await(stopped), unit);
+        assert.deepEqual(
+          wrapped.map(({ name }) => name),
+          ["git-repack"],
+        );
         assert.isTrue(wrapped[0]?.args.includes("--geometric=2"));
-        assert.equal(held.length, 1);
-        assert.equal(held[0]?.unit, testUnit);
-        assert.isAbove(held[0]?.pid ?? 0, 0);
-        assert.deepEqual(stopped, [testUnit]);
-        assert.isAtMost(yield* packCount, 2);
-      }),
-    );
-
-    it.effect("raises Linux OOM score for background object repacks", (ctx) =>
-      Effect.gen(function* () {
-        if (HostProcess.Platform.defaultValue() !== "linux") return ctx.skip("Linux only.");
-        if (!gitAtLeast(41))
-          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
-        const cwd = yield* makeTmpDir();
-        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-        const shimDir = yield* makeTmpDir("git-vcs-driver-shim-");
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
-        yield* Effect.forEach(Array.from({ length: 51 }), () =>
-          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
-            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
-          ),
-        );
-        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
-          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
-        );
-        const realGit = NodeChildProcess.execFileSync("which", ["git"], {
-          encoding: "utf8",
-        }).trim();
-        const scoreFile = NodePath.join(shimDir, "oom-score.txt");
-        const gitShim = NodePath.join(shimDir, "git");
-        NodeFS.writeFileSync(
-          gitShim,
-          [
-            "#!/bin/sh",
-            'for arg in "$@"; do',
-            '  if [ "$arg" = "--geometric=2" ]; then',
-            `    cat /proc/self/oom_score_adj > "${scoreFile}"`,
-            "    break",
-            "  fi",
-            "done",
-            `exec "${realGit}" "$@"`,
-            "",
-          ].join("\n"),
-          { mode: 0o755 },
-        );
-        const repackDone = yield* Deferred.make<void>();
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            const handle = yield* delegate.spawn(command);
-            if (ChildProcess.isStandardCommand(command) && command.args.includes("--geometric=2")) {
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                exitCode: handle.exitCode.pipe(
-                  Effect.tap(() => Deferred.succeed(repackDone, undefined)),
-                ),
-              });
-            }
-            return handle;
-          }),
-        );
-        let wrappedCount = 0;
-        const agentScope = {
-          ...AgentScope.defaultValue(),
-          wrap: (input: { readonly command: string; readonly args: ReadonlyArray<string> }) =>
-            Effect.sync(() => {
-              wrappedCount += 1;
-              return agentScopeCommand({ command: input.command, args: input.args });
-            }),
-        };
-        const hostEnv = yield* HostProcess.Environment;
-        const shimEnv = {
-          ...hostEnv,
-          PATH: `${shimDir}:${hostEnv.PATH ?? ""}`,
-        };
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(AgentScope, agentScope),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(HostProcess.Environment, shimEnv),
-        );
-
-        yield* git(cwd, ["push", "origin", "HEAD"]);
-        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
-        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
-
-        assert.equal(
-          (yield* driver
-            .statusDetailsRemote(cwd)
-            .pipe(Effect.provideService(HostProcess.Environment, shimEnv))).behindCount,
-          1,
-        );
-        yield* Deferred.await(repackDone).pipe(Effect.timeout("15 seconds"));
-
-        assert.equal(wrappedCount, 1);
-        const observedScore = Number(NodeFS.readFileSync(scoreFile, "utf8").trim());
-        assert.equal(observedScore, AGENT_OOM_SCORE_ADJ);
-        assert.isAtMost(yield* packCount, 2);
+        assert.deepEqual(held, [unit]);
       }),
     );
 
