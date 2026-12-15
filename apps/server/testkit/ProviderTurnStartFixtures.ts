@@ -208,33 +208,50 @@ const makeIsolatedSupport = (prefix: string) => {
   };
 };
 
+// Build isolated support layers in a private MemoMap so internal stores/services
+// never collide with the caller's memoized layers (e.g. SqlitePersistence, ProjectService).
+const isolateMemoMap = <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, R> =>
+  Layer.fromBuild((_, scope) =>
+    Effect.flatMap(Layer.makeMemoMap, (isolatedMemoMap) =>
+      Layer.buildWithMemoMap(layer, isolatedMemoMap, scope),
+    ),
+  );
+
 // Keep repository detection, branch selection and worktree creation on the real Git path.
-export const layerRealGit = Layer.unwrap(
-  Effect.sync(() => {
-    const support = makeIsolatedSupport("t3-recreate-");
-    return support.layerGitWorkflow.pipe(
-      Layer.provideMerge(support.layerGitVcsDriver),
-      Layer.provideMerge(support.layerVcsProcess),
-      Layer.provideMerge(support.layerConfig),
-      Layer.provideMerge(layerNode),
-    );
-  }),
-).pipe(Layer.orDie);
+export const layerRealGit = isolateMemoMap(
+  Layer.unwrap(
+    Effect.sync(() => {
+      const support = makeIsolatedSupport("t3-recreate-");
+      return support.layerGitWorkflow.pipe(
+        Layer.provideMerge(support.layerGitVcsDriver),
+        Layer.provideMerge(support.layerVcsProcess),
+        Layer.provideMerge(support.layerConfig),
+        Layer.provideMerge(layerNode),
+      );
+    }),
+  ).pipe(Layer.orDie),
+);
 
 // Real TaskFolders over an empty isolated SQLite store: no project tracks folders unless created.
-export const layerNoTaskFolders = Layer.unwrap(
-  Effect.sync(() => makeIsolatedSupport("t3-task-folders-").layerTaskFolders),
-).pipe(Layer.orDie);
+export const layerNoTaskFolders = isolateMemoMap(
+  Layer.unwrap(Effect.sync(() => makeIsolatedSupport("t3-task-folders-").layerTaskFolders)).pipe(
+    Layer.orDie,
+  ),
+);
 
-export const layer = Layer.unwrap(
-  Effect.sync(() => {
-    const support = makeIsolatedSupport("t3-turn-start-");
-    return Layer.mergeAll(
-      BackgroundCompactionService.layer,
-      layerNoScriptRunner,
-      support.layerTaskFolders,
-      support.layerGitWorkflow,
-      support.layerProjectService,
-    );
-  }),
-).pipe(Layer.orDie);
+export const layer = Layer.mergeAll(
+  BackgroundCompactionService.layer,
+  layerNoScriptRunner,
+  isolateMemoMap(
+    Layer.unwrap(
+      Effect.sync(() => {
+        const support = makeIsolatedSupport("t3-turn-start-");
+        return Layer.mergeAll(
+          support.layerTaskFolders,
+          support.layerGitWorkflow,
+          support.layerProjectService,
+        );
+      }),
+    ).pipe(Layer.orDie),
+  ),
+);
