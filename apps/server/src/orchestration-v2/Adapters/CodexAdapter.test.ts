@@ -2896,7 +2896,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Effect.gen(function* () {
       // Archived by an earlier session of this server.
       const archived = new Set(["fake-codex-thread-1"]);
-      const { harness, thread, controller } = yield* openCodexHarness({
+      const { adapter, harness, thread, controller } = yield* openCodexHarness({
         scenario: "codex-archive-once",
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
@@ -2939,6 +2939,19 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       archived.delete("fake-codex-thread-1");
       yield* thread.resume();
       yield* unload(true);
+      assert.equal(archiveRequests(), 4);
+
+      // A later session of the same provider instance is asked to archive the child again.
+      const reopened = yield* AdapterHarness.open(adapter, {
+        threadId: harness.defaultThreadId,
+        providerSessionId: ProviderSessionId.make("provider-session-codex-archive-reopened"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* reopened.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
       assert.equal(archiveRequests(), 4);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

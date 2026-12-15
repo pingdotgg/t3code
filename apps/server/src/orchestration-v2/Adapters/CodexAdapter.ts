@@ -2452,6 +2452,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  // Threads T3 archived and has not loaded or unarchived since. A parent's idle cleanup asks for
+  // every delivered child again, in every session, and Codex fails a repeated archive.
+  const archivedThreads = new Set<string>();
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2747,9 +2750,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { servers: ReadonlySet<string>; backgroundCompaction: boolean }
         >();
-        // Threads this connection archived and has not loaded or unarchived since. A parent's
-        // idle cleanup asks for every delivered child again, and Codex fails a repeated archive.
-        const archivedThreads = new Set<string>();
         const unarchiveNativeThread = (threadId: string) =>
           Effect.suspend(() => {
             archivedThreads.delete(threadId);
