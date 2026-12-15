@@ -311,14 +311,14 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
+    const afterPath = line.slice(start + trimmed.length);
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
-        ? ((quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
-            line.slice(start + trimmed.length),
-          )?.[1] ??
-          (quotedPath === undefined
-            ? POSITION_BEFORE_MEMBER_PATTERN.exec(line.slice(start + trimmed.length))?.[1]
-            : undefined))
+        ? (quotedPath !== undefined
+            ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
+            : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+              POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
+          )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
