@@ -200,6 +200,8 @@ export function ConfirmRow(props: {
   readonly detail?: string;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
+  /** Runs on the first tap, for an action that must confirm exactly what was shown then. */
+  readonly onArm?: () => void;
   readonly onConfirm: () => void;
 }) {
   const theme = useTheme();
@@ -242,6 +244,7 @@ export function ConfirmRow(props: {
     <Pressable
       onPress={() => {
         if (!armed) {
+          props.onArm?.();
           setArmed(true);
           return;
         }
