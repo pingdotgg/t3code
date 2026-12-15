@@ -134,6 +134,7 @@ import {
   groupedShells,
   mostRecentProject,
   otherConfigArgs,
+  waitsForPrimary,
   shellArgs,
   stateOf,
 } from "./app/appShells.ts";
@@ -1227,6 +1228,25 @@ export const AppNoDeps = Html.component({
           ? $.evolve({ overlayOpen: !$.model.overlayOpen })
           : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
       },
+      // The index stopped waiting for the primary: its draft opens where the shells allow.
+      ElapsedPrimaryStartupWait: ($) => {
+        const step = $.evolve({ primaryWaitElapsed: true });
+        const route = step.model.route;
+        const landing =
+          route._tag === "Home" || route._tag === "Pair"
+            ? mostRecentProject(stateOf(step.model, $.queries))
+            : null;
+        return landing === null
+          ? step
+          : step.run(
+              Router.replace(
+                AppRoute,
+                AppRoute.NewThread({
+                  search: { env: landing.environmentId, project: landing.id },
+                }),
+              ).pipe(Command.asNoop),
+            );
+      },
       ExpiredKeptThreadView: ($, { thread }) =>
         sameThreadRef($.model.voiceOwnerThread, thread)
           ? $.model
@@ -1966,6 +1986,14 @@ export const AppNoDeps = Html.component({
                   AppMessage.ExpiredKeptThreadView({ thread: ref }),
                 ),
               ),
+            ),
+          ),
+        // apps/web's PRIMARY_STARTUP_TIMEOUT_MS: the index waits for the primary at most 5 s.
+        (model.route._tag === "Home" || model.route._tag === "Pair") &&
+          waitsForPrimary(model) &&
+          Subscription.make("primary-startup-wait", "", () =>
+            Stream.fromEffect(
+              Effect.as(Effect.sleep("5 seconds"), AppMessage.ElapsedPrimaryStartupWait()),
             ),
           ),
         Subscription.make(

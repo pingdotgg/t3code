@@ -111,6 +111,16 @@ describe("App server configs", () => {
         environments: [env(local, "connecting"), env(remote, "connected")],
       }),
     );
+    // After apps/web's 5 s cap the wait ends, on the connected machine's project.
+    assert.strictEqual(
+      mostRecentProject({
+        ...base,
+        primaryWaitElapsed: true,
+        projects: [remoteProject],
+        environments: [env(local, "connecting"), env(remote, "connected")],
+      }),
+      remoteProject,
+    );
     // The remote one has the latest thread, but its machine is offline.
     assert.strictEqual(
       mostRecentProject({

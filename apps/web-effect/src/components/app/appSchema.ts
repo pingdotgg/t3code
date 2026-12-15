@@ -99,6 +99,8 @@ export const AppModel = Schema.Struct({
   draftThread: Schema.NullOr(Schema.Struct({ draftId: Schema.String, thread: ScopedThreadRef })),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
   keptThreadViews: Schema.Array(ScopedThreadRef),
+  /** apps/web's PRIMARY_STARTUP_TIMEOUT_MS passed: the index stops waiting for the primary. */
+  primaryWaitElapsed: Schema.optional(Schema.Boolean),
   /** apps/web's thread pop-outs: these threads show in their own window, not in this one. */
   threadPopouts: Schema.Array(ThreadPopoutEntry),
   /** The thread whose draft a dictation records into, kept mounted until it lands. */
@@ -186,6 +188,7 @@ export type AppModel = typeof AppModel.Type;
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  ElapsedPrimaryStartupWait: {},
   ChangedDraftThread: { draftId: Schema.String, thread: Schema.NullOr(ScopedThreadRef) },
   /** A device the agent opened, which gets its thread's panel tab (apps/web's openDevice). */
   AgentOpenedDevice: { thread: ScopedThreadRef, target: DeviceTabTarget },

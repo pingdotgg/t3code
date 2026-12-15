@@ -405,12 +405,37 @@ export function groupedShells(
 }
 
 /**
+ * apps/web's index landing waits for the primary's own shell while it is on its way, for at most
+ * PRIMARY_STARTUP_TIMEOUT_MS: discovery can fail before the primary has a connection state.
+ */
+export function waitsForPrimary(
+  shell: Pick<
+    AppState,
+    "environments" | "connectionStatus" | "shellsBootstrapped" | "primaryWaitElapsed"
+  >,
+): boolean {
+  const primary = shell.environments.find((env) => env.primary);
+  const phase = primary?.phase ?? "available";
+  return (
+    primary !== undefined &&
+    shell.primaryWaitElapsed !== true &&
+    !shell.shellsBootstrapped &&
+    shell.connectionStatus !== "live" &&
+    (phase === "available" || phase === "connecting" || phase === "connected") &&
+    expectsPrimaryEnvironment()
+  );
+}
+
+/**
  * apps/web's index landing: the project with the latest thread activity on a connected machine,
  * or on the primary while it connects. A linked machine's cached shell can arrive before the
  * primary's, so the landing waits for the primary's own while it is still on its way.
  */
 export function mostRecentProject(
-  shell: Pick<AppState, "projects" | "environments" | "connectionStatus" | "shellsBootstrapped"> & {
+  shell: Pick<
+    AppState,
+    "projects" | "environments" | "connectionStatus" | "shellsBootstrapped" | "primaryWaitElapsed"
+  > & {
     readonly threads: ReadonlyArray<
       Pick<
         ThreadItem,
@@ -427,15 +452,7 @@ export function mostRecentProject(
   const primary = shell.environments.find((env) => env.primary);
   const phase = primary?.phase ?? "available";
   const starting = phase === "available" || phase === "connecting";
-  if (
-    primary !== undefined &&
-    !shell.shellsBootstrapped &&
-    shell.connectionStatus !== "live" &&
-    (starting || phase === "connected") &&
-    expectsPrimaryEnvironment()
-  ) {
-    return null;
-  }
+  if (waitsForPrimary(shell)) return null;
   const connected = new Set(
     shell.environments.flatMap((env) => (env.phase === "connected" ? [env.environmentId] : [])),
   );
