@@ -2136,12 +2136,39 @@ export function createServerEnvironmentAtoms<R, E>(
       const atom = spotlightExclusionRefreshVersion(environmentId);
       registry.set(atom, registry.get(atom) + 1);
     });
+  const botRouterRefreshSessionIds = new WeakMap<RpcSession, number>();
+  let nextBotRouterRefreshSessionId = 0;
+  const botRouterServerRefreshRevisionStream = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bot:router-refresh-revision",
+    subscribe: (_input: Record<string, never>) =>
+      subscribeDynamicWithSession(WS_METHODS.botRouterSubscribeRefreshes, () =>
+        Effect.succeed({}),
+      ).pipe(
+        Stream.map(([session, revision]) => {
+          let sessionId = botRouterRefreshSessionIds.get(session);
+          if (sessionId === undefined) {
+            sessionId = nextBotRouterRefreshSessionId += 1;
+            botRouterRefreshSessionIds.set(session, sessionId);
+          }
+          return `${sessionId}:${revision}`;
+        }),
+        Stream.changes,
+      ),
+    idleTtlMs: 0,
+  });
+  const botRouterServerRefreshRevision = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(botRouterServerRefreshRevisionStream({ environmentId, input: {} }), (result) =>
+      AsyncResult.getOrElse(result, () => null),
+    ).pipe(Atom.withLabel(`environment-data:bot:router-refresh-revision:${environmentId}`)),
+  );
   // A compact fingerprint of the live task list, so a new or changed item re-derives delivery
   // blockers; skipped entirely unless this server advertises the work-items feature.
   const botRouterRefreshInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const version = get(botRouterRefreshVersion(environmentId));
-      if (get(configValueAtom(environmentId))?.workItems !== true) return `v:${version}`;
+      const serverRevision = get(botRouterServerRefreshRevision(environmentId));
+      if (get(configValueAtom(environmentId))?.workItems !== true)
+        return `v:${version}:s:${String(serverRevision)}`;
       const result = AsyncResult.getOrElse(
         get(workItemsLive({ environmentId, input: { limit: 50 } })),
         () => null,
@@ -2155,7 +2182,7 @@ export function createServerEnvironmentAtoms<R, E>(
                   `${item.id}:${item.version}:${item.updatedAt}:${item.issue?.url ?? ""}:${item.deliverySummary?.progress ?? ""}:${item.deliverySummary?.error ?? ""}`,
               )
               .join("|");
-      return `${version}:${fingerprint}`;
+      return `${version}:${String(serverRevision)}:${fingerprint}`;
     }).pipe(Atom.withLabel(`environment-data:bot:router-refresh-inputs:${environmentId}`)),
   );
 

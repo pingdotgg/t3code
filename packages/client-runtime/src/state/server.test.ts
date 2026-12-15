@@ -1673,6 +1673,95 @@ describe("live host resources", () => {
   );
 });
 
+describe("bot router overview live refreshes", () => {
+  it.effect(
+    "refreshes the overview when the server pushes a revision without waiting for the safety poll",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const refreshes = yield* Queue.unbounded<number>();
+          const secondRead = yield* Deferred.make<void>();
+          let overviewCalls = 0;
+          const snapshot = {
+            enabled: true,
+            botThreadId: null,
+            routerContextTokens: null,
+            routerContextWindowTokens: null,
+            totalBypassedEventCount: 0,
+            totalEscalatedEventCount: 0,
+            inboxItems: [],
+            lanes: [],
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          };
+          const client = {
+            [WS_METHODS.botRouterGetOverview]: () =>
+              Effect.gen(function* () {
+                overviewCalls += 1;
+                if (overviewCalls === 2) yield* Deferred.succeed(secondRead, undefined);
+                return snapshot;
+              }),
+            [WS_METHODS.botRouterSubscribeRefreshes]: () => Stream.fromQueue(refreshes),
+          } as unknown as WsRpcProtocolClient;
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+              ...AVAILABLE_CONNECTION_STATE,
+              phase: "connected",
+            }),
+            session: yield* SubscriptionRef.make(Option.some(session(client))),
+            prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+          const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
+            _id,
+            stream,
+          ) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+            run,
+            runStream,
+            followStream: runStream,
+            stateChanges: () => Stream.never,
+            retryNow: () => Effect.void,
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+          const runtime = Atom.runtime(
+            Layer.merge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+              Layer.succeed(Persistence.EnvironmentCacheStore, {
+                loadServerConfig: () => Effect.succeedNone,
+              } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            ),
+          );
+          const atoms = createServerEnvironmentAtoms(runtime, {
+            initialConfigValueAtom: () => Atom.make(CONFIG),
+          });
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+          const overview = atoms.botRouterOverview({
+            environmentId: TARGET.environmentId,
+            input: {},
+          });
+          const unmount = registry.mount(overview);
+          yield* AtomRegistry.getResult(registry, overview, { suspendOnWaiting: true });
+          expect(overviewCalls).toBe(1);
+
+          yield* Effect.yieldNow;
+          yield* Queue.offer(refreshes, 1);
+          yield* Deferred.await(secondRead);
+          yield* AtomRegistry.getResult(registry, overview, { suspendOnWaiting: true });
+          expect(overviewCalls).toBe(2);
+
+          unmount();
+        }),
+      ),
+  );
+});
+
 describe("MCP gateway and icon query inputs", () => {
   it.effect(
     "preserves mcpGatewayServers and mcpServerIcons triggers alongside the shared lifecycle stream",

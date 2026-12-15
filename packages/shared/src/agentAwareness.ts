@@ -1,4 +1,5 @@
 import {
+  isBotLaneThreadId,
   isListedThreadLineage,
   type EnvironmentId,
   isProviderNativeSubagentThread,
@@ -134,7 +135,7 @@ export function projectThreadAwarenessV2(
   input: ProjectThreadAwarenessV2Input,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  if (!isListedThreadLineage(thread.lineage)) return null;
+  if (!isListedThreadLineage(thread.lineage) || isBotLaneThreadId(thread.id)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
   const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
   if (phase === null) {

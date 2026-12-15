@@ -9,6 +9,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  isBotLaneThreadId,
   isMeituanServiceEnabled,
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
@@ -299,6 +300,7 @@ export function startThreadNotifications(
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
       if (
+        isBotLaneThreadId(rawThread.id) ||
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,

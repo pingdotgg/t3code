@@ -1,5 +1,6 @@
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  isBotLaneThreadId,
   isListedThreadLineage,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
@@ -939,13 +940,18 @@ export const make = Effect.gen(function* () {
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
-    if (threadShell !== null && !isListedThreadLineage(threadShell.lineage)) {
+    if (
+      threadShell !== null &&
+      (!isListedThreadLineage(threadShell.lineage) || isBotLaneThreadId(threadId))
+    ) {
       boundedAdd(unlistedThreadIds, threadId, UNLISTED_THREAD_ID_LIMIT);
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       if (!hasLivePublishedState(publishedStateByThread, threadId)) return false;
     } else if (
       threadShell === null &&
-      (unlistedThreadIds.has(threadId) || threadId.startsWith(DELEGATED_THREAD_ID_PREFIX)) &&
+      (unlistedThreadIds.has(threadId) ||
+        isBotLaneThreadId(threadId) ||
+        threadId.startsWith(DELEGATED_THREAD_ID_PREFIX)) &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
       // A removed subagent leaves no relay row either, so its tombstone would only redeliver aggregates.

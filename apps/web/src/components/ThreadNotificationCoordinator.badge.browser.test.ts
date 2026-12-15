@@ -390,6 +390,71 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
+it.each([
+  { label: "desktop notifications", mode: "notifications", inApp: false, focused: false },
+  { label: "in-app toasts", mode: "notifications-and-sound", inApp: true, focused: true },
+] as const)(
+  "ignores bot supervision lane completions but still announces normal threads ($label)",
+  async ({ mode, inApp, focused: appFocused }) => {
+    await using app = setup();
+    using _timers = fakeTimers();
+    state.mode = mode;
+    state.inApp = inApp;
+    focused = appFocused;
+    app.start();
+
+    state.shells.set(
+      "one",
+      shell({
+        id: "bot:lane:thread-1",
+        latestTurn: { turnId: "lane-run", state: "running", completedAt: null },
+      }),
+    );
+    state.shells.set(
+      "one",
+      shell({
+        id: "bot:lane:thread-1",
+        latestTurn: {
+          turnId: "lane-run",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:01.000Z",
+        },
+      }),
+    );
+    expect(TestNotification.sent).toEqual([]);
+    expect(state.toast).not.toHaveBeenCalled();
+    expect(state.sound).not.toHaveBeenCalled();
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+
+    state.shells.set(
+      "one",
+      shell({
+        id: "thread-1",
+        latestTurn: { turnId: "run-1", state: "running", completedAt: null },
+      }),
+    );
+    state.shells.set(
+      "one",
+      shell({
+        id: "thread-1",
+        latestTurn: {
+          turnId: "run-1",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:02.000Z",
+        },
+      }),
+    );
+    if (inApp) {
+      expect(state.toast).toHaveBeenCalledTimes(1);
+      expect(TestNotification.sent).toEqual([]);
+    } else {
+      expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+      expect(state.badge).toHaveBeenLastCalledWith(1);
+    }
+    expect(state.sound).toHaveBeenCalledTimes(inApp ? 1 : 0);
+  },
+);
+
 it("closes a completion notification once the thread is read on another client", async () => {
   await using app = setup();
   app.start();

@@ -880,7 +880,9 @@ const make = Effect.gen(function* () {
         .resolveInboxItems({
           targetThreadId,
           kinds: ["lane_attention"],
-          dedupeKeyPrefixes: [`${String(targetThreadId)}\0lane_dispatch_failed\0`],
+          dedupeKeyPrefixes: [
+            BotSupervisionLaneService.botLaneDispatchFailedDedupeKey(targetThreadId),
+          ],
         })
         .pipe(Effect.ignore);
       if (completedRun !== undefined) {
@@ -898,7 +900,7 @@ const make = Effect.gen(function* () {
         targetTitle: latest.thread.title,
         summary: `Supervision lane unavailable for "${latest.thread.title}"`,
         detail: "The lane dispatch failed; events were forwarded to the global Bot router.",
-        dedupeKey: `${String(targetThreadId)}\0lane_dispatch_failed\0${latest.event.id}`,
+        dedupeKey: BotSupervisionLaneService.botLaneDispatchFailedDedupeKey(targetThreadId),
       })
       .pipe(Effect.ignore);
     if (
