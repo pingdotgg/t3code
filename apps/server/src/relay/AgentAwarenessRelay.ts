@@ -208,9 +208,22 @@ function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): bo
   return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
-// The same wait reads the same apart from the project title, which a rename changes.
-function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
-  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, waitRequestId);
+// Waiting and finished cards alert on a fresh time, so a rename must keep the published one.
+function keepsPublishedTime(phase: RelayAgentActivityState["phase"] | undefined): boolean {
+  return isWaitingPhase(phase) || phase === "completed" || phase === "failed";
+}
+
+// The same wait or result reads the same apart from the titles, which a rename changes.
+function publishedTimeIdentity(
+  state: RelayAgentActivityState,
+  waitRequestId: string | null,
+  latestRunId: AgentAwarenessThread["latestRunId"] | undefined,
+): string {
+  return agentAwarenessPublishIdentity(
+    { ...state, projectTitle: "", threadTitle: "" },
+    waitRequestId,
+    latestRunId,
+  );
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -469,11 +482,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
-  // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
-  // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
-  const publishedWaitByThread = new Map<
+  // A project rename emits no thread event, so the sweep re-reads waiting threads. A rename moves
+  // the thread's time without a new wait or result, so it keeps the published time and no alert fires.
+  const publishedTimeByThread = new Map<
     ThreadId,
-    { readonly identity: string; readonly updatedAt: string }
+    {
+      readonly identity: string;
+      readonly updatedAt: string;
+      readonly phase: RelayAgentActivityState["phase"];
+    }
   >();
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
@@ -601,7 +618,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
-    publishedWaitByThread.clear();
+    publishedTimeByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
@@ -797,7 +814,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
         heldCompletions.delete(threadId);
-        publishedWaitByThread.delete(threadId);
+        publishedTimeByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(
@@ -828,16 +845,21 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
     const childWait = snapshot.subagentWait;
     const childAlert = childWait?.child.alert;
-    const publishedWait = publishedWaitByThread.get(threadId);
+    const publishedTime = publishedTimeByThread.get(threadId);
     const projectedState =
       snapshot.state !== null &&
       childAlert !== undefined &&
       childAlert.requestId === childWait?.requestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state !== null &&
-            publishedWait !== undefined &&
-            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
-          ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
+            publishedTime !== undefined &&
+            publishedTime.identity ===
+              publishedTimeIdentity(
+                snapshot.state,
+                snapshot.waitRequestId,
+                threadShell?.latestRunId,
+              )
+          ? { ...snapshot.state, updatedAt: publishedTime.updatedAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
     const state =
@@ -859,13 +881,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
     }
-    if (state !== null && isWaitingPhase(state.phase)) {
-      publishedWaitByThread.set(threadId, {
-        identity: waitIdentity(state, snapshot.waitRequestId),
+    if (state !== null && keepsPublishedTime(state.phase)) {
+      publishedTimeByThread.set(threadId, {
+        identity: publishedTimeIdentity(state, snapshot.waitRequestId, threadShell?.latestRunId),
         updatedAt: state.updatedAt,
+        phase: state.phase,
       });
     } else {
-      publishedWaitByThread.delete(threadId);
+      publishedTimeByThread.delete(threadId);
     }
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
@@ -1159,7 +1182,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
                 const threadIds = [...heartbeatDueByWorkingThread.keys()];
                 for (const threadId of threadIds) heartbeatDueByWorkingThread.set(threadId, true);
                 return Effect.forEach(
-                  [...threadIds, ...publishedWaitByThread.keys()],
+                  [
+                    ...threadIds,
+                    ...[...publishedTimeByThread]
+                      .filter(([, published]) => isWaitingPhase(published.phase))
+                      .map(([threadId]) => threadId),
+                  ],
                   enqueueThreadPublish,
                   {
                     discard: true,

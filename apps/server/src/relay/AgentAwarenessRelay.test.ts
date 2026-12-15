@@ -736,6 +736,20 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications.length, before + 1);
         assert.equal(publications[before]?.state?.projectTitle, "Renamed project");
         assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : {
+                ...thread,
+                title: "Renamed thread",
+                updatedAt: DateTime.makeUnsafe("2026-09-04T12:30:00.000Z"),
+              },
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, before + 2);
+        assert.equal(publications[before + 1]?.state?.threadTitle, "Renamed thread");
+        assert.equal(publications[before + 1]?.state?.updatedAt, publications[0]?.state?.updatedAt);
       }),
   );
 
