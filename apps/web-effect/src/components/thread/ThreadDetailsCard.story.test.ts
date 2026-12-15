@@ -1,4 +1,4 @@
-import { GitRefName, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
+import { GitCommandError, GitRefName, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,7 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { ThreadApi } from "../../services/ThreadApi.ts";
 import * as ThreadApiMemory from "../../services/ThreadApi.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
-import { RunGitAction } from "./gitRun.ts";
+import { gitFailureMessage, RunGitAction } from "./gitRun.ts";
 import {
   LoadBranchChanges,
   SwitchThreadRef,
@@ -219,4 +219,15 @@ describe("SwitchThreadRef", () => {
       ]);
     }),
   );
+});
+
+it("a Git failure toast shows the reason, not the internal operation and folder, as apps/web (#56148)", () => {
+  const error = new GitCommandError({
+    operation: "GitCore.pull",
+    command: "git pull",
+    cwd: "/repo",
+    detail: "Your local changes would be overwritten by merge.",
+  });
+  assert.strictEqual(gitFailureMessage(error), "Your local changes would be overwritten by merge.");
+  assert.strictEqual(gitFailureMessage(new Error("offline")), "offline");
 });

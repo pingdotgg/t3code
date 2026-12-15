@@ -20,6 +20,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { nextId } from "../../lib/clientIds.ts";
+import { gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { failureReason } from "../../lib/failureReason.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -338,7 +339,12 @@ export class RunGitAction extends Command.Service<RunGitAction>()("t3/thread/Run
           }),
         ).pipe(
           Stream.catch((cause) =>
-            Stream.succeed(GitRunMessage.FailedGitAction({ pull, message: failureReason(cause) })),
+            Stream.succeed(
+              GitRunMessage.FailedGitAction({
+                pull,
+                message: gitFailureMessage(cause),
+              }),
+            ),
           ),
         );
       };
@@ -371,6 +377,10 @@ export const quickRun = (action: GitRun["action"]): GitRun => ({
   expectedBranch: null,
   filePaths: null,
 });
+
+/** A toast clamps to a few lines: a Git failure shows its detail and reason, not its folder. */
+export const gitFailureMessage = (cause: unknown) =>
+  gitCommandErrorDetail(cause) ?? failureReason(cause);
 
 export const gitFailureToast = (
   m: M,
