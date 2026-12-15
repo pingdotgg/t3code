@@ -1141,9 +1141,13 @@ export function escapeFileLinkDollars(
     if (image) return;
     const label = text.slice(start + 1, from - 1);
     if (!label.includes("$") || label.includes("`")) return;
-    if (!isMarkdownFileLinkLabel(label, href)) {
+    // Composer labels escape `_`, `*`, `&` and brackets in file names.
+    const shown = decodeString(label);
+    const matches = (path: string) =>
+      isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
+    if (!matches(href)) {
       const decoded = decodeString(href);
-      if (decoded === href || !isMarkdownFileLinkLabel(label, decoded)) return;
+      if (decoded === href || !matches(decoded)) return;
     }
     // A literal link inside math or raw HTML has no math delimiter of its own.
     delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
