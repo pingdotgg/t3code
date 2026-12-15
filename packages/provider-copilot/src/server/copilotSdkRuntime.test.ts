@@ -425,55 +425,60 @@ it.effect("starts the client once across concurrent and subsequent session calls
   }).pipe(Effect.scoped),
 );
 
-it.effect("keeps Assisted review on resume, rejects prototype modes, and clears on close", () =>
-  Effect.gen(function* () {
-    const fakes = makeFakes();
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-    yield* runtime.start();
-    yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
-    yield* runtime.setConfigOption("permission_mode", "assisted");
+it.effect(
+  "keeps Assisted review and drops Plan on resume, rejects prototype modes, and clears on close",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      yield* runtime.start();
+      yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
+      yield* runtime.setConfigOption("permission_mode", "assisted");
 
-    const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
-    assert.include(invalidMode.message, "mode toString");
+      const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
+      assert.include(invalidMode.message, "mode toString");
 
-    fakes.setMode("plan");
-    const loaded = yield* runtime.loadSession("session-2");
+      fakes.setMode("plan");
+      const loaded = yield* runtime.loadSession("session-2");
 
-    assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}plan`);
-    assert.strictEqual(fakes.sessionConfig().permissions?.mode, "assisted");
-    fakes.lockPermissions("allow-all");
-    const unsafe = yield* runtime
-      .prompt({ prompt: [{ type: "text", text: "do not send" }] })
-      .pipe(Effect.flip);
-    assert.include(unsafe.message, "could not restore");
-    assert.notInclude(fakes.calls, "send:do not send");
+      assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}agent`);
+      fakes.setMode("autopilot");
+      const autopilot = yield* runtime.loadSession("session-2");
+      assert.strictEqual(autopilot.sessionSetupResult.modes?.currentModeId, `${MODE_URL}autopilot`);
+      assert.strictEqual(fakes.sessionConfig().permissions?.mode, "assisted");
+      fakes.lockPermissions("allow-all");
+      const unsafe = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "do not send" }] })
+        .pipe(Effect.flip);
+      assert.include(unsafe.message, "could not restore");
+      assert.notInclude(fakes.calls, "send:do not send");
 
-    fakes.lockPermissions("manual");
-    const fallback = yield* runtime.setConfigOption("permission_mode", "assisted");
-    assert.strictEqual(
-      fallback.configOptions.find((option) => option.id === "permission_mode")?.currentValue,
-      "assisted",
-    );
-    // Refused Assisted must not gain Manual's read-only shortcut: the request still asks.
-    const decision = yield* Effect.promise(async () =>
-      fakes.sessionConfig().permissions!.onRequest!(
-        { kind: "shell", toolCallId: "t1", readOnly: true } as PermissionRequest,
-        { sessionId: "session-2" },
-      ),
-    );
-    assert.deepEqual(decision, { kind: "reject" });
-    yield* runtime.setConfigOption("permission_mode", "manual");
-    assert.notInclude(fakes.calls, "reset-approvals");
-    yield* runtime.loadSession("session-3");
-    assert.include(fakes.calls, "reset-approvals");
-    assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
+      fakes.lockPermissions("manual");
+      const fallback = yield* runtime.setConfigOption("permission_mode", "assisted");
+      assert.strictEqual(
+        fallback.configOptions.find((option) => option.id === "permission_mode")?.currentValue,
+        "assisted",
+      );
+      // Refused Assisted must not gain Manual's read-only shortcut: the request still asks.
+      const decision = yield* Effect.promise(async () =>
+        fakes.sessionConfig().permissions!.onRequest!(
+          { kind: "shell", toolCallId: "t1", readOnly: true } as PermissionRequest,
+          { sessionId: "session-2" },
+        ),
+      );
+      assert.deepEqual(decision, { kind: "reject" });
+      yield* runtime.setConfigOption("permission_mode", "manual");
+      assert.notInclude(fakes.calls, "reset-approvals");
+      yield* runtime.loadSession("session-3");
+      assert.include(fakes.calls, "reset-approvals");
+      assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
 
-    yield* runtime.closeSession();
-    const afterClose = yield* runtime
-      .prompt({ prompt: [{ type: "text", text: "after close" }] })
-      .pipe(Effect.flip);
-    assert.include(afterClose.message, "has not started");
-  }).pipe(Effect.scoped),
+      yield* runtime.closeSession();
+      const afterClose = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "after close" }] })
+        .pipe(Effect.flip);
+      assert.include(afterClose.message, "has not started");
+    }).pipe(Effect.scoped),
 );
 
 it.effect("prefers httpMcpServers when non-empty and preserves user stdio servers", () =>

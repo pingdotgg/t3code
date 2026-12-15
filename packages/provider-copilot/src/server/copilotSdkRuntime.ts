@@ -728,13 +728,20 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       off();
       options.onCommands?.(next.sessionId, []);
     };
-    yield* ensurePermissionMode(next);
-    const currentMode =
+    let currentMode =
       next.currentMode === undefined
         ? undefined
-        : yield* boundedRpc("session/mode", () => next.currentMode!()).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
+        : yield* boundedRpc("session/mode", () => next.currentMode!());
+    // Copilot restores Plan with the session. T3 Code applies Plan itself while the thread is in it,
+    // so a restored one would outlast the user leaving Plan mode.
+    if (currentMode === "plan") {
+      yield* boundedRpc("session/mode", () => next.setMode("interactive"));
+      currentMode = yield* boundedRpc("session/mode", () => next.currentMode!());
+      if (currentMode === "plan") {
+        return yield* requestError("session/mode", "Copilot could not leave its saved Plan mode.");
+      }
+    }
+    yield* ensurePermissionMode(next);
     modeId = currentMode !== undefined ? ACP_MODE_BY_SDK_MODE[currentMode] : DEFAULT_ACP_MODE_ID;
     updateModel(yield* boundedRpc("session/model", () => next.currentModel()), models[0]?.id ?? "");
     yield* publishConfig;

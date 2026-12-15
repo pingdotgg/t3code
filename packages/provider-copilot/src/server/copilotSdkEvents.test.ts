@@ -146,16 +146,21 @@ it("closes the text segment only when the main agent finishes a message", () => 
 });
 
 it("surfaces a finished plan as a proposal", () => {
-  const [update] = makeCopilotSdkEventTranslator()(
-    event("exit_plan_mode.requested", {
-      requestId: "r1",
-      summary: "Add a file",
-      planContent: "# Plan",
-      actions: [],
-      recommendedAction: "interactive",
-    }),
-  );
-  assert.strictEqual(copilotSdkProposedPlan({ sessionId: "s", update: update! }), "# Plan");
+  const proposal = (summary: string, planContent: string) => {
+    const [update] = makeCopilotSdkEventTranslator()(
+      event("exit_plan_mode.requested", {
+        requestId: "r1",
+        summary,
+        planContent,
+        actions: [],
+        recommendedAction: "interactive",
+      }),
+    );
+    return copilotSdkProposedPlan({ sessionId: "s", update: update! });
+  };
+  assert.strictEqual(proposal("Add a file", "# Plan"), "# Plan");
+  assert.strictEqual(proposal("Add a file", " "), "Add a file");
+  assert.isUndefined(proposal("", ""));
   const [ordinaryTool] = makeCopilotSdkEventTranslator()(
     event("tool.execution_start", {
       toolCallId: "t1",

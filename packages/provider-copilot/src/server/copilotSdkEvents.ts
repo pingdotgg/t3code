@@ -457,9 +457,17 @@ export function copilotSdkProposedPlan(
   notification: AcpSchema.SessionNotification,
 ): string | undefined {
   const { update } = notification;
-  return update.sessionUpdate === "tool_call" && update.toolCallId.startsWith(PLAN_TOOL_CALL_PREFIX)
-    ? stringField(unknownRecord(update.rawInput), "planContent")
-    : undefined;
+  if (
+    update.sessionUpdate !== "tool_call" ||
+    !update.toolCallId.startsWith(PLAN_TOOL_CALL_PREFIX)
+  ) {
+    return undefined;
+  }
+  const input = unknownRecord(update.rawInput);
+  // Copilot can finish planning without writing a plan file.
+  return (
+    stringField(input, "planContent")?.trim() || stringField(input, "summary")?.trim() || undefined
+  );
 }
 
 /** The UI document a finished MCP tool returned, shaped for T3's app snapshot. */
