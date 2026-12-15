@@ -29,6 +29,7 @@ export interface VcsProcessInput {
   readonly operation: string;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly shell?: ProcessRunner.ProcessRunInput["shell"];
   readonly cwd: string;
   readonly spawnCwd?: string;
   readonly stdin?: string;
@@ -77,11 +78,23 @@ export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Backgrou
   defaultValue: () => false,
 });
 
+/** Set by background discovery so its Git commands run in their own small lane, not the user's. */
+export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
+  defaultValue: () => false,
+});
+
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
+
+export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+] as const;
 
 // Caller operations are diagnostic strings; only known labels may become metric attributes.
 const gitMetricOperations = new Set([
@@ -235,6 +248,8 @@ export const make = Effect.gen(function* () {
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  // Providers also run git directly, outside the Git driver's two background slots.
+  const backgroundGitProcesses = yield* Semaphore.make(2);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
@@ -254,6 +269,7 @@ export const make = Effect.gen(function* () {
       .run({
         command: input.command,
         args: input.args,
+        ...(input.shell !== undefined ? { shell: input.shell } : {}),
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
@@ -432,6 +448,8 @@ export const make = Effect.gen(function* () {
           ? runUnbounded(input)
           : nonGitProcesses.withPermits(1)(bounded);
     const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
+    if (input.command === "git" && (yield* BackgroundGitWork))
+      return yield* backgroundGitProcesses.withPermit(keyed);
     // Taken first, so a background call still waiting holds no keyed permit another call needs.
     return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
   });

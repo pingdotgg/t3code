@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest } from "effect/http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - az's own config path layout, joined for the host platform.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- az's own config path layout, joined for the host platform.
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";

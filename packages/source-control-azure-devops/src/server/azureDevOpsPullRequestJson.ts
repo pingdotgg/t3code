@@ -193,7 +193,7 @@ export interface AzureDevOpsPullRequest {
 }
 
 /** Logins must match the email from `az account show`. */
-function toActor(raw: Schema.Schema.Type<typeof RawIdentitySchema> | null | undefined) {
+function toActor(raw: typeof RawIdentitySchema.Type | null | undefined) {
   const login = trimmed(raw?.uniqueName) ?? trimmed(raw?.displayName);
   return login === null
     ? null
@@ -201,7 +201,7 @@ function toActor(raw: Schema.Schema.Type<typeof RawIdentitySchema> | null | unde
 }
 
 function toLabels(
-  raw: ReadonlyArray<Schema.Schema.Type<typeof RawLabelSchema>> | null | undefined,
+  raw: ReadonlyArray<typeof RawLabelSchema.Type> | null | undefined,
 ): ReadonlyArray<PullRequestLabel> {
   return (raw ?? []).flatMap((label) => {
     const name = trimmed(label.name);
@@ -209,7 +209,7 @@ function toLabels(
   });
 }
 
-function toState(raw: Schema.Schema.Type<typeof RawPullRequestSchema>): PullRequestState {
+function toState(raw: typeof RawPullRequestSchema.Type): PullRequestState {
   switch (raw.status?.trim().toLowerCase()) {
     case "completed":
       return "merged";
@@ -233,9 +233,7 @@ function toMergeability(value: string | null | undefined): PullRequestMergeabili
   }
 }
 
-function toLocation(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
-): AzureDevOpsRepositoryLocation | null {
+function toLocation(raw: typeof RawPullRequestSchema.Type): AzureDevOpsRepositoryLocation | null {
   const project = trimmed(raw.repository?.project?.name);
   const repository = trimmed(raw.repository?.name);
   if (project === null || repository === null) return null;
@@ -272,7 +270,7 @@ function repositoryApiUrl(value: string | null): string | null {
 }
 
 function toAutoMergeMethod(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
+  raw: typeof RawPullRequestSchema.Type,
 ): PullRequestMergeMethod | undefined {
   if (raw.autoCompleteSetBy == null) return undefined;
   switch (raw.completionOptions?.mergeStrategy?.trim().toLowerCase()) {
@@ -288,9 +286,7 @@ function toAutoMergeMethod(
   }
 }
 
-function toPullRequest(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
-): AzureDevOpsPullRequest | null {
+function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRequest | null {
   const autoMergeMethod = toAutoMergeMethod(raw);
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
@@ -460,7 +456,7 @@ export function decodeThreadsJson(
   );
 }
 
-type RawPolicyEvaluation = Schema.Schema.Type<typeof RawPolicyEvaluationSchema>;
+type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";

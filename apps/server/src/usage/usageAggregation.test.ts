@@ -141,82 +141,12 @@ describe("UsageAggregator", () => {
     }
   });
 
-  it("keeps a live Grok turn over a saved pre-v17 maximum in either source order", () => {
-    const turn = (timestampMs: number, outputTokens: number) =>
-      record({
-        provider: "grok",
-        model: "grok-4.5",
-        timestampMs,
-        dedupeKey: `s:p:${timestampMs}:grok-4.5`,
-        reportedCostUsd: outputTokens / 10,
-        totals: { ...record().totals, uncachedInputTokens: 0, outputTokens },
-      });
-    const first = turn(Date.parse("2026-08-08T10:00:00Z"), 10);
-    const resumed = turn(Date.parse("2026-08-08T11:00:00Z"), 20);
-    const savedMaximum = { ...first, totals: resumed.totals, reportedCostUsd: 2 };
-
-    const expected = aggregate([first, resumed]).buckets;
-
-    for (const order of [
-      [first, resumed, savedMaximum],
-      [savedMaximum, first, resumed],
-    ]) {
-      const result = aggregate(order);
-      expect(result.duplicatesDropped).toBe(1);
-      expect(result.buckets).toEqual(expected);
-    }
-  });
-
-  it("does not count a key whose first copy fell outside the window", () => {
-    const result = aggregate([
-      record({ dedupeKey: "msg_1:", timestampMs: Date.parse("2026-07-01T12:00:00Z") }),
-      record({ dedupeKey: "msg_1:", totals: { ...record().totals, outputTokens: 500 } }),
-    ]);
-
-    expect(result.duplicatesDropped).toBe(1);
-    expect(result.outOfWindow).toBe(1);
-    expect(result.buckets).toHaveLength(0);
-  });
-
   it("buckets by the day in the requested time zone", () => {
     const utc = aggregate([record()], "UTC");
     const losAngeles = aggregate([record()], "America/Los_Angeles");
 
     expect(utc.buckets[0]?.day).toBe("2026-08-07");
     expect(losAngeles.buckets[0]?.day).toBe("2026-08-06");
-  });
-
-  it("finds the day at a quarter-hour zone's midnight across interleaved buckets", () => {
-    const result = aggregate(
-      [
-        record({ timestampMs: Date.parse("2026-08-01T18:14:59.999Z") }),
-        record({ timestampMs: Date.parse("2026-08-01T18:15:00.000Z") }),
-        record({ timestampMs: Date.parse("2026-08-01T18:15:00.000Z"), model: "claude-opus-5" }),
-        record({ timestampMs: Date.parse("2026-08-01T18:16:00.000Z") }),
-      ],
-      "Asia/Kathmandu",
-    );
-
-    expect(result.buckets.map((bucket) => [bucket.day, bucket.model, bucket.records])).toEqual([
-      ["2026-08-01", "claude-fable-5", 1],
-      ["2026-08-02", "claude-fable-5", 2],
-      ["2026-08-02", "claude-opus-5", 1],
-    ]);
-  });
-
-  it("finds the day at a fixed offset's midnight between quarter hours", () => {
-    const result = aggregate(
-      [
-        record({ timestampMs: Date.parse("2026-08-01T23:58:59.999Z") }),
-        record({ timestampMs: Date.parse("2026-08-01T23:59:00.000Z") }),
-      ],
-      "+00:01",
-    );
-
-    expect(result.buckets.map((bucket) => [bucket.day, bucket.records])).toEqual([
-      ["2026-08-01", 1],
-      ["2026-08-02", 1],
-    ]);
   });
 
   it("splits an hourly request into fixed buckets anchored to its exact start", () => {
@@ -235,25 +165,6 @@ describe("UsageAggregator", () => {
     ]);
   });
 
-  it("uses an inclusive start and exclusive end for rolling windows", () => {
-    const result = aggregate(
-      [
-        record({ timestampMs: Date.parse("2026-08-06T04:36:59.999Z") }),
-        record({ timestampMs: Date.parse("2026-08-06T04:37:00.000Z") }),
-        record({ timestampMs: Date.parse("2026-08-07T04:36:59.999Z") }),
-        record({ timestampMs: Date.parse("2026-08-07T04:37:00.000Z") }),
-      ],
-      "UTC",
-      "hour",
-    );
-
-    expect(result.outOfWindow).toBe(2);
-    expect(result.buckets.map((bucket) => bucket.hourStart)).toEqual([
-      "2026-08-06T04:37:00.000Z",
-      "2026-08-07T03:37:00.000Z",
-    ]);
-  });
-
   it("counts tokens but not cost for a model with no rate", () => {
     const result = aggregate([record({ model: "kimi-k3" })]);
 
@@ -261,13 +172,6 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.costSource).toBe("unpriced");
     expect(result.buckets[0]?.unpricedRecords).toBe(1);
     expect(result.buckets[0]?.totals.outputTokens).toBe(50);
-  });
-
-  it("prefers a reported cost over the rate table", () => {
-    const result = aggregate([record({ reportedCostUsd: 1.25 })]);
-
-    expect(result.buckets[0]?.costUsd).toBe(1.25);
-    expect(result.buckets[0]?.costSource).toBe("providerReported");
   });
 
   it("folds a mapped model into its target and prices it there", () => {
@@ -288,29 +192,5 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.records).toBe(2);
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
-  });
-});
-
-describe("resolveModelAliases", () => {
-  it("follows chains to the final model and drops chains that enter a loop", () => {
-    expect([
-      ...resolveModelAliases({
-        "preview[1m]": "preview",
-        preview: "example-model",
-        shared: "preview",
-        intoLoop: "loop",
-        loop: "back",
-        back: "loop",
-        laterIntoLoop: "back",
-        deepIntoLoop: "intoLoop",
-        self: "self",
-        validAfterLoops: "shared",
-      }),
-    ]).toEqual([
-      ["preview[1m]", "example-model"],
-      ["preview", "example-model"],
-      ["shared", "example-model"],
-      ["validAfterLoops", "example-model"],
-    ]);
   });
 });

@@ -3,11 +3,37 @@ import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
 type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
-type OverrideKind = keyof ThreadToolOverrides;
 
 export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: string): boolean {
   const lowered = name.toLowerCase();
   return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
+}
+
+/** Whether T3 itself gives agents a server named `name`, on the environment or in any project. */
+export function isT3McpServer(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  name: string,
+): boolean {
+  return (
+    Object.hasOwn(settings.mcpServers, name) ||
+    Object.values(settings.projectSettingsOverrides).some(
+      (project) => project?.mcpServers?.[name]?.transport !== undefined,
+    )
+  );
+}
+
+/**
+ * Whether T3's agent sessions skip the agent's own server `name`. A server T3 gives agents has its
+ * own switch in `mcpServers`, so the list never reaches it.
+ */
+export function isAgentMcpServerOff(
+  settings: Pick<
+    ServerSettings,
+    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+  >,
+  name: string,
+): boolean {
+  return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
 }
 
 function switchesEqual(
@@ -54,26 +80,4 @@ export function applyThreadToolOverrides<Tools extends EffectiveTools>(
     Object.fromEntries(Object.entries(skills).map(([name, on]) => [name, !on])),
   );
   return { ...effective, mcpServers, disabledSkills };
-}
-
-/**
- * A thread's overrides with one switch set. A switch that matches what
- * settings give is dropped, so the thread follows settings again.
- */
-export function withThreadToolOverride(
-  overrides: ThreadToolOverrides | undefined,
-  kind: OverrideKind,
-  name: string,
-  on: boolean,
-  settingsEnabled: boolean,
-): ThreadToolOverrides {
-  // Skill names match ignoring case, so a reset clears every spelling of one.
-  const same = (key: string) =>
-    kind === "skills" ? key.toLowerCase() === name.toLowerCase() : key === name;
-  const rest = Object.fromEntries(
-    Object.entries(overrides?.[kind] ?? {}).filter(([key]) => !same(key)),
-  );
-  const switches = on === settingsEnabled ? rest : { ...rest, [name]: on };
-  const { [kind]: _kind, ...others } = overrides ?? {};
-  return Object.keys(switches).length === 0 ? others : { ...others, [kind]: switches };
 }
