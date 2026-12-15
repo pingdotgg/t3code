@@ -1,9 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import {
   ThreadId,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
@@ -22,20 +23,33 @@ it.effect.each([false, true])(
   (conflict) => {
     const reconciled = Deferred.makeUnsafe<void>();
     const commands: OrchestrationV2ServerCommand[] = [];
-    const thread = (id: string, branch: string, worktreePath: string | null) =>
-      ({ id: ThreadId.make(id), branch, worktreePath }) as OrchestrationV2ThreadShell;
-    const snapshot = {
-      schemaVersion: 2,
-      snapshotSequence: 0,
-      threads: [
-        thread("generated", "t3/unify-converter-branches", "/worktree"),
-        thread("shared", "t3/bfc349ae", "/link/worktree"),
-        thread("current", "union", "/worktree"),
-        thread("root", "main", null),
-        thread("other", "feature", "/other"),
-      ],
-      archivedThreads: [thread("archived", "t3/bfc349ae", "/worktree")],
-    };
+    let linkResolutions = 0;
+    const baseTime = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const thread = (
+      id: string,
+      branch: string,
+      worktreePath: string | null,
+      options?: { readonly archivedAt?: DateTime.Utc | null; readonly updatedAt?: DateTime.Utc },
+    ) =>
+      ({
+        id: ThreadId.make(id),
+        branch,
+        worktreePath,
+        deletedAt: null,
+        archivedAt: options?.archivedAt ?? null,
+        updatedAt: options?.updatedAt ?? baseTime,
+      }) as OrchestrationV2AppThread;
+    const threads = [
+      thread("generated", "t3/unify-converter-branches", "/worktree", {
+        updatedAt: DateTime.add(baseTime, { minutes: 1 }),
+      }),
+      thread("shared", "t3/bfc349ae", "/link/worktree"),
+      thread("current", "union", "/worktree"),
+      thread("root", "main", null),
+      thread("other", "feature", "/other"),
+      thread("archived", "t3/bfc349ae", "/worktree", { archivedAt: baseTime }),
+    ];
+    const threadsById = new Map(threads.map((entry) => [entry.id, entry]));
     return Effect.gen(function* () {
       yield* Layer.build(WorktreeBranchSync.layer);
       yield* Deferred.await(reconciled);
@@ -51,8 +65,8 @@ it.effect.each([false, true])(
           ];
         }),
         [
-          ["generated", "union", "t3/unify-converter-branches", "/worktree"],
           ["shared", "union", "t3/bfc349ae", "/link/worktree"],
+          ["generated", "union", "t3/unify-converter-branches", "/worktree"],
           ["archived", "union", "t3/bfc349ae", "/worktree"],
         ],
       );
@@ -60,17 +74,26 @@ it.effect.each([false, true])(
       Effect.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
-            realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
+            // The link is retargeted to /worktree after the first event resolves it.
+            realPath: (path) =>
+              Effect.succeed(
+                path === "/link/worktree"
+                  ? linkResolutions++ === 0
+                    ? "/elsewhere"
+                    : "/worktree"
+                  : path,
+              ),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThreadWorktreePaths: () =>
               Effect.succeed(
-                [...snapshot.threads, ...snapshot.archivedThreads].flatMap((thread) =>
-                  thread.worktreePath === null
+                threads.flatMap((entry) =>
+                  entry.worktreePath === null
                     ? []
-                    : [{ threadId: thread.id, worktreePath: thread.worktreePath }],
+                    : [{ threadId: entry.id, worktreePath: entry.worktreePath }],
                 ),
               ),
+            findThread: (threadId) => Effect.succeed(threadsById.get(threadId) ?? null),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             streamBranchChanges: Stream.fromIterable([null, "t3/bfc349ae", "union"]).pipe(
@@ -85,7 +108,6 @@ it.effect.each([false, true])(
             currentBranch: () => Effect.succeed("union"),
           }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
-            getShellSnapshot: () => Effect.succeed(snapshot),
             dispatch: (command) =>
               Effect.gen(function* () {
                 commands.push(command);
