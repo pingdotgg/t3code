@@ -1,5 +1,4 @@
 import * as NodeBuffer from "node:buffer";
-import * as NodeCrypto from "node:crypto";
 
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -1432,9 +1431,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       configFiles,
       (file) =>
         fileSystem.readFile(file).pipe(
-          Effect.map(
-            (bytes) => `${file}:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`,
-          ),
+          Effect.map((bytes) => `${file}:${NodeBuffer.Buffer.from(bytes).toString("base64")}`),
           Effect.orElseSucceed(() => `${file}:missing`),
         ),
       { concurrency: "unbounded" },
