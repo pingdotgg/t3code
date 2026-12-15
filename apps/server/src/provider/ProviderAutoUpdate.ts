@@ -21,7 +21,7 @@ const Release = Schema.Struct({
   version: Schema.String,
   firstSeenAt: Schema.Number,
   attempts: Schema.Number,
-  retryAt: Schema.Number,
+  retryAt: Schema.NullOr(Schema.Number),
 });
 const decodeReleases = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Release]))),
@@ -110,14 +110,17 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       seen.set(installation, release);
       yield* save();
     }
-    if (!idle || release.attempts >= 2 || now < release.retryAt || !(yield* isEligible(release)))
+    if (release.attempts >= 2) continue;
+    // A crash or failed completion write leaves no known finish time. Wait a full day from recovery.
+    if (release.retryAt === null) {
+      seen.set(installation, { ...release, retryAt: now + DAY_MS });
+      yield* save();
       continue;
+    }
+    if (!idle || now < release.retryAt || !(yield* isEligible(release))) continue;
     // Reserve the attempt before running the installer so a failed write cannot grant extra retries.
-    seen.set(installation, {
-      ...release,
-      attempts: release.attempts + 1,
-      retryAt: (yield* Clock.currentTimeMillis) + DAY_MS,
-    });
+    const attempt = { ...release, attempts: release.attempts + 1, retryAt: null };
+    seen.set(installation, attempt);
     yield* save();
     const finishedAt = next.updateState?.finishedAt;
     yield* runner
@@ -136,6 +139,9 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
     if (after?.updateState?.finishedAt === finishedAt) {
       seen.set(installation, release);
+      yield* save();
+    } else if (attempt.attempts === 1) {
+      seen.set(installation, { ...attempt, retryAt: (yield* Clock.currentTimeMillis) + DAY_MS });
       yield* save();
     }
   }

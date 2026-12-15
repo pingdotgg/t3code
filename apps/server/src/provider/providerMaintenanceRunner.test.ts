@@ -412,17 +412,25 @@ describe("providerMaintenanceRunner", () => {
       yield* Ref.set(otherServerBusy, false);
       // A failed atomic write must not leave an uncounted install behind.
       const fs = yield* FileSystem.FileSystem;
-      const cannotCommit = FileSystem.FileSystem.of({
-        ...fs,
-        rename: (from, to) => fs.rename(from, to === filePath ? filePath + "/missing" : to),
-      });
-      const failedSave = yield* sweep.pipe(
-        Effect.provideService(FileSystem.FileSystem, cannotCommit),
-        Effect.exit,
-      );
-      assert.isTrue(Exit.isFailure(failedSave));
+      const failWriteAfter = (installs: number) =>
+        FileSystem.FileSystem.of({
+          ...fs,
+          rename: (from, to) =>
+            fs.rename(
+              from,
+              to === filePath && installed.length === installs ? filePath + "/missing" : to,
+            ),
+        });
+      const failedSave = (installs: number) =>
+        sweep.pipe(
+          Effect.provideService(FileSystem.FileSystem, failWriteAfter(installs)),
+          Effect.exit,
+        );
+      assert.isTrue(Exit.isFailure(yield* failedSave(0)));
       assert.deepStrictEqual(installed, []);
-      yield* sweep;
+      // If the completion write fails, restart the cooldown when the next sweep recovers it.
+      assert.isTrue(Exit.isFailure(yield* failedSave(1)));
+      yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
