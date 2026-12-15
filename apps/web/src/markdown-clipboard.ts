@@ -1132,6 +1132,15 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
 const isQuote = (node: Node | null): node is Element =>
   node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
 
+function enclosingQuotes(from: Element | null): Element[] {
+  const quotes: Element[] = [];
+  for (let parent = from; parent; parent = parent.parentElement) {
+    if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
+    if (isQuote(parent)) quotes.push(parent);
+  }
+  return quotes;
+}
+
 function enclosingWrappers(node: Node): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
@@ -1139,27 +1148,15 @@ function enclosingWrappers(node: Node): Element[] {
     return [node, node.parentElement];
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
-  if (isList(node) || isQuote(node)) {
-    const wrappers: Element[] = [node];
-    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-      if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
-      if (isQuote(parent)) wrappers.push(parent);
-    }
-    return wrappers;
-  }
+  if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
     wrappers.push(current);
     if (current.tagName !== "TABLE") continue;
-    // Rows copied from a quoted table keep the quote's `>` markers, as list items do.
-    const start = current.closest(".chat-markdown-table-container")?.parentElement ?? null;
-    for (let parent = start; parent; parent = parent.parentElement) {
-      if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
-      if (isQuote(parent)) wrappers.push(parent);
-    }
-    return wrappers;
+    const container = current.closest(".chat-markdown-table-container") ?? current;
+    return [...wrappers, ...enclosingQuotes(container.parentElement)];
   }
   return [];
 }

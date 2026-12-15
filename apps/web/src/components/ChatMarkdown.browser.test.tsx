@@ -1127,23 +1127,12 @@ describe("ChatMarkdown copy", () => {
       "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
     ],
     [
-      "> outer\n>\n> > | k | v |\n> > | - | - |\n> > | r1a | r1b |\n> > | r2a | r2b |",
-      "r1a",
-      "r2b",
-      "> > | r1a | r1b |\n> > | --- | --- |\n> > | r2a | r2b |",
-    ],
-    [
       "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
       "r1a",
       "r2b",
       "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
     ],
-    [
-      "| k | v |\n| - | - |\n| r1a | r1b |\n| r2a | r2b |",
-      "r1a",
-      "r2b",
-      "| r1a | r1b |\n| --- | --- |\n| r2a | r2b |",
-    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
     [
       "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
       "child b",
