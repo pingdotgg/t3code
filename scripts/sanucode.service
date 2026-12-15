@@ -3,13 +3,14 @@ Description=Sanu Code server
 StartLimitIntervalSec=0
 
 [Service]
-Environment=PATH=%h/.local/share/vite-plus/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.vite-plus/bin:%h/.local/share/vite-plus/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=T3CODE_HOME=%h/.sanucode
 ExecStart=%h/.local/bin/sanucode serve
 Restart=on-failure
 RestartSec=10
 KillMode=mixed
-UMask=0077
+# An agent or terminal that runs out of memory must not take the server down with it.
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
