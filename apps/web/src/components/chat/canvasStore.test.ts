@@ -55,6 +55,8 @@ describe("chat canvas model", () => {
       });
     const closed = resolve(false);
     expect(resolve(true).detailsCardMode).toBe("popover");
+    // An open card the preview pushed into a popover takes no room beside the chat.
+    expect(resolve(true).layout.chat).toEqual(closed.layout.chat);
     expect(closed.detailsCardMode).toBe("popover");
     // A card that has never measured is assumed to fill its column until it does.
     expect(resolve(false, null).detailsCardMode).toBe("popover");

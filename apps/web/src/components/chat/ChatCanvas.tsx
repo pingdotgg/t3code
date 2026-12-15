@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+} from "react";
 import { useStore } from "zustand";
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
@@ -9,7 +16,24 @@ import {
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+
+// Covers the glide's 200 ms transition before checking what still runs.
+const LANE_GLIDE_MIN_MS = 300;
+
+// The canvas's own lane insets and offset, plus the HTML preview lane's width, while they transition.
+function laneTransitions(canvas: HTMLElement) {
+  return canvas.getAnimations({ subtree: true }).filter((animation): animation is CSSTransition => {
+    if (!(animation instanceof CSSTransition) || animation.playState !== "running") return false;
+    const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+    return target === canvas
+      ? animation.transitionProperty.startsWith("--")
+      : target instanceof Element &&
+          target.classList.contains("html-preview-lane") &&
+          animation.transitionProperty === "width";
+  });
+}
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -173,6 +197,64 @@ export function ChatCanvas({
     detailsCardPlacement: model.detailsCardPlacement,
   };
   const { layout } = context;
+  const toggle = useRightPanelStore((state) => state.threadPanelToggle);
+  const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
+  const toggleRevision =
+    threadKey !== null && toggle?.threadKey === threadKey ? toggle.revision : null;
+  // Chat glides only for the user's own toggle of this thread's card; the revision at mount counts as settled.
+  const [settledRevision, setSettledRevision] = useState(toggleRevision);
+  // Opening mounts the card in the same commit, and that frame can run long. The lane waits where
+  // it was until the card has painted, so the glide starts on the next frame with none of it lost.
+  const [cardPaintedRevision, setCardPaintedRevision] = useState(toggleRevision);
+  // The canvas outlives thread switches, so arriving on a thread counts as a mount: a toggle left
+  // mid-glide on it must not replay when the user comes back.
+  const [glideThreadKey, setGlideThreadKey] = useState(threadKey);
+  if (glideThreadKey !== threadKey) {
+    setGlideThreadKey(threadKey);
+    setSettledRevision(toggleRevision);
+    setCardPaintedRevision(toggleRevision);
+  }
+  const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
+  const laneThreadKeyRef = useRef(threadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the browser's lane transitions on a thread switch; one begun on the last thread would carry on past it
+  useLayoutEffect(() => {
+    if (laneThreadKeyRef.current === threadKey) return;
+    laneThreadKeyRef.current = threadKey;
+    const canvas = elementRef.current;
+    if (canvas) for (const transition of laneTransitions(canvas)) transition.cancel();
+  }, [threadKey]);
+  const holdingForCard = gliding && detailsCardInlineOpen && cardPaintedRevision !== toggleRevision;
+  const laneLayout = holdingForCard
+    ? resolveChatCanvasModel({
+        measurements,
+        detailsCardMeasurement,
+        threadRef,
+        preview,
+        detailsCardInlineOpen: false,
+      }).layout
+    : layout;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the lane after the card's first paint; React renders an update made in a frame callback after that frame paints
+  useEffect(() => {
+    if (!holdingForCard) return;
+    const frame = requestAnimationFrame(() => setCardPaintedRevision(toggleRevision));
+    return () => cancelAnimationFrame(frame);
+  }, [holdingForCard, toggleRevision]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the glide window once the lane's transitions end; one a resize retargeted mid-glide must finish first or later targets snap
+  useEffect(() => {
+    if (!gliding) return;
+    let cancelled = false;
+    const settle = () => {
+      if (cancelled) return;
+      const running = elementRef.current ? laneTransitions(elementRef.current) : [];
+      if (running.length === 0) setSettledRevision(toggleRevision);
+      else void Promise.allSettled(running.map((transition) => transition.finished)).then(settle);
+    };
+    const timer = window.setTimeout(settle, LANE_GLIDE_MIN_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [gliding, toggleRevision]);
   const frame = layout.overlapsChat ? layout.frame : null;
   const height = model.container.height;
   // A floating preview over the lower half of the chat covers the timeline's last rows.
@@ -180,10 +262,10 @@ export function ChatCanvas({
     !frame || frame.y + frame.height / 2 < height / 2 ? null : Math.ceil(height - frame.y);
   const timelineContext = { previewEndInset, registerTimeline };
   const htmlPreviewLane =
-    layout.htmlPreview.width > layout.chat.width
+    laneLayout.htmlPreview.width > laneLayout.chat.width
       ? {
-          "--html-preview-lane-offset": `${layout.htmlPreview.left - layout.chat.left}px`,
-          "--html-preview-lane-width": `${layout.htmlPreview.width}px`,
+          "--html-preview-lane-offset": `${laneLayout.htmlPreview.left - laneLayout.chat.left}px`,
+          "--html-preview-lane-width": `${laneLayout.htmlPreview.width}px`,
         }
       : null;
   return (
@@ -193,12 +275,13 @@ export function ChatCanvas({
         ref={elementRef}
         data-chat-canvas
         data-preview-overlaps-chat={layout.overlapsChat || undefined}
+        data-lane-glide={gliding ? (detailsCardInlineOpen ? "open" : "close") : undefined}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         style={
           {
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
-            "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
-            "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
+            "--chat-lane-inset-start": `${laneLayout.chat.insetStart}px`,
+            "--chat-lane-inset-end": `${laneLayout.chat.insetEnd}px`,
             ...htmlPreviewLane,
           } as CSSProperties
         }

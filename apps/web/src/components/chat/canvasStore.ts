@@ -198,7 +198,9 @@ export function resolveChatCanvasModel({
   return {
     container,
     lane,
-    layout,
+    // A card the preview pushed into a popover takes no room, so chat stays centered on the canvas.
+    layout:
+      detailsCardInlineOpen && detailsCard && !detailsCardPlacement ? resolveLayout(null) : layout,
     detailsCardTopInset,
     preferredDetailsCard,
     detailsCardPlacement,
