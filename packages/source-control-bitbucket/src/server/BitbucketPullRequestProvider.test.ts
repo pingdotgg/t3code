@@ -178,6 +178,93 @@ it.effect("reads checks and PR state without diff, mergeability, or permission r
   }),
 );
 
+it.effect("reads diffstat and conflicts once per commit pair and retries a failed read", () =>
+  Effect.gen(function* () {
+    const calls: string[] = [];
+    const called = () => calls.splice(0).toSorted();
+    const build = { name: "build", status: "pending" as const, description: null, url: null };
+    const serverError = new BitbucketApi.BitbucketResponseError({
+      operation: "request",
+      status: 500,
+      responseBodyLength: 0,
+    });
+    let sourceCommit = "1111111";
+    let conflictsFailing = false;
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+          getPullRequest: () =>
+            Effect.sync(() => {
+              calls.push("pullRequest");
+              return Result.getOrThrow(
+                decodePullRequestJson(
+                  JSON.stringify({
+                    id: 1,
+                    title: "Sync",
+                    state: "OPEN",
+                    source: { branch: { name: "feature" }, commit: { hash: sourceCommit } },
+                    destination: { branch: { name: "main" }, commit: { hash: "2222222" } },
+                    created_on: "2026-09-16T00:00:00Z",
+                    updated_on: "2026-09-16T00:00:00Z",
+                    links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
+                  }),
+                ),
+              );
+            }),
+          getDiffStat: () =>
+            Effect.sync(() => {
+              calls.push("diffstat");
+              return { additions: 3, deletions: 1, changedFiles: 2 };
+            }),
+          getMergeability: () =>
+            Effect.suspend(() => {
+              calls.push("conflicts");
+              return conflictsFailing
+                ? Effect.fail(serverError)
+                : Effect.succeed("conflicting" as const);
+            }),
+          listChecks: () =>
+            Effect.sync(() => {
+              calls.push("statuses");
+              return [build];
+            }),
+          getRepositoryPermission: () =>
+            Effect.sync(() => {
+              calls.push("permission");
+              return true;
+            }),
+        }),
+      ),
+    );
+    const summary = provider.getChangeRequestSummary;
+    if (summary === undefined) return yield* Effect.die("summary read missing");
+    const input = { cwd: "/repo", repository: "acme/web", host: "bitbucket.org", number: 1 };
+
+    expect(yield* summary(input)).toMatchObject({
+      additions: 3,
+      changedFiles: 2,
+      mergeability: "conflicting",
+      checksState: "pending",
+    });
+    expect(called()).toEqual(["conflicts", "diffstat", "pullRequest", "statuses"]);
+
+    expect(yield* provider.getChangeRequest(input)).toMatchObject({
+      additions: 3,
+      mergeability: "conflicting",
+    });
+    expect(called()).toEqual(["permission", "pullRequest", "statuses"]);
+
+    sourceCommit = "3333333";
+    conflictsFailing = true;
+    expect((yield* summary(input)).mergeability).toBe("unknown");
+    expect(called()).toEqual(["conflicts", "diffstat", "pullRequest", "statuses"]);
+
+    conflictsFailing = false;
+    expect((yield* summary(input)).mergeability).toBe("conflicting");
+    expect(called()).toEqual(["conflicts", "pullRequest", "statuses"]);
+  }),
+);
+
 it.effect.each([
   { status: "pending", checksState: "pending" },
   { status: "success", checksState: "passing" },

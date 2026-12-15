@@ -41,12 +41,25 @@ const CAPABILITIES: PullRequestCapabilities = {
   viewedFiles: "environment",
 };
 
-const COMMIT_PAIR_READS_CAPACITY = 256;
-
 const UNAVAILABLE_REQUIREMENT = {
   missing:
     "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
 };
+
+const COMMIT_READ_CAPACITY = 256;
+/** A moved commit already changes the key; this only bounds how long a wrong answer can last. */
+const COMMIT_READ_TTL = Duration.minutes(15);
+
+interface PullRequestTarget {
+  readonly repository: string;
+  readonly number: number;
+}
+
+/** A plain object, so the cache compares and hashes it by value. */
+interface CommitPair extends PullRequestTarget {
+  readonly headSha: string;
+  readonly baseSha: string;
+}
 
 /**
  * Bitbucket lets the author of a pull request decline their own with no more than read access,
@@ -176,45 +189,40 @@ export const make = Effect.gen(function* () {
     });
   };
 
-  // Diffstat and conflicts depend only on the head and base commits, so each pair is read once.
+  // Bitbucket redirects both reads to a URL naming the source and destination commits, so an
+  // answer holds until either moves. That makes it no copy of the pull request to forget: the
+  // service forgets provider reads before each detail read, which would empty these every time.
   const commitPairCache = <A>(
-    read: (target: {
-      readonly repository: string;
-      readonly number: number;
-    }) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+    read: (
+      target: PullRequestTarget,
+    ) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
   ) =>
-    Cache.makeWith(
-      (key: string) => {
-        const [repository, number] = JSON.parse(key) as [string, number, string, string];
-        return read({ repository, number });
-      },
-      {
-        capacity: COMMIT_PAIR_READS_CAPACITY,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-      },
-    );
+    Cache.makeWith((pair: CommitPair) => read(pair), {
+      capacity: COMMIT_READ_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? COMMIT_READ_TTL : Duration.zero),
+    });
   const diffStats = yield* commitPairCache(api.getDiffStat);
   const conflicts = yield* commitPairCache(api.getMergeability);
-  const readAtCommits = <A>(
-    cache: Cache.Cache<string, A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
-    read: (target: {
-      readonly repository: string;
-      readonly number: number;
-    }) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
-    repository: string,
-    pullRequest: BitbucketPullRequest,
-  ) =>
-    pullRequest.headSha === null || pullRequest.baseSha === null
-      ? read({ repository, number: pullRequest.number })
-      : Cache.get(
-          cache,
-          JSON.stringify([
-            repository,
-            pullRequest.number,
-            pullRequest.headSha,
-            pullRequest.baseSha,
-          ]),
+
+  const pullRequestWithCommitReads = (target: PullRequestTarget) =>
+    api.getPullRequest(target).pipe(
+      Effect.flatMap((pullRequest) => {
+        const { headSha, baseSha } = pullRequest;
+        const pair = headSha === null || baseSha === null ? null : { ...target, headSha, baseSha };
+        return Effect.all(
+          [
+            pair === null ? api.getDiffStat(target) : Cache.get(diffStats, pair),
+            recoverRead(
+              pair === null ? api.getMergeability(target) : Cache.get(conflicts, pair),
+              "unknown" as const,
+            ),
+          ],
+          { concurrency: 2 },
+        ).pipe(
+          Effect.map(([diffStat, mergeability]) => [pullRequest, diffStat, mergeability] as const),
         );
+      }),
+    );
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("bitbucket"),
@@ -268,76 +276,21 @@ export const make = Effect.gen(function* () {
         })),
       ),
 
-    // Sync reads need no permission, body or reviewers, and reuse diffstat and conflicts per commit pair.
-    getChangeRequestSummary: (input) => {
-      const target = { repository: input.repository, number: input.number };
-      return Effect.all(
-        [
-          api
-            .getPullRequest(target)
-            .pipe(
-              Effect.flatMap((pullRequest) =>
-                Effect.all(
-                  [
-                    Effect.succeed(pullRequest),
-                    recoverRead(
-                      readAtCommits(diffStats, api.getDiffStat, input.repository, pullRequest),
-                      null,
-                    ),
-                    recoverRead(
-                      readAtCommits(conflicts, api.getMergeability, input.repository, pullRequest),
-                      "unknown" as const,
-                    ),
-                  ],
-                  { concurrency: 2 },
-                ),
-              ),
-            ),
-          recoverRead(api.listChecks(target), null),
-        ],
-        { concurrency: 2 },
-      ).pipe(
-        Effect.mapError(fail("getChangeRequestSummary")),
-        Effect.map(
-          ([[pullRequest, diffStat, mergeability], checks]): ProviderChangeRequestSummary => ({
-            ...toActionSummary(pullRequest),
-            mergeability,
-            ...(diffStat === null
-              ? {}
-              : {
-                  additions: diffStat.additions,
-                  deletions: diffStat.deletions,
-                  changedFiles: diffStat.changedFiles,
-                }),
-            mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
-            closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
-            ...(checks === null
-              ? {}
-              : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
-          }),
-        ),
-      );
-    },
-
     getChangeRequest: (input) => {
       const target = { repository: input.repository, number: input.number };
       return Effect.all(
         [
-          api.getPullRequest(target),
-          api.getDiffStat(target),
-          recoverRead(api.getMergeability(target), "unknown" as const),
+          pullRequestWithCommitReads(target),
           // Null keeps the last known checks state; an empty list would claim no checks exist.
           recoverRead(api.listChecks(target), null),
           recoverRead(api.getRepositoryPermission(target), true),
         ],
-        { concurrency: 5 },
+        { concurrency: 3 },
       ).pipe(
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(
           ([
-            pullRequest,
-            diffStat,
-            mergeability,
+            [pullRequest, diffStat, mergeability],
             checks,
             canWrite,
           ]): ProviderChangeRequestDetail => ({
@@ -357,6 +310,31 @@ export const make = Effect.gen(function* () {
             // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
             mergeCapabilities: { merge: true, squash: true, rebase: true },
             viewerPermissions: bitbucketViewerPermissions({ canWrite }),
+          }),
+        ),
+      );
+    },
+
+    getChangeRequestSummary: (input) => {
+      const target = { repository: input.repository, number: input.number };
+      // Statuses stay: sync's snapshot feeds the checks badge and a new watch's pending state.
+      return Effect.all(
+        [pullRequestWithCommitReads(target), recoverRead(api.listChecks(target), null)],
+        { concurrency: 2 },
+      ).pipe(
+        Effect.mapError(fail("getChangeRequestSummary")),
+        Effect.map(
+          ([[pullRequest, diffStat, mergeability], checks]): ProviderChangeRequestSummary => ({
+            ...toActionSummary(pullRequest),
+            mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
+            closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
+            additions: diffStat.additions,
+            deletions: diffStat.deletions,
+            changedFiles: diffStat.changedFiles,
+            mergeability,
+            ...(checks === null
+              ? {}
+              : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
           }),
         ),
       );
