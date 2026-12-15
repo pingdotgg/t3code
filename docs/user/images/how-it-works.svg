@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="352" viewBox="0 0 720 352" role="img" aria-labelledby="title desc">
+  <title id="title">How T3 Code fits together</title>
+  <desc id="desc">Desktop, web, and phone clients connect to a T3 Code server on your computer or server, over the same machine, your network, Tailscale, SSH, or T3 Connect. The server drives the coding agents installed there, which work in your projects and talk directly to your provider with your own subscription or API key. Code and prompts never pass through T3 Code.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="720" height="352" rx="16" fill="#000"/>
+
+  <!-- Clients -->
+  <rect x="16.5" y="56.5" width="184" height="64" rx="10" class="card"/>
+  <text x="30" y="82.5" class="label">Desktop app</text>
+  <text x="30" y="102.5" class="note">macOS, Windows, Linux</text>
+  <rect x="16.5" y="140.5" width="184" height="64" rx="10" class="card"/>
+  <text x="30" y="166.5" class="label">Web</text>
+  <text x="30" y="186.5" class="note">app.t3.codes or local</text>
+  <rect x="16.5" y="224.5" width="184" height="64" rx="10" class="card"/>
+  <text x="30" y="250.5" class="label">Phone</text>
+  <text x="30" y="270.5" class="note">iOS and Android</text>
+  <text x="16.5" y="313" class="note">Same machine, network,</text>
+  <text x="16.5" y="332" class="note">Tailscale, SSH, or T3 Connect</text>
+
+  <!-- Host -->
+  <rect x="240.5" y="16.5" width="260" height="288" rx="14" class="host"/>
+  <text x="256.5" y="41" class="note">Your computer or server</text>
+  <rect x="256.5" y="56.5" width="228" height="64" rx="10" class="card"/>
+  <text x="270" y="82.5" class="label">T3 Code server</text>
+  <text x="270" y="102.5" class="note">Threads, history, settings</text>
+  <rect x="256.5" y="140.5" width="228" height="64" rx="10" class="card"/>
+  <text x="270" y="166.5" class="label">Coding agents</text>
+  <text x="270" y="186.5" class="note">Claude Code, Codex, and more</text>
+  <rect x="256.5" y="224.5" width="228" height="64" rx="10" class="card"/>
+  <text x="270" y="250.5" class="label">Your projects</text>
+  <text x="270" y="270.5" class="note">Repos, worktrees, terminals</text>
+  <path d="M370.5 121.5 V139.5 M365 134 L370.5 139.5 L376 134" class="line"/>
+  <path d="M370.5 205.5 V223.5 M365 218 L370.5 223.5 L376 218" class="line"/>
+
+  <!-- Connections -->
+  <path d="M201.5 88.5 H255.5 M250 83 L255.5 88.5 L250 94" class="line"/>
+  <path d="M201.5 172.5 H212.5 Q220.5 172.5 220.5 164.5 V88.5" class="line"/>
+  <path d="M201.5 256.5 H212.5 Q220.5 256.5 220.5 248.5 V88.5" class="line"/>
+  <path d="M485.5 172.5 H539.5 M534 167 L539.5 172.5 L534 178" class="line"/>
+
+  <!-- Provider -->
+  <rect x="540.5" y="140.5" width="163" height="64" rx="10" class="card"/>
+  <text x="554" y="166.5" class="label">Your provider</text>
+  <text x="554" y="186.5" class="note">Anthropic, OpenAI, …</text>
+  <text x="540.5" y="229" class="note">Your subscription or</text>
+  <text x="540.5" y="248" class="note">API key. Code and</text>
+  <text x="540.5" y="267" class="note">prompts never pass</text>
+  <text x="540.5" y="286" class="note">through T3 Code.</text>
+</svg>

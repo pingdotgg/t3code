@@ -17,6 +17,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
   hasThreadLinks,
@@ -206,6 +207,16 @@ export function useVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> 
   return useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
 }
 
+// Only the scheduled task destination screen reads this, so it reseeds from live rows on each open.
+const destinationThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+/** Visible thread shells held through streaming ticks and recorded opens. */
+export function useDestinationThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(destinationThreadShellsAtom);
+}
+
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
 export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);
@@ -236,8 +247,10 @@ export function useChildThreadInputs(ref: ScopedThreadRef) {
   return useAtomValue(environmentThreadShells.childThreadInputsAtom(ref));
 }
 
-export function useSideChats(ref: ScopedThreadRef) {
-  return useAtomValue(environmentThreadShells.sideChatsAtom(ref));
+const EMPTY_SIDE_CHATS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+
+export function useSideChats(ref: ScopedThreadRef | null) {
+  return useAtomValue(ref === null ? EMPTY_SIDE_CHATS : environmentThreadShells.sideChatsAtom(ref));
 }
 
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
@@ -264,9 +277,9 @@ export function useLiveThreadLinkLabels(
       // A thread only the message's environment can reach keeps its written name.
       const machine = linked.get(ref.environmentId);
       if (machine !== undefined) {
-        return label?.trim() || gt("Thread on {label}", { label: machine });
+        return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title && resolve(msg("Thread", { $context: "fallback title of a linked thread" }));
+      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
     },
     resolve,
   );
@@ -279,7 +292,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.threadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.quietThreadShellAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,

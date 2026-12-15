@@ -8,10 +8,10 @@ import {
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { threadMachineMoveNotice } from "@t3tools/shared/threadMove";
 import * as Haptics from "expo-haptics";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "../../state/presentation";
 import { projectEnvironment } from "../../state/projects";
@@ -43,6 +43,7 @@ export async function moveThreadToMachine(
   machine: ThreadMachineMoveTarget,
   project: EnvironmentProject,
 ): Promise<void> {
+  const m = await getMessages();
   const fromMachine = machineLabel(thread.environmentId) ?? "this machine";
   if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
     Dialog.alert(m(msg("Could not move thread")), m(msg("This connection cannot change threads.")));
@@ -58,16 +59,14 @@ export async function moveThreadToMachine(
     confirm: ({ leftBehind }) =>
       new Promise((resolve) =>
         Dialog.confirm({
-          title: m(
-            msg('Move "{thread}" to {machine}?', { thread: thread.title, machine: machine.label }),
-          ),
+          title: m(msg`Move "${{ thread: thread.title }}" to ${{ machine: machine.label }}?`),
           message: threadMachineMoveNotice({
             fromMachine,
             toMachine: machine.label,
             projectTitle: project.title,
             leftBehind,
           }),
-          confirmText: m(msg("Move", { $context: "verb, moves a thread" })),
+          confirmText: m(msg({ context: "verb, moves a thread" })`Move`),
           onCancel: () => resolve(false),
           onConfirm: () => {
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -80,12 +79,9 @@ export async function moveThreadToMachine(
   if (outcome._tag === "Failed") Dialog.alert(m(msg("Could not move thread")), outcome.message);
   if (outcome._tag === "Moved" && outcome.archiveError !== null) {
     Dialog.alert(
-      m(msg("Moved, but the original is still active on {machine}", { machine: fromMachine })),
+      m(msg`Moved, but the original is still active on ${{ machine: fromMachine }}`),
       m(
-        msg("{error} The moved copy is on {machine}.", {
-          error: outcome.archiveError,
-          machine: machine.label,
-        }),
+        msg`${{ error: outcome.archiveError }} The moved copy is on ${{ machine: machine.label }}.`,
       ),
     );
   }

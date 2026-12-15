@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { type M, mSource, msg } from "gt-react-native";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
@@ -13,8 +13,6 @@ import {
   type ProviderInstanceMutation,
   type ServerSettings,
 } from "@t3tools/contracts";
-
-import { m } from "../../i18n/messages";
 
 export const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 export const DEFAULT_CLAUDE_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_DRIVER);
@@ -35,12 +33,15 @@ export function claudeConfigDir(instance: ProviderInstanceConfig | undefined): s
 }
 
 /** Adds a Claude instance (`instanceId` null) or edits one, keeping every field the form doesn't show. */
-export function planClaudeAccountSave(input: {
-  readonly providerInstances: ServerSettings["providerInstances"];
-  readonly policy: ManagedPolicySummary | undefined;
-  readonly instanceId: ProviderInstanceId | null;
-  readonly draft: ClaudeAccountDraft;
-}): { readonly mutation: ProviderInstanceMutation } | { readonly error: string } {
+export function planClaudeAccountSave(
+  input: {
+    readonly providerInstances: ServerSettings["providerInstances"];
+    readonly policy: ManagedPolicySummary | undefined;
+    readonly instanceId: ProviderInstanceId | null;
+    readonly draft: ClaudeAccountDraft;
+  },
+  m: M = mSource,
+): { readonly mutation: ProviderInstanceMutation } | { readonly error: string } {
   const name = input.draft.name.trim();
   const configDir = input.draft.configDir.trim();
   const adding = input.instanceId === null;
@@ -48,9 +49,7 @@ export function planClaudeAccountSave(input: {
   if (adding && configDir.length === 0) {
     return {
       error: m(
-        msg("Enter the {provider} config folder this account is signed in with.", {
-          provider: "Claude",
-        }),
+        msg`Enter the ${{ provider: "Claude" }} config folder this account is signed in with.`,
       ),
     };
   }
@@ -65,7 +64,7 @@ export function planClaudeAccountSave(input: {
     );
   if (input.policy && isManagedSettingPath(input.policy, `providerInstances.${instanceId}`)) {
     return {
-      error: m(msg("Managed by {organization}.", { organization: input.policy.organization })),
+      error: m(msg`Managed by ${{ organization: input.policy.organization }}.`),
     };
   }
   const current: ProviderInstanceConfig = Object.hasOwn(input.providerInstances, instanceId)

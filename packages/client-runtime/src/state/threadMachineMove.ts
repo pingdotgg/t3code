@@ -9,8 +9,8 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { scopedThreadKey } from "../environment/scoped.ts";
 import { type EnvironmentProject, threadMoveProjects } from "./models.ts";
@@ -97,10 +97,7 @@ export function threadMachineMoveTargets<
   });
 }
 
-function failureMessage(
-  result: AtomCommandResult<unknown, unknown>,
-  resolve: MFunctionType,
-): string {
+function failureMessage(result: AtomCommandResult<unknown, unknown>, resolve: M): string {
   const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
   return error instanceof Error && error.message !== ""
     ? error.message
@@ -124,7 +121,7 @@ export async function moveThreadToMachine(input: {
   /** "api on VPS": where the archived thread says it went. */
   readonly targetLabel: string;
   readonly confirm: (exported: ProjectExportThreadResult) => Promise<boolean>;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): Promise<ThreadMachineMoveOutcome> {
   // A second pick while one runs would import the conversation twice.
   const key = scopedThreadKey(input.source);
@@ -140,7 +137,7 @@ export async function moveThreadToMachine(input: {
 async function moveOnce(
   input: Parameters<typeof moveThreadToMachine>[0],
 ): Promise<ThreadMachineMoveOutcome> {
-  const { registry, commands, source, target, resolve = mFallback } = input;
+  const { registry, commands, source, target, resolve = mSource } = input;
   const settled = (result: AtomCommandResult<unknown, unknown>): ThreadMachineMoveOutcome =>
     isAtomCommandInterrupted(result)
       ? { _tag: "Cancelled" }
