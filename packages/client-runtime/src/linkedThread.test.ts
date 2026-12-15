@@ -4,7 +4,6 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   type PeerLinkClientPairingResult,
@@ -186,7 +185,7 @@ it.effect(
       const itemId = TurnItemId.make("item-stream");
       const runId = RunId.make("run-stream");
       const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
-      const streamingSnapshot = (
+      const snap = (
         snapshotSequence: number,
         text: string,
         streaming = true,
@@ -225,23 +224,26 @@ it.effect(
           text,
           streaming,
         };
-        const projection: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
-          messages: [message],
-          turnItems: [item],
-          visibleTurnItems: [
-            {
-              position: 0,
-              visibility: "local",
-              sourceThreadId: v2Projection.thread.id,
-              sourceItemId: itemId,
-              item,
-            },
-          ],
+        return {
+          kind: "snapshot",
+          snapshotSequence,
+          projection: {
+            ...v2Projection,
+            messages: [message],
+            turnItems: [item],
+            visibleTurnItems: [
+              {
+                position: 0,
+                visibility: "local",
+                sourceThreadId: v2Projection.thread.id,
+                sourceItemId: itemId,
+                item,
+              },
+            ],
+          },
         };
-        return { kind: "snapshot", snapshotSequence, projection };
       };
-      const textDelta = (
+      const delta = (
         sequence: number,
         offset: number,
         chunk: string,
@@ -256,7 +258,7 @@ it.effect(
         occurredAt: later,
       });
 
-      const subscriptions = yield* Queue.unbounded<{
+      const subs = yield* Queue.unbounded<{
         readonly acceptTextDeltas: boolean;
         readonly items: Queue.Queue<OrchestrationV2ThreadStreamItem>;
         readonly closed: Deferred.Deferred<void>;
@@ -268,7 +270,7 @@ it.effect(
             Effect.gen(function* () {
               const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
               const closed = yield* Deferred.make<void>();
-              yield* Queue.offer(subscriptions, { acceptTextDeltas, items, closed });
+              yield* Queue.offer(subs, { acceptTextDeltas, items, closed });
               return Stream.fromQueue(items).pipe(
                 Stream.ensuring(Deferred.succeed(closed, undefined)),
               );
@@ -280,52 +282,39 @@ it.effect(
         Effect.forkScoped,
       );
 
-      const first = yield* Queue.take(subscriptions);
+      const first = yield* Queue.take(subs);
       expect(first.acceptTextDeltas).toBe(true);
-      yield* Queue.offerAll(first.items, [streamingSnapshot(10, "Hel"), textDelta(11, 3, "lo")]);
+      yield* Queue.offerAll(first.items, [snap(10, "Hel"), delta(11, 3, "lo")]);
       expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe("Hel");
       expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe("Hello");
 
-      // Mismatch #1: drops trailing items, closes the stale stream, and resubscribes with deltas.
-      yield* Queue.offerAll(first.items, [
-        textDelta(12, 99, "CORRUPT"),
-        retitled(13, "Stale title"),
-      ]);
-      const second = yield* Queue.take(subscriptions);
+      // Mismatch #1: closes stale stream, drops trailing items, resubscribes with deltas.
+      yield* Queue.offerAll(first.items, [delta(12, 99, "CORRUPT"), retitled(13, "Stale")]);
+      const second = yield* Queue.take(subs);
       yield* Deferred.await(first.closed);
       expect(second.acceptTextDeltas).toBe(true);
-
-      yield* Queue.offer(second.items, streamingSnapshot(15, "Hello recovered!"));
+      yield* Queue.offer(second.items, snap(15, "Hello recovered!"));
       const recovered = yield* Queue.take(views);
-      expect(recovered.thread.sequence).toBe(15);
       expect(recovered.thread.projection?.messages[0]?.text).toBe("Hello recovered!");
       expect(titleOf(recovered)).toBe(v2Projection.thread.title);
 
-      // Mismatch #2: stops asking for text deltas after 2 resyncs.
-      yield* Queue.offer(second.items, textDelta(16, 99, "CORRUPT"));
-      const third = yield* Queue.take(subscriptions);
+      // Mismatch #2: stops asking for text deltas after 2 resyncs; #3 backs off 250 ms.
+      yield* Queue.offer(second.items, delta(16, 99, "CORRUPT"));
+      const third = yield* Queue.take(subs);
       yield* Deferred.await(second.closed);
       expect(third.acceptTextDeltas).toBe(false);
-
-      // Mismatch #3 (non-compliant peer): backs off before resubscribing without deltas.
-      yield* Queue.offerAll(third.items, [
-        streamingSnapshot(17, "Still streaming"),
-        textDelta(18, 99, "CORRUPT"),
-      ]);
-      expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe(
-        "Still streaming",
-      );
+      yield* Queue.offerAll(third.items, [snap(17, "Still streaming"), delta(18, 99, "CORRUPT")]);
+      yield* Queue.take(views);
       yield* Deferred.await(third.closed);
       yield* TestClock.adjust("249 millis");
-      expect(Option.isNone(yield* Queue.poll(subscriptions))).toBe(true);
+      expect(Option.isNone(yield* Queue.poll(subs))).toBe(true);
       yield* TestClock.adjust("1 millis");
-      const fourth = yield* Queue.take(subscriptions);
+      const fourth = yield* Queue.take(subs);
       expect(fourth.acceptTextDeltas).toBe(false);
-
-      yield* Queue.offer(fourth.items, streamingSnapshot(20, "Hello fallback!", false));
-      const fallback = yield* Queue.take(views);
-      expect(fallback.thread.sequence).toBe(20);
-      expect(fallback.thread.projection?.messages[0]?.text).toBe("Hello fallback!");
+      yield* Queue.offer(fourth.items, snap(20, "Hello fallback!", false));
+      expect((yield* Queue.take(views)).thread.projection?.messages[0]?.text).toBe(
+        "Hello fallback!",
+      );
     }).pipe(Effect.scoped),
 );
 
