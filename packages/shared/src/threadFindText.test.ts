@@ -34,6 +34,16 @@ it("excludes review attachments rendered as context chips", () => {
   ]);
 });
 
+it("preserves leading spaces on quoted alert markers with inline content on the same line", () => {
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: ">   [!TIP]*not alert*\n>   line 2",
+      streaming: false,
+    }),
+  ).toEqual(["  [!TIP]not alert", "   line 2"]);
+});
+
 it("excludes structured context chips without joining text across them", () => {
   expect(
     searchableMessageSegments({
@@ -230,6 +240,20 @@ it.each([
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
 });
 
+// regression: #56165 find labels `~/` chips from the host's home, as chat shows them
+it("labels home-relative chips against the host's home folder", () => {
+  expect(
+    searchableMessageSegments(
+      { role: "assistant", text: "`~/docs/notes.md` `/tmp/docs/notes.md`", streaming: false },
+      "/home/acme/alice/repo",
+      [],
+      undefined,
+      undefined,
+      "/home/acme/alice",
+    ),
+  ).toEqual(["notes.md · alice/docs notes.md · tmp/docs"]);
+});
+
 it("searches skill chip labels inside table cells as the chat renders them", () => {
   const text = "| $design |\n| --- |\n| Use $design |";
   expect(
@@ -246,5 +270,61 @@ it.each([
   expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
     "Cache the result",
     "The cache is warm.",
+  ]);
+});
+
+it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
+  expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: "\nFirst line\nSecond line\n\n\nNext paragraph: 10:30\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First line\nSecond line\n\nNext paragraph.",
+      streaming: false,
+    }),
+  ).toEqual(["First line Second line", "Next paragraph."]);
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        text: "Use $design now",
+        streaming: false,
+      },
+      undefined,
+      [{ name: "design", displayName: "Design" }],
+    ),
+  ).toEqual(["Use Design now"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First\n\t\nSecond\n\n1.\tItem",
+      streaming: false,
+    }),
+  ).toEqual(["First", "Second", "Item"]);
+});
+
+it("skips the hidden delimiter row of a one-column table without pipes", () => {
+  expect(
+    searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
+  ).toEqual(["Name", "Ada"]);
+});
+
+it("keeps inline drive paths as code on a host that cannot open them", () => {
+  const message = {
+    role: "assistant",
+    text: "Open `C:\\work\\app.ts:42` and `src/app.ts`.",
+    streaming: false,
+  } as const;
+  expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
+    "Open C:\\work\\app.ts:42 and app.ts.",
+  ]);
+  expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
+    "Open app.ts · C:/work · L42 and app.ts · work/src.",
   ]);
 });
