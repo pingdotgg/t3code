@@ -11,7 +11,7 @@ import { messagesFor } from "../../../i18n/messages.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
 import type * as ConfirmDialog from "../../../ui/ConfirmDialog.ts";
 import * as Toast from "../../../ui/Toast.ts";
-import { installConfirmationText } from "../../../domain/updates/updateLogic.ts";
+import { installConfirmationText, updateTooltip } from "../../../domain/updates/updateLogic.ts";
 
 // The desktop update actions the sidebar pill and Settings → About share. Each ends in an
 // `UpdateOutcome`, which `outcomeToasts` turns into the toasts apps/web showed.
@@ -127,11 +127,14 @@ export const installQuestion = (state: DesktopUpdateState, m: Messages): Confirm
   };
 };
 
-/** Installs once the caller's `installQuestion` was confirmed. */
+/**
+ * Installs once the caller's `installQuestion` was confirmed: the version it named, so a newer
+ * build that finished downloading meanwhile isn't installed without being asked about.
+ */
 export class InstallDesktopUpdate extends Command.Service<InstallDesktopUpdate>()(
   "desktop-updates/InstallDesktopUpdate",
   {
-    args: { locale: Schema.String },
+    args: { locale: Schema.String, expectedVersion: Schema.String },
     success: UpdateOutcome,
     mode: "queue",
   },
@@ -139,13 +142,17 @@ export class InstallDesktopUpdate extends Command.Service<InstallDesktopUpdate>(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const host = yield* DesktopHost.DesktopHost;
-      return ({ locale }) =>
+      return ({ locale, expectedVersion }) =>
         Effect.gen(function* () {
           const m = messagesFor(locale);
-          return yield* host.installUpdate().pipe(
+          return yield* host.installUpdate(expectedVersion).pipe(
             Effect.map((result): UpdateOutcome => {
-              // Refused (another build is pending): point at the update button, as apps/web does.
-              if (!result.accepted) return { failure: null, downloaded: true };
+              if (!result.accepted) {
+                // The downloaded build changed since the question: say what is ready now.
+                return result.state.downloadedVersion !== expectedVersion
+                  ? fail(m(msg("Could not install update")), updateTooltip(result.state, m))
+                  : { failure: null, downloaded: true };
+              }
               const error = DesktopHost.updateActionError(result);
               return error === null ? OK : fail(m(msg("Could not install update")), error);
             }),

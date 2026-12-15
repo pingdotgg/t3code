@@ -9,6 +9,7 @@ import {
   DesktopUpdateSettingsRowsMessage,
 } from "./DesktopUpdateSettingsRows.ts";
 import { PlanTrackSwitch } from "./everythingCommands.ts";
+import { InstallDesktopUpdate } from "./updateCommands.ts";
 
 const idle: DesktopUpdateState = {
   enabled: true,
@@ -51,6 +52,28 @@ describe("DesktopUpdateSettingsRows track switch", () => {
 
       s.send(DesktopUpdateSettingsRowsMessage.PressedCancelCheckTrack());
       assert.isNull(s.model.checkingTrack);
+    }),
+  );
+});
+
+describe("DesktopUpdateSettingsRows install", () => {
+  it.effect("installs the downloaded version the question named, as apps/web (#55829)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(DesktopUpdateSettingsRows, { fallbackVersion: null });
+      s.shared(I18n, { locale: "en" })
+        .send(
+          DesktopUpdateSettingsRowsMessage.ReceivedUpdateState({
+            state: { ...idle, status: "downloaded", downloadedVersion: "1.1.0" },
+          }),
+        )
+        .send(DesktopUpdateSettingsRowsMessage.PressedUpdateButton())
+        .send(DesktopUpdateSettingsRowsMessage.ConfirmedInstall())
+        .expectExact(InstallDesktopUpdate);
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        locale: "en",
+        expectedVersion: "1.1.0",
+      });
+      s.resolve(InstallDesktopUpdate, { failure: null, downloaded: false });
     }),
   );
 });

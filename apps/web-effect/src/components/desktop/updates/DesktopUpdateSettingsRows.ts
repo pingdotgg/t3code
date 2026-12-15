@@ -226,7 +226,8 @@ export const DesktopUpdateSettingsRows = Html.component({
         busy: Schema.Boolean,
       }),
     ),
-    confirmingInstall: ConfirmDialog.State(Schema.Null),
+    /** Holds the downloaded version the question named, which is the one installed. */
+    confirmingInstall: ConfirmDialog.State(Schema.String),
     /** apps/web's UpdateTrackSwitchDialog before its plan: the release check, then why it failed. */
     checkingTrack: Schema.NullOr(
       Schema.Struct({
@@ -279,11 +280,12 @@ export const DesktopUpdateSettingsRows = Html.component({
             ),
           );
         }
-        if (action === "install") {
+        const version = downloadedVersionOf(state);
+        if (action === "install" && version !== null) {
           return $.evolve({
             confirmingInstall: ConfirmDialog.opened(
               installQuestion(state, messagesFor(locale)),
-              null,
+              version,
             ),
           });
         }
@@ -295,14 +297,17 @@ export const DesktopUpdateSettingsRows = Html.component({
           ),
         );
       },
-      ConfirmedInstall: ($) =>
-        $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
-          InstallDesktopUpdate.make({ locale: $.reads.i18n.locale }).pipe(
+      ConfirmedInstall: ($) => {
+        const expectedVersion = $.model.confirmingInstall?.subject;
+        if (expectedVersion === undefined) return $.model;
+        return $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
+          InstallDesktopUpdate.make({ locale: $.reads.i18n.locale, expectedVersion }).pipe(
             Command.map((outcome) =>
               DesktopUpdateSettingsRowsMessage.CompletedUpdateAction({ outcome }),
             ),
           ),
-        ),
+        );
+      },
       CancelledInstall: ($) => $.evolve({ confirmingInstall: ConfirmDialog.closed }),
       PressedReleaseNotes: ($, { url }) =>
         $.run(

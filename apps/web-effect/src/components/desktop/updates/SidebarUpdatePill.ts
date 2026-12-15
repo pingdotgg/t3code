@@ -247,7 +247,8 @@ const PillModel = Schema.Struct({
   machines: FleetMachinesSchema,
   run: UpdateRunSchema,
   confirming: Schema.Boolean,
-  confirmingInstall: ConfirmDialog.State(Schema.Null),
+  /** Holds the downloaded version the question named, which is the one installed. */
+  confirmingInstall: ConfirmDialog.State(Schema.String),
   checkingProviders: Schema.Boolean,
   running: Schema.NullOr(Schema.Struct({ stopped: Schema.Number, continuing: Schema.Number })),
   now: Schema.Number,
@@ -528,11 +529,12 @@ export const SidebarUpdatePill = Html.component({
         if (action === "download") {
           return started.run(DownloadDesktopUpdate.make({ locale }).pipe(Command.map(completed)));
         }
-        if (action === "install") {
+        const version = downloadedVersionOf(state);
+        if (action === "install" && version !== null) {
           return $.evolve({
             confirmingInstall: ConfirmDialog.opened(
               installQuestion(state, messagesFor(locale)),
-              null,
+              version,
             ),
           });
         }
@@ -541,12 +543,15 @@ export const SidebarUpdatePill = Html.component({
           .run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)))
           .run(RefreshProviderUpdates.make({}).pipe(Command.asNoop));
       },
-      ConfirmedInstall: ($) =>
-        $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
-          InstallDesktopUpdate.make({ locale: $.reads.i18n.locale }).pipe(
+      ConfirmedInstall: ($) => {
+        const expectedVersion = $.model.confirmingInstall?.subject;
+        if (expectedVersion === undefined) return $.model;
+        return $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
+          InstallDesktopUpdate.make({ locale: $.reads.i18n.locale, expectedVersion }).pipe(
             Command.map((outcome) => SidebarUpdatePillMessage.CompletedUpdateAction({ outcome })),
           ),
-        ),
+        );
+      },
       CancelledInstall: ($) => $.evolve({ confirmingInstall: ConfirmDialog.closed }),
       CompletedUpdateAction: ($, { outcome }) => {
         const toast = outcomeToast(outcome, messagesFor($.reads.i18n.locale));
