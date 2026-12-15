@@ -3,6 +3,8 @@ import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../state/registry.ts";
 
 import type { MessageResolver } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -10,6 +12,8 @@ import { environmentPresentations } from "../state/environments.ts";
 import { serverEnvironment } from "../state/server.ts";
 import {
   HomeWidgetCache,
+  HomeWidgetEdits,
+  homeWidgetEditInput,
   homeWidgetPayloadWidgets,
   homeWidgetText,
   mergeHomeWidgetCache,
@@ -104,4 +108,52 @@ export function publishHomeWidgets(
     widgets: homeWidgetPayloadWidgets(cache),
   };
   t3Platform().setWidgetSnapshot("HomeWidget", JSON.stringify(payload), []);
+  void syncHomeWidgetEdits();
+}
+
+const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(HomeWidgetEdits));
+let syncing = false;
+
+/**
+ * Sends the phone's toggles and counters to their servers. Taps made against a widget an agent
+ * has since rewritten are dropped, as the server would drop them.
+ */
+export async function syncHomeWidgetEdits(): Promise<void> {
+  if (syncing) return;
+  syncing = true;
+  try {
+    let raw: string;
+    try {
+      raw = t3Platform().readHomeWidgetEdits();
+    } catch {
+      return;
+    }
+    const edits = decodeEdits(raw);
+    if (edits._tag === "None") return;
+    const entries = new Map(
+      homeWidgetPayloadWidgets(loadCache()).map((entry) => [entry.key, entry]),
+    );
+    const done: string[] = [];
+    for (const [key, edit] of Object.entries(edits.value)) {
+      const entry = entries.get(key);
+      if (entry === undefined || entry.updatedAt !== edit.base) {
+        done.push(key);
+        continue;
+      }
+      const outcome = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.applyHomeWidgetEdits,
+        {
+          environmentId: entry.environmentId,
+          input: { id: entry.widgetId, baseUpdatedAt: edit.base, ...homeWidgetEditInput(edit) },
+        },
+        { label: serverEnvironment.applyHomeWidgetEdits.label, reportFailure: false },
+      );
+      // A failure keeps the taps for the next sync, as when the environment is offline.
+      if (outcome._tag === "Success") done.push(key);
+    }
+    if (done.length > 0) t3Platform().removeHomeWidgetEdits(done);
+  } finally {
+    syncing = false;
+  }
 }

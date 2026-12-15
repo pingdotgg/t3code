@@ -4,6 +4,7 @@ import {
   ForwardCompatibleArray,
   HomeWidgetId,
   IsoDateTime,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -58,12 +59,49 @@ export type HomeWidgetListItem = typeof HomeWidgetListItem.Type;
 export const HomeWidgetList = Schema.Struct({
   type: Schema.Literal("list"),
   items: Schema.Array(HomeWidgetListItem).check(Schema.isMaxLength(8)),
+  toggleable: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Tapping an item on the phone checks it off; the change syncs back.",
+    }),
+  ),
 });
 export type HomeWidgetList = typeof HomeWidgetList.Type;
 
+export const HomeWidgetAction = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("url"),
+    url: Schema.String.check(Schema.isPattern(/^https:\/\/\S+$/), Schema.isMaxLength(2000)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("prompt"),
+    text: WidgetText.annotate({ description: "Sent to the thread that set the widget." }),
+  }),
+  Schema.Struct({ type: Schema.Literal("runTask"), scheduledTaskId: ScheduledTaskId }),
+]);
+export type HomeWidgetAction = typeof HomeWidgetAction.Type;
+
+export const HomeWidgetButton = Schema.Struct({
+  type: Schema.Literal("button"),
+  label: WidgetText.check(Schema.isMaxLength(40)),
+  action: HomeWidgetAction,
+  tone: Schema.optionalKey(HomeWidgetTone),
+});
+export type HomeWidgetButton = typeof HomeWidgetButton.Type;
+
+export const HomeWidgetCounter = Schema.Struct({
+  type: Schema.Literal("counter"),
+  label: WidgetText,
+  value: Schema.Int,
+  step: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: "Default 1." }),
+  ),
+  tone: Schema.optionalKey(HomeWidgetTone),
+});
+export type HomeWidgetCounter = typeof HomeWidgetCounter.Type;
+
 export const HomeWidgetRow = Schema.Struct({
   type: Schema.Literal("row"),
-  items: Schema.Array(Schema.Union([HomeWidgetText, HomeWidgetGauge]))
+  items: Schema.Array(Schema.Union([HomeWidgetText, HomeWidgetGauge, HomeWidgetButton]))
     .check(Schema.isMinLength(1), Schema.isMaxLength(4))
     .annotate({ description: "Side by side, equal widths." }),
 });
@@ -74,6 +112,8 @@ export const HomeWidgetElement = Schema.Union([
   HomeWidgetGauge,
   HomeWidgetList,
   HomeWidgetRow,
+  HomeWidgetButton,
+  HomeWidgetCounter,
 ]);
 export type HomeWidgetElement = typeof HomeWidgetElement.Type;
 
@@ -109,6 +149,21 @@ export type HomeWidgetDeleteInput = typeof HomeWidgetDeleteInput.Type;
 
 export const HomeWidgetDeleteResult = Schema.Struct({ id: HomeWidgetId });
 export type HomeWidgetDeleteResult = typeof HomeWidgetDeleteResult.Type;
+
+/** Taps on the phone since `baseUpdatedAt`; indexes point into the widget's top-level elements. */
+export const HomeWidgetApplyEditsInput = Schema.Struct({
+  id: HomeWidgetId,
+  baseUpdatedAt: IsoDateTime,
+  items: Schema.Array(
+    Schema.Struct({ element: Schema.Int, item: Schema.Int, done: Schema.Boolean }),
+  ),
+  counters: Schema.Array(Schema.Struct({ element: Schema.Int, value: Schema.Int })),
+});
+export type HomeWidgetApplyEditsInput = typeof HomeWidgetApplyEditsInput.Type;
+
+/** `applied: false` when an agent rewrote the widget after the taps; they are dropped. */
+export const HomeWidgetApplyEditsResult = Schema.Struct({ applied: Schema.Boolean });
+export type HomeWidgetApplyEditsResult = typeof HomeWidgetApplyEditsResult.Type;
 
 export class HomeWidgetError extends Schema.TaggedError<HomeWidgetError>()("HomeWidgetError", {
   message: Schema.String,

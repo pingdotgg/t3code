@@ -443,6 +443,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppEvents.shared.resolveIntent(id, replyJson)
   }
 
+  func readHomeWidgetEdits() throws -> String {
+    T3AppGroupStore.readHomeWidgetEdits()
+  }
+
+  func removeHomeWidgetEdits(keys: [String]) throws {
+    T3AppGroupStore.removeHomeWidgetEdits(keys)
+  }
+
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized, .provisional, .ephemeral: return "granted"

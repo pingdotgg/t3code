@@ -71,6 +71,27 @@ enum T3AppGroupStore {
     #endif
   }
 
+  /// Written by the widget extension's toggle and counter intents; see `readHomeWidgetEdits` in the spec.
+  static let homeWidgetEditsKey = "t3.widget.HomeWidget.edits"
+
+  static func readHomeWidgetEdits() -> String {
+    UserDefaults(suiteName: suiteName)?.string(forKey: homeWidgetEditsKey) ?? "{}"
+  }
+
+  static func removeHomeWidgetEdits(_ keys: [String]) {
+    guard !keys.isEmpty, let defaults = UserDefaults(suiteName: suiteName) else { return }
+    lock.withLock {
+      guard
+        let raw = defaults.string(forKey: homeWidgetEditsKey),
+        var edits = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+      else { return }
+      for key in keys { edits.removeValue(forKey: key) }
+      if let data = try? JSONSerialization.data(withJSONObject: edits) {
+        defaults.set(String(decoding: data, as: UTF8.self), forKey: homeWidgetEditsKey)
+      }
+    }
+  }
+
   static func setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: [Double]) {
     let shouldPublish: Bool = lock.withLock {
       if lastPublishedJsonByKind[kind] == json { return false }

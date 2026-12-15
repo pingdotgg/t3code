@@ -104,6 +104,18 @@
     </receiver>
 
     <activity
+      android:name=".HomeWidgetActionActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+    <receiver
+      android:name=".HomeWidgetEditReceiver"
+      android:exported="false" />
+
+    <activity
       android:name=".HomeWidgetConfigureActivity"
       android:exported="true"
       android:excludeFromRecents="true"

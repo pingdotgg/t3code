@@ -1,4 +1,10 @@
-import { HomeWidgetElement, type EnvironmentId, type HomeWidget } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  HomeWidgetElement,
+  HomeWidgetId,
+  ThreadId,
+  type HomeWidget,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { msg } from "gt-i18n";
@@ -8,6 +14,9 @@ import type { MessageResolver } from "../i18n/messages.ts";
 /** What the native Home Screen widget reads; see ios/ReactNitroWidgets/HomeWidget.swift. */
 export const HomeWidgetEntry = Schema.Struct({
   key: Schema.String,
+  widgetId: HomeWidgetId,
+  environmentId: EnvironmentId,
+  threadId: Schema.optionalKey(ThreadId),
   title: Schema.String,
   environmentLabel: Schema.String,
   elements: Schema.Array(HomeWidgetElement),
@@ -34,6 +43,9 @@ export function homeWidgetEntries(
 ): ReadonlyArray<HomeWidgetEntry> {
   return widgets.map((widget) => ({
     key: `${environmentId}/${widget.id}`,
+    widgetId: widget.id,
+    environmentId,
+    ...(widget.threadId === undefined ? {} : { threadId: widget.threadId }),
     title: widget.title,
     environmentLabel: label,
     elements: widget.elements,
@@ -75,4 +87,29 @@ export function homeWidgetPayloadWidgets(cache: HomeWidgetCache): ReadonlyArray<
   return Object.values(cache)
     .flat()
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+/** Taps on interactive widgets the server has not seen, keyed by entry key (see the native spec). */
+export const HomeWidgetEdits = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    base: Schema.String,
+    items: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+    counters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  }),
+);
+export type HomeWidgetEdits = typeof HomeWidgetEdits.Type;
+
+export function homeWidgetEditInput(edit: HomeWidgetEdits[string]) {
+  const items = Object.entries(edit.items ?? {}).flatMap(([path, done]) => {
+    const [element, item] = path.split(".").map(Number);
+    return Number.isInteger(element) && Number.isInteger(item)
+      ? [{ element: element!, item: item!, done }]
+      : [];
+  });
+  const counters = Object.entries(edit.counters ?? {}).flatMap(([path, value]) => {
+    const element = Number(path);
+    return Number.isInteger(element) && Number.isInteger(value) ? [{ element, value }] : [];
+  });
+  return { items, counters };
 }

@@ -29,7 +29,11 @@ import {
   createWidgetPresenceTracker,
   installGatedSubscriptionUsageRefresh,
 } from "./subscriptionUsageWidgetGate.ts";
-import { homeWidgetSourcesAtom, publishHomeWidgets } from "./homeWidgetsRuntime.ts";
+import {
+  homeWidgetSourcesAtom,
+  publishHomeWidgets,
+  syncHomeWidgetEdits,
+} from "./homeWidgetsRuntime.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
@@ -168,6 +172,15 @@ export function WidgetSyncCoordinator() {
     }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [catalog.isReady, preferencesLoaded, homeWidgetSources, preferences, resolve]);
+
+  // Taps on interactive widgets wait on the phone until the app is back in front.
+  useEffect(
+    () =>
+      onAppStateChange((state) => {
+        if (state === "active") void syncHomeWidgetEdits();
+      }),
+    [],
+  );
 
   useEffect(() => {
     republishAgentActivityWidget(resolve);

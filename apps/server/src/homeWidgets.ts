@@ -1,6 +1,9 @@
 import {
   HomeWidget,
   HomeWidgetContent,
+  type HomeWidgetApplyEditsInput,
+  type HomeWidgetApplyEditsResult,
+  type HomeWidgetElement,
   HomeWidgetError,
   HomeWidgetId,
   type HomeWidgetListResult,
@@ -34,6 +37,10 @@ export class HomeWidgetService extends Context.Service<
     readonly delete: (
       id: HomeWidgetId,
     ) => Effect.Effect<{ readonly id: HomeWidgetId }, HomeWidgetError>;
+    /** Bakes the phone's toggles and counters in, unless an agent rewrote the widget since. */
+    readonly applyEdits: (
+      input: HomeWidgetApplyEditsInput,
+    ) => Effect.Effect<HomeWidgetApplyEditsResult, HomeWidgetError>;
   }
 >()("t3/homeWidgets/HomeWidgetService") {}
 
@@ -59,6 +66,43 @@ const toWidget = (row: typeof Row.Type): HomeWidget => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
+
+const hasPromptButton = (elements: ReadonlyArray<HomeWidgetElement>): boolean =>
+  elements.some(
+    (element) =>
+      (element.type === "button" && element.action.type === "prompt") ||
+      (element.type === "row" &&
+        element.items.some((item) => item.type === "button" && item.action.type === "prompt")),
+  );
+
+const applyPhoneEdits = (
+  elements: ReadonlyArray<HomeWidgetElement>,
+  edits: Pick<HomeWidgetApplyEditsInput, "items" | "counters">,
+): ReadonlyArray<HomeWidgetElement> =>
+  elements.map((element, index) => {
+    if (element.type === "list" && element.toggleable === true) {
+      const toggles = edits.items.filter((edit) => edit.element === index);
+      if (toggles.length === 0) return element;
+      return {
+        ...element,
+        items: element.items.map((item, itemIndex) => {
+          const toggle = toggles.findLast((edit) => edit.item === itemIndex);
+          return toggle === undefined ? item : { ...item, done: toggle.done };
+        }),
+      };
+    }
+    if (element.type === "counter") {
+      const counter = edits.counters.findLast((edit) => edit.element === index);
+      return counter === undefined ? element : { ...element, value: counter.value };
+    }
+    return element;
+  });
+
+/** `updated_at` doubles as the version phone edits are checked against, so it must always move. */
+const nextUpdatedAt = (previous: string | undefined, now: string): string => {
+  if (previous === undefined || now > previous) return now;
+  return DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(previous), { milliseconds: 1 }));
+};
 
 const fail = (message: string, extra?: { widgetId?: HomeWidgetId; cause?: unknown }) =>
   new HomeWidgetError({ message, ...extra });
@@ -107,12 +151,30 @@ const make = Effect.gen(function* () {
     const elementsJson = yield* encodeElements(content.elements).pipe(
       Effect.mapError((cause) => fail("Widget content is invalid.", { cause })),
     );
+    const needsThread = hasPromptButton(content.elements);
     const write = Effect.gen(function* () {
+      if (needsThread && threadId === undefined) {
+        const existing =
+          id === undefined
+            ? []
+            : yield* sql<{ threadId: string | null }>`
+                SELECT thread_id AS "threadId" FROM home_widgets WHERE widget_id = ${id}
+              `;
+        if ((existing[0]?.threadId ?? null) === null) {
+          return yield* fail(
+            "A prompt button sends to the thread that set the widget. Set it from a thread, or use another action.",
+          );
+        }
+      }
       if (id !== undefined) {
+        const previous = yield* sql<{ updatedAt: string }>`
+          SELECT updated_at AS "updatedAt" FROM home_widgets WHERE widget_id = ${id}
+        `;
+        const updatedAt = nextUpdatedAt(previous[0]?.updatedAt, now);
         const updated = yield* sql<{ id: string }>`
             UPDATE home_widgets
             SET title = ${content.title}, elements_json = ${elementsJson},
-              thread_id = COALESCE(${threadId ?? null}, thread_id), updated_at = ${now}
+              thread_id = COALESCE(${threadId ?? null}, thread_id), updated_at = ${updatedAt}
             WHERE widget_id = ${id}
             RETURNING widget_id AS "id"
           `;
@@ -174,7 +236,41 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return HomeWidgetService.of({ list, subscribeList, set, delete: remove });
+  const applyEdits: HomeWidgetService["Service"]["applyEdits"] = Effect.fn(
+    "HomeWidgetService.applyEdits",
+  )(function* ({ id, baseUpdatedAt, items, counters }) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const write = Effect.gen(function* () {
+      const rows = yield* sql`
+        SELECT widget_id AS "id", title, elements_json AS "elements", thread_id AS "threadId",
+          created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM home_widgets
+        WHERE widget_id = ${id}
+      `;
+      const [row] = yield* decodeRows(rows);
+      if (row === undefined || row.updatedAt !== baseUpdatedAt) return false;
+      const elementsJson = yield* encodeElements(
+        applyPhoneEdits(row.elements, { items, counters }),
+      );
+      yield* sql`
+        UPDATE home_widgets
+        SET elements_json = ${elementsJson}, updated_at = ${nextUpdatedAt(row.updatedAt, now)}
+        WHERE widget_id = ${id}
+      `;
+      return true;
+    });
+    const applied = yield* sql
+      .withTransaction(write)
+      .pipe(
+        Effect.mapError((cause) =>
+          fail("Could not save the widget's changes.", { widgetId: id, cause }),
+        ),
+      );
+    if (applied) yield* notifyChanged;
+    return { applied };
+  });
+
+  return HomeWidgetService.of({ list, subscribeList, set, delete: remove, applyEdits });
 });
 
 export const layer = Layer.effect(HomeWidgetService, make);

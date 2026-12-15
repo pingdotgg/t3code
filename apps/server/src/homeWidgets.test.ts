@@ -65,4 +65,50 @@ it.layer(layer)("HomeWidgetService", (it) => {
       assert.include(missing.message, "t3_widget_list");
     }),
   );
+
+  it.effect("bakes in phone edits only against the version they were made on", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const refusal = yield* widgets
+        .set({
+          content: {
+            title: "Refresh",
+            elements: [
+              { type: "button", label: "Refresh", action: { type: "prompt", text: "go" } },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      assert.include(refusal.message, "prompt button");
+
+      const created = yield* widgets.set({
+        content: {
+          title: "Game",
+          elements: [
+            { type: "counter", label: "Home", value: 1 },
+            { type: "list", toggleable: true, items: [{ text: "Warm up" }, { text: "Play" }] },
+          ],
+        },
+        threadId: ThreadId.make("thread-2"),
+      });
+      const edits = {
+        id: created.id,
+        baseUpdatedAt: created.updatedAt,
+        items: [{ element: 1, item: 0, done: true }],
+        counters: [{ element: 0, value: 4 }],
+      };
+      assert.deepStrictEqual(yield* widgets.applyEdits(edits), { applied: true });
+      const [edited] = (yield* widgets.list()).widgets;
+      assert.deepStrictEqual(edited?.elements, [
+        { type: "counter", label: "Home", value: 4 },
+        {
+          type: "list",
+          toggleable: true,
+          items: [{ text: "Warm up", done: true }, { text: "Play" }],
+        },
+      ]);
+      // The same taps against the old version would overwrite what the agent or phone wrote since.
+      assert.deepStrictEqual(yield* widgets.applyEdits(edits), { applied: false });
+    }),
+  );
 });

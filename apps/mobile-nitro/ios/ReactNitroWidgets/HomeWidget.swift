@@ -51,6 +51,7 @@ struct HomeWidgetListItem: Decodable, Sendable, Hashable {
 enum HomeWidgetRowItem: Decodable, Sendable, Hashable {
   case text(HomeWidgetTextElement)
   case gauge(HomeWidgetGaugeElement)
+  case button(HomeWidgetButtonElement)
 
   private enum CodingKeys: String, CodingKey { case type }
 
@@ -59,6 +60,7 @@ enum HomeWidgetRowItem: Decodable, Sendable, Hashable {
     switch type {
     case "text": self = .text(try HomeWidgetTextElement(from: decoder))
     case "gauge": self = .gauge(try HomeWidgetGaugeElement(from: decoder))
+    case "button": self = .button(try HomeWidgetButtonElement(from: decoder))
     default:
       throw DecodingError.dataCorrupted(
         .init(codingPath: decoder.codingPath, debugDescription: "Unknown row item \(type)")
@@ -70,10 +72,12 @@ enum HomeWidgetRowItem: Decodable, Sendable, Hashable {
 enum HomeWidgetElement: Decodable, Sendable, Hashable {
   case text(HomeWidgetTextElement)
   case gauge(HomeWidgetGaugeElement)
-  case list([HomeWidgetListItem])
+  case list([HomeWidgetListItem], toggleable: Bool)
   case row([HomeWidgetRowItem])
+  case button(HomeWidgetButtonElement)
+  case counter(HomeWidgetCounterElement)
 
-  private enum CodingKeys: String, CodingKey { case type, items }
+  private enum CodingKeys: String, CodingKey { case type, items, toggleable }
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -82,7 +86,12 @@ enum HomeWidgetElement: Decodable, Sendable, Hashable {
     case "text": self = .text(try HomeWidgetTextElement(from: decoder))
     case "gauge": self = .gauge(try HomeWidgetGaugeElement(from: decoder))
     case "list":
-      self = .list(try container.decode(LossyArray<HomeWidgetListItem>.self, forKey: .items).values)
+      self = .list(
+        try container.decode(LossyArray<HomeWidgetListItem>.self, forKey: .items).values,
+        toggleable: (try? container.decode(Bool.self, forKey: .toggleable)) ?? false
+      )
+    case "button": self = .button(try HomeWidgetButtonElement(from: decoder))
+    case "counter": self = .counter(try HomeWidgetCounterElement(from: decoder))
     case "row":
       let items = try container.decode(LossyArray<HomeWidgetRowItem>.self, forKey: .items).values
       guard !items.isEmpty else {
@@ -101,6 +110,10 @@ enum HomeWidgetElement: Decodable, Sendable, Hashable {
 
 struct HomeWidgetItem: Decodable, Sendable, Hashable, Identifiable {
   var key: String
+  var widgetId: String?
+  var environmentId: String?
+  /// The thread a prompt button sends to; absent when no thread set the widget.
+  var threadId: String?
   var title: String
   var environmentLabel: String
   var elements: LossyArray<HomeWidgetElement>
@@ -313,7 +326,13 @@ private struct HomeWidgetView: View {
     let content = Group {
       switch entry.content {
       case .widget(let item):
-        HomeWidgetBody(item: item, colors: colors, family: family, updatedTemplate: entry.payload?.text?.updated)
+        HomeWidgetBody(
+          item: item,
+          edits: HomeWidgetEditStore.edits(key: item.key, base: item.updatedAt),
+          colors: colors,
+          family: family,
+          updatedTemplate: entry.payload?.text?.updated
+        )
           .widgetURL(WidgetAppGroup.deepLinkURL(from: item.link))
       case .deleted:
         message(entry.payload?.text?.deleted ?? "This widget was deleted", colors: colors)
@@ -347,6 +366,7 @@ private struct HomeWidgetView: View {
 
 private struct HomeWidgetBody: View {
   let item: HomeWidgetItem
+  let edits: HomeWidgetEdits?
   let colors: HomeWidgetColors
   let family: WidgetFamily
   let updatedTemplate: String?
@@ -361,7 +381,7 @@ private struct HomeWidgetBody: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: small ? 4 : 6) {
+    TopFittingStack(spacing: small ? 4 : 6) {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(item.title)
           .font(.caption.weight(.semibold))
@@ -375,11 +395,10 @@ private struct HomeWidgetBody: View {
             .lineLimit(1)
         }
       }
-      ForEach(Array(item.elements.values.enumerated()), id: \.offset) { _, element in
-        elementView(element)
+      ForEach(Array(item.elements.values.enumerated()), id: \.offset) { index, element in
+        elementView(element, index: index)
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .clipped()
   }
 
@@ -392,31 +411,139 @@ private struct HomeWidgetBody: View {
   }
 
   @ViewBuilder
-  private func elementView(_ element: HomeWidgetElement) -> some View {
+  private func elementView(_ element: HomeWidgetElement, index: Int) -> some View {
     switch element {
     case .text(let text):
       textView(text)
     case .gauge(let gauge):
       gaugeView(gauge)
-    case .list(let items):
+    case .list(let items, let toggleable):
       VStack(alignment: .leading, spacing: small ? 2 : 4) {
-        ForEach(Array(items.prefix(listLimit).enumerated()), id: \.offset) { _, item in
-          listItemView(item)
+        ForEach(Array(items.prefix(listLimit).enumerated()), id: \.offset) { position, listItem in
+          let key = HomeWidgetEdits.itemKey(element: index, item: position)
+          let done = edits?.items[key] ?? listItem.done
+          if toggleable {
+            Button(
+              intent: ToggleHomeWidgetItemIntent(
+                key: item.key, base: item.updatedAt, element: index, item: position,
+                done: !(done ?? false))
+            ) {
+              listItemView(listItem, done: done ?? false)
+            }
+            .buttonStyle(.plain)
+          } else {
+            listItemView(listItem, done: done)
+          }
         }
       }
     case .row(let items):
       HStack(alignment: .top, spacing: small ? 8 : 12) {
-        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+        ForEach(Array(items.enumerated()), id: \.offset) { _, rowItem in
           Group {
-            switch item {
+            switch rowItem {
             case .text(let text): textView(text)
             case .gauge(let gauge): gaugeView(gauge)
+            case .button(let button): buttonView(button)
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
+    case .button(let button):
+      buttonView(button)
+    case .counter(let counter):
+      counterView(counter, index: index)
     }
+  }
+
+  @ViewBuilder
+  private func buttonView(_ button: HomeWidgetButtonElement) -> some View {
+    let tint = colors.tone(button.tone, fallback: colors.tone("accent"))
+    let label = Text(button.label)
+      .font(.caption.weight(.semibold))
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .foregroundStyle(tint)
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, 5)
+      .padding(.horizontal, 8)
+      .background(Capsule().fill(tint.opacity(colors.monochrome ? 0.25 : 0.15)))
+      .widgetAccentable()
+    switch button.action {
+    case .url(let url):
+      if small {
+        // Small widgets take no Link; the system opens URLs from an intent instead.
+        if #available(iOS 18.0, *) {
+          Button(intent: OpenURLIntent(url)) { label }.buttonStyle(.plain)
+        } else {
+          label
+        }
+      } else {
+        Link(destination: url) { label }
+      }
+    case .prompt(let text):
+      if let environmentId = item.environmentId, let threadId = item.threadId {
+        Button(
+          intent: SendMessageIntent(
+            thread: ThreadEntity(environmentId: environmentId, threadId: threadId, title: item.title),
+            message: text)
+        ) { label }
+        .buttonStyle(.plain)
+      } else {
+        label.opacity(0.5)
+      }
+    case .runTask(let taskId):
+      if let environmentId = item.environmentId {
+        Button(
+          intent: RunScheduledTaskIntent(
+            task: ScheduledTaskEntity(environmentId: environmentId, taskId: taskId, title: button.label))
+        ) { label }
+        .buttonStyle(.plain)
+      } else {
+        label.opacity(0.5)
+      }
+    }
+  }
+
+  private func counterView(_ counter: HomeWidgetCounterElement, index: Int) -> some View {
+    let value = edits?.counters[String(index)] ?? counter.value
+    let step = max(counter.step ?? 1, 1)
+    let tint = colors.tone(counter.tone, fallback: colors.tone("accent"))
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(counter.label)
+        .font(.caption)
+        .foregroundStyle(colors.secondary)
+        .lineLimit(1)
+      HStack(spacing: small ? 6 : 10) {
+        stepButton("minus", counter: counter, index: index, delta: -step, tint: tint)
+        Text("\(value)")
+          .font(.system(size: small ? 26 : 30, weight: .semibold, design: .rounded).monospacedDigit())
+          .foregroundStyle(colors.primary)
+          .lineLimit(1)
+          .minimumScaleFactor(0.5)
+          .frame(maxWidth: .infinity)
+          .contentTransition(.numericText(value: Double(value)))
+        stepButton("plus", counter: counter, index: index, delta: step, tint: tint)
+      }
+    }
+  }
+
+  private func stepButton(
+    _ symbol: String, counter: HomeWidgetCounterElement, index: Int, delta: Int, tint: Color
+  ) -> some View {
+    Button(
+      intent: StepHomeWidgetCounterIntent(
+        key: item.key, base: item.updatedAt, element: index, baseValue: counter.value, delta: delta)
+    ) {
+      Image(systemName: symbol)
+        .font(.footnote.weight(.bold))
+        .foregroundStyle(tint)
+        .frame(width: small ? 28 : 32, height: small ? 28 : 32)
+        .background(Circle().fill(tint.opacity(colors.monochrome ? 0.25 : 0.15)))
+        .widgetAccentable()
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(delta < 0 ? "Decrease \(counter.label)" : "Increase \(counter.label)")
   }
 
   private func textView(_ text: HomeWidgetTextElement) -> some View {
@@ -471,10 +598,11 @@ private struct HomeWidgetBody: View {
     }
   }
 
-  private func listItemView(_ item: HomeWidgetListItem) -> some View {
-    let done = item.done == true
+  /// `done` is nil for a plain bullet, else the item's state after any taps on the phone.
+  private func listItemView(_ item: HomeWidgetListItem, done state: Bool?) -> some View {
+    let done = state == true
     return HStack(alignment: .firstTextBaseline, spacing: 6) {
-      if let isDone = item.done {
+      if let isDone = state {
         Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
           .font(.caption)
           .foregroundStyle(isDone ? colors.tone("success") : colors.secondary)
@@ -493,6 +621,38 @@ private struct HomeWidgetBody: View {
             .lineLimit(1)
         }
       }
+    }
+  }
+}
+
+/// Stacks rows from the top and leaves out every row from the first one that doesn't fit whole,
+/// so a widget never shows half a button. Widgets can't scroll.
+private struct TopFittingStack: Layout {
+  var spacing: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  func placeSubviews(
+    in bounds: CGRect,
+    proposal: ProposedViewSize,
+    subviews: Subviews,
+    cache: inout ()
+  ) {
+    var y = bounds.minY
+    var overflowed = false
+    for subview in subviews {
+      let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+      overflowed = overflowed || y + size.height > bounds.maxY + 0.5
+      // Off the clipped bounds rather than skipped: Layout must place every subview.
+      let origin = overflowed ? CGPoint(x: bounds.minX, y: bounds.maxY + 1_000) : CGPoint(x: bounds.minX, y: y)
+      subview.place(
+        at: origin,
+        anchor: .topLeading,
+        proposal: ProposedViewSize(width: bounds.width, height: size.height)
+      )
+      if !overflowed { y += size.height + spacing }
     }
   }
 }

@@ -575,12 +575,22 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AndroidAppShortcutsStore.setListener(listener)
   }
 
-  // App Intents are iOS-only.
+  // Android has no App Intents catalog; widget actions still reach JS through the listener.
   override fun setIntentCatalog(json: String) {}
 
-  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {}
+  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {
+    T3AndroidIntentStore.setListener(listener)
+  }
 
+  // Widget actions open the app; nothing waits for a reply.
   override fun resolveIntent(id: String, replyJson: String) {}
+
+  override fun readHomeWidgetEdits(): String =
+    T3AndroidHomeWidgetEdits.read(AndroidHost.context).toString()
+
+  override fun removeHomeWidgetEdits(keys: Array<String>) {
+    T3AndroidHomeWidgetEdits.update(AndroidHost.context) { edits -> keys.forEach(edits::remove) }
+  }
 
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
@@ -621,6 +631,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
     fun handleAppShortcut(href: String) {
       T3AndroidAppShortcutsStore.emitShortcut(href)
+    }
+
+    /** A Home Screen widget action for JS, such as `{ action: "sendMessage", … }`. */
+    fun handleWidgetAction(requestJson: String) {
+      T3AndroidIntentStore.emit(requestJson)
     }
 
     fun handlePushToken(token: String) {

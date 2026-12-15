@@ -44,19 +44,22 @@ export function HomeWidgetsScreen() {
 }
 
 function widgetSummary(widget: HomeWidget): string {
-  return widget.elements
-    .map((element) =>
-      element.type === "text"
-        ? element.text
-        : element.type === "gauge"
-          ? element.label
-          : element.type === "list"
-            ? element.items.map((item) => item.text).join(", ")
-            : element.items
-                .map((item) => (item.type === "text" ? item.text : item.label))
-                .join(" · "),
-    )
-    .join(" · ");
+  const label = (element: HomeWidget["elements"][number]): string => {
+    switch (element.type) {
+      case "text":
+        return element.text;
+      case "gauge":
+      case "button":
+        return element.label;
+      case "counter":
+        return `${element.label} ${element.value}`;
+      case "list":
+        return element.items.map((item) => item.text).join(", ");
+      case "row":
+        return element.items.map(label).join(" · ");
+    }
+  };
+  return widget.elements.map(label).join(" · ");
 }
 
 function EnvironmentWidgets(props: { readonly target: SettingsTarget }) {

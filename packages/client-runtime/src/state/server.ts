@@ -2617,6 +2617,12 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    applyHomeWidgetEdits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:home-widget:apply-edits",
+      tag: WS_METHODS.homeWidgetsApplyEdits,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",
       tag: WS_METHODS.homeWidgetsDelete,

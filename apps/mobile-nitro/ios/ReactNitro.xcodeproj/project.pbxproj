@@ -201,6 +201,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				D10000063080000000000001 /* ReactNitroWidgets */,
+				D30000063080000000000001 /* T3Intents */,
 			);
 			name = "ReactNitroWidgets";
 			productName = "ReactNitroWidgets";

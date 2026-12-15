@@ -215,9 +215,11 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
   }
 }
 
-/** Publishes the intent pickers' catalog and answers App Intents (iOS only). */
+/**
+ * Answers App Intents (iOS) and Home Screen widget buttons (both platforms), and publishes the
+ * iOS intent pickers' catalog.
+ */
 export function installAppIntents(): () => void {
-  if (Platform.OS !== "ios") return () => undefined;
   const platform = t3Platform();
   platform.setIntentListener((envelopeJson) => {
     const envelope = decodeEnvelope(envelopeJson);
@@ -227,6 +229,8 @@ export function installAppIntents(): () => void {
       .catch(() => ({ ok: false, message: m(msg("T3 Code couldn't do that.")) }))
       .then((reply) => platform.resolveIntent(id, JSON.stringify(reply)));
   });
+
+  if (Platform.OS !== "ios") return () => platform.setIntentListener(undefined);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastJson: string | undefined;
