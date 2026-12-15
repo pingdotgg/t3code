@@ -4,6 +4,7 @@ import {
   collectComposerInlineTokens as collectWithoutMath,
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
+  composerMathRanges,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -57,6 +58,37 @@ describe("collectComposerInlineTokens", () => {
     expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
       "Budget is $50-100k",
     );
+  });
+
+  it("reads skills after full-width punctuation or spaces as skills, not as a formula", () => {
+    const sources = (text: string) => collectComposerInlineTokens(text).map(({ source }) => source);
+    expect(sources("请用 $review，$council ")).toEqual(["$review", "$council"]);
+    expect(sources("请用（$review）和（$council） ")).toEqual(["$review", "$council"]);
+    expect(sources("预算$100，$review ")).toEqual(["$review"]);
+    expect(sources("请用 €review ")).toEqual(["€review"]);
+    expect(sources("请用 $review\u3000$council ")).toEqual(["$review", "$council"]);
+    const formulas = composerMathRanges(
+      "   （$a + b$）和（$c + d$），$x$，$y$，$（¥z）$",
+      markdownMathRanges,
+    );
+    expect(formulas.map(({ source }) => source)).toEqual([
+      "$a + b$",
+      "$c + d$",
+      "$x$",
+      "$y$",
+      "$（¥z）$",
+    ]);
+  });
+
+  it("ignores `$` in file links and context references wherever they sit", () => {
+    const text =
+      "$a$ [cost $a+b$](t3-context://v1/image/ctx_abc) [posts.$id.tsx](posts.$id.tsx) and $x$ ok";
+    expect(
+      composerMathRanges(text, markdownMathRanges).map(({ source, start }) => [source, start]),
+    ).toEqual([
+      ["$a$", 0],
+      ["$x$", text.indexOf("$x$")],
+    ]);
   });
 
   it("does not convert incomplete trailing tokens", () => {
@@ -256,6 +288,47 @@ describe("collectComposerInlineTokens", () => {
       ]);
     }
     expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+    expect(
+      collectComposerInlineTokens("Use $review on [a.md](a.md) and **$council").map(
+        (token) => token.source,
+      ),
+    ).toEqual(["$review", "[a.md](a.md)"]);
+    for (const text of ["Use $review and *$council", "Costs $10, try ~~$review"]) {
+      expect(composerMathRanges(text, markdownMathRanges)).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["I paid $20 ($x$)", ["$x$"], []],
+    ["I paid $20 ($x$ per unit)", ["$x$"], []],
+    ["花了$20（$x$）和$30（$y$）", ["$x$", "$y$"], []],
+    ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Use $review on [a.md](a.md) and *$x$* now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Paid $20 for [a.md](a.md) ($x$+$y$)", ["$x$", "$y$"], ["[a.md](a.md)"]],
+    ["Costs $20 or **$a + b$** now", ["$a + b$"], []],
+    ["Use $review and ~~$a + b$~~ now", ["$a + b$"], ["$review"]],
+    ["Paid $20 ($$x$$) and ($y$)", ["$$x$$", "$y$"], []],
+    ["Paid $20 ($a + *$) ok", ["$a + *$"], []],
+    ["Use $review *$x$* and *$council", ["$x$"], ["$review"]],
+  ])("keeps wrapped math after an amount or skill: %s", (text, formulas, tokens) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual(tokens);
+  });
+
+  it.each([
+    ["$a + *$是，$b$ 也是", ["$a + *$", "$b$"]],
+    ["$20 then $a + *$b$", ["$a + *$"]],
+    ["$2 + *$是 $x$", ["$2 + *$", "$x$"]],
+    ["$2 + *$是$*x$", ["$2 + *$", "$*x$"]],
+    ["$2 + ($是$x$", ["$2 + ($", "$x$"]],
+    ["$2 + \\text{ @README.md } + ($是$x$", ["$2 + \\text{ @README.md } + ($", "$x$"]],
+  ])("keeps a formula that ends in a marker before another: %s", (text, formulas) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(collectComposerInlineTokens(`${text} `)).toEqual([]);
   });
 
   it("reads math once however many emphasised skills follow a stray dollar", () => {
