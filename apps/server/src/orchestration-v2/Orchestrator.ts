@@ -4806,8 +4806,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "The pull request watch ended, its thread settled or a push replaced its head while it was read.",
         });
       }
-      for (const { entry } of entries) {
+      for (const { entry, link } of entries) {
         const { includesRemarks: _, ...mutation } = entry;
+        const previous = link?.watch;
+        const next = entry.watch;
+        if (next?.reportedChecks?.length) {
+          // A later comment or quiet read must not replace the progress notification's identity.
+          const progress =
+            next.headSha !== previous?.headSha ||
+            next.reportedChecks.some((name) => !previous?.reportedChecks?.includes(name));
+          const messageId = progress ? wake?.messageId : previous?.reportedChecksMessageId;
+          if (messageId !== undefined) {
+            mutation.watch = { ...next, reportedChecksMessageId: messageId };
+          }
+        }
         yield* dispatchThreadMutation(mutation, events, effects);
       }
       if (wake === undefined || outdated[0]) return;
@@ -5680,6 +5692,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    // Restarting invalidates queued notifications from the old watch, including ones
+    // already cancelled while the watch was off. Only carry progress that got a turn.
+    let progressStarted = true;
+    if (command.type === "thread.pull-request.watch" && command.watching) {
+      const key = normalizeThreadPullRequestKey(command);
+      const link = threadPullRequestsOf(thread).find((candidate) =>
+        threadPullRequestKeysEqual(candidate, key),
+      );
+      const messageId = link?.endedWatch?.reportedChecksMessageId;
+      if (!link?.watch && messageId !== undefined) {
+        const {
+          runs: [run],
+        } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], { runForMessageId: messageId })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        progressStarted =
+          run !== undefined &&
+          run.status !== "queued" &&
+          !(run.status === "cancelled" && run.startedAt === null);
+      }
+    }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -6185,9 +6222,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       awaitingBaseline: existing.endedWatch
                         ? existing.endedWatch.awaitingBaseline
                         : "all",
-                      ...(existing.endedWatch?.reportedChecks !== undefined && {
-                        reportedChecks: existing.endedWatch.reportedChecks,
-                      }),
+                      ...(progressStarted &&
+                        existing.endedWatch?.reportedChecks !== undefined && {
+                          reportedChecks: existing.endedWatch.reportedChecks,
+                        }),
                       ...(existing.endedWatch?.owedChecks !== undefined && {
                         owedChecks: existing.endedWatch.owedChecks,
                       }),
