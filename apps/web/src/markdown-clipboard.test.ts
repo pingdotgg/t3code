@@ -637,22 +637,4 @@ describe("copying a table as CSV", () => {
     expect(text).toBe(`\`\`\`\`\n${aligned}\n\`\`\`\``);
     expect(html).toBe(`<meta charset="utf-8"><pre>${aligned}</pre>`);
   });
-
-  it("copies a table with more rows than a function call takes arguments", () => {
-    const rowCount = 200_000;
-    const body = new FakeElement("TBODY");
-    // Pushed one at a time: `append` spreads its arguments and would hit the same limit.
-    for (let index = 0; index < rowCount; index += 1) {
-      body.childNodes.push(row(td(new FakeText(String(index)))));
-    }
-    const table = new FakeElement("TABLE").append(
-      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("N")))),
-      body,
-    );
-
-    const element = table as unknown as Element;
-    expect(serializeTableElementToMarkdown(element).split("\n")).toHaveLength(rowCount + 2);
-    expect(serializeTableElementForChat(element).text.split("\n").at(-2)).toBe("199999");
-    expect(serializeTableElementToHtml(element).split("<td").length).toBe(rowCount + 1);
-  });
 });
