@@ -203,7 +203,7 @@ export function resolveTranscriptCommit(
     return { kind: "empty" };
   }
 
-  const { text } = current;
+  const { text, selection } = current;
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
@@ -214,6 +214,7 @@ export function resolveTranscriptCommit(
         mapPosition(captured.text, text, captured.selection.end, true),
       );
   const start = unchanged ? captured.selection.start : end;
+  const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
@@ -221,10 +222,11 @@ export function resolveTranscriptCommit(
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
     // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear.
-    let leftBase = start;
+    const caret = pasteSpansStart ? selection.end : start;
+    let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const left = text.slice(Math.max(0, leftBase - 3), start);
-    const right = text.slice(start, start + 3);
+    const left = text.slice(Math.max(0, leftBase - 3), caret);
+    const right = text.slice(caret, caret + 3);
     const leftEdge = auto
       ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
@@ -258,10 +260,9 @@ export function resolveTranscriptCommit(
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
-  const { selection } = current;
   // A native paste still needs to replace its whole selection. Keep the selected
   // letters together immediately before the transcript until the paste succeeds.
-  if (edit === "paste" && selection.start < start && selection.end > start) {
+  if (pasteSpansStart) {
     const tail = text.slice(end, selection.end);
     return {
       kind: "commit",
