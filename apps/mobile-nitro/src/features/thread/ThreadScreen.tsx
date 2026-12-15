@@ -54,8 +54,10 @@ import {
   type ScopedThreadRef,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
+import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -301,26 +303,30 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
-function pendingMessageEntry(
-  pending: PendingThreadMessage,
-): Extract<ThreadFeedEntry, { type: "message" }> {
+function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
+  const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
+  const media: string[] = [];
+  const files: string[] = [];
+  for (const file of pending.attachments) {
+    if (voiceMessageDuration(file) !== null) continue;
+    if (recordings.length > 0 && (imageMimeType(file) !== null || videoMimeType(file) !== null)) {
+      media.push(file.name);
+    } else {
+      files.push(file.name);
+    }
+  }
   return {
     type: "message",
-    id: `pending-message:${pending.messageId}`,
+    id: pending.messageId,
     createdAt: pending.createdAt,
+    pendingRecordings: recordings.filter((file) => "path" in file),
+    pendingMediaLabel: media.join(", "),
+    pendingFileLabel: recordings.length > 0 ? files.join(", ") : "",
     message: {
       id: pending.messageId,
       role: "user",
-      // Local files can't render as server attachments yet; an attachment-only chat names them.
-      text:
-        pending.text.trim().length > 0
-          ? pending.text
-          : pending.attachments
-              .map((attachment) =>
-                voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
-              )
-              .join(", "),
-      attachments: [],
+      text: recordings.length > 0 || pending.text.trim() ? pending.text : files.join(", "),
+      attachments: recordings.filter((file) => "type" in file),
       runId: null,
       streaming: false,
       visibility: "local",

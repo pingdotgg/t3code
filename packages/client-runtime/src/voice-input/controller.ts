@@ -111,7 +111,7 @@ export interface VoiceRecorder {
 export type VoiceRecordingHandler = (
   uri: string,
   options: { readonly signal: AbortSignal },
-) => Promise<void>;
+) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
@@ -144,6 +144,8 @@ export type VoiceInputControllerDependencies = {
     text: string,
     selection: { readonly start: number; readonly end: number },
   ) => void;
+  /** Fires before returning to idle, only after a recording or transcript reached the draft. */
+  readonly onDraftCommitted?: () => void;
   readonly onStateChange: (state: VoiceInputState) => void;
 };
 
@@ -626,10 +628,12 @@ export class VoiceInputController {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
           return;
         }
-        await this.recordingHandler(recordingUri, {
+        const result = await this.recordingHandler(recordingUri, {
           signal: this.transcriptionAbortController.signal,
         });
-        if (this.isCurrent(operationToken)) this.setState(IDLE_STATE);
+        if (!this.isCurrent(operationToken)) return;
+        if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
+        this.setState(IDLE_STATE);
         return;
       }
       if (
@@ -730,6 +734,7 @@ export class VoiceInputController {
       }
 
       this.dependencies.commitDraft(result.text, result.selection);
+      this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
