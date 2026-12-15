@@ -396,6 +396,34 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      String.raw`src\foo.cpp(10)`,
+      ": error C2065: 'x': undeclared identifier",
+      String.raw`src\foo.cpp:10`,
+    ],
+    ["src/foo.cpp(10)", ": fatal error C1083: Cannot open include file", "src/foo.cpp:10"],
+    [
+      "src/Program.fs(10,5)",
+      ": error FS0039: The value 'x' is not defined.",
+      "src/Program.fs:10:5",
+    ],
+    ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+  ])(
+    "offers the closing location in the compiler diagnostic %s as the fallback",
+    (text, rest, fallback) => {
+      expect(extractTerminalLinks(`${text}${rest}`)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: text.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [
       "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
