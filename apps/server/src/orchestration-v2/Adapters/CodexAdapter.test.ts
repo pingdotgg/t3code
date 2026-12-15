@@ -2897,6 +2897,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "late-interrupt", maxRetries: 1, outcome: "completed" },
     { mode: "no-progress", maxRetries: 1, outcome: "failed" },
     { mode: "new-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
     { mode: "progress-at-limit", maxRetries: 2, outcome: "failed" },
   ] as const)(
     "retries capacity and late-interrupt failures ($mode)",
@@ -2904,7 +2905,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       Effect.gen(function* () {
         let attempts = 0;
         const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
-        const progress = mode === "new-progress" || mode === "progress-at-limit";
+        const progress =
+          mode === "new-progress" || mode === "goal-progress" || mode === "progress-at-limit";
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `retry-${mode}`,
           client: {
@@ -2922,6 +2924,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                       content: [{ type: "text", text: "Continue.", text_elements: [] }],
                     },
                   });
+                }
+                if (mode === "goal-progress" && index === 1) {
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                  turnId = "goal-follow-up";
+                  yield* controller.emitTurnStarted({ threadId, turnId });
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "complete" });
                 }
                 if (index > 0 && progress) {
                   for (const status of ["inProgress", "completed"] as const) {

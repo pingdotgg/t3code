@@ -1567,6 +1567,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
+  hasModelOutput?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
@@ -3175,6 +3176,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           updatedAt: DateTime.Utc,
         ) {
+          // A native goal follow-up can make progress after its retry row has closed.
+          context.hasModelOutput ??= true;
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
             if (retry === undefined) {
@@ -8422,7 +8425,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // have no prompt to acknowledge, so require fresh model output instead.
             (context.turnRetryAttempts?.lateInterrupt === undefined
               ? context.promptPending === false
-              : context.recoveredProviderRetries !== undefined) &&
+              : context.hasModelOutput === true) &&
             Option.isSome(decodeLateInterrupt(message));
           if (code !== "serverOverloaded" && !lateInterrupt) return false;
           const reason = lateInterrupt ? "lateInterrupt" : "capacity";
