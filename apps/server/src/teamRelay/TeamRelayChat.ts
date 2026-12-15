@@ -21,6 +21,7 @@ import {
   TeamRelayError,
   TeamRelayIdentity,
   TeamRelayThreadActivity,
+  ThreadId,
   teamRelayBotState,
   teamRelayConversationKey,
   type TeamRelayAttachment,
@@ -519,6 +520,23 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
     const hosts = hostStatus(hostBeats, now);
+    // Owned shared threads name their local thread in the host's create event (9007).
+    const owned = [
+      ...new Set(
+        grants
+          .filter((g) => g.tags.some((t) => t[0] === "owner"))
+          .flatMap((g) => tagValue(g, "h") ?? []),
+      ),
+    ];
+    const refs = new Map<string, string>();
+    if (owned.length > 0)
+      for (const created of yield* s.connection
+        .query([{ kinds: [KIND.groupCreate], "#h": owned, limit: owned.length }])
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))) {
+        const ref = tagValue(created, "t3_thread_ref");
+        const h = tagValue(created, "h");
+        if (ref && h) refs.set(h, ref);
+      }
     const lastActivity = new Map<string, number>();
     for (const event of recent) {
       if (isHostBeat(event)) continue;
@@ -572,6 +590,9 @@ const make = Effect.gen(function* () {
         ...(kind === "t3_thread"
           ? {
               hostOnline: hosts.online.has(groupId),
+              ...(refs.has(groupId) && grant!.tags.some((t) => t[0] === "owner")
+                ? { threadId: ThreadId.make(refs.get(groupId)!) }
+                : {}),
               ...(hosts.deleted.has(groupId) ? { threadDeleted: true } : {}),
             }
           : {}),

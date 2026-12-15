@@ -268,6 +268,8 @@ export const TeamRelayChatChannel = Schema.Struct({
   /** Shared threads only: whether the owner's TruCode is running, and if they deleted it. */
   hostOnline: Schema.optionalKey(Schema.Boolean),
   threadDeleted: Schema.optionalKey(Schema.Boolean),
+  /** A shared thread this person owns: the thread it mirrors on its host. */
+  threadId: Schema.optionalKey(ThreadId),
 });
 export type TeamRelayChatChannel = typeof TeamRelayChatChannel.Type;
 

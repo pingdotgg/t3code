@@ -2585,7 +2585,7 @@ describe("Thread invites", () => {
           expiresInSeconds: 3600,
         });
         const shared = (yield* chat.overview).channels.find((c) => c.groupId === groupId);
-        expect(shared).toMatchObject({ kind: "t3_thread", hostOnline: true });
+        expect(shared).toMatchObject({ kind: "t3_thread", hostOnline: true, threadId });
         expect(shared?.threadDeleted).toBeUndefined();
         // Heartbeats aren't activity: they don't move the thread or fill its history.
         expect(
