@@ -1,4 +1,5 @@
 import {
+  isActiveSubagentStatus,
   workflowMemberModelSelection,
   type SubagentWorkflowGroup,
   type RuntimeSubagent,
@@ -161,7 +162,8 @@ export function ThreadLineageWorkflowRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [expanded, setExpanded] = useState(false);
+  // Read once at mount, like the Subagents panel, so a status change never overrides the user's toggle.
+  const [expanded, setExpanded] = useState(() => isActiveSubagentStatus(group.workflow.status));
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
   const label = group.workflow.workflowName ?? group.workflow.title;
   const phases = group.phases.filter((phase) => phase.members.length > 0);
