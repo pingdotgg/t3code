@@ -17,8 +17,7 @@ export default Effect.gen(function* () {
 
   yield* sql`
     CREATE INDEX IF NOT EXISTS orchestration_v2_projection_threads_wrapped_idx
-    ON orchestration_v2_projection_threads(created_at, thread_id, project_id, runtime_mode, interaction_mode)
-    WHERE deleted_at IS NULL
+    ON orchestration_v2_projection_threads(created_at, deleted_at, thread_id, project_id, runtime_mode, interaction_mode)
   `;
 
   yield* sql`
