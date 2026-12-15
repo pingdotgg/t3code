@@ -1,4 +1,8 @@
-import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts";
+import {
+  FILESYSTEM_METADATA_BATCH_LIMIT,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
@@ -280,4 +284,89 @@ export function agentWorkingDirectories(
     }
   }
   return [...directories];
+}
+
+// Separators past a folder name repeat the folder; a root keeps its own.
+const directoryKey = (path: string) => {
+  if (isWindowsAbsolutePath(path)) {
+    const normalized = path.replaceAll("/", "\\");
+    return /^[A-Za-z]:\\+$/.test(normalized)
+      ? `${normalized.slice(0, 2)}\\`
+      : normalized.replace(/\\+$/, "");
+  }
+  return /^\/+$/.test(path) ? "/" : path.replace(/\/+$/, "");
+};
+
+/**
+ * The worktrees of the subagents the reply's own thread had delegated by the time it finished, the
+ * latest first, leaving out `exclude`. A reply can cite a repository-relative path a delegate wrote
+ * in its checkout; an inherited reply's delegates belong to its source.
+ */
+export function agentDelegateWorktrees(
+  items: ReadonlyArray<
+    TimelineItemSource & {
+      readonly item: { readonly type: string; readonly completedAt: DateTime.Utc | null };
+    }
+  >,
+  reply: TimelineItemSource,
+  exclude: ReadonlyArray<string>,
+  environmentThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadShell, "lineage" | "worktreePath" | "createdAt">
+  >,
+): ReadonlyArray<string> {
+  const replyItem = items.find(
+    (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
+  )?.item;
+  // A reply still being written can cite any delegate so far; one not in `items`, none.
+  const repliedAt =
+    replyItem === undefined
+      ? Number.NEGATIVE_INFINITY
+      : replyItem.completedAt === null
+        ? Number.POSITIVE_INFINITY
+        : DateTime.toEpochMillis(replyItem.completedAt);
+  const seen = new Set(exclude.map(directoryKey));
+  return environmentThreads
+    .flatMap((thread) => {
+      const at = DateTime.toEpochMillis(thread.createdAt);
+      return thread.lineage.relationshipToParent === "subagent" &&
+        thread.lineage.parentThreadId === reply.sourceThreadId &&
+        thread.worktreePath !== null &&
+        at <= repliedAt
+        ? [{ path: thread.worktreePath, at }]
+        : [];
+    })
+    .sort((a, b) => b.at - a.at)
+    .flatMap(({ path }) => {
+      const key = directoryKey(path);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [path];
+    })
+    .slice(0, FILESYSTEM_METADATA_BATCH_LIMIT);
+}
+
+/** Folders to look in together, read only once every earlier group missed. */
+export type AgentDirectoryGroup = () => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
+
+/**
+ * The file `relativePath` names in the first group of folders that has it: the path as written in
+ * any of the group's folders, then a search inside them for a bare name. A later group is read only
+ * when every earlier one missed, so a delegate's file never wins over one where the agent worked.
+ */
+export async function findAgentReplyFile(
+  relativePath: string,
+  groups: ReadonlyArray<AgentDirectoryGroup>,
+  literalFile: (roots: ReadonlyArray<string>) => Promise<string | null>,
+  searchRoot: Parameters<typeof findAgentDirectoryMatch>[2],
+): Promise<string | null> {
+  for (const group of groups) {
+    const roots = await group();
+    if (roots.length === 0) continue;
+    const literal = await literalFile(roots);
+    if (literal !== null) return literal;
+    if (!needsWorkspaceBasenameLookup(relativePath)) continue;
+    const match = await findAgentDirectoryMatch(relativePath, roots, searchRoot);
+    if (match !== null) return match;
+  }
+  return null;
 }
