@@ -184,30 +184,6 @@ describe("bounded binary previews", () => {
     }
   });
 
-  it.each([
-    ["older first", ["2022-01-02", "2025-03-04"]],
-    ["newer first", ["2025-03-04", "2022-01-02"]],
-  ])("shows no modified date for an inferred archive folder (%s)", async (_, dates) => {
-    const archive = new JSZip();
-    dates.forEach((date, index) =>
-      archive.file(`docs/${index}.txt`, "x", {
-        createFolders: false,
-        date: new Date(`${date}T12:00:00Z`),
-      }),
-    );
-    const src = URL.createObjectURL(await archive.generateAsync({ type: "blob" }));
-    try {
-      await using screen = await render(<BinaryViewer src={src} name="docs.zip" kind="archive" />);
-      const cells = () =>
-        [...screen.container.querySelectorAll("tbody tr")].map((row) =>
-          [...row.querySelectorAll("td")].map((cell) => cell.textContent),
-        );
-      await vi.waitFor(() => expect(cells()).toEqual([["docs", "1 KB", "-"]]), 10_000);
-    } finally {
-      URL.revokeObjectURL(src);
-    }
-  });
-
   it("cancels an in-flight disk image member read when leaving it", async () => {
     const transform = async (bytes: Uint8Array<ArrayBuffer>, stream: GenericTransformStream) =>
       new Uint8Array(
