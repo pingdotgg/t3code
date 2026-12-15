@@ -155,7 +155,7 @@ describe("WorkStore", () => {
     Effect.gen(function* () {
       yield* withProject;
       const work = yield* WorkStore.WorkStore;
-      const item = copied({ type: "person", name: "Local operator", id: "p-1" });
+      const item = copied({ type: "person", name: "Robin", id: "p-1" });
       yield* work.put({ items: [item] });
       assert.deepStrictEqual((yield* work.get(7040)).item, item);
 
