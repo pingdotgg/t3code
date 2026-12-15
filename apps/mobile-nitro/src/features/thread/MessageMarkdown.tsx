@@ -681,6 +681,7 @@ function InlineResolvedMarkdown(props: {
 }
 
 interface MessageMarkdownProps {
+  readonly hugsContent?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
   readonly streaming?: boolean;
@@ -922,6 +923,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
+      hugsContent={props.hugsContent}
       text={videoLinks?.text ?? text}
       streaming={props.streaming}
       onLinkPress={openInlineLink}

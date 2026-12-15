@@ -160,7 +160,7 @@ export interface TimelineRow {
     readonly pendingMediaLabel?: string;
     readonly pendingFileLabel?: string;
   };
-  /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
+  /** Expanded message actions or work rows that affect this cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
   readonly compaction: ReturnType<typeof threadFeedCompaction>;
@@ -333,19 +333,15 @@ const USER_META_LAYOUT = {
   paddingRight: 4,
 } as const;
 const MESSAGE_ACTIONS_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
-const ASSISTANT_OUTER_META = {
-  paddingLeft: 16,
-  paddingRight: 16,
-  paddingTop: 8,
-  paddingBottom: 16,
-  gap: 8,
-} as const;
-const ASSISTANT_OUTER_COMPACT = {
+const ASSISTANT_OUTER_LAYOUT = {
   paddingLeft: 16,
   paddingRight: 16,
   paddingTop: 8,
   paddingBottom: 4,
-  gap: 8,
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  justifyContent: "flex-end",
 } as const;
 const RUN_FOLD_OUTER = { paddingLeft: 16, paddingRight: 16, paddingTop: 4 } as const;
 const RUN_FOLD_ROW = {
@@ -465,10 +461,6 @@ function inlineReferencedAttachmentIds(message: {
   );
 }
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-
-export function automationRowId(messageId: string): string {
-  return `automation:${messageId}`;
-}
 
 export function isAutomationMessage(
   message: Extract<ThreadFeedEntry, { type: "message" }>["message"],
@@ -607,7 +599,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const summary = (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
-  const rowId = automationRowId(message.id);
   const scheduledTaskId = presentation.scheduledTaskId;
 
   return (
@@ -619,7 +610,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           }
           style={styles.userBubble}
         >
-          <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
+          <Pressable onPress={() => toggleRow(props.entry.id)} layout={AUTOMATION_HEADER_LAYOUT}>
             <Icon name="calendar.badge.clock" size={14} color={theme.userBubbleForegroundMuted} />
             <Text
               fontSize={14}
@@ -692,7 +683,27 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
+function MessageActionsToggle(props: { readonly entryId: string; readonly expanded: boolean }) {
+  const theme = useTheme();
+  const { toggleRow } = useActions();
+  return (
+    <Pressable
+      onPress={() => toggleRow(props.entryId)}
+      layout={{
+        width: 44,
+        height: 44,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      <Icon name={props.expanded ? "xmark" : "ellipsis"} size={14} color={theme.iconSubtle} />
+    </Pressable>
+  );
+}
+
 const UserMessage = memo(function UserMessage(props: {
+  readonly expanded: boolean;
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
 }) {
   const theme = useTheme();
@@ -751,6 +762,10 @@ const UserMessage = memo(function UserMessage(props: {
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const recordings = props.entry.pendingRecordings ?? [];
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
+  const hasBubble =
+    fileCards === null &&
+    (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0);
+  const actionToggle = <MessageActionsToggle entryId={props.entry.id} expanded={props.expanded} />;
   const voiceOnly =
     standaloneMedia &&
     !props.entry.pendingFileLabel &&
@@ -790,71 +805,78 @@ const UserMessage = memo(function UserMessage(props: {
             download
           />
         ))}
-        {fileCards === null &&
-        (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
-          <View
-            layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
-            style={voiceOnly ? undefined : styles.userBubble}
-          >
-            {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {props.entry.pendingFileLabel ? (
-              <Text
-                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                fontSize={16}
-                color={theme.userBubbleForeground}
-                numberOfLines={1}
-              >
-                {props.entry.pendingFileLabel}
-              </Text>
-            ) : null}
-            {recordings.map((recording, index) => (
-              <Pressable
-                key={recording.id}
-                layout={{ alignSelf: "flex-start" }}
-                onPress={() =>
-                  navigation.push("ThreadAttachment", {
-                    ...threadRef,
-                    attachment: {
-                      messageId: message.id,
-                      recordingIndex: index,
-                      name: recording.name,
-                      mimeType: recording.mimeType,
-                      sizeBytes: recording.sizeBytes,
-                    },
-                  })
-                }
-              >
-                <VoiceMessage duration={voiceMessageDuration(recording)!} />
-              </Pressable>
-            ))}
-            <UserMessageBubbleContent
-              threadRef={threadRef}
-              citations={citations}
-              bubbleAttachments={bubbleAttachments}
-              inlineAttachmentIds={inlineAttachmentIds}
-              bubbleViews={bubbleViews}
-              mediaWidth={mediaWidth}
-              markdown={markdown}
-              text={text}
-              shown={shown}
-              quotes={body.quotes}
-            />
+        {hasBubble ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", marginLeft: -44 }}>
+            {actionToggle}
+            <View
+              layout={{ ...(voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT), maxWidth: mediaWidth }}
+              style={voiceOnly ? undefined : styles.userBubble}
+            >
+              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+              {props.entry.pendingFileLabel ? (
+                <Text
+                  layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
+                  fontSize={16}
+                  color={theme.userBubbleForeground}
+                  numberOfLines={1}
+                >
+                  {props.entry.pendingFileLabel}
+                </Text>
+              ) : null}
+              {recordings.map((recording, index) => (
+                <Pressable
+                  key={recording.id}
+                  layout={{ alignSelf: "flex-start" }}
+                  onPress={() =>
+                    navigation.push("ThreadAttachment", {
+                      ...threadRef,
+                      attachment: {
+                        messageId: message.id,
+                        recordingIndex: index,
+                        name: recording.name,
+                        mimeType: recording.mimeType,
+                        sizeBytes: recording.sizeBytes,
+                      },
+                    })
+                  }
+                >
+                  <VoiceMessage duration={voiceMessageDuration(recording)!} />
+                </Pressable>
+              ))}
+              <UserMessageBubbleContent
+                threadRef={threadRef}
+                citations={citations}
+                bubbleAttachments={bubbleAttachments}
+                inlineAttachmentIds={inlineAttachmentIds}
+                bubbleViews={bubbleViews}
+                mediaWidth={mediaWidth}
+                markdown={markdown}
+                text={text}
+                shown={shown}
+                quotes={body.quotes}
+              />
+            </View>
           </View>
         ) : null}
-        <View layout={USER_META_LAYOUT}>
-          <View layout={MESSAGE_ACTIONS_LAYOUT}>
-            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-              {formatMessageTime(message.createdAt)}
-            </Text>
-            {text.length > 0 ? <CopyButton text={shown} /> : null}
+        {!hasBubble || props.expanded || modelSwitch ? (
+          <View layout={USER_META_LAYOUT}>
+            {props.expanded ? (
+              <View layout={MESSAGE_ACTIONS_LAYOUT}>
+                <Text fontSize={12} color={theme.muted}>
+                  {formatMessageTime(message.createdAt)}
+                </Text>
+                {text.length > 0 ? <CopyButton text={shown} /> : null}
+              </View>
+            ) : null}
+            {!hasBubble ? actionToggle : null}
+            {modelSwitch ? (
+              <ThreadModelSwitchNote
+                environmentId={threadRef.environmentId}
+                modelSwitch={modelSwitch}
+              />
+            ) : null}
           </View>
-          {modelSwitch ? (
-            <ThreadModelSwitchNote
-              environmentId={threadRef.environmentId}
-              modelSwitch={modelSwitch}
-            />
-          ) : null}
-        </View>
+        ) : null}
       </View>
     </View>
   );
@@ -863,6 +885,7 @@ const UserMessage = memo(function UserMessage(props: {
 const noStreamingText = Atom.make<string | null>(null);
 
 const AssistantMessage = memo(function AssistantMessage(props: {
+  readonly expanded: boolean;
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
 }) {
@@ -881,39 +904,52 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
+  const inlineActions = props.showMeta && attachments.length === 0;
   return (
-    <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
-      {hasText ? (
-        <MessageMarkdown
-          threadRef={threadRef}
-          text={text}
-          streaming={message.streaming}
-          mediaSizes={message.mediaSizes}
-        />
-      ) : null}
-      {attachments.map((attachment) =>
-        isImageAttachment(attachment) ? (
-          <AttachmentImage
-            key={attachment.id}
+    <View layout={ASSISTANT_OUTER_LAYOUT}>
+      <View
+        layout={
+          inlineActions
+            ? { gap: 8, maxWidth: "100%", flexGrow: 1, flexShrink: 0 }
+            : { gap: 8, width: "100%" }
+        }
+      >
+        {hasText ? (
+          <MessageMarkdown
             threadRef={threadRef}
-            attachment={attachment}
-            gallery={attachments.filter(isImageAttachment)}
-            views={views}
-            fitWidth={embedWidth}
-            cornerRadius={14}
-            background={theme.subtle}
+            text={text}
+            streaming={message.streaming}
+            hugsContent={inlineActions}
+            mediaSizes={message.mediaSizes}
           />
-        ) : (
-          <AttachmentFileCard
-            key={attachment.id}
-            threadRef={threadRef}
-            attachment={attachment}
-            maxWidth={embedWidth}
-          />
-        ),
-      )}
+        ) : null}
+        {attachments.map((attachment) =>
+          isImageAttachment(attachment) ? (
+            <AttachmentImage
+              key={attachment.id}
+              threadRef={threadRef}
+              attachment={attachment}
+              gallery={attachments.filter(isImageAttachment)}
+              views={views}
+              fitWidth={embedWidth}
+              cornerRadius={14}
+              background={theme.subtle}
+            />
+          ) : (
+            <AttachmentFileCard
+              key={attachment.id}
+              threadRef={threadRef}
+              attachment={attachment}
+              maxWidth={embedWidth}
+            />
+          ),
+        )}
+      </View>
       {props.showMeta ? (
-        <View layout={MESSAGE_ACTIONS_LAYOUT}>
+        <MessageActionsToggle entryId={props.entry.id} expanded={props.expanded} />
+      ) : null}
+      {props.showMeta && props.expanded ? (
+        <View layout={{ ...MESSAGE_ACTIONS_LAYOUT, width: "100%", flexWrap: "wrap" }}>
           <CopyButton text={message.text} size={30} />
           {canQuote && hasText ? (
             <Pressable
@@ -934,7 +970,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          <Text fontSize={12} color={theme.muted}>
             {formatMessageTime(message.updatedAt)}
           </Text>
         </View>
@@ -1887,19 +1923,22 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry, compaction } = props.row;
   if (compaction) return <CompactionRow {...compaction} />;
   switch (entry.type) {
-    case "message":
+    case "message": {
+      const expanded = props.row.expandedRowIds.includes(entry.id);
       if (entry.message.role !== "user") {
-        return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
-      }
-      if (isAutomationMessage(entry.message)) {
         return (
-          <AutomationMessage
+          <AssistantMessage
             entry={entry}
-            expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
+            showMeta={props.row.showAssistantMeta}
+            expanded={expanded}
           />
         );
       }
-      return <UserMessage entry={entry} />;
+      if (isAutomationMessage(entry.message)) {
+        return <AutomationMessage entry={entry} expanded={expanded} />;
+      }
+      return <UserMessage entry={entry} expanded={expanded} />;
+    }
     case "run-fold":
       return (
         <RunFold

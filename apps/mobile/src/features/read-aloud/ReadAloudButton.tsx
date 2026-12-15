@@ -27,11 +27,13 @@ export function alertReadAloudError(id: string, title: string) {
 export function ReadAloudButton({
   id,
   text,
+  activeOnly,
   buttonSize,
   iconSize,
 }: {
   id: string;
   text: string;
+  activeOnly?: boolean;
   buttonSize: number;
   iconSize: number;
 }) {
@@ -46,6 +48,7 @@ export function ReadAloudButton({
   if (settings.provider === "off") return null;
   const action = readAloudButtonAction(state, id);
   const reading = action !== "read";
+  if (activeOnly && !reading) return null;
   const label =
     action === "cancel"
       ? gt`Cancel speech generation`

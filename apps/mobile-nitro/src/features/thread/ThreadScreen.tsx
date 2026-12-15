@@ -177,7 +177,6 @@ import {
 } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
-  automationRowId,
   isAutomationMessage,
   LoadEarlier,
   PendingGuestMessageRow,
@@ -346,8 +345,7 @@ function expandedIdsForEntry(
 ): ReadonlyArray<string> {
   if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
   if (entry.type === "message") {
-    const rowId = automationRowId(entry.message.id);
-    return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
+    return expandedRows.has(entry.id) ? [entry.id] : NO_EXPANDED_ROWS;
   }
   if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
@@ -1370,7 +1368,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         key: pendingEntry.id,
         data: {
           entry: pendingEntry,
-          expandedRowIds: NO_EXPANDED_ROWS,
+          expandedRowIds: expandedIdsForEntry(pendingEntry, expandedRows),
           showAssistantMeta: false,
           compaction: null,
         },
