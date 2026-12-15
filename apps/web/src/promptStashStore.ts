@@ -42,7 +42,7 @@ type PersistedPromptStashState = typeof PersistedPromptStashState.Type;
 
 const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPromptStashState);
 
-// Encoders cannot survive reload; clear orphaned counts so entries remain restorable.
+// Once the encoder is gone, keep the text restorable without dangling image references.
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
   let prompt = entry.prompt;
@@ -55,10 +55,7 @@ function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
     pendingImageCount: 0,
     unreadableImageNames: [
       ...(entry.unreadableImageNames ?? []),
-      ...Array.from(
-        { length: entry.pendingImageCount },
-        (_, index) => `image ${index + 1} (not saved before reload)`,
-      ),
+      ...Array.from({ length: entry.pendingImageCount }, (_, index) => `image ${index + 1}`),
     ],
   };
 }
@@ -255,8 +252,27 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   if (persisted) {
     usePromptStashStore.setState({ entries: persisted });
   }
-  // Storage events fire only for other tabs' writes; a null key means storage was cleared.
   if (storageIsDurable && typeof window !== "undefined") {
+    window.addEventListener("pagehide", (event) => {
+      // A page in the back/forward cache can resume its encoders.
+      if (event.persisted) return;
+      const abandoned = new Set(unpersistedFinalizedEntryIds);
+      for (const entry of usePromptStashStore.getState().entries) {
+        if (locallyEncodingEntries.has(entry)) abandoned.add(entry.id);
+      }
+      if (abandoned.size === 0) return;
+
+      // Other tabs may have taken entries or started their own saves since our last update.
+      const stored = readStoredEntries();
+      if (!stored?.some((entry) => entry.pendingImageCount && abandoned.has(entry.id))) return;
+      persistEntries(
+        stored.map((entry) =>
+          abandoned.has(entry.id) ? clearOrphanedPendingImages(entry) : entry,
+        ),
+      );
+    });
+
+    // Storage events fire only for other tabs' writes; a null key means storage was cleared.
     window.addEventListener("storage", (event) => {
       if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
       usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));

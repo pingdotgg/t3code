@@ -165,17 +165,22 @@ describe("promptStashStore", () => {
         "other-tab",
       ]);
 
+      const writer = window;
+      vi.stubGlobal("window", new EventTarget());
       vi.resetModules();
       const { usePromptStashStore: liveTab } = await import("./promptStashStore");
-      const observed = () =>
-        liveTab.getState().entries.find((entry) => entry.id === "encoding-image");
+      const syncEntry = (id: string) => {
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }),
+        );
+        return liveTab.getState().entries.find((entry) => entry.id === id);
+      };
       thisTab.usePromptStashStore.getState().stashEntry({
         ...makeEntry({ id: "encoding-image" }),
         pendingImageCount: 1,
       });
       // A tab that was already open must wait for the image, then adopt the finished entry.
-      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
-      expect(observed()?.pendingImageCount).toBe(1);
+      expect(syncEntry("encoding-image")?.pendingImageCount).toBe(1);
 
       vi.resetModules();
       const secondTab = await import("./promptStashStore");
@@ -196,8 +201,25 @@ describe("promptStashStore", () => {
         )?.attachments,
       ).toEqual(finalized);
 
-      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
-      expect(observed()).toMatchObject({ pendingImageCount: 0, attachments: finalized });
+      expect(syncEntry("encoding-image")).toMatchObject({
+        pendingImageCount: 0,
+        attachments: finalized,
+      });
+
+      thisTab.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({
+          id: "interrupted",
+          prompt: "Explain ![shot.png](t3-context://v1/image/image_img-1) this",
+        }),
+        pendingImageCount: 1,
+      });
+      writer.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+      expect(syncEntry("interrupted")?.pendingImageCount).toBe(1);
+      writer.dispatchEvent(new Event("pagehide"));
+      expect(syncEntry("interrupted")).toMatchObject({
+        pendingImageCount: 0,
+        prompt: "Explain this",
+      });
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
