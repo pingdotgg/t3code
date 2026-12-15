@@ -574,7 +574,7 @@ describe("composerDraftStore context persistence", () => {
   });
 
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
-  it("keeps a draft another tab saved after this tab loaded", async () => {
+  it("keeps drafts and images another tab saved after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
@@ -595,9 +595,43 @@ describe("composerDraftStore context persistence", () => {
       thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
       await vi.advanceTimersByTimeAsync(300);
 
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+      const saved = (ref: ScopedThreadRef) =>
+        JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
+          .draftsByThreadKey[scopedThreadKey(ref)];
+      expect(saved(betaRef)?.prompt).toBe("beta draft");
+      expect(saved(alphaRef)?.prompt).toBe("alpha draft");
+
+      vi.resetModules();
+      const editor = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      const image = {
+        id: "first",
+        name: "image.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,AA==",
+      };
+      const uploader = thisTab.useComposerDraftStore.getState();
+      uploader.addImages(alphaRef, hydrateImagesFromPersisted([image]));
+      await uploader.syncPersistedAttachments(alphaRef, [image]);
+      editor.setPrompt(alphaRef, "");
+      editor.setPrompt(alphaRef, "edited draft");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved(alphaRef)).toMatchObject({ prompt: "edited draft", attachments: [image] });
+
+      editor.clearComposerContent(alphaRef);
+      editor.setPrompt(alphaRef, "edited draft");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved(alphaRef)).toMatchObject({ prompt: "edited draft", attachments: [] });
+
+      editor.setRuntimeMode(alphaRef, "approval-required");
+      editor.clearComposerContent(alphaRef);
+      await vi.advanceTimersByTimeAsync(300);
+      uploader.setPrompt(alphaRef, "another draft");
+      await vi.advanceTimersByTimeAsync(300);
+      editor.setPrompt(alphaRef, "send immediately");
+      editor.clearComposerContent(alphaRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved(alphaRef)?.prompt).toBe("another draft");
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
