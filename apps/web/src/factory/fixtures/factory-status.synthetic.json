@@ -116,6 +116,18 @@
       "model": null
     },
     {
+      "key": "synthetic-exited-worker",
+      "state": "ready",
+      "stage": "building",
+      "liveness": "exited",
+      "flag": "exited",
+      "attention": [],
+      "project": "synthetic-orchard",
+      "worktree": "interrupted-import",
+      "crew": "opencode",
+      "model": "synthetic-model-s"
+    },
+    {
       "key": "5d1e7a90c3b2",
       "state": "ready",
       "stage": "building",

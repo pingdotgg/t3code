@@ -83,8 +83,8 @@ const Worker = Schema.Struct({
     "unknown",
   ]),
   liveness: Literals(["live", "exited", "unverifiable", "unknown"]),
-  /** Set on a worker that failed, or on an open one: `stalled` after 30 minutes without an update. */
-  flag: NullOr(Literals(["failed", "unverifiable", "stalled"])),
+  /** Why a worker needs attention: failed, exited, unverifiable, or stalled after 30 minutes. */
+  flag: NullOr(Literals(["failed", "exited", "unverifiable", "stalled"])),
   attention: Schema.Array(Text),
   project: NullOr(Text),
   worktree: NullOr(Text),

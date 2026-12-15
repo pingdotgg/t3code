@@ -16,6 +16,12 @@ import {
   scrub,
   type StatusInput,
 } from "../../../../factory/workflows/lib/factory-status";
+import {
+  countOmittedWorkers,
+  parseWorkerPage,
+  readWorkerList,
+  uniqueWorkerRows,
+} from "../../../../factory/workflows/lib/worker-health";
 import { decodeFactoryStatus, type FactoryStatus } from "./types";
 
 const NOW = 1_800_000_000_000;
@@ -169,6 +175,7 @@ describe("committed fixtures", () => {
         links: status.projects.filter((row) => row.links),
         macs: status.macs,
         failed: status.workers.filter((row) => row.flag === "failed"),
+        exited: status.workers.filter((row) => row.flag === "exited"),
         unverifiable: status.workers.filter((row) => row.flag === "unverifiable"),
         stalled: status.workers.filter((row) => row.flag === "stalled"),
       };
@@ -291,6 +298,12 @@ describe("buildStatus", () => {
       ["live and heard from a moment ago", worker(), null],
       ["live and quiet for just under 30 minutes", worker({ seen: NOW - 30 * MINUTE + 1 }), null],
       ["live and quiet for 30 minutes", worker({ seen: NOW - 30 * MINUTE }), "stalled"],
+      ["open with an exited process", worker({ liveness: gone }), "exited"],
+      [
+        "needs you while its process is unverifiable",
+        worker({ liveness: unknown, attention: ["blocked"] }),
+        "unverifiable",
+      ],
       // Orca itself stops calling a terminal live after 30 silent minutes.
       [
         "quiet for so long that its state is stale",
@@ -326,6 +339,35 @@ describe("buildStatus", () => {
         updatedAt: NOW - 2 * MINUTE,
         runKey: buildStatus(input).runs[0]?.key,
       });
+    });
+
+    it("keeps open workers ahead of finished failures for size cuts", () => {
+      const status = buildStatus({
+        ...input,
+        workers: reading([
+          worker({ workerState: "failed" }),
+          worker({ dispatchId: "synthetic-open-worker" }),
+        ]),
+      });
+      expect(decoded(status).workers.map(({ stage }) => stage)).toEqual(["building", "failed"]);
+    });
+
+    it("orders done and stopped rows before failed rows for size cuts", () => {
+      const status = buildStatus({
+        ...input,
+        workers: reading([
+          worker({ workerState: "succeeded", dispatchId: "synthetic-done" }),
+          worker({ workerState: "stopped", dispatchId: "synthetic-stopped" }),
+          worker({ workerState: "failed", dispatchId: "synthetic-failed" }),
+          worker({ dispatchId: "synthetic-open" }),
+        ]),
+      });
+      expect(decoded(status).workers.map(({ stage }) => stage)).toEqual([
+        "building",
+        "failed",
+        "done",
+        "stopped",
+      ]);
     });
 
     it("leaves out what Orca no longer knows of a worker that ended", () => {
@@ -479,6 +521,104 @@ describe("scrub", () => {
   });
 });
 
+describe("worker-health helpers", () => {
+  it("parses a worker page and keeps only its rows and paging metadata", () => {
+    expect(
+      parseWorkerPage(
+        JSON.stringify({
+          result: {
+            workers: [{ dispatchId: "synthetic-worker" }, null],
+            totalCount: 4,
+            nextCursor: "synthetic_cursor",
+            privateEnvelopeField: "not kept",
+          },
+        }),
+      ),
+    ).toEqual({
+      workers: [{ dispatchId: "synthetic-worker" }],
+      totalCount: 4,
+      nextCursor: "synthetic_cursor",
+    });
+    expect(parseWorkerPage("{")).toBeUndefined();
+    for (const cursor of ["has spaces", '"quoted"', "café", "-leading-dash"]) {
+      expect(parseWorkerPage(JSON.stringify({ result: { workers: [], nextCursor: cursor } }))).toBe(
+        undefined,
+      );
+    }
+  });
+
+  it("deduplicates overlapping pages and counts rows outside the retained set", () => {
+    const unique = uniqueWorkerRows([
+      { dispatchId: "synthetic-one" },
+      { dispatchId: "synthetic-two" },
+      { dispatchId: "synthetic-one" },
+    ]);
+    expect(unique.map(({ dispatchId }) => dispatchId)).toEqual(["synthetic-one", "synthetic-two"]);
+    expect(countOmittedWorkers(8, unique.length)).toBe(6);
+    expect(countOmittedWorkers(1, unique.length)).toBe(0);
+  });
+
+  it("stops after twenty pages when Orca keeps returning fresh cursors", async () => {
+    let calls = 0;
+    const result = await readWorkerList(async () => {
+      calls += 1;
+      if (calls > 20) return { ok: false as const, errorCategory: "failed" as const };
+      return {
+        ok: true as const,
+        stdout: JSON.stringify({
+          result: {
+            workers: [{ dispatchId: `synthetic-${calls}` }],
+            totalCount: 1_000,
+            nextCursor: `cursor_${calls}`,
+          },
+        }),
+      };
+    });
+    expect(calls).toBe(20);
+    expect(result.rows).toHaveLength(20);
+    expect(result.omitted).toBe(980);
+    expect(result.errorCategory).toBe("too-large");
+  });
+
+  it("stops at the total row cap before reaching the page cap", async () => {
+    let calls = 0;
+    const result = await readWorkerList(async () => {
+      calls += 1;
+      const workers = Array.from({ length: 100 }, (_, index) => ({
+        dispatchId: `synthetic-${calls}-${index}`,
+      }));
+      return {
+        ok: true as const,
+        stdout: JSON.stringify({
+          result: { workers, totalCount: 2_500, nextCursor: `cursor_${calls}` },
+        }),
+      };
+    });
+    expect(calls).toBe(10);
+    expect(result.rows).toHaveLength(1_000);
+    expect(result.omitted).toBe(1_500);
+    expect(result.errorCategory).toBe("too-large");
+  });
+
+  it("caps rows from a page that exceeds Orca's requested page size", async () => {
+    const result = await readWorkerList(async () => ({
+      ok: true as const,
+      stdout: JSON.stringify({
+        result: {
+          workers: Array.from({ length: 150 }, (_, index) => ({
+            dispatchId: `synthetic-${index}`,
+          })),
+          totalCount: 500,
+          nextCursor: "cursor_next",
+        },
+      }),
+    }));
+    expect(result.rows).toHaveLength(100);
+    expect(result.omitted).toBe(400);
+    expect(result.errorCategory).toBe("too-large");
+  });
+});
+
 describe("parseFactoryConfig", () => {
   const config = (repo: string) =>
     parseFactoryConfig(JSON.stringify({ projects: [{ key: "synthetic-a", name: "A", repo }] }));
@@ -517,7 +657,11 @@ describe("collectStatus", () => {
 
   it("asks Orca for the full worker record and reads worktrees beside it", async () => {
     const answers: Record<string, unknown> = {
-      "orchestration worker-list --full --json": { workers: [worker({ seen: NOW - DAY })] },
+      "orchestration worker-list --full --json --limit 100": {
+        workers: [worker({ seen: NOW - DAY })],
+        totalCount: 1,
+        nextCursor: null,
+      },
       "worktree list --json": { worktrees: [worktree()] },
     };
     const status = await collectStatus({
@@ -537,6 +681,93 @@ describe("collectStatus", () => {
     expect(decoded(status).workers).toEqual([
       expect.objectContaining({ flag: "stalled", branch: "factory/wave2-wren" }),
     ]);
+  });
+
+  it("follows worker-list cursors so an older open worker is not missed", async () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    const recent = worker({ dispatchId: "synthetic-recent" });
+    const olderExited = worker({
+      dispatchId: "synthetic-older-exited",
+      liveness: { verdict: "exited" },
+      seen: NOW - DAY,
+    });
+    const status = await collectStatus({
+      home: temporaryHome(),
+      now: NOW,
+      previous: undefined,
+      probeDue: false,
+      run: (_, args) => {
+        const key = args.join(" ");
+        if (key.includes("worker-list")) calls.push(args);
+        const result =
+          key === "orchestration worker-list --full --json --limit 100"
+            ? { workers: [recent], totalCount: 2, nextCursor: "synthetic_cursor" }
+            : key ===
+                "orchestration worker-list --full --json --limit 100 --cursor synthetic_cursor"
+              ? { workers: [olderExited], totalCount: 2, nextCursor: null }
+              : undefined;
+        return Promise.resolve(
+          result === undefined
+            ? { ok: false, errorCategory: "failed" }
+            : { ok: true, stdout: JSON.stringify({ result }) },
+        );
+      },
+    });
+    expect(decoded(status).workers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: "building", flag: null }),
+        expect.objectContaining({ stage: "building", liveness: "exited", flag: "exited" }),
+      ]),
+    );
+    expect(status.omitted.workers).toBe(0);
+    expect(calls).toEqual([
+      ["orchestration", "worker-list", "--full", "--json", "--limit", "100"],
+      [
+        "orchestration",
+        "worker-list",
+        "--full",
+        "--json",
+        "--limit",
+        "100",
+        "--cursor",
+        "synthetic_cursor",
+      ],
+    ]);
+  });
+
+  it("keeps collected workers and records omitted rows when a later page fails", async () => {
+    const status = await collectStatus({
+      home: temporaryHome(),
+      now: NOW,
+      previous: undefined,
+      probeDue: false,
+      run: (_, args) => {
+        const key = args.join(" ");
+        if (key === "orchestration worker-list --full --json --limit 100") {
+          return Promise.resolve({
+            ok: true as const,
+            stdout: JSON.stringify({
+              result: {
+                workers: [worker({ dispatchId: "synthetic-first-page" })],
+                totalCount: 3,
+                nextCursor: "synthetic_cursor",
+              },
+            }),
+          });
+        }
+        if (key.endsWith("--cursor synthetic_cursor")) {
+          return Promise.resolve({ ok: false as const, errorCategory: "timeout" as const });
+        }
+        return Promise.resolve({ ok: false as const, errorCategory: "failed" as const });
+      },
+    });
+    expect(decoded(status).workers).toHaveLength(1);
+    expect(status.omitted.workers).toBe(2);
+    expect(status.sources.workers).toEqual({
+      ok: false,
+      at: NOW,
+      errorCategory: "timeout",
+    });
   });
 
   it("keeps the last probe between probes", async () => {

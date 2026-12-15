@@ -6,13 +6,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
+
 export const MAX_STATUS_BYTES = 64 * 1024;
 export const PROBE_EVERY_MS = 15 * 60_000;
 
 const DAY_MS = 24 * 60 * 60_000;
 const MERGED_FOR_MS = 14 * DAY_MS;
-/** How long an open worker may go without an update before it counts as stalled. */
-const STALLED_AFTER_MS = 30 * 60_000;
 const MAX_PROJECTS = 12;
 const MAX_MESSAGE = 280;
 
@@ -220,7 +220,7 @@ const agentRow = (row: Row, projects: ReadonlyArray<FactoryProject>) => ({
 });
 
 /** The parts read of a `worker-list --full` row. Orca forgets most of them once a worker ends. */
-export interface RawWorker {
+export interface RawWorker extends WorkerRow {
   readonly dispatchId?: unknown;
   readonly runId?: unknown;
   readonly workerState?: unknown;
@@ -272,22 +272,12 @@ const workerRow = (
   const updatedAt = instant(
     projection?.stage?.modelWait?.since ?? projection?.evidence?.lastObservedAt ?? 0,
   );
-  const flag = () => {
-    if (stage === "failed") return "failed";
-    // A worker that ended is expected to be gone, so only an open one is flagged for it.
-    if (stage === "done" || stage === "stopped") return null;
-    // Orca calls a terminal unverifiable, no longer live, after the same 30 silent minutes.
-    if (projection?.liveness?.reason === "stale_status") return "stalled";
-    if (liveness === "unverifiable") return "unverifiable";
-    const quiet = updatedAt > 0 && now - updatedAt >= STALLED_AFTER_MS;
-    return liveness === "live" && quiet ? "stalled" : null;
-  };
   return {
     key: keyOf(row.dispatchId),
     state: scrub(row.workerState, 40),
     stage,
     liveness,
-    flag: flag(),
+    flag: workerFlag(stage, liveness, projection?.liveness?.reason, updatedAt, now),
     attention,
     ...placeOf(projection?.workspace?.id ?? row.resource?.worktreeId, worktrees, projects),
     crew: orNull(scrub(projection?.provider?.id, 40)),
@@ -395,6 +385,8 @@ export interface StatusInput {
   readonly projects: Reading<ReadonlyArray<FactoryProject>>;
   readonly agents: Reading<ReadonlyArray<Row>>;
   readonly workers: Reading<ReadonlyArray<RawWorker>>;
+  readonly workerOmitted?: number;
+  readonly workerErrorCategory?: ErrorCategory;
   /** Only names and branches come from here, so a failure shows in no source. */
   readonly worktrees: Reading<ReadonlyArray<Row>>;
   readonly runs: Reading<ReadonlyArray<Row>>;
@@ -403,7 +395,10 @@ export interface StatusInput {
 }
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-const ENDED: ReadonlyArray<string> = ["done", "stopped"];
+const workerRetention = (stage: string) => {
+  if (stage === "done" || stage === "stopped") return 2;
+  return stage === "failed" ? 1 : 0;
+};
 
 const assemble = (input: StatusInput) => {
   const { now } = input;
@@ -421,7 +416,7 @@ const assemble = (input: StatusInput) => {
     );
   const workers = rowsOf(input.workers)
     .map((row) => workerRow(row, worktrees, known, now))
-    .toSorted((a, b) => Number(ENDED.includes(a.stage)) - Number(ENDED.includes(b.stage)));
+    .toSorted((a, b) => workerRetention(a.stage) - workerRetention(b.stage));
   const unread = projects.find((project) => !project.source.ok);
   return {
     schemaVersion: 1,
@@ -429,14 +424,17 @@ const assemble = (input: StatusInput) => {
     capturedAt: now,
     sources: {
       agents: health(input.agents, now),
-      workers: health(input.workers, now),
+      workers:
+        input.workerErrorCategory === undefined
+          ? health(input.workers, now)
+          : health(failed(input.workerErrorCategory), now),
       runs: health(input.runs, now),
       crews: input.crews.source,
       pullRequests: input.projects.ok
         ? (unread?.source ?? { ok: true, at: now, errorCategory: null })
         : health(input.projects, now),
     },
-    omitted: { agents: 0, workers: 0, runs: 0, pullRequests: 0 },
+    omitted: { agents: 0, workers: input.workerOmitted ?? 0, runs: 0, pullRequests: 0 },
     agents,
     workers,
     runs: rowsOf(input.runs).map(runRow),
@@ -660,12 +658,7 @@ export const collectStatus = async (options: {
   };
   const [agents, workers, worktrees, runs, crews, pullRequests] = await Promise.all([
     readRows(run, "orca", ["agent", "list", "--json"], (output) => output.result.agents),
-    readRows<RawWorker>(
-      run,
-      "orca",
-      ["orchestration", "worker-list", "--full", "--json"],
-      (output) => output.result.workers,
-    ),
+    readWorkerList((args) => run("orca", args)),
     readRows(run, "orca", ["worktree", "list", "--json"], (output) => output.result.worktrees),
     readRows(run, "orca", ["orchestration", "run-list", "--json"], (output) => output.result.runs),
     readCrews(),
@@ -676,7 +669,9 @@ export const collectStatus = async (options: {
     mac: config.ok ? config.value.mac : "This Mac",
     projects: config.ok ? { ok: true, value: projects } : config,
     agents,
-    workers,
+    workers: { ok: true, value: workers.rows },
+    workerOmitted: workers.omitted,
+    ...(workers.errorCategory === undefined ? {} : { workerErrorCategory: workers.errorCategory }),
     worktrees,
     runs,
     crews,
