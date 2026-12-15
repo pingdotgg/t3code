@@ -1,4 +1,4 @@
-import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
+import { parseMarkdownFileLink, UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
 import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
@@ -131,7 +131,7 @@ function serializeTableCell(cell: Element): string {
 function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
     const align =
-      (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
+      (cell as HTMLElement | undefined)?.style?.textAlign || cell?.getAttribute("align") || "";
     if (align === "left") return ":---";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
@@ -253,12 +253,21 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
 }
 
 function serializeDetails(details: Element): string {
+  const native = details.tagName === "DETAILS";
   const summary =
-    details.querySelector(":scope > [data-markdown-details-summary]")?.textContent?.trim() ??
-    "Details";
-  const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
+    details
+      .querySelector(native ? ":scope > summary" : ":scope > [data-markdown-details-summary]")
+      ?.textContent?.trim() ?? "Details";
+  const expanded = native
+    ? details.hasAttribute("open")
+    : details.getAttribute("data-markdown-details-open") === "true";
+  const contentNode = native
+    ? expanded
+      ? details
+      : null
+    : details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
-  const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
+  const open = expanded ? " open" : "";
   return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
@@ -448,7 +457,11 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
   // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
   const fragment = href.startsWith("#");
-  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) {
+    return parseMarkdownFileLink(href)
+      ? markdownAnchor(content || href, href, inTableCell)
+      : content;
+  }
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
@@ -540,13 +553,13 @@ function serializeNode(node: Node, inTableCell = false): string {
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;
-  if (element.hasAttribute("data-markdown-details")) {
+  if (element.tagName === "DETAILS" || element.hasAttribute("data-markdown-details")) {
     return escapeTablePipes(serializeDetails(element), inTableCell);
   }
   const markdownCopy = element.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) {
     // A diagram copies as its fenced source, which is code too.
-    if (element.hasAttribute("data-markdown-mermaid")) {
+    if (element.tagName === "PRE" || element.hasAttribute("data-markdown-mermaid")) {
       return verbatimBlock(escapeTablePipes(markdownCopy.trimEnd(), inTableCell));
     }
     const copy = element.hasAttribute("data-markdown-math")
@@ -577,6 +590,10 @@ function serializeNode(node: Node, inTableCell = false): string {
   }
 
   switch (element.tagName) {
+    case "SUMMARY":
+      return element.parentElement?.tagName === "DETAILS"
+        ? ""
+        : serializeChildren(element, inTableCell);
     case "BR":
       return "\n";
     case "HR":
@@ -650,7 +667,7 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const element = child as Element;
     // Explicit markdown still counts on skipped tags such as file-chip buttons.
-    if (element.hasAttribute("data-markdown-details")) {
+    if (element.tagName === "DETAILS" || element.hasAttribute("data-markdown-details")) {
       scan.other = true;
       continue;
     }
@@ -706,6 +723,27 @@ export function serializeRenderedMarkdownFragment(container: Node): string {
   const codeBlock = soleCodeBlock(container);
   if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
   return tidyMarkdown(serializeChildren(container));
+}
+
+// Mirror the copy metadata normally supplied by the mounted Markdown components.
+export function serializeMarkdownChunk(content: DocumentFragment | HTMLElement): string {
+  for (const alert of content.querySelectorAll("blockquote[data-alert]")) {
+    alert.setAttribute(ALERT_ATTRIBUTE, alert.getAttribute("data-alert")!);
+  }
+  // Gap copies are plain Markdown. Without the rich HTML payload, the fences
+  // keep lines like "# comment" from turning into headings on paste.
+  for (const code of content.querySelectorAll("pre > code")) {
+    const pre = code.parentElement!;
+    const language =
+      pre.closest("[data-language]")?.getAttribute("data-language") ??
+      /(?:^|\s)language-(\S+)/.exec(code.className)?.[1] ??
+      null;
+    pre.setAttribute(
+      "data-markdown-copy",
+      serializeCodeBlockToMarkdown(code.textContent ?? "", language),
+    );
+  }
+  return serializeRenderedMarkdownFragment(content);
 }
 
 export function serializeTableElementToMarkdown(table: Element): string {
@@ -1183,8 +1221,8 @@ const hasTableContent = (element: Element): boolean =>
   Boolean(element.textContent?.trim()) ||
   element.querySelector("img, [data-markdown-copy], input") !== null;
 
-// An endpoint can clone empty item or table wrappers at any nesting depth.
-function emptyListBoundary(
+// An endpoint can clone empty block wrappers at any nesting depth.
+function emptyBlockBoundary(
   ancestor: Node,
   node: Node,
   offset: number,
@@ -1208,7 +1246,12 @@ function emptyListBoundary(
       }
       return boundary;
     }
-    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+    if (
+      node instanceof Element &&
+      (node.tagName === "PRE" ||
+        /^H[1-6]$/.test(node.tagName) ||
+        (node.tagName === "LI" && isList(node.parentNode)))
+    ) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
@@ -1229,13 +1272,13 @@ function emptyListBoundary(
 /** Clones the selection and restores enclosing list markers and table wrappers. */
 function cloneWithListMarkers(range: Range, container: Element): void {
   const originalAncestor = range.commonAncestorContainer;
-  const start = emptyListBoundary(
+  const start = emptyBlockBoundary(
     originalAncestor,
     range.startContainer,
     range.startOffset,
     "start",
   );
-  const end = emptyListBoundary(originalAncestor, range.endContainer, range.endOffset, "end");
+  const end = emptyBlockBoundary(originalAncestor, range.endContainer, range.endOffset, "end");
   if (start || end) {
     range = range.cloneRange();
     if (start) range.setStartAfter(start);
@@ -1314,6 +1357,20 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   }
 }
 
+function cloneMarkdownRange(range: Range) {
+  const container = document.createElement("div");
+  cloneWithListMarkers(range, container);
+  // The indentation typed at a line start only shows; pasted, it would turn lines into code.
+  for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
+    indentation.remove();
+  }
+  return container;
+}
+
+export function serializeRenderedMarkdownRange(range: Range): string {
+  return serializeMarkdownChunk(cloneMarkdownRange(range));
+}
+
 export function chatMarkdownClipboardPayload(
   selection: Selection,
 ): MarkdownClipboardPayload | null {
@@ -1322,12 +1379,7 @@ export function chatMarkdownClipboardPayload(
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
-    const container = document.createElement("div");
-    cloneWithListMarkers(range, container);
-    // The indentation typed at a line start only shows; pasted, it would turn lines into code.
-    for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
-      indentation.remove();
-    }
+    const container = cloneMarkdownRange(range);
     const ancestor = range.commonAncestorContainer;
     const ancestorElement =
       ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;

@@ -422,7 +422,7 @@ function opensFootnoteParagraph(content: string, math: boolean): boolean {
 }
 
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
-function footnoteLabelKey(label: string): string {
+export function footnoteLabelKey(label: string): string {
   return label
     .replace(/[\t\n\r ]+/g, " ")
     .replace(/^ | $/g, "")

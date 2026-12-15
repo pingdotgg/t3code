@@ -6,6 +6,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import {
   chunkedMarkdownFragmentIds,
   collectChunkFragments,
+  copyMarkdownGap,
   findDocumentFragment,
   findFragmentDestination,
   renderedMarkdownText,
@@ -194,4 +195,24 @@ it("uses the file preview lookup IDs for both directions of a footnote link", ()
     index: pieces.length,
     id: "user-content-fn-1",
   });
+});
+
+it("keeps code literal and preserves CRLF paragraph boundaries around rendered parts of a large copy", () => {
+  const code =
+    "```java\r\nList<String> names; // arr[i] { [key: string]: T } [^example]\r\n```\r\n";
+  const filler = code.repeat(100) + "\r";
+  const chunks = [
+    ...Array.from({ length: 30 }, () => ({ text: filler, lines: 301 })),
+    { text: "<!-- hidden -->\r\n\r\nVisible\r\n\r", lines: 4 },
+    { text: "Next\r\n\r", lines: 2 },
+  ];
+  const text = copyMarkdownGap({
+    chunks,
+    start: 0,
+    end: chunks.length,
+    definitions: "[unused]: https://example.org",
+    render: (source) => renderedMarkdownText(source, false, { cwd: "/repo", dir: "/repo" }).trim(),
+  });
+  expect(text.startsWith(code)).toBe(true);
+  expect(text.endsWith("Visible\r\n\r\nNext")).toBe(true);
 });

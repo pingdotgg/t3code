@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
+import { toHtml } from "hast-util-to-html";
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
@@ -14,6 +15,10 @@ import {
 } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
+import { markdownImageCopy } from "~/components/chat/ChatMarkdownMedia";
+import { useRenderedAppearance } from "~/hooks/useTheme";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { serializeMarkdownChunk } from "~/markdown-clipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
@@ -41,17 +46,25 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
+  footnoteLabelKey,
   joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   type MarkdownChunk,
   type MarkdownFootnotes,
   type MarkdownFootnotesSection,
+  type PreparedMarkdownChunk,
   prepareMarkdownChunk,
+  withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
+// Generic types such as List<T> and autolinks are common in otherwise plain source.
+const HIDDEN_MARKUP = /<!--|<\/?(?:details|script|style|iframe|template|noscript|title|head)\b/i;
+
+const DEFINITION_LABEL = /^[ \t>*+.\d)-]*\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:/gm;
+const REFERENCE_LABEL = /\\[\s\S]|\[((?:[^\\[\]]|\\[\s\S]){1,999})\]/g;
 
 const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
 const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
@@ -406,6 +419,164 @@ function copyEnclosedMarkdown(
   event.clipboardData.setData("text/plain", text);
 }
 
+function chunkHast(
+  { text, footnotesMode }: Pick<PreparedMarkdownChunk, "text" | "footnotesMode">,
+  math: boolean,
+) {
+  return wordsHast(maskMarkdownFrontmatter(text), {
+    math,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+  });
+}
+
+// An inert template gives the clipboard serializer DOM nodes without fetching images.
+function copyMarkdownTree(
+  tree: ReturnType<typeof wordsHast>,
+  theme: "dark" | "light",
+  footnoteNumbers: readonly number[],
+) {
+  const template = document.createElement("template");
+  template.innerHTML = toHtml(tree);
+  if (footnoteNumbers.length) {
+    for (const ref of template.content.querySelectorAll("a[data-footnote-ref]")) {
+      const number = footnoteNumbers[Number(ref.textContent) - 1];
+      if (number !== undefined) ref.setAttribute("href", `#fn-${number}`);
+    }
+  }
+  for (const img of template.content.querySelectorAll("img")) {
+    const source = chatMarkdownImageSource(
+      {
+        src: img.getAttribute("src"),
+        dataLocalSrc: img.dataset.localSrc,
+        dataDarkSrc: img.dataset.darkSrc,
+        dataLightSrc: img.dataset.lightSrc,
+      },
+      theme,
+    );
+    if (source) {
+      const title = img.dataset.markdownTitle ?? img.getAttribute("title") ?? undefined;
+      img.dataset.markdownCopy = markdownImageCopy(img.alt, source.authoredSrc, title);
+    }
+  }
+  return serializeMarkdownChunk(template.content);
+}
+
+function usesDefinitionLabel(text: string, labels: ReadonlySet<string>): boolean {
+  if (labels.size === 0 || !text.includes("[")) return false;
+  for (const match of text.matchAll(REFERENCE_LABEL)) {
+    const raw = match[1];
+    if (!raw) continue;
+    if (labels.has(footnoteLabelKey(raw))) return true;
+    if (
+      raw.includes(">") &&
+      labels.has(footnoteLabelKey(raw.replace(/(?:\r\n?|\n)(?:[ \t]*>)+/g, " ")))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function copyMarkdownGap(input: {
+  readonly chunks: readonly MarkdownChunk[];
+  readonly start: number;
+  readonly end: number;
+  readonly definitions: string;
+  readonly footnotes?: MarkdownFootnotes | undefined;
+  readonly render: (text: string, footnoteNumbers: readonly number[]) => string;
+}): string {
+  const { chunks, start, end, definitions, footnotes, render } = input;
+  const numbers = new Map<string, number>();
+  // The preview seeds each row with all earlier citations. Doing that for every
+  // copied row costs quadratic time. Number them once, in order of first use.
+  if (footnotes) {
+    for (let i = 0; i < end; i++) {
+      for (const label of footnotes.chunkRefs[i]!) {
+        const key = footnoteLabelKey(label);
+        if (!numbers.has(key)) numbers.set(key, numbers.size + 1);
+      }
+    }
+  }
+  const renderRange = (from: number, to: number) => {
+    const labels = new Map<number, string>();
+    if (footnotes) {
+      for (let i = from; i < to; i++) {
+        for (const label of footnotes.chunkRefs[i]!) {
+          labels.set(numbers.get(footnoteLabelKey(label))!, label);
+        }
+      }
+    }
+    const stubs = Array.from(labels.values(), (label) => `[^${label}]: .`);
+    // Close the last definition so it cannot absorb a leading indented code block.
+    if (stubs.length) stubs.push("<!-- -->");
+    const prefix = [definitions, ...stubs].filter(Boolean).join("\n\n");
+    const source = joinMarkdownChunks(chunks.slice(from, to));
+    return render(withMarkdownDefinitions(source, prefix), [...labels.keys()]);
+  };
+
+  const middle = chunks.slice(start, end);
+  const size = middle.reduce((n, chunk) => n + chunk.text.length + 1, 0);
+  if (size <= LARGE_MARKDOWN_CHUNK_MAX_CHARS) return renderRange(start, end);
+
+  // Keep large selections as source except where we need resolved references or
+  // hidden content removed. Combine adjacent pieces up to the preview's parse limit.
+  const definedLabels = new Set(
+    Array.from(definitions.matchAll(DEFINITION_LABEL), (m) => footnoteLabelKey(m[1]!)),
+  );
+  const source = middle.map((chunk, offset) => {
+    const { text } = chunk;
+    if (text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return chunk;
+    if (
+      HIDDEN_MARKUP.test(text) ||
+      (text.includes("]:") && text.search(DEFINITION_LABEL) !== -1) ||
+      usesDefinitionLabel(text, definedLabels)
+    )
+      return;
+    const refs = footnotes?.chunkRefs[start + offset];
+    if (!refs?.length) return chunk;
+    // Replace only when every marker is a citation. A literal in code or an
+    // escaped marker makes the count differ, so let the Markdown parser decide.
+    const parts = text.split("[^");
+    if (parts.length !== refs.length + 1) return;
+    for (const [i, label] of refs.entries()) {
+      const part = parts[i + 1]!;
+      if (!part.startsWith(label + "]")) return;
+      parts[i + 1] = numbers.get(footnoteLabelKey(label))! + part.slice(label.length);
+    }
+    return { ...chunk, text: parts.join("[^") };
+  });
+  const out: MarkdownChunk[] = [];
+  for (let i = start; i < end;) {
+    const raw = source[i - start];
+    if (raw) {
+      out.push(raw);
+      i++;
+      continue;
+    }
+    const from = i;
+    let length = chunks[i++]!.text.length;
+    while (
+      i < end &&
+      !source[i - start] &&
+      length + 1 + chunks[i]!.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS
+    ) {
+      length += 1 + chunks[i++]!.text.length;
+    }
+    const rendered = renderRange(from, i);
+    if (!rendered) continue;
+    const last = chunks[i - 1]!;
+    // A CRLF can straddle the chunk boundary: the CR belongs to text, the LF to separator.
+    const trailing = /[\r\n]{1,3}$/.exec(last.text)?.[0] ?? "";
+    out.push({ ...last, text: rendered + trailing });
+  }
+  return joinMarkdownChunks(out)
+    .replace(/^[\r\n]+/, "")
+    .trimEnd();
+}
+
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   readonly chunks: readonly MarkdownChunk[];
@@ -437,10 +608,30 @@ export function ChunkedMarkdown(props: {
   if (footnotesSection !== null) {
     items.push({ kind: "footnotes", index: items.length, section: footnotesSection });
   }
-  const { attach, containerRef, pinnedIndices, copySelection } = useMarkdownSelection(chunks);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
+  const chunkTree = (prepared: Pick<PreparedMarkdownChunk, "text" | "footnotesMode">) =>
+    chunkHast(prepared, math);
+  const theme = useRenderedAppearance();
+  const copyGap = (start: number, end: number) =>
+    copyMarkdownGap({
+      chunks,
+      start,
+      end,
+      definitions: props.definitions,
+      footnotes: props.footnotes,
+      render: (text, numbers) =>
+        copyMarkdownTree(
+          chunkTree({ text, footnotesMode: props.footnotes ? "omit" : undefined }),
+          theme,
+          numbers,
+        ),
+    });
+  const { attach, containerRef, pinnedIndices, copySelection } = useMarkdownSelection(
+    chunks,
+    copyGap,
+  );
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -504,20 +695,10 @@ export function ChunkedMarkdown(props: {
   const pieceFragments = (item: Extract<ChunkItem, { kind: "chunk" }>) => {
     let fragments = fragmentsByPiece.get(item.chunk);
     if (fragments) return fragments;
-    const { text, footnotesMode } = prepareMarkdownChunk(
-      item.chunk.text,
-      item.index,
-      props.definitions,
-      props.footnotes,
-    );
     fragments = collectChunkFragments(
-      wordsHast(maskMarkdownFrontmatter(text), {
-        math,
-        breaks: false,
-        escapeHtml: false,
-        insights: false,
-        extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
-      }),
+      chunkTree(
+        prepareMarkdownChunk(item.chunk.text, item.index, props.definitions, props.footnotes),
+      ),
     );
     fragmentsByPiece.set(item.chunk, fragments);
     return fragments;
@@ -607,7 +788,20 @@ export function ChunkedMarkdown(props: {
       className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
-      onCopy={copySelection}
+      onFocus={({ currentTarget }) => {
+        // After F6, Chromium can still route Select All to the previous editor or shadow tree.
+        const selection = currentTarget.ownerDocument.getSelection();
+        const anchor = selection?.anchorNode;
+        if (!selection || !anchor || currentTarget.contains(anchor)) return;
+        const element = isElementOfAnyWindow(anchor) ? anchor : anchor.parentElement;
+        if (
+          anchor.getRootNode() !== currentTarget.ownerDocument ||
+          element?.closest("[contenteditable]")
+        ) {
+          selection.removeAllRanges();
+        }
+      }}
+      onCopyCapture={copySelection}
     >
       <LegendList<ChunkItem>
         // The panel keeps this mounted across threads; the initial index only applies on mount.

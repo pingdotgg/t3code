@@ -26,10 +26,6 @@ import {
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  encodeComposerContextClipboardHtml,
-} from "@t3tools/shared/composerContextClipboard";
-import {
   Code2Icon,
   EyeIcon,
   FileSpreadsheetIcon,
@@ -832,19 +828,14 @@ function useChatMarkdownState(
     });
   };
   const handleCopy = (event: ReactClipboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented) return;
     const selection = event.currentTarget.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || !event.clipboardData) return;
     const payload = chatMarkdownClipboardPayload(selection);
     if (!payload) return;
     event.preventDefault();
     event.clipboardData.setData("text/plain", payload.text);
-    const fragment = event.clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
-    event.clipboardData.setData(
-      "text/html",
-      fragment
-        ? encodeComposerContextClipboardHtml(payload.text, fragment, payload.html)
-        : payload.html,
-    );
+    event.clipboardData.setData("text/html", payload.html);
   };
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
   const startDeferredLinkOpen = () =>
