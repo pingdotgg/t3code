@@ -93,6 +93,50 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
+function parseDropInPaths(value: string): ReadonlyArray<string> {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return [];
+  // `systemctl show` separates strv items with spaces and prints paths containing
+  // spaces or newlines as `[unprintable]`. Keep only real absolute paths.
+  return trimmed.split(/\s+/).filter((token) => token.startsWith("/"));
+}
+
+/**
+ * Property keys assigned in `[Slice]` sections of a systemd unit or drop-in file.
+ * Empty assignments (e.g. `CPUWeight=`) count because systemd treats them as explicit resets.
+ */
+function parseConfiguredSliceProperties(text: string): ReadonlySet<string> {
+  const keys = new Set<string>();
+  let inSliceSection = false;
+  let continuing = false;
+  for (const rawLine of text.split("\n")) {
+    const lineNoCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const trimmed = lineNoCr.trim();
+    if (trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
+    if (trimmed.length === 0) {
+      continuing = false;
+      continue;
+    }
+    const endsWithContinuation = lineNoCr.endsWith("\\");
+    if (continuing) {
+      continuing = endsWithContinuation;
+      continue;
+    }
+    continuing = endsWithContinuation;
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      inSliceSection = trimmed === "[Slice]";
+      continue;
+    }
+    if (!inSliceSection) continue;
+    const equals = trimmed.indexOf("=");
+    if (equals > 0) {
+      const key = trimmed.slice(0, equals).trim();
+      if (key.length > 0) keys.add(key);
+    }
+  }
+  return keys;
+}
+
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
@@ -248,24 +292,79 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
+      // `systemctl set-property --runtime` immediately overwrites live values and writes
+      // `50-<Key>.conf` under `$XDG_RUNTIME_DIR/systemd/user.control/`, which shadows unit
+      // files and drop-ins sorting at or before `50-`. Ignore runtime `user.control` files
+      // so T3 still updates its own runtime defaults (including across live RAM/swap changes),
+      // while skipping any property configured elsewhere by the host.
+      const runtimeControlDir = path.resolve(runtimeDir, "systemd", "user.control");
+      const runtimeControlPrefix = `${runtimeControlDir}${path.sep}`;
+      const readHostConfiguredProperties = Effect.fn("agentScope.readHostConfiguredProperties")(
+        function* (slice: string) {
+          const shown = yield* run(systemctl, [
+            "--user",
+            "show",
+            slice,
+            "--property=FragmentPath,DropInPaths",
+          ]);
+          if (shown._tag === "None" || shown.value.code !== 0) return new Set<string>();
+          const values = parseKeyValues(shown.value.stdout);
+          const fragmentPath = values.get("FragmentPath") ?? "";
+          const files = [
+            ...(fragmentPath.length > 0 ? [fragmentPath] : []),
+            ...parseDropInPaths(values.get("DropInPaths") ?? ""),
+          ].filter((filePath) => !path.resolve(filePath).startsWith(runtimeControlPrefix));
+          const configured = new Set<string>();
+          for (const filePath of files) {
+            const text = yield* fileSystem
+              .readFileString(filePath)
+              .pipe(Effect.orElseSucceed(() => ""));
+            for (const key of parseConfiguredSliceProperties(text)) {
+              configured.add(key);
+            }
+          }
+          return configured;
+        },
+      );
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
       ) {
+        const configured = yield* readHostConfiguredProperties(slice);
+        const toApply: Array<string> = [];
+        const skipped = new Set<string>();
+        for (const property of properties) {
+          const equals = property.indexOf("=");
+          const key = equals > 0 ? property.slice(0, equals) : property;
+          if (configured.has(key)) {
+            skipped.add(key);
+          } else {
+            toApply.push(property);
+          }
+        }
+        if (skipped.size > 0) {
+          yield* Effect.logInfo("Keeping host-configured agent slice properties", {
+            slice,
+            properties: [...skipped],
+          });
+        }
+        if (toApply.length === 0) return { applied: true, skipped } as const;
         const result = yield* run(systemctl, [
           "--user",
           "set-property",
           "--runtime",
           slice,
-          ...properties,
+          ...toApply,
         ]);
-        if (result._tag === "Some" && result.value.code === 0) return true;
+        if (result._tag === "Some" && result.value.code === 0) {
+          return { applied: true, skipped } as const;
+        }
         yield* Effect.logWarning("Could not set resource limits on an agents slice", {
           slice,
-          properties,
+          properties: toApply,
           stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
         });
-        return false;
+        return { applied: false, skipped } as const;
       });
       // VMs and containers can resize RAM live, so each launch re-checks the total
       // the limits came from. A failed update is retried by the next launch.
@@ -276,6 +375,14 @@ export const make = Effect.gen(function* () {
       );
       let appliedTotal: number | undefined;
       let appliedHasSwap: boolean | undefined;
+      let skippedMemoryProperties: ReadonlySet<string> = new Set();
+      const appliedMemoryLogFields = (
+        limits: ReturnType<typeof agentSliceMemoryLimits>,
+        skipped: ReadonlySet<string>,
+      ) => ({
+        ...(skipped.has("MemoryHigh") ? {} : { high: limits.high }),
+        ...(skipped.has("MemoryMax") ? {} : { max: limits.max }),
+      });
       const memoryLimitsLock = yield* Semaphore.make(1);
       const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
@@ -283,17 +390,19 @@ export const make = Effect.gen(function* () {
           const hasSwap = yield* readHasSwap;
           if (total === appliedTotal && hasSwap === appliedHasSwap) return;
           const limits = agentSliceMemoryLimits(total, hasSwap);
-          const applied = yield* setProperties(AGENT_SLICE, [
+          const outcome = yield* setProperties(AGENT_SLICE, [
             `MemoryHigh=${limits.high}`,
             `MemoryMax=${limits.max}`,
           ]);
-          if (!applied) return;
-          if (appliedTotal !== undefined) {
+          if (!outcome.applied) return;
+          skippedMemoryProperties = outcome.skipped;
+          const logFields = appliedMemoryLogFields(limits, outcome.skipped);
+          if (appliedTotal !== undefined && Object.keys(logFields).length > 0) {
             yield* Effect.logInfo("Agent memory limits follow a memory change", {
               slice: AGENT_SLICE,
               previousTotal: appliedTotal,
               total,
-              ...limits,
+              ...logFields,
             });
           }
           appliedTotal = total;
@@ -304,7 +413,10 @@ export const make = Effect.gen(function* () {
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
+        ...appliedMemoryLogFields(
+          agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
+          skippedMemoryProperties,
+        ),
         oomPolicy: supportsOomPolicy,
       });
       return {
