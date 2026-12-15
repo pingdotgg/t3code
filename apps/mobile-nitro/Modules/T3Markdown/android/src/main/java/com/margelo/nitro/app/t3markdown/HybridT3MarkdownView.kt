@@ -1782,6 +1782,8 @@ private constructor(
 
     private val FENCE_LANGUAGE_IDS = mapOf(
       "bash" to 11, "sh" to 11, "shell" to 11, "zsh" to 11,
+      // Aliases also in client-runtime highlightingExtensions.ts.
+      "console" to 11, "terminal" to 11,
       "c" to 16, "h" to 16,
       "cmake" to 19,
       "c++" to 25, "cc" to 25, "cpp" to 25, "cxx" to 25, "hpp" to 25,
@@ -1810,7 +1812,7 @@ private constructor(
       "php" to 101,
       "prisma" to 106,
       "proto" to 109, "protobuf" to 109,
-      "py" to 112, "python" to 112,
+      "py" to 112, "python" to 112, "python3" to 112, "py3" to 112, "ipython" to 112,
       "r" to 114,
       "rb" to 119, "ruby" to 119,
       "rs" to 120, "rust" to 120,

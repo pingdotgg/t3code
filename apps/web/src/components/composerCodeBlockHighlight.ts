@@ -7,7 +7,7 @@ import type { DiffThemeName } from "~/lib/diffRendering";
 import { languageOfInfoString } from "~/composer-code-languages";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "~/themePalette";
-import { highlighterLanguageOf } from "./chat/MarkdownCodeBlock.logic";
+import { highlighterLanguageOf } from "@t3tools/client-runtime/highlighting-extensions";
 
 interface HighlightedBlock {
   readonly signature: string;

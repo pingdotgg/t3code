@@ -17,6 +17,8 @@ describe("codeFenceRenderer", () => {
     ["math", true, { kind: "math" }],
     ["math", false, { kind: "native" }],
     ["kotlin", true, { kind: "highlight", language: "kotlin" }],
+    ["python3", true, { kind: "highlight", language: "python" }],
+    ["console", true, { kind: "highlight", language: "shellsession" }],
     ["ts", true, { kind: "native" }],
     ["", true, { kind: "native" }],
   ])("draws %j with math rendering %s as %j", (fence, mathRenderingEnabled, expected) => {
