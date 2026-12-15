@@ -23760,5 +23760,11 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "76d971e4bb0bb02c": "La connexion T3 Connect ne s’est pas chargée.",
+  "55253b2649fa3c7a": "La connexion T3 Connect de cet appareil ne s’est pas chargée",
+  "c2ab471c74abf17c": "Rechargez ou redémarrez T3 Code sur cet appareil.",
+  "9e2a4250338e7b0b": "Si elle ne se charge toujours pas, reconnectez-vous à T3 Connect dans les Paramètres.",
+  "b32762d16cdfa7a3": "La connexion T3 Connect ne s’est pas chargée",
+  "1ac67990326d3510": ["Rechargez pour reconnecter ", ["environment"], "."]
 }

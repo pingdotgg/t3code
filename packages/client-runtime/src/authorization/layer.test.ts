@@ -1218,7 +1218,7 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
-  it.effect("retries instead of blocking while the cloud session has not loaded", () =>
+  it.effect("retries while the cloud session loads, then says it did not load", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         responses: [Response.json(DESCRIPTOR), accessToken("loaded-token")],
@@ -1232,6 +1232,15 @@ describe("RemoteEnvironmentAuthorization", () => {
         expect(pending).toMatchObject({
           _tag: "ConnectionTransientError",
           reason: "session-pending",
+        });
+        yield* TestClock.adjust("30 seconds");
+        const missing = yield* remote
+          .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
+          .pipe(Effect.flip);
+        expect(missing).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "session-pending",
+          failureCause: "sign_in_missing",
         });
         yield* Ref.set(harness.session, Option.some({ accountId: "account-1" }));
         const loaded = yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });

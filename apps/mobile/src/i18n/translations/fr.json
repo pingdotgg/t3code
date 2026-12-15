@@ -14444,5 +14444,9 @@
     "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Widgets et ajoutez Custom Widget de T3 Code. Choisissez ensuite « ",
     ["title"],
     " »."
-  ]
+  ],
+  "76d971e4bb0bb02c": "La connexion T3 Connect ne s’est pas chargée.",
+  "55253b2649fa3c7a": "La connexion T3 Connect de cet appareil ne s’est pas chargée",
+  "c2ab471c74abf17c": "Rechargez ou redémarrez T3 Code sur cet appareil.",
+  "9e2a4250338e7b0b": "Si elle ne se charge toujours pas, reconnectez-vous à T3 Connect dans les Paramètres."
 }

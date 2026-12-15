@@ -14166,5 +14166,9 @@
     "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T3 Code. Then choose “",
     ["title"],
     "”."
-  ]
+  ],
+  "76d971e4bb0bb02c": "The T3 Connect sign-in did not load.",
+  "55253b2649fa3c7a": "This device's T3 Connect sign-in did not load",
+  "c2ab471c74abf17c": "Reload or restart T3 Code on this device.",
+  "9e2a4250338e7b0b": "If it still does not load, sign in to T3 Connect again in Settings."
 }

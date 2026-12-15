@@ -23723,5 +23723,11 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "76d971e4bb0bb02c": "Die T3-Connect-Anmeldung wurde nicht geladen.",
+  "55253b2649fa3c7a": "Die T3-Connect-Anmeldung dieses Geräts wurde nicht geladen",
+  "c2ab471c74abf17c": "Lade T3 Code auf diesem Gerät neu oder starte es neu.",
+  "9e2a4250338e7b0b": "Wenn sie dann immer noch nicht lädt, melde dich in den Einstellungen erneut bei T3 Connect an.",
+  "b32762d16cdfa7a3": "T3-Connect-Anmeldung wurde nicht geladen",
+  "1ac67990326d3510": ["Neu laden, um ", ["environment"], " wieder zu verbinden."]
 }
