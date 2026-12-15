@@ -454,6 +454,13 @@ describe("IssueService", () => {
             sources: [],
             manual: false,
           });
+          expect((yield* service.sources({ projectIds: [ProjectId.make("scratch")] }))[0]).toEqual({
+            projectId: ProjectId.make("scratch"),
+            repository: null,
+            sources: [],
+            manual: false,
+          });
+          expect(resolved).not.toContain("/scratch");
           const expectedSpaces = sources[repoProject.id]!.filter(
             (source) => source.provider === "meituan",
           );

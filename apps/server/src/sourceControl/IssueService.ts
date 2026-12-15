@@ -153,6 +153,8 @@ export const make = Effect.gen(function* () {
     const { id: projectId, workspaceRoot: cwd } = project;
     const manual = saved.issueProjectSources[projectId] ?? [];
     const automatic: IssueSource[] = [];
+    const scratchRoot = yield* managedFolders.scratchRoot;
+    const isScratch = Option.isSome(scratchRoot) && cwd === scratchRoot.value;
     const identity = project.repositoryIdentity;
     const originUrl = identity?.origin?.remoteUrl;
     const selected = identity?.issueRepository;
@@ -176,7 +178,7 @@ export const make = Effect.gen(function* () {
           }
         : null;
     const handle =
-      identity?.hasLocalOrigin || selected === null
+      isScratch || identity?.hasLocalOrigin || selected === null
         ? undefined
         : yield* providers
             .resolveHandle({
