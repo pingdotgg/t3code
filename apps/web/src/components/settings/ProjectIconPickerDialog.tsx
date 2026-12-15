@@ -217,10 +217,14 @@ function LucideIconPane({
 
 function EmojiPane({
   draft,
+  pickedEmoji,
   onDraftChange,
+  onPickedEmojiChange,
 }: {
   readonly draft: ProjectIconDraft;
+  readonly pickedEmoji: string;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
+  readonly onPickedEmojiChange: (emoji: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -249,6 +253,7 @@ function EmojiPane({
                       )}
                       onClick={() => {
                         setCustomEmoji("");
+                        onPickedEmojiChange(option.emoji);
                         onDraftChange({ ...draft, emoji: option.emoji });
                       }}
                     >
@@ -274,7 +279,10 @@ function EmojiPane({
           onChange={(event) => {
             const value = event.currentTarget.value;
             setCustomEmoji(value);
-            onDraftChange({ ...draft, emoji: firstEmoji(value) ?? value });
+            onDraftChange({
+              ...draft,
+              emoji: value.trim() ? (firstEmoji(value) ?? value) : pickedEmoji,
+            });
           }}
         />
       </div>
@@ -299,6 +307,11 @@ export function ProjectIconPicker({
 }) {
   const gt = useGT();
   const m = useMessages();
+  // Emptying the custom emoji box falls back to the grid pick. It lives here, not in
+  // EmojiPane, because the pane remounts on every tab switch.
+  const [pickedEmoji, setPickedEmoji] = useState(() =>
+    PROJECT_EMOJIS.some((option) => option.emoji === draft.emoji) ? draft.emoji : "",
+  );
   const validMonogram = isValidProjectMonogram(
     draft.letters.normalize("NFKC").trim().toUpperCase(),
   );
@@ -360,7 +373,12 @@ export function ProjectIconPicker({
       {draft.mode === "lucide" ? (
         <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
       ) : draft.mode === "emoji" ? (
-        <EmojiPane draft={draft} onDraftChange={onDraftChange} />
+        <EmojiPane
+          draft={draft}
+          pickedEmoji={pickedEmoji}
+          onDraftChange={onDraftChange}
+          onPickedEmojiChange={setPickedEmoji}
+        />
       ) : (
         <div className="space-y-1.5">
           <label
