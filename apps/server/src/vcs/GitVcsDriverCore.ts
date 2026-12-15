@@ -948,9 +948,9 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     string,
     { hookName: string; startedAtMs: number; sid: string | undefined; nested: boolean }
   >();
-  // Track every seen session ID so child Git sessions (`<parentSid>/<childSid>`) are recognized as
-  // nested without assuming the first record came from the command itself: a `git` wrapper on PATH
-  // may run a helper `git` process before exec'ing the real command.
+  // A hook is nested when its Git's session descends from one already seen (`<parent>/<child>`), or
+  // when another session's hook is still running (a hook's Git that dropped the parent SID). The
+  // first session is not assumed to be the command: a `git` wrapper may run Git before the push.
   const seenSids = new Set<string>();
   const isNestedHook = (sid: string | undefined): boolean => {
     if (typeof sid === "string") {
