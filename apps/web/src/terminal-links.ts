@@ -78,6 +78,8 @@ const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+// The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
+const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:[^\d\\/])/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
@@ -302,6 +304,10 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
+    const name =
+      kind === "path" && quotedPath === undefined
+        ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
+        : undefined;
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
         ? (quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
@@ -325,7 +331,9 @@ function collectMatches(
                   end: start + frame.length,
                 },
               }
-            : {}),
+            : name !== undefined
+              ? { fallback: { text: name, end: start + name.length } }
+              : {}),
     };
 
     const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
