@@ -725,12 +725,12 @@ export function mathWrapperOf(element: Element | null): Element | null {
 function csvCellText(cell: Element): string {
   const parts: string[] = [];
   collectHtmlCellText(cell, parts, false, true);
-  // Odd segments are inline code: kept as written, apart from line breaks.
+  // Odd segments are inline code: kept as written, apart from line breaks and block edges.
   const segments = parts.join("").split(CELL_INLINE_CODE);
   const last = segments.length - 1;
   return segments
     .map((segment, index) => {
-      if (index % 2 === 1) return segment.replace(/[\r\n]/g, " ");
+      if (index % 2 === 1) return segment.replace(/[\r\n\u0001\u0002]+/g, " ");
       let prose = segment.replace(/[\s\u0001\u0002]+/g, " ");
       if (index === 0) prose = prose.trimStart();
       if (index === last) prose = prose.trimEnd();
@@ -953,7 +953,9 @@ function collectHtmlCellText(
       continue;
     }
     if (markInlineCode && !preformatted && element.tagName === "CODE") {
-      parts.push(CELL_INLINE_CODE, element.textContent ?? "", CELL_INLINE_CODE);
+      parts.push(CELL_INLINE_CODE);
+      collectHtmlCellText(element, parts, preformatted);
+      parts.push(CELL_INLINE_CODE);
       continue;
     }
     if (element.tagName === "PRE") {

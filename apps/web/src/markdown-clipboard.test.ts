@@ -492,11 +492,21 @@ describe("copying a table as CSV", () => {
             new FakeText("a, b"),
           ),
         ),
+        row(
+          td(
+            new FakeElement("CODE").append(
+              new FakeText("foo"),
+              new FakeElement("BR"),
+              new FakeText("bar"),
+            ),
+          ),
+          td(new FakeText("x")),
+        ),
       ),
     );
 
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
-      'Col A,Col B\nline 1 line 2,para 1 para 2\nvisible,"a, b"',
+      'Col A,Col B\nline 1 line 2,para 1 para 2\nvisible,"a, b"\nfoo bar,x',
     );
   });
 
