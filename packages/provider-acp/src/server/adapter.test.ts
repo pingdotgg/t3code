@@ -50,6 +50,42 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("runs the host's stdio bridge instead of T3 itself when the host offers one", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const relay = { command: "/usr/bin/perl", args: ["-e", "relay", "/tmp/t3-mcp/s"] };
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("fx"),
+        endpoint,
+        authorizationHeader: "Bearer session",
+        stdioBridge: relay,
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("notes"),
+              transport: { type: "http", url: `${endpoint}/up/notes`, headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    for (const name of ["t3-code", "notes"]) {
+      const server = context.servers.find((candidate) => candidate.name === name);
+      expect(server).toMatchObject(relay);
+      expect(JSON.stringify(server)).not.toContain("ELECTRON_RUN_AS_NODE");
+    }
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
