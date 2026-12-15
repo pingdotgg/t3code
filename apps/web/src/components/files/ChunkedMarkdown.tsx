@@ -310,7 +310,7 @@ export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: b
     hasDocumentFootnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(fallbackId) : null;
   // wordsHast adds the first prefix to footnote links and IDs; sanitization prefixes the IDs again.
   const id = isFootnoteTarget || refMatch ? SANITIZED_FRAGMENT_PREFIX + fallbackId : decodedId;
-  return { id, fallbackId, isFootnoteTarget, refMatch };
+  return { decodedId, id, fallbackId, isFootnoteTarget, refMatch };
 }
 
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
@@ -442,6 +442,7 @@ export function ChunkedMarkdown(props: {
     if (!container) return;
 
     const {
+      decodedId,
       id: normalizedId,
       fallbackId,
       isFootnoteTarget,
@@ -452,9 +453,10 @@ export function ChunkedMarkdown(props: {
     // The clicked piece first: without shared footnotes each piece keeps its own section.
     // Heading ids restart per piece, so a heading found here may not be the one the link names.
     const piece = anchor.closest<HTMLElement>(".chat-markdown");
+    // Mounted ids match the link as written, so an authored `id="fn-2"` wins over footnote routing.
     const local =
-      (piece && findScopedFragmentTarget(piece, normalizedId)) ??
-      findScopedFragmentTarget(container, normalizedId);
+      (piece && findScopedFragmentTarget(piece, decodedId)) ??
+      findScopedFragmentTarget(container, decodedId);
     if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
       event.preventDefault();
       event.stopPropagation();

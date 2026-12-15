@@ -160,4 +160,11 @@ it("uses the file preview lookup IDs for both directions of a footnote link", ()
   expect(backlink.id).toBe("user-content-fnref-1");
   expect(fragments).toContain(note.id);
   expect(fragments).toContain(backlink.id);
+  expect(fragments).toContain(note.decodedId);
+  // An authored id that looks like a footnote is still found where it is mounted.
+  const authored = chunkedMarkdownFragmentIds("#fn-2", true);
+  expect(authored.isFootnoteTarget).toBe(true);
+  expect(
+    collectChunkFragments(fragmentHast('<span id="fn-2">Target</span>')).map((f) => f.id),
+  ).toEqual([authored.decodedId]);
 });
