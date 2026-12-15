@@ -48,8 +48,6 @@ jobs:
           run-install: false
       - name: Install from trusted main
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap
           vp install --frozen-lockfile
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - name: Validate patch and register the exact candidate
@@ -60,30 +58,33 @@ jobs:
           BASE: ${{ steps.candidate.outputs.base }}
         run: |
           set -euo pipefail
-          # Separate PID, network and mount namespaces keep the runner, OIDC endpoint,
-          # workflow commands and host credentials out of the proposed code's reach.
+          # Use the runner's installed libraries and a minimal filesystem. Nothing
+          # from the checkout is in the image. No host home or Docker socket is mounted.
+          image=$(tar -C / -cf - bin lib lib64 etc/ld.so.cache etc/passwd etc/group etc/fonts | docker import -)
           empty_home=$(mktemp -d)
-          mkdir -p "$empty_home/.cache"
+          mkdir -p "$empty_home/.cache/ms-playwright"
           # Post-job actions must never read a checkout or tools modified by a test.
           cd "$RUNNER_TEMP"
           mv "$GITHUB_WORKSPACE" "$RUNNER_TEMP/candidate"
           mkdir "$GITHUB_WORKSPACE"
           mv "$HOME/.vite-plus" "$empty_home/.vite-plus"
-          sudo bwrap --die-with-parent --new-session --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
-            --cap-add CAP_SETUID --cap-add CAP_SETGID --cap-add CAP_SETPCAP \
-            --clearenv --setenv CI true --setenv HOME "$HOME" --setenv USER runner \
-            --setenv PATH "$HOME/.vite-plus/bin:/usr/bin:/bin" \
-            --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-            --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm \
-            --bind "$empty_home" "$HOME" \
-            --bind "$RUNNER_TEMP/candidate" "$GITHUB_WORKSPACE" --chdir "$GITHUB_WORKSPACE" \
-            --ro-bind "$HOME/.cache/ms-playwright" "$HOME/.cache/ms-playwright" \
-            setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs --bounding-set=-all \
-            bash -ec 'vp --version && vp run --no-cache check:changed "$1" --concurrency 2 --timeout 360 && git diff --quiet HEAD' -- "$BASE" \
-            > "$RUNNER_TEMP/checks.log" 2>&1 || {
+          docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:exec,nosuid,nodev,mode=1777 --shm-size 1g \
+            --env CI=true --env HOME="$HOME" --env USER=runner --env PATH="$HOME/.vite-plus/bin:/usr/bin:/bin" \
+            --volume /usr:/usr:ro --volume "$empty_home:$HOME" \
+            --volume "$RUNNER_TEMP/candidate:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$HOME/.cache/ms-playwright:$HOME/.cache/ms-playwright:ro" \
+            "$image" /usr/bin/bash -ec '
+              test "$(id -u)" != 0
+              test -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}${GITHUB_TOKEN:-}${GH_TOKEN:-}"
+              test ! -S /var/run/docker.sock
+              test "$(git rev-parse HEAD^)" = "$1"
+              vp run --no-cache check:changed "$1" --concurrency 2 --timeout 360
+              git diff --quiet HEAD
+            ' -- "$BASE" > "$RUNNER_TEMP/checks.log" 2>&1 || {
               # Never print user code, feedback or untrusted workflow commands.
               echo "::error::Offline verification exited with status $?."
-              for stage in bwrap setpriv 'command not found' 'Permission denied' 'No such file' 'check:changed:' 'FAIL  check' 'FAIL  format' 'FAIL  test' 'FAIL  i18n' 'FAIL  knip' 'FAIL  react compiler' TIMEOUT; do
+              for stage in 'docker:' 'fatal:' 'command not found' 'Read-only file system' 'FSPY_PAYLOAD' 'Operation not permitted' 'Cannot find module' 'Permission denied' 'No such file' 'check:changed:' 'FAIL  check' 'FAIL  format' 'FAIL  test' 'FAIL  i18n' 'FAIL  knip' 'FAIL  react compiler' TIMEOUT; do
                 if grep -Fq "$stage" "$RUNNER_TEMP/checks.log"; then echo "Diagnostic: $stage"; fi
               done
               exit 1
