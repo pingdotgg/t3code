@@ -367,6 +367,17 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
+    ["  src/styles/main.scss 2:6            root stylesheet", "src/styles/main.scss", "2:6"],
+    ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
+  ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${position}`, start, end: start + path.length },
+    ]);
+  });
+
   it("finds Windows absolute paths with forward slashes", () => {
     const line = "see C:/Users/someone/project/src/file.ts:42 for details";
     const path = "C:/Users/someone/project/src/file.ts:42";
