@@ -367,6 +367,7 @@ export function SettingsRow({
     canWriteSettings,
     isProjectScope,
     scopedKeys,
+    managedBy,
   } = useSettingsControlLock({
     serverScoped,
     devicePreference,
@@ -653,6 +654,7 @@ export function useSettingsControlLock({
     canWriteSettings,
     isProjectScope,
     scopedKeys,
+    managedBy,
   };
 }
 
