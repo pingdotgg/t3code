@@ -48,6 +48,7 @@ type Operation = typeof Journal.Type;
 type NameLayer = (base: string, tip: string) => Effect.Effect<string, GitManagerError>;
 type AfterPush = (cwd: string, branch: string) => Effect.Effect<void, GitManagerError>;
 interface UpdateOptions {
+  readonly stack?: Stack;
   readonly publishThrough?: string;
   readonly includeLatestBase?: boolean | undefined;
   readonly mergedBranches?: readonly string[];
@@ -991,6 +992,8 @@ export const make = Effect.gen(function* () {
         },
         oldBranches,
       );
+      for (const layer of journal.stack.layers)
+        yield* git(cwd, ["config", `branch.${layer.branch}.t3-stack-disabled`, "false"]);
       yield* removeOperation(cwd);
       return yield* inspect(cwd);
     }
@@ -1106,7 +1109,8 @@ export const make = Effect.gen(function* () {
       const files = yield* paths(cwd);
       const branch = yield* text(cwd, ["symbolic-ref", "--short", "HEAD"]);
       const all = (yield* read(cwd, files.state, SavedState)) ?? [];
-      const saved = all.find((stack) => stack.layers.some((layer) => layer.branch === branch));
+      const saved =
+        options.stack ?? all.find((stack) => stack.layers.some((layer) => layer.branch === branch));
       if (!saved) return yield* failure(cwd, "Adopt this branch stack before updating it.");
       const publishing = options.publishThrough !== undefined;
       if (
@@ -1575,7 +1579,42 @@ export const make = Effect.gen(function* () {
           "A branch is already managed in another stack. Untrack that stack first.",
         );
       const remote = existing?.remote ?? status.remote;
-      const heads = yield* remoteHeads(cwd, remote, branches);
+      const prefixLength = existing ? branches.length - existing.layers.length : 0;
+      const prepending =
+        input.action === "edit" &&
+        existing !== undefined &&
+        base === existing.base &&
+        prefixLength > 0 &&
+        existing.layers.every((layer, index) => branches[prefixLength + index] === layer.branch);
+      const restack =
+        prepending &&
+        !(yield* isAncestor(
+          cwd,
+          `refs/heads/${branches[prefixLength - 1]}`,
+          `refs/heads/${branches[prefixLength]}`,
+        ));
+      if (restack && input.splitPoints)
+        return yield* failure(cwd, "Add bottom branches and split commits in separate edits.");
+      if (
+        restack &&
+        (yield* isAncestor(
+          cwd,
+          `refs/heads/${existing.layers[0]!.branch}`,
+          `refs/heads/${branches[prefixLength - 1]}`,
+        ))
+      )
+        return yield* failure(
+          cwd,
+          "A bottom branch cannot be a descendant of the existing first layer.",
+        );
+      const tracking = (yield* text(cwd, [
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        `refs/remotes/${remote}/`,
+      ]))
+        .split("\n")
+        .map((line) => line.split(" "));
+      const heads = new Map(tracking.map(([ref, sha]) => [ref, sha]));
       const settings = yield* defaults(cwd, branches[0]!);
       const remoteBase = `refs/remotes/${settings.baseRemote}/${base}`;
       const exists = (yield* git(cwd, ["rev-parse", "--verify", remoteBase], true)).exitCode === 0;
@@ -1585,7 +1624,11 @@ export const make = Effect.gen(function* () {
       for (const [index, branch] of branches.entries()) {
         const parent = index === 0 ? baseRef : `refs/heads/${branches[index - 1]}`;
         const parentTip = yield* text(cwd, ["rev-parse", "--verify", `${parent}^{commit}`]);
-        if (index > 0 && !(yield* isAncestor(cwd, parentTip, `refs/heads/${branch}`)))
+        if (
+          index > 0 &&
+          !(restack && index >= prefixLength) &&
+          !(yield* isAncestor(cwd, parentTip, `refs/heads/${branch}`))
+        )
           return yield* failure(
             cwd,
             `Branch ${branch} is not based on ${branches[index - 1]}. Restack it with its current manager before adopting it.`,
@@ -1598,23 +1641,32 @@ export const make = Effect.gen(function* () {
         const previous = owner?.layers[previousIndex];
         const previousParent = owner?.layers[previousIndex - 1]?.branch;
         const parentHead =
-          index === 0 && previous && previousParent && mergedBranches.includes(previousParent)
-            ? yield* refreshParentHead(
-                cwd,
-                branch,
-                previous.parentHead,
-                parentTip,
-                yield* head(cwd, branch),
-              )
-            : index === 0
-              ? yield* text(cwd, ["merge-base", parent, `refs/heads/${branch}`])
-              : parentTip;
+          restack && index >= prefixLength
+            ? previous!.parentHead
+            : index === 0 && previous && previousParent && mergedBranches.includes(previousParent)
+              ? yield* refreshParentHead(
+                  cwd,
+                  branch,
+                  previous.parentHead,
+                  parentTip,
+                  yield* head(cwd, branch),
+                )
+              : index === 0
+                ? yield* text(cwd, ["merge-base", parent, `refs/heads/${branch}`])
+                : parentTip;
         layers.push({
           branch,
           parentHead,
-          remoteHead: previous ? previous.remoteHead : (heads[branch] ?? null),
+          remoteHead: previous
+            ? previous.remoteHead
+            : (heads.get(`refs/remotes/${remote}/${branch}`) ?? null),
         });
       }
+      if (restack)
+        return yield* update(cwd, {
+          stack: { base, baseRef, remote, layers },
+          ...(onProgress ? { onProgress } : {}),
+        });
       const created: { branch: string; sha: string }[] = [];
       const originalHeads = input.splitPoints
         ? yield* Effect.forEach(layers, (layer) =>

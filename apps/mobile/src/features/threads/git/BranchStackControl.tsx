@@ -244,6 +244,12 @@ export function BranchStackControl({
       ) : (
         <>
           <Text className="font-t3-medium text-foreground">Edit layers</Text>
+          {status.managed ? (
+            <Text className="text-xs text-foreground-secondary">
+              Choose existing branches from bottom (base) to top (tip). Adding bottom branches
+              rebases the existing stack onto them. Nothing is pushed.
+            </Text>
+          ) : null}
           <Text className="text-foreground-secondary">Base branch</Text>
           <StackBranchPicker
             environmentId={environmentId}
@@ -324,6 +330,18 @@ export function BranchStackControl({
               </View>
             ))}
           </View>
+          {status.managed ? (
+            <Button
+              label="Add bottom branch"
+              tone="text"
+              disabled={branches.includes("")}
+              onPress={() => {
+                setBranches(["", ...branches]);
+                setSplitting(false);
+                setSplit(null);
+              }}
+            />
+          ) : null}
           <Button
             label="Add branch"
             tone="text"

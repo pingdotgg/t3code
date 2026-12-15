@@ -331,7 +331,7 @@ export function BranchStackControl({
               <DialogTitle>Edit layers</DialogTitle>
               <DialogDescription>
                 {status.managed
-                  ? "Choose existing branches in base-to-tip order. Editing the hierarchy preserves commits; branches must already follow this order."
+                  ? "Choose existing branches from bottom (base) to top (tip). Adding bottom branches rebases the existing stack onto them. Nothing is pushed."
                   : "T3 will maintain these branches and their existing reviews. Adoption preserves branches and commits."}
               </DialogDescription>
             </DialogHeader>
@@ -427,14 +427,30 @@ export function BranchStackControl({
                     </li>
                   ))}
                 </ol>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={branches.includes("")}
-                  onClick={() => setBranches([...branches, ""])}
-                >
-                  Add branch
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  {status.managed ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={branches.includes("")}
+                      onClick={() => {
+                        setBranches(["", ...branches]);
+                        setSplitting(false);
+                        setSplit(null);
+                      }}
+                    >
+                      Add bottom branch
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={branches.includes("")}
+                    onClick={() => setBranches([...branches, ""])}
+                  >
+                    Add branch
+                  </Button>
+                </div>
                 <p className="text-xs text-muted-foreground">
                   Push destination: {status.remote}. After adoption, use T3 to maintain this stack
                   instead of another stack manager.
