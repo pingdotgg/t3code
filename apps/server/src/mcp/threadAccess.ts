@@ -296,7 +296,7 @@ export function assertLiveCaller({ caller, scope }: Caller) {
         new OrchestratorMcpFailure({
           code: "parent_not_active",
           message:
-            "The calling provider no longer owns an active thread run. Changing other threads needs a live run in the calling thread (its turn or a background subagent); reading does not. The target's project does not matter.",
+            "The calling provider no longer owns an active thread run. Changing other threads needs a live run in the calling thread (its turn or a background subagent). So do caller-bound calls such as task_status; plain reads do not. The target's project does not matter.",
         }),
       );
 }
