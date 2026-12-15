@@ -111,7 +111,7 @@ export const DataBranchPicker = Html.component({
           ? m(msg("Loading refs..."))
           : page.totalCount > branches.length
             ? m(
-                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: String(page.totalCount) }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: String(page.totalCount) }} refs` })}`,
+                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
               )
             : null;
       // apps/web's BranchPickerRefItem badge.
