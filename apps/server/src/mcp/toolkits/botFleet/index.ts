@@ -10,5 +10,6 @@ export {
   BOT_LIST_TOOL,
   BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
+  BOT_SECRETS_TOOL,
   BotFleetToolkit,
 } from "./tools.ts";

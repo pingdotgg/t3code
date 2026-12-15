@@ -70,6 +70,7 @@ import * as BotActivity from "./BotActivity.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
+import * as BotSecretUse from "./BotSecretUse.ts";
 import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
 import { pastedSecretNotice, removePastedSecrets } from "./pastedSecrets.ts";
@@ -289,6 +290,10 @@ const make = Effect.gen(function* () {
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const random = yield* SecureRandom.SecureRandom;
   const gateways = yield* BotGateway.BotGateway;
+  const secretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
+  /** Ends the bot's use of its saved secrets; a deleted bot's are deleted too. */
+  const forgetSecrets = (botId: BotId, removeStored = false) =>
+    Option.isNone(secretUse) ? Effect.void : secretUse.value.forget(botId, { removeStored });
   const scheduledTimeouts = yield* Ref.make(new Set<string>());
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -633,6 +638,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", id)));
     }
     if (rulesChanged || !bot.enabled) yield* gateways.forget(id);
+    if (!bot.enabled) yield* forgetSecrets(id);
     const saveBot = sql`
       INSERT INTO bot (bot_id, name, kind, avatar, avatar_color, avatar_character, owner,
         instructions, rules_rev, model_selection_json, runtime_mode, project_id,
@@ -746,6 +752,7 @@ const make = Effect.gen(function* () {
       }
       if (!input.enabled) {
         yield* gateways.forget(input.id);
+        yield* forgetSecrets(input.id);
         yield* stopRunningTurns(input.id).pipe(
           Effect.mapError(failed("Could not stop the bot.", input.id)),
         );
@@ -801,6 +808,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(failed("Could not delete the bot.", input.id)),
     );
     yield* gateways.forget(input.id);
+    yield* forgetSecrets(input.id, true);
     yield* gateways
       .removeClientSecret(input.id)
       .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", input.id)));

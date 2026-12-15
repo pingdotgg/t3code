@@ -63,6 +63,9 @@ export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_me
 /** Every bot may ask its owner for a credential through the secret card, unless denied. */
 export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
 
+/** Every bot may list the names of the secrets its owner saved for it, unless denied. */
+export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
+
 const memoryPermission = new Map([
   [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_recall"), "Read"],
   [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_remember"), "Write"],
@@ -171,7 +174,13 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (NEVER_FOR_BOTS.has(toolName)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
-  if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
+  if (
+    toolName === BOT_MESSAGE_OWNER_TOOL ||
+    toolName === BOT_REQUEST_SECRET_TOOL ||
+    toolName === BOT_SECRETS_TOOL
+  ) {
+    return true;
+  }
   // Discover a destination only when delegation is enabled. The MCP fence also checks
   // that this is the personal bot owner's turn, including on older bots.
   if (

@@ -75,6 +75,7 @@ describe("Claude turns for a bot", () => {
           "mcp__t3-code__t3_thread_read",
           "mcp__t3-code__t3_bot_skill_propose",
           "mcp__t3-code__t3_bot_message_owner",
+          "mcp__t3-code__bot_secrets",
         ],
         tool,
       );

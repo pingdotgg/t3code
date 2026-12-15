@@ -85,6 +85,7 @@ import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
 import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
+import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
@@ -716,6 +717,9 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerBotThreads),
   // Read where present: turn start and session preparation give bot turns their gateway.
   Layer.provide(BotGateway.layerLive),
+  // Read where present: turn start gives a bot owner's turns their saved secrets, the session
+  // their process environment, and every provider event passes its redaction.
+  Layer.provide(BotSecretUse.layer),
   Layer.provide(layerTeamRelay),
   // Read where present: turn start loads a bot turn's accepted skills.
   Layer.provide(layerBotSkills),
@@ -1079,6 +1083,8 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.mergeAll(
       BotSafety.layer,
       BotSecretRequests.layer,
+      // bot_secrets lists them; the same instance as turn start's, by layer memoization.
+      BotSecretUse.layer,
       BotBundles.layer,
       // Reads the relay sign-in's email from the Team Relay layers below.
       TruSphereGateway.layerSweeping.pipe(Layer.provide(KevBinding.layerLive)),

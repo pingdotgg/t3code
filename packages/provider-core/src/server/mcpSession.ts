@@ -80,6 +80,18 @@ export interface McpProviderSessionConfig {
    * the provider's MCP client for the turn, so the call is refused and the next turn re-attaches.
    */
   readonly botGatewayTokenExpired?: (server: string) => Effect.Effect<boolean>;
+  /**
+   * A bot thread's saved secrets its current turn may use, read when a process opens: each goes
+   * in that process's environment under its own name, never into a prompt or message.
+   */
+  readonly botSecrets?: Effect.Effect<ReadonlyArray<McpProviderSessionBotSecret>>;
+}
+
+export interface McpProviderSessionBotSecret {
+  readonly keyName: string;
+  readonly approvedHost: string;
+  readonly value: string;
+  readonly savedAt: string;
 }
 
 export function withAgentDeviceEnvironment(

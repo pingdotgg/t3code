@@ -24,6 +24,7 @@ import {
   ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
+import { botSecretRedactor } from "../bots/botSecretRedaction.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -824,6 +825,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
         payload = yield* serializeEvent(summarizeProviderEvent(event));
         if (payload === undefined) return;
       }
+      payload = botSecretRedactor().redactText(payload);
 
       const observedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       const line = `[${observedAt}] ${resolveStreamLabel(stream)}: ${payload}\n`;

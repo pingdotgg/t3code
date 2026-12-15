@@ -35,6 +35,8 @@ import * as Stream from "effect/Stream";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import { botCredentialName } from "../bots/BotSecretRequests.ts";
+import * as BotSecretUse from "../bots/BotSecretUse.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as ServerConfig from "../config.ts";
@@ -858,11 +860,15 @@ it.effect(
           }),
         ).pipe(Layer.provide(mcpSessionsLayer));
 
+        const botSecretUseLayer = BotSecretUse.layer.pipe(
+          Layer.provide(Layer.mergeAll(secretStoreLayer, NodeCrypto.layer)),
+        );
         const turnStartDeps = Layer.mergeAll(
           storesLayer,
           eventSinkLayer,
           botThreadsLayer,
           botGatewayLayer,
+          botSecretUseLayer,
           mcpSessionsLayer,
           runtimePolicyLayer,
           sessionManagerLayer,
@@ -1000,6 +1006,29 @@ it.effect(
               (${staleDmMsg}, ${botId}, ${staleDmThread}, ${dmAskerJson}, ${wakeProof}, CURRENT_TIMESTAMP)
           `;
 
+          // The owner saved a token for this bot through its secret card.
+          const token = "ghp_turn_start_value_that_must_never_leak_0123";
+          yield* sql`
+            INSERT INTO bot_secret_request (request_id, bot_id, actor_person_id, key_name,
+              service_title, approved_host, single_use, state, thread_id, created_at, expires_at,
+              answered_at)
+            VALUES ('bsr_turnstart', ${botId}, 'owner', 'GITHUB_SYNC_TOKEN', 'GitHub', 'github.com',
+              1, 'fulfilled', NULL, '2026-12-15T00:00:00.000Z', '2026-12-15T00:30:00.000Z',
+              '2026-12-15T00:01:00.000Z')
+          `;
+          secrets.set(
+            botCredentialName(botId, "GITHUB_SYNC_TOKEN"),
+            new TextEncoder().encode(
+              JSON.stringify({
+                keyName: "GITHUB_SYNC_TOKEN",
+                approvedHost: "github.com",
+                value: token,
+                savedAt: "2026-12-15T00:01:00.000Z",
+              }),
+            ),
+          );
+          const secretUse = yield* BotSecretUse.BotSecretUse;
+
           yield* seedStartingRun({
             threadId: liveDmThread,
             projectId: ProjectId.make("project:brain"),
@@ -1029,6 +1058,9 @@ it.effect(
           assert.isDefined(openedPolicies.get(liveDmThread)?.bot);
           assert.include(openedPolicies.get(liveDmThread)!.bot!.toolPolicy.mcpServers, "trusphere");
           assert.deepStrictEqual(tokenRequests, [{ subjectToken: "owner@example.test" }]);
+          // Even the owner's verified DM over the relay gets no saved secret: only T3 Code's own.
+          assert.isUndefined(openedPolicies.get(liveDmThread)!.bot!.secretsRevision);
+          assert.lengthOf(yield* secretUse.turnSecrets(liveDmThread), 0);
 
           // Central revalidation via askerForMessage preserves verifiedOwnerDm while matching.
           const liveAsker = yield* botThreads.askerForMessage(liveDmThread, liveDmMsg);
@@ -1072,6 +1104,14 @@ it.effect(
           assert.include(
             openedPolicies.get(localOwnerThread)!.bot!.toolPolicy.mcpServers,
             "trusphere",
+          );
+          // The owner's own turn gets the token, by value only in what its process environment
+          // reads, never in the policy the session opens with.
+          assert.isDefined(openedPolicies.get(localOwnerThread)!.bot!.secretsRevision);
+          assert.notInclude(JSON.stringify(openedPolicies.get(localOwnerThread)), token);
+          assert.deepStrictEqual(
+            (yield* secretUse.turnSecrets(localOwnerThread)).map((secret) => secret.value),
+            [token],
           );
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.provide(NodeServices.layer)),

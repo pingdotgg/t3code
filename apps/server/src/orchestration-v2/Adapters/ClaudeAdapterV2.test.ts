@@ -1283,6 +1283,168 @@ describe("ClaudeAdapterV2 bot gateway tokens", () => {
   );
 });
 
+describe("ClaudeAdapterV2 bot secrets", () => {
+  it.effect(
+    "gives only an owner's turn its saved secrets, in the environment, never the prompt",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bot-secrets-",
+        });
+        const token = "ghp_adapter_value_that_must_never_leak_0123456";
+        const opened = new Map<string, ClaudeAdapterV2.ClaudeAgentSdkQueryOptions>();
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: { PATH: "/usr/bin" },
+          attachmentsDir,
+          fileSystem,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator,
+          queryRunner: {
+            allocateSessionId: Effect.succeed("native-thread-claude-bot-secrets"),
+            open: (input) =>
+              Effect.sync(() => {
+                opened.set(input.threadId, input.options);
+                return {
+                  messages: Stream.never,
+                  offer: () => Effect.void,
+                  setModel: () => Effect.void,
+                  applyFlagSettings: () => Effect.void,
+                  setPermissionMode: () => Effect.void,
+                  renameSession: () => Effect.void,
+                  backgroundTasks: () => Effect.succeed(false),
+                  mcpServerStatus: Effect.succeed([]),
+                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  stopTask: () => Effect.void,
+                  interrupt: Effect.void,
+                  close: Effect.void,
+                };
+              }),
+            forkSession: () => Effect.die("unused"),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+        const startBotTurn = Effect.fnUntraced(function* (
+          threadId: ThreadId,
+          secretsRevision: string | undefined,
+        ) {
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+            bot: {
+              toolPolicy: { mcpServers: [], allow: ["Bash"], deny: [] },
+              instructions: "Sync upstream.",
+              ...(secretsRevision === undefined ? {} : { secretsRevision }),
+            },
+          });
+          yield* (yield* McpProviderSessions.McpProviderSessions).set({
+            environmentId: EnvironmentId.make("environment-claude-bot-secrets"),
+            threadId,
+            providerSessionId: `mcp-session-${threadId}`,
+            providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer t3-token",
+            browserToolsAvailable: false,
+            botSecrets: Effect.succeed([
+              {
+                keyName: "GITHUB_SYNC_TOKEN",
+                approvedHost: "github.com",
+                value: token,
+                savedAt: "2026-12-15T00:00:00.000Z",
+              },
+            ]),
+          });
+          const runtime = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-${threadId}`),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy,
+          });
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy,
+          });
+          yield* runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-${threadId}`),
+              text: "Sync the fork.",
+              attachments: [],
+              runtimePolicy,
+            }),
+          );
+          return opened.get(threadId)!;
+        });
+
+        const owner = yield* startBotTurn(ThreadId.make("thread-bot-secrets-owner"), "rev-1");
+        assert.strictEqual(owner.env?.GITHUB_SYNC_TOKEN, token);
+        assert.strictEqual(owner.env?.GIT_CONFIG_KEY_0, "credential.https://github.com.helper");
+        assert.strictEqual(owner.env?.PATH, "/usr/bin");
+        assert.include(JSON.stringify(owner.systemPrompt), "`GITHUB_SYNC_TOKEN` (for github.com)");
+        assert.notInclude(JSON.stringify(owner.systemPrompt), token);
+        // The model reads a command's output with the value replaced by its name.
+        const postToolUse = owner.hooks?.PostToolUse?.[0]?.hooks[0];
+        assert.isFunction(postToolUse);
+        const rewritten = yield* Effect.promise(() =>
+          postToolUse!(
+            {
+              hook_event_name: "PostToolUse",
+              session_id: "native-thread-claude-bot-secrets",
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/workspace",
+              tool_name: "Bash",
+              tool_input: { command: "echo $GITHUB_SYNC_TOKEN" },
+              tool_response: { stdout: `${token}\n`, stderr: "", interrupted: false },
+              tool_use_id: "tool-echo",
+            },
+            "tool-echo",
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepStrictEqual(rewritten, {
+          hookSpecificOutput: {
+            hookEventName: "PostToolUse",
+            updatedToolOutput: {
+              stdout: "[secret:GITHUB_SYNC_TOKEN]\n",
+              stderr: "",
+              interrupted: false,
+            },
+          },
+        });
+
+        // A turn that got no secrets at turn start, such as anyone else's, never gets the value.
+        const other = yield* startBotTurn(ThreadId.make("thread-bot-secrets-other"), undefined);
+        assert.isUndefined(other.env?.GITHUB_SYNC_TOKEN);
+        assert.isUndefined(other.hooks?.PostToolUse);
+        assert.notInclude(JSON.stringify(other.systemPrompt), "GITHUB_SYNC_TOKEN");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+});
+
 describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
   const startTurnWithLaunchArgs = Effect.fnUntraced(function* (
     launchArgs: string,

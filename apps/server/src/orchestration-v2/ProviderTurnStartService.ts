@@ -82,6 +82,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotSecretUse from "../bots/BotSecretUse.ts";
 import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotMemoryScope from "../bots/BotMemoryScope.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
@@ -471,6 +472,7 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
+    const botSecretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
     const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
     const botSkills = yield* Effect.serviceOption(BotSkills.BotSkills);
     const teamRelay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
@@ -1374,6 +1376,56 @@ export const layer: Layer.Layer<
                   instructions: `${resolvedRuntimePolicy.bot.instructions}\n\n${scoped.success.instructions}`,
                   askerFolder: scoped.success.folder,
                   ...(scoped.success.mayChangeRoutines ? { askerMayChangeRoutines: true } : {}),
+                },
+              };
+            }
+          }
+          // Only the owner's own turns, routines included, get the secrets they saved for the bot.
+          // Adapters that can put them in the process environment tell the bot their names; any
+          // other turn drops what the thread held.
+          if (resolvedRuntimePolicy.bot !== undefined && Option.isSome(botSecretUse)) {
+            const secretUse = botSecretUse.value;
+            const releaseSecrets = secretUse
+              .release(projection.thread.id)
+              .pipe(Effect.as(undefined));
+            const secrets = yield* Effect.result(
+              isBotHelper || Option.isNone(botThreads)
+                ? releaseSecrets
+                : Effect.all({
+                    asker: botThreads.value.askerForMessage(
+                      projection.thread.id,
+                      run.userMessageId,
+                    ),
+                    policy: botThreads.value.forThread(projection.thread.id),
+                  }).pipe(
+                    Effect.flatMap(({ asker, policy }) =>
+                      policy === undefined
+                        ? releaseSecrets
+                        : secretUse.prepareTurn({
+                            threadId: projection.thread.id,
+                            messageId: run.userMessageId,
+                            botId: policy.botId,
+                            asker,
+                          }),
+                    ),
+                  ),
+            );
+            if (secrets._tag === "Failure") {
+              yield* releaseSecrets;
+              yield* settleStartFailure({
+                signal: "bot-secrets-failure",
+                title: "The bot's secrets couldn't be read",
+                error: secrets.failure,
+                message: secrets.failure.message,
+              });
+              return undefined;
+            }
+            if (secrets.success !== undefined) {
+              resolvedRuntimePolicy = {
+                ...resolvedRuntimePolicy,
+                bot: {
+                  ...resolvedRuntimePolicy.bot,
+                  secretsRevision: secrets.success.revision,
                 },
               };
             }
