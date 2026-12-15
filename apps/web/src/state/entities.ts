@@ -43,6 +43,7 @@ import {
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -133,6 +134,18 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
+// Only the scheduled task destination picker reads this, so it reseeds from live rows on each open.
+const destinationThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+/** Visible thread shells held through streaming ticks and recorded opens while `enabled`. */
+export function useDestinationThreadShells(
+  enabled: boolean,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
@@ -171,19 +184,11 @@ export function useThreadWorkspace(ref: ScopedThreadRef | null) {
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
-export function useQuietThreadShells({
-  live = false,
-  enabled = true,
-}: {
-  readonly live?: boolean;
-  readonly enabled?: boolean;
-} = {}): ReadonlyArray<EnvironmentThreadShell> {
+export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(
-    !enabled
-      ? EMPTY_THREAD_SHELLS_ATOM
-      : live
-        ? environmentThreadShells.visibleThreadShellsAtom
-        : environmentThreadShells.quietThreadShellsAtom,
+    live
+      ? environmentThreadShells.visibleThreadShellsAtom
+      : environmentThreadShells.quietThreadShellsAtom,
   );
 }
 
