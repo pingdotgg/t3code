@@ -1,4 +1,5 @@
 import type { NativeSubagentPolicy } from "@t3tools/contracts";
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { codexConnectionMode } from "@t3tools/shared/codexByok";
 import {
@@ -386,6 +387,11 @@ const CODEX_CLIENT_CAPABILITIES = {
   optOutNotificationMethods: ["turn/diff/updated"],
   extensions: { [MCP_APP_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
 } as const;
+
+export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
+  timeoutMs: 8 * 60 * 1000,
+  invalidated,
+});
 
 export const CodexProviderCapabilitiesV2 = {
   workspace: { multipleRoots: true, readOnlyRoots: false },
@@ -2399,7 +2405,14 @@ export type CodexAdapterV2DriverEnv =
   | ServerConfig;
 
 export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapterV2")(function* (
-  { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
+  {
+    instanceId,
+    environment,
+    enabled,
+    config,
+    viewedIdlePolicy,
+  }: ProviderAdapterDriverCreateInput<CodexSettings> &
+    Pick<CodexAdapterV2Options, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterV2Options,
     "onUsageLimits" | "resolveRuntime" | "compatibility" | "models" | "connectionKey"
@@ -2449,14 +2462,18 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     fileSystem,
     idAllocator,
     serverConfig,
+    sampleUsage: yield* CodexSampleUsage.CodexSampleUsage,
     continuationRequests,
     watchCommandStops: portDiscovery.watchAgentCommandStops,
     connectionKey: homeLayout.continuationKey,
     ...hooks,
+    ...(viewedIdlePolicy ? { viewedIdlePolicy } : {}),
   });
-});
+}, Effect.provide(CodexSampleUsage.layer));
 
 export interface CodexAdapterV2Options {
+  readonly sampleUsage?: CodexSampleUsage.CodexSampleUsage["Service"];
+  readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
   readonly connectionKey?: string | undefined;
@@ -2550,6 +2567,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
+    viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities", { attributes: routineSpan })(
       function () {
         return Effect.succeed(CodexProviderCapabilitiesV2);
@@ -2866,6 +2884,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             loadedBackgroundCompaction.set(nativeThreadId, backgroundCompaction);
           }
         };
+        // Codex answers thread/archive for an archived thread with "no rollout found".
+        const archivedThreads = new Set<string>();
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
           string,
@@ -3142,6 +3162,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
               effort: "low",
             });
+            if (adapterOptions.sampleUsage !== undefined) {
+              yield* adapterOptions.sampleUsage
+                .record({
+                  instanceId: adapterOptions.instanceId,
+                  nativeThreadId,
+                  nativeTurnId,
+                  model: context.input.modelSelection.model,
+                  serviceTier:
+                    context.appliedServiceTier ??
+                    getCodexServiceTierOptionValue(context.input.modelSelection),
+                  response,
+                })
+                .pipe(
+                  Effect.catchTags({
+                    CodexSampleUsageWriteError: (error) =>
+                      Effect.logWarning("orchestration-v2.codex-sample-usage-write-failed", {
+                        error,
+                      }),
+                  }),
+                );
+            }
             const suggestion =
               (yield* decodeCodexThreadSampleResponse(response)).text?.trim() ?? "";
             // Delegated completion wakes arrive as user input, so samples can imitate one.
@@ -3240,14 +3281,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         const reportMcpStartup = Effect.fn("CodexAdapterV2.reportMcpStartup")(function* (
           nativeThreadId: string,
-          context?: ActiveCodexTurnContext,
         ) {
           const failures = pendingMcpStartup.get(nativeThreadId);
           if (failures === undefined) return;
-          // Native children share their owning turn's MCP session and sign-in.
-          const root = context
-            ? rootCodexTurn(context).owner.providerThread
-            : rootProviderThreads.get(nativeThreadId);
+          const root = rootProviderThreads.get(nativeThreadId);
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
@@ -3408,7 +3445,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* watchProviderRetry(context, continuation.retry);
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
-          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId, context);
+          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
           return context;
         });
 
@@ -4075,8 +4112,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(turn.nativeTurnId, activeContext);
               return updated;
             });
-            const nativeThreadId = subagent.providerThread.nativeThreadRef?.nativeId;
-            if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId, activeContext);
             yield* emitSubagentTaskUpdate({
               subagent,
               status: "running",
@@ -4370,6 +4405,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(input.nativeThreadId, subagent);
               return updated;
             });
+            // Startup can arrive before Codex identifies the thread as a child.
+            startingMcpServers.delete(input.nativeThreadId);
+            pendingMcpStartup.delete(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -6119,6 +6157,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>
           Effect.gen(function* () {
             if (payload.threadId == null) return;
+            if ((yield* Ref.get(subagentThreads)).has(payload.threadId)) return;
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
             else starting.delete(payload.name);
@@ -6140,7 +6179,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
             );
             pendingMcpStartup.set(payload.threadId, pending);
-            yield* reportMcpStartup(payload.threadId, context);
+            yield* reportMcpStartup(payload.threadId);
           }),
         );
 
@@ -8881,9 +8920,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
-                  return client.raw
-                    .request("thread/unarchive", { threadId })
-                    .pipe(Effect.andThen(resume));
+                  return client.raw.request("thread/unarchive", { threadId }).pipe(
+                    // The retried resume can still fail, and the thread is unarchived either way.
+                    Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
+                    Effect.andThen(resume),
+                  );
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
                   const closing = threadClosings.get(threadId);
@@ -8897,15 +8938,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               },
             }),
             Effect.tap(() =>
-              Effect.sync(() =>
+              Effect.sync(() => {
+                archivedThreads.delete(threadId);
                 recordLoad(
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
                   toolsFingerprint ?? "",
                   nativeSubagentPolicy,
-                ),
-              ),
+                );
+              }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
@@ -8974,6 +9016,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
           ) {
+            // A turn writes the rollout a "no rollout found" archive did not find.
+            archivedThreads.delete(threadId);
             // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
             if (!appThreadByNativeThread.has(threadId)) {
               appThreadByNativeThread.set(threadId, turnInput.threadId);
@@ -10134,6 +10178,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const threadId = providerThread.nativeThreadRef?.nativeId;
             if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
           }),
+          isThreadArchived: (providerThread) =>
+            archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapterV2.unloadThread")(
@@ -10145,7 +10191,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
+                if (!archivedThreads.has(nativeThreadId)) {
+                  yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
+                    Effect.tapError((cause) =>
+                      Effect.sync(() => {
+                        if (
+                          cause._tag === "CodexAppServerRequestError" &&
+                          /\bno rollout found\b/i.test(cause.errorMessage)
+                        ) {
+                          archivedThreads.add(nativeThreadId);
+                        }
+                      }),
+                    ),
+                  );
+                  archivedThreads.add(nativeThreadId);
+                }
                 pinnedMcpServers.delete(nativeThreadId);
                 appliedNativeSubagentPolicyKeys.delete(nativeThreadId);
                 appliedToolsFingerprints.delete(nativeThreadId);
@@ -11123,9 +11183,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     Effect.catchTags({
                       CodexAppServerRequestError: (cause) =>
                         /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
-                          ? client.raw
-                              .request("thread/unarchive", { threadId })
-                              .pipe(Effect.andThen(fork))
+                          ? client.raw.request("thread/unarchive", { threadId }).pipe(
+                              Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
+                              Effect.andThen(fork),
+                            )
                           : Effect.fail(cause),
                     }),
                   ),

@@ -307,13 +307,14 @@ export function selectHistory(input: {
     remaining -= cost;
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
-  // tool activity, except the latest activity item, which holds the newest outcome.
+  // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }

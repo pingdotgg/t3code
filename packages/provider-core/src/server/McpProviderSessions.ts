@@ -319,6 +319,7 @@ const make = Effect.gen(function* () {
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId);
+        if (session?.subagent) return;
         const supplied = session?.tools?.servers.some((server) => server.name === name);
         const definedBy = !supplied
           ? "agent"

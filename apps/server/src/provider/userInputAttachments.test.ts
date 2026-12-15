@@ -177,6 +177,16 @@ describe("question answer paths", () => {
       String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
       "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
     ],
+    [
+      "ISO-8859-16 euro and KOI8-U",
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}{\f1\cpg28605 Arial;}}\f0 \'a6\'a7 \f1 49 \'a4}`,
+      "ії 49 €",
+    ],
+    [
+      "placeholder fields with accents, scripts, and escaped braces",
+      String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\field{\*\fldinst MACROBUTTON  None caf\u233\'e9 \u1048\'3f\u1084\'3f\u1103\'3f \u21517\'3f\u21069\'3f a \{b\} c\\d}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
+      "Name: fill me café Имя 名前 a {b} c\\d [shown] once",
+    ],
   ] as const)("extracts RTF text: %s", ([name, source, expected]) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -2433,12 +2443,12 @@ describe("question answer paths", () => {
           parts: {
             "content.xml":
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:presentation>' +
-              '<draw:page draw:name="One"><draw:frame><draw:text-box><text:p>Slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
-              '<draw:page draw:name="Two"><draw:frame><draw:text-box><text:p>Slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
+              '<draw:page draw:name="Q4 &amp; Results"><draw:frame><draw:text-box><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
+              '<draw:page draw:name="page2"><draw:frame><draw:text-box><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:text-box></draw:frame></draw:page>' +
               "</office:presentation></office:body></office:document-content>",
           },
           expected: [],
-          exact: "## Slide 1\nSlide 1\n\n## Slide 2\nSlide 2",
+          exact: "## Slide 1\nQ4 & Results / 1\n\n## Slide 2\nSlide 2 / Cached title",
         },
         {
           // LibreOffice saves a slide number field in a PPTX shape with the same "<number>" text.

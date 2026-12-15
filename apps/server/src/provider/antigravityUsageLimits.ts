@@ -37,6 +37,8 @@ import { resolveAntigravityUserHome } from "./Drivers/AntigravitySkills.ts";
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
+const PROBE_TIMEOUT_MS = 30_000;
+
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const LOCATION_INELIGIBLE_MESSAGE =
@@ -68,9 +70,6 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenEmail = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
-);
 
 const StoredOAuthToken = Schema.Struct({
   id_token_email: Schema.optional(Schema.String),
@@ -85,6 +84,7 @@ const CLI_LOG_EMAIL_PATTERN =
 export interface AntigravityUsageProbeResult {
   readonly usageLimits: ServerProviderUsageLimits;
   readonly email?: string | undefined;
+  readonly cliRead?: boolean | undefined;
 }
 
 function parseAntigravityEmail(value: string | undefined): string | undefined {
@@ -210,15 +210,39 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const platform = input.platform ?? (yield* HostProcess.Platform);
   const userHome = resolveAntigravityUserHome(input.environment, yield* HostProcess.HomeDirectory);
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
-  const usageHome = path.join(input.profileDirectory, "usage-home");
-  const usageCliDir = path.join(usageHome, ".gemini", "antigravity-cli");
-  const usageTokenPath = path.join(usageCliDir, "antigravity-oauth-token");
-  const usageCliLogPath = path.join(usageCliDir, "cli.log");
-  const usageCliLogDir = path.join(usageCliDir, "log");
-  const usageProjectIdPath = path.join(usageCliDir, "cache", "default_project_id.txt");
+  const profile = path.join(input.profileDirectory, "antigravity-acp");
+  const legacy = "antigravity-oauth-token";
+  const unified = `${legacy}-unified`;
+  const marker = `${unified}-session`;
+  const allowUnified = ["", "1", "true", "on"].includes(
+    (input.environment.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
+  );
+  // agy 1.5.30 can keep both accounts. Only the session marker selects the unified one.
+  const activeToken = Effect.gen(function* () {
+    if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
+    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
+  });
+  const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
+    const text = yield* fs.readFileString(file);
+    // The CLI can report an address absent from the file. Keep it only for these exact contents.
+    const fingerprint = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
+    );
+    const decoded = decodeStoredOAuthToken(text);
+    const email = Option.isSome(decoded)
+      ? parseAntigravityEmail(decoded.value.id_token_email ?? decoded.value.email)
+      : undefined;
+    return { email, fingerprint };
+  });
+  let lastRead:
+    | {
+        token: string | undefined;
+        fingerprint: string | undefined;
+        email: string | undefined;
+      }
+    | undefined;
+
   const userKeychainsDir = path.join(userHome, "Library", "Keychains");
-  const usageKeychainsLink = path.join(usageHome, "Library", "Keychains");
   const hasKeychainCredential =
     input.hasKeychainCredential ??
     (platform === "darwin"
@@ -229,12 +253,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         )
       : Effect.succeed(false));
 
-  const unlinkUsageKeychains = fs.remove(usageKeychainsLink, { force: true }).pipe(Effect.ignore);
-  const clearProbeArtifacts = Effect.all(
+  // Older builds left a copy and keychain link in the persistent usage home.
+  const legacyUsageHome = path.join(input.profileDirectory, "usage-home");
+  const removeOldCopy = Effect.all(
     [
-      fs.remove(usageCliLogPath, { force: true }).pipe(Effect.ignore),
-      fs.remove(usageCliLogDir, { recursive: true, force: true }).pipe(Effect.ignore),
-      fs.remove(usageProjectIdPath, { force: true }).pipe(Effect.ignore),
+      fs
+        .remove(path.join(legacyUsageHome, ".gemini", "antigravity-cli", legacy), { force: true })
+        .pipe(Effect.ignore),
+      fs
+        .remove(path.join(legacyUsageHome, "Library", "Keychains"), { force: true })
+        .pipe(Effect.ignore),
     ],
     { discard: true },
   );
@@ -248,10 +276,20 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     Effect.orElseSucceed(() => undefined),
   );
 
-  const readCliLogEmail = Effect.gen(function* () {
-    const direct = yield* readBoundedString(usageCliLogPath, MAX_METADATA_FILE_BYTES);
-    const email = direct ? extractAntigravityLogEmail(direct) : undefined;
-    if (email) return email;
+  const readCliLogEmail = Effect.fn("antigravityUsageLimits.readCliLogEmail")(function* (
+    logFile: string,
+    usageCliDir: string,
+  ) {
+    const logContent = yield* readBoundedString(logFile, MAX_METADATA_FILE_BYTES);
+    const fromFlaggedLog = logContent ? extractAntigravityLogEmail(logContent) : undefined;
+    if (fromFlaggedLog) return fromFlaggedLog;
+    const direct = yield* readBoundedString(
+      path.join(usageCliDir, "cli.log"),
+      MAX_METADATA_FILE_BYTES,
+    );
+    const fromDirect = direct ? extractAntigravityLogEmail(direct) : undefined;
+    if (fromDirect) return fromDirect;
+    const usageCliLogDir = path.join(usageCliDir, "log");
     const entries = yield* fs
       .readDirectory(usageCliLogDir)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -267,20 +305,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     return fallback ? extractAntigravityLogEmail(fallback) : undefined;
   });
 
-  const readTokenEmail = readBoundedString(tokenPath, MAX_METADATA_FILE_BYTES).pipe(
-    Effect.map((content) => {
-      if (!content) return undefined;
-      const decoded = decodeStoredOAuthToken(content);
-      return Option.isSome(decoded)
-        ? parseAntigravityEmail(decoded.value.id_token_email ?? decoded.value.email)
-        : undefined;
-    }),
-  );
-
-  const readPersonalProjectFingerprint = Effect.gen(function* () {
+  const readPersonalProjectFingerprint = Effect.fn(
+    "antigravityUsageLimits.readPersonalProjectFingerprint",
+  )(function* (usageCliDir: string) {
     // Enterprise accounts can share a GCP project across users, so only personal managed projects identify an account.
     if (input.authMethod !== "oauth-personal") return undefined;
-    const raw = yield* readBoundedString(usageProjectIdPath, 1024);
+    const raw = yield* readBoundedString(
+      path.join(usageCliDir, "cache", "default_project_id.txt"),
+      1024,
+    );
     const projectId = raw?.trim();
     if (!projectId || projectId.length > 256 || /\s/.test(projectId)) return undefined;
     return yield* digest
@@ -288,7 +321,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       .pipe(Effect.map(Hex.encode), Effect.orDie);
   });
 
-  const linkUsageKeychains = Effect.gen(function* () {
+  const linkUsageKeychains = Effect.fn("antigravityUsageLimits.linkUsageKeychains")(function* (
+    usageKeychainsLink: string,
+  ) {
     yield* fs.makeDirectory(path.dirname(usageKeychainsLink), { recursive: true, mode: 0o700 });
     const existing = yield* fs.readLink(usageKeychainsLink).pipe(
       Effect.map((target): string | undefined =>
@@ -304,9 +339,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const result = (
     usageLimits: ServerProviderUsageLimits,
     email?: string,
+    cliRead?: boolean,
   ): AntigravityUsageProbeResult => ({
     usageLimits,
     ...(email ? { email } : {}),
+    ...(cliRead ? { cliRead } : {}),
   });
 
   const read = Effect.gen(function* () {
@@ -315,16 +352,27 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return result(makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }));
     }
-    const hasTokenFile = yield* fs.exists(tokenPath);
-    const useMacosKeychain = !hasTokenFile && platform === "darwin";
+    yield* removeOldCopy;
+    const token = yield* activeToken;
+    const hasMissingUnified = token === unified && !(yield* fs.exists(path.join(profile, token)));
+    const useMacosKeychain = !token && platform === "darwin";
     // Gemini Enterprise (`oauth-business`) signs in via the OS keyring on all platforms; on macOS,
     // `agy` 1.5.x also keeps `oauth-personal` in the login keychain despite SSH_CONNECTION.
-    const mayUseOsKeyring = !hasTokenFile && input.authMethod === "oauth-business";
-    if (!hasTokenFile) {
-      yield* fs.remove(usageTokenPath, { force: true });
+    const mayUseOsKeyring = !token && input.authMethod === "oauth-business";
+    if (!token || hasMissingUnified) {
+      if (hasMissingUnified) {
+        lastRead = undefined;
+        return result(
+          makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: SIGN_IN_MESSAGE,
+          }),
+        );
+      }
       if (useMacosKeychain) {
         if (!(yield* hasKeychainCredential)) {
-          yield* unlinkUsageKeychains;
+          lastRead = undefined;
           return result(
             makeUnavailableUsageLimits({
               checkedAt,
@@ -334,7 +382,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           );
         }
       } else if (!mayUseOsKeyring) {
-        yield* unlinkUsageKeychains;
+        lastRead = undefined;
         return result(
           makeUnavailableUsageLimits({
             checkedAt,
@@ -357,33 +405,34 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         }),
       );
     }
-    yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o700 });
-    let tokenEmail: string | undefined;
-    if (hasTokenFile) {
-      yield* unlinkUsageKeychains;
-      tokenEmail = yield* readTokenEmail;
+    const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+    const usageCliDir = path.join(usageHome, ".gemini", "antigravity-cli");
+    const logFile = path.join(usageHome, "usage.log");
+    let copy: string | undefined;
+    if (token) {
+      yield* fs.makeDirectory(usageCliDir, { recursive: true, mode: 0o700 });
+      copy = path.join(usageCliDir, token);
       // Copy each time so the read follows the instance's current sign-in, not an older account.
-      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-      yield* fs.copyFile(tokenPath, usageTokenPath);
-      yield* fs.chmod(usageTokenPath, 0o600);
+      yield* fs.copyFile(path.join(profile, token), copy);
+      yield* fs.chmod(copy, 0o600);
+      if (token === unified) yield* fs.writeFileString(path.join(usageCliDir, marker), "");
     } else if (useMacosKeychain) {
       // Link only Library/Keychains into usageHome so agy reads the login keychain without writing to ~/.gemini.
-      yield* linkUsageKeychains;
-    } else {
-      yield* unlinkUsageKeychains;
+      yield* linkUsageKeychains(path.join(usageHome, "Library", "Keychains"));
     }
+    const stored = copy ? yield* tokenIdentity(copy) : undefined;
     const usageEnvironment = antigravityUsageEnvironment(
       input.environment,
       usageHome,
       caBundlePath,
       {
-        useFileToken: hasTokenFile,
+        useFileToken: Boolean(token),
       },
     );
-    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
+    const args = ["--log-file", logFile, "usage", "--json"];
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, args, {
       env: usageEnvironment,
     });
-    yield* clearProbeArtifacts;
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
         cwd: usageHome,
@@ -401,15 +450,28 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    const email = (yield* readCliLogEmail) ?? tokenEmail;
+
+    // The CLI used a private copy. A session may have replaced the original while it ran,
+    // even when neither credential carries an email.
+    if (
+      (yield* activeToken) !== token ||
+      (token &&
+        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored?.fingerprint)
+    ) {
+      lastRead = undefined;
+      return yield* Effect.fail("credentialChanged" as const);
+    }
+
+    const email = (yield* readCliLogEmail(logFile, usageCliDir)) ?? stored?.email;
     if (Number(exitCode) === 0) {
-      const credentialFingerprint = yield* readPersonalProjectFingerprint;
-      return result(
-        antigravityUsageOutputToLimits(stdout.text, checkedAt, credentialFingerprint),
-        email,
-      );
+      const credentialFingerprint = yield* readPersonalProjectFingerprint(usageCliDir);
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt, credentialFingerprint);
+      if (!limits.windows.length) return result(limits);
+      lastRead = { token, fingerprint: stored?.fingerprint, email };
+      return result(limits, email, true);
     }
     if (/please sign in/i.test(stderr.text)) {
+      lastRead = undefined;
       return result(
         makeUnavailableUsageLimits({
           checkedAt,
@@ -463,7 +525,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   return {
     probe: read.pipe(
       Effect.scoped,
-      Effect.timeout("30 seconds"),
+      Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
+      Effect.timeout(PROBE_TIMEOUT_MS),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
           result(
@@ -476,24 +539,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
-    // Only the address is decoded, so the same account merges across machines and instances.
-    accountEmail:
-      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
-        ? fs.readFileString(tokenPath).pipe(
-            Effect.map(
-              (text) =>
-                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
-            ),
-            Effect.orElseSucceed(() => undefined),
-          )
-        : Effect.undefined,
-    // Sign-out removes the copied credential and keychain link with the instance's own.
-    clear: fs
-      .remove(usageTokenPath, { force: true })
-      .pipe(
-        Effect.ignore,
-        Effect.andThen(unlinkUsageKeychains),
-        Effect.andThen(clearProbeArtifacts),
-      ),
+    // A health check can detect a profile switch before the next quota read.
+    accountEmail: Effect.gen(function* () {
+      if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
+        return undefined;
+      }
+      const token = yield* activeToken;
+      const stored = token ? yield* tokenIdentity(path.join(profile, token)) : undefined;
+      return lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint
+        ? lastRead.email
+        : stored?.email;
+    }).pipe(Effect.orElseSucceed(() => undefined)),
+    // Sign-out removes any stale copy and keychain link from older builds.
+    clear: Effect.gen(function* () {
+      lastRead = undefined;
+      yield* removeOldCopy;
+    }),
   };
 });

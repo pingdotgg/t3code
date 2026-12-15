@@ -1,4 +1,7 @@
 import * as ServerSettings from "../../serverSettings.ts";
+import * as Path from "effect/Path";
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
+import * as ServerConfig from "../../config.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect } from "vite-plus/test";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
@@ -1524,6 +1527,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     runtimePolicy = CODEX_TEST_RUNTIME_POLICY,
     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
     attachmentsDir?: string,
+    sampleUsage?: CodexAdapterV2.CodexAdapterV2Options["sampleUsage"],
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1593,6 +1597,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         fileSystem,
         idAllocator,
         serverConfig: attachmentsDir ? { ...serverConfig, attachmentsDir } : serverConfig,
+        sampleUsage:
+          sampleUsage ??
+          (yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+            Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+          )),
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -4212,6 +4222,183 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
         ],
       );
+      const fs = yield* FileSystem.FileSystem;
+      const receipt = yield* fs.readFileString(
+        `${CodexSampleUsage.instanceDirectory(yield* Path.Path, harness.serverConfig.stateDir, CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID)}/${encodeURIComponent(nativeThreadId)}.jsonl`,
+      );
+      assert.include(receipt, '"response_id":"resp-suggest"');
+      assert.include(receipt, '"cached_input_tokens":11264');
+      assert.notInclude(receipt, "add tests for subtract");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps prompt suggestions when recording sample usage fails", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "suggest-usage-fail-thread";
+      const nativeTurnId = "suggest-usage-fail-turn";
+      const prompt = "Continue the task.";
+      const transcript = makeCodexReplayTranscript({
+        scenario: "prompt-suggestion-usage-failure",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              method: "thread/sample",
+              params: {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+                effort: "low",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              result: {
+                sourceTurnId: nativeTurnId,
+                responseId: "resp-suggest-fail",
+                text: "Add tests",
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.succeed(true),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          record: () =>
+            Effect.fail(
+              new CodexSampleUsage.CodexSampleUsageWriteError({
+                stage: "usage.append",
+                cause: "disk unavailable",
+              }),
+            ),
+        },
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("suggest-fail-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      yield* harness.until(() =>
+        harness.events.some((event) => event.type === "prompt_suggestion.updated"),
+      );
+      assert.equal(
+        harness.events.find((event) => event.type === "prompt_suggestion.updated")?.text,
+        "Add tests",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("records sample usage when a prompt suggestion returns no text", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "suggest-usage-empty-thread";
+      const nativeTurnId = "suggest-usage-empty-turn";
+      const prompt = "Continue the task.";
+      const response = {
+        text: null,
+        responseId: "empty-sample",
+        inputTokens: 100,
+        cachedInputTokens: 80,
+        outputTokens: 5,
+      };
+      const transcript = makeCodexReplayTranscript({
+        scenario: "prompt-suggestion-empty-usage",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              method: "thread/sample",
+              params: {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+                effort: "low",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              result: response,
+            },
+          },
+        ],
+      });
+      const recorded = yield* Deferred.make<unknown>();
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.succeed(true),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          record: (sample) => Deferred.succeed(recorded, sample.response).pipe(Effect.asVoid),
+        },
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("suggest-empty-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      assert.deepEqual(yield* Deferred.await(recorded), response);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -12554,6 +12741,158 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
       assert.equal(forkedProviderThread.nativeThreadRef?.nativeId, forkThreadId);
       assert.equal(forkedProviderThread.forkedFrom?.providerTurnId, firstTurn.id);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 every parent idle pass re-archived finished delegated children
+  it.effect("archives a finished thread once across repeated archive unloads", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-archive-once";
+      const exchange = (
+        id: number,
+        method: string,
+        params: unknown,
+        reply: { readonly result: unknown } | { readonly error: unknown },
+      ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        { type: "expect_outbound", label: method, frame: { id, method, params } },
+        { type: "emit_inbound", label: method, frame: { id, ...reply } },
+      ];
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-archive-once",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "archive-once-turn",
+            prompt: "unused",
+          }).slice(0, 5),
+          ...exchange(3, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      const unload = harness.runtime.unloadThread!({
+        providerThread: harness.providerThread,
+        archive: true,
+      });
+      yield* unload;
+      yield* unload;
+      yield* unload;
+      assert.isTrue(harness.runtime.isThreadArchived!(harness.providerThread));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 a rollout archived before this session opened is refused once, not per pass
+  it.effect("stops archiving a thread whose rollout Codex no longer finds", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-archive-rollout-gone";
+      const exchange = (
+        id: number,
+        method: string,
+        params: unknown,
+        reply: { readonly result: unknown } | { readonly error: unknown },
+      ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        { type: "expect_outbound", label: method, frame: { id, method, params } },
+        { type: "emit_inbound", label: method, frame: { id, ...reply } },
+      ];
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-archive-rollout-gone",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "archive-gone-turn",
+            prompt: "unused",
+          }).slice(0, 5),
+          ...exchange(
+            3,
+            "thread/archive",
+            { threadId: nativeThreadId },
+            {
+              error: { code: -32600, message: `no rollout found for thread id ${nativeThreadId}` },
+            },
+          ),
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      const unload = harness.runtime.unloadThread!({
+        providerThread: harness.providerThread,
+        archive: true,
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(unload)));
+      assert.isTrue(harness.runtime.isThreadArchived!(harness.providerThread));
+      yield* unload;
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 a fork that unarchives its source must not leave it recorded as archived
+  it.effect("archives a thread again after a fork unarchived it", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-rearchive-source";
+      const forkThreadId = "codex-rearchive-target";
+      const forkParams = {
+        threadId: nativeThreadId,
+        lastTurnId: "native-turn-first",
+        excludeTurns: true,
+        config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+      };
+      const exchange = (
+        id: number,
+        method: string,
+        params: unknown,
+        reply: { readonly result: unknown } | { readonly error: unknown },
+      ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        { type: "expect_outbound", label: method, frame: { id, method, params } },
+        { type: "emit_inbound", label: method, frame: { id, ...reply } },
+      ];
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-rearchive-after-fork",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "rearchive-fork-turn",
+            prompt: "unused",
+          }).slice(0, 5),
+          ...exchange(3, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
+          ...exchange(4, "thread/fork", forkParams, {
+            error: { code: -32600, message: `session ${nativeThreadId} is archived` },
+          }),
+          ...exchange(
+            5,
+            "thread/unarchive",
+            { threadId: nativeThreadId },
+            { result: codexReplayThreadResult({ nativeThreadId, forkedFromId: null }) },
+          ),
+          ...exchange(6, "thread/fork", forkParams, {
+            result: codexReplayThreadResult({
+              nativeThreadId: forkThreadId,
+              forkedFromId: nativeThreadId,
+            }),
+          }),
+          ...exchange(7, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      const archive = harness.runtime.unloadThread!({
+        providerThread: harness.providerThread,
+        archive: true,
+      });
+      yield* archive;
+      assert.isTrue(harness.runtime.isThreadArchived!(harness.providerThread));
+      const now = yield* DateTime.now;
+      const firstTurn = codexReplaySourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: harness.providerThread.id,
+        now,
+      });
+      yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.providerThread,
+        sourceProviderTurns: [firstTurn],
+        providerTurnId: firstTurn.id,
+        targetThreadId: ThreadId.make("thread-rearchive-fork-target"),
+      });
+      assert.isFalse(harness.runtime.isThreadArchived!(harness.providerThread));
+      yield* archive;
+      yield* archive;
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
