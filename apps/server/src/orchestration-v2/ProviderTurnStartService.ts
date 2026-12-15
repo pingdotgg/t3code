@@ -1308,7 +1308,13 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      // Compaction only rewrites the conversation; it must not bring back a worktree removed
+      // after its work landed. Without the folder, it gets the missing-workspace recovery.
+      const recreateResult = yield* Effect.result(
+        isCompactionCommandMessage(providerMessage)
+          ? Effect.undefined
+          : restoreMissingWorktree(projection.thread),
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
