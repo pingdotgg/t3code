@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { msg, select } from "gt-i18n";
+import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -430,13 +430,9 @@ export function writeNotice(write: PullRequestWrite, term: ChangeRequestTerm, m:
     case "CommentThenAction":
       return m(actionSuccess(write.action, term));
     case "Review":
-      return write.verdict === "approve"
-        ? m(
-            msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} approved`,
-          )
-        : write.verdict === "request-changes"
-          ? m(msg("Changes requested"))
-          : m(msg("Review submitted"));
+      return write.verdict === "request-changes"
+        ? m(msg("Changes requested"))
+        : m(msg("Review submitted"));
     case "Update":
       return write.title !== null ? m(msg("Title saved")) : m(msg("Description saved"));
     case "UpdateComment":

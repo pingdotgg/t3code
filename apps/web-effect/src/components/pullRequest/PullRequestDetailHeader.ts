@@ -66,6 +66,7 @@ import { Icons } from "../Icons.ts";
 import {
   ActorLabel,
   allowedActions,
+  APPROVAL_NOTE,
   checksSummary,
   DiffStat,
   MUTED,
@@ -123,8 +124,15 @@ function ApproveControl(
   viewerReview: "approve" | "approved",
   headSha: string | null,
   emphasized: boolean,
+  approvalAdvisory: boolean,
 ) {
   const variant = emphasized ? "default" : "outline";
+  const note = m(APPROVAL_NOTE);
+  // apps/web: without write access, the approve controls say the approval doesn't count.
+  const tooltip = (label: string) =>
+    approvalAdvisory
+      ? h.span.children(label, h.span.class("mt-0.5 block text-muted-foreground").children(note))
+      : label;
   if (model.pendingComments.length > 0 || model.reviewSummary.trim().length > 0) {
     const label = m(msg("Finish review"));
     return Tooltip.Trigger(h, {
@@ -143,15 +151,16 @@ function ApproveControl(
     });
   }
   if (viewerReview === "approved" || model.approvedHead?.sha === headSha) {
-    const label = m(msg({ context: "review outcome" })`Approved`);
+    const label = m(msg("You approved"));
     return Tooltip.Trigger(h, {
       key: "approved",
-      label,
+      label: tooltip(label),
       render: (trigger) =>
         trigger(h.button.attr("type", "button"))
           .class("inline-flex")
+          .attr("aria-description", approvalAdvisory ? note : undefined)
           .children(
-            Badge(h, { variant: "success", size: "control" })
+            Badge(h, { variant: "outline", size: "control" })
               .attr("role", "img")
               .attr("aria-label", label)
               .children(
@@ -171,7 +180,7 @@ function ApproveControl(
       : approveLabel;
   return Tooltip.Trigger(h, {
     key: "approve",
-    label,
+    label: tooltip(label),
     render: (trigger) =>
       Button(h, {
         element: trigger(h.button),
@@ -182,6 +191,7 @@ function ApproveControl(
       })
         .on("blur", () => (armed ? Msg.PressedCancelConfirm() : undefined))
         .attr("aria-label", label)
+        .attr("aria-description", approvalAdvisory ? note : undefined)
         .children(
           LucideIcon(h, Check, { size: 14 }),
           h.span
@@ -1399,7 +1409,11 @@ export function PullRequestDetailHeader(
             m,
             viewerReview,
             detail.headSha ?? null,
-            !stackGate.ownsMerge && primaryKind !== "merge" && primaryKind !== "enable-auto-merge",
+            detail.viewerPermissions.approvalAdvisory !== true &&
+              !stackGate.ownsMerge &&
+              primaryKind !== "merge" &&
+              primaryKind !== "enable-auto-merge",
+            detail.viewerPermissions.approvalAdvisory === true,
           ),
         stackBlocked !== null && (primaryKind === "merge" || primaryKind === "enable-auto-merge")
           ? Tooltip.Trigger(h, {

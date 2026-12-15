@@ -76,6 +76,8 @@ import {
   PICKER_ROW_CLASS,
   ReactionBar,
   changeRequestTerm,
+  APPROVAL_NOTE,
+  ReviewDecisionGlyph,
 } from "./presentation.ts";
 import {
   BODY_REACTION_SUBJECT,
@@ -1032,43 +1034,48 @@ export function SummaryTab(
       h.div.class("space-y-2").children(
         metaRow(Users, m(msg("Reviewers")), [
           h.span.class("flex min-w-0 flex-wrap items-center gap-1.5").children(
-            reviewers.length === 0
+            // apps/web: GitHub's own review decision, which counts only approvals that count.
+            reviewers.length === 0 && !detail.reviewDecision
               ? h.span
                   .class("text-muted-foreground")
                   .children(m(msg({ context: "no reviewers" })`None`))
-              : h.span.class("flex items-center -space-x-1").children(
-                  reviewers.map((entry) => {
-                    const login = entry.actor?.login ?? "ghost";
-                    const named =
-                      entry.actor?.name && entry.actor.name !== login
-                        ? `${entry.actor.name} (@${login})`
-                        : login;
-                    const outcome = entry.outcome === null ? null : REVIEW_OUTCOME[entry.outcome];
-                    const verdict =
-                      outcome === null ? null : m(entry.stale ? outcome.staleLabel : outcome.label);
-                    return h.span
-                      .key(entry.key)
-                      .attr("title", verdict === null ? named : `${named}: ${verdict}`)
-                      .attr("aria-label", verdict === null ? named : `${named}: ${verdict}`)
-                      .class(
-                        "relative rounded-full hover:z-10",
-                        outcome === null ? "" : entry.stale ? outcome.staleRing : outcome.ring,
-                      )
-                      .children(
-                        ActorAvatar(h, entry.actor, 16),
+              : reviewers.length > 0 &&
+                  h.span.class("flex items-center -space-x-1").children(
+                    reviewers.map((entry) => {
+                      const login = entry.actor?.login ?? "ghost";
+                      const named =
+                        entry.actor?.name && entry.actor.name !== login
+                          ? `${entry.actor.name} (@${login})`
+                          : login;
+                      const outcome = entry.outcome === null ? null : REVIEW_OUTCOME[entry.outcome];
+                      const verdict =
                         outcome === null
                           ? null
-                          : h.span
-                              .attr("aria-hidden", "true")
-                              .class(
-                                "absolute -right-1 -bottom-1 inline-flex size-3 text-background",
-                                outcome.fill,
-                                entry.stale ? "opacity-50" : "",
-                              )
-                              .children(LucideIcon(h, outcome.icon, { size: 12 })),
-                      );
-                  }),
-                ),
+                          : m(entry.stale ? outcome.staleLabel : outcome.label);
+                      return h.span
+                        .key(entry.key)
+                        .attr("title", verdict === null ? named : `${named}: ${verdict}`)
+                        .attr("aria-label", verdict === null ? named : `${named}: ${verdict}`)
+                        .class(
+                          "relative rounded-full hover:z-10",
+                          outcome === null ? "" : entry.stale ? outcome.staleRing : outcome.ring,
+                        )
+                        .children(
+                          ActorAvatar(h, entry.actor, 16),
+                          outcome === null
+                            ? null
+                            : h.span
+                                .attr("aria-hidden", "true")
+                                .class(
+                                  "absolute -right-1 -bottom-1 inline-flex size-3 text-background",
+                                  outcome.fill,
+                                  entry.stale ? "opacity-50" : "",
+                                )
+                                .children(LucideIcon(h, outcome.icon, { size: 12 })),
+                        );
+                    }),
+                  ),
+            detail.reviewDecision ? ReviewDecisionGlyph(h, detail.reviewDecision, m, true) : null,
             reviewerPicker !== null ? PickerPopover(h, model, reviewerPicker, m) : null,
           ),
         ]),
@@ -1546,6 +1553,10 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
               ),
           ],
     ),
+    mode === "review" &&
+      model.reviewVerdict === "approve" &&
+      detail.viewerPermissions.approvalAdvisory === true &&
+      h.p.class("mt-2 text-xs text-muted-foreground").children(m(APPROVAL_NOTE)),
   );
 
   const label =

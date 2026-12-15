@@ -201,6 +201,11 @@ export function checksSummary(
   };
 }
 
+/** apps/web's ApprovalNote: an approval from someone without write access is only advisory. */
+export const APPROVAL_NOTE = msg(
+  "Without write access, your approval is visible but doesn't count toward required reviews.",
+);
+
 const REVIEW_DECISION: Record<PullRequestReviewDecision, { label: Marked; tone: string }> = {
   approved: {
     label: msg({ context: "review decision" })`Approved`,
@@ -635,16 +640,28 @@ const REVIEW_GLYPH = {
   "review-required": { Icon: UserRound, tone: "text-muted-foreground/60" },
 } as const;
 
+/** apps/web's PullRequestReviewDecisionGlyph; `labeled` shows the decision's words beside it. */
 export function ReviewDecisionGlyph<M>(
   h: Html.H<M>,
   decision: PullRequestReviewDecision,
   m: Messages = mSource,
+  labeled = false,
 ) {
   const label = m(REVIEW_DECISION[decision].label);
-  return h.span
-    .class("inline-flex shrink-0", REVIEW_GLYPH[decision].tone)
-    .attr("title", label)
-    .children(LucideIcon(h, REVIEW_GLYPH[decision].Icon, { size: 14, label }));
+  return labeled
+    ? h.span
+        .attr("data-review-decision", decision)
+        .class("inline-flex shrink-0 items-center gap-1")
+        .children(
+          h.span
+            .class("inline-flex", REVIEW_GLYPH[decision].tone)
+            .children(LucideIcon(h, REVIEW_GLYPH[decision].Icon, { size: 14 })),
+          h.span.children(label),
+        )
+    : h.span
+        .class("inline-flex shrink-0", REVIEW_GLYPH[decision].tone)
+        .attr("title", label)
+        .children(LucideIcon(h, REVIEW_GLYPH[decision].Icon, { size: 14, label }));
 }
 
 /**

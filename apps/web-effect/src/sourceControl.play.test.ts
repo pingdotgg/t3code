@@ -81,7 +81,7 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
     );
     yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
     yield* play.click(Locator.text("Submit review"));
-    yield* play.expect(Locator.text("Pull request approved")).toExist();
+    yield* play.expect(Locator.text("Review submitted")).toExist();
 
     // The first row is a stack's bottom layer, so the stack owns its merge, as in apps/web.
     yield* play.expect(HtmlLocator.role("button", { name: "Squash and merge" })).toBeAbsent();
@@ -222,10 +222,10 @@ it.effect("pull requests: approve from the header in two presses, as apps/web (#
     yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Ready for review" }));
     yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
-    yield* play.expect(Locator.text("Pull request approved")).toBeAbsent();
+    yield* play.expect(Locator.text("Review submitted")).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Confirm approve?" }));
-    yield* play.expect(Locator.text("Pull request approved")).toExist();
-    yield* play.expect(HtmlLocator.role("img", { name: "Approved" })).toExist();
+    yield* play.expect(Locator.text("Review submitted")).toExist();
+    yield* play.expect(HtmlLocator.role("img", { name: "You approved" })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );
@@ -560,6 +560,58 @@ it.effect("issues: a failed refresh keeps the issue and says why", () =>
       ),
     ),
   ),
+);
+
+// The memory host, where the viewer lacks write access, so an approval is only advisory.
+const advisoryApproval = Layer.effect(
+  SourceControlApi.SourceControlApi,
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    return SourceControlApi.SourceControlApi.of({
+      ...api,
+      pullRequestDetail: (input) =>
+        api.pullRequestDetail(input).pipe(
+          Effect.map((detail) => ({
+            ...detail,
+            viewerPermissions: { ...detail.viewerPermissions, approvalAdvisory: true },
+          })),
+        ),
+    });
+  }),
+).pipe(Layer.provide(SourceControlApiFixtures.layerMemory));
+
+it.effect(
+  "pull requests: an approval without write access says it doesn't count toward required reviews, as apps/web (#54595)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+      const note =
+        "Without write access, your approval is visible but doesn't count toward required reviews.";
+      yield* play.click(Locator.text("fix(server): retry flaky provider handshakes"));
+      yield* play.click(HtmlLocator.role("button", { name: "Ready for review" }));
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Approve" }))
+        .toHaveAttribute("aria-description", note);
+      yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Confirm approve?" }));
+      yield* play.expect(Locator.text("Review submitted")).toExist();
+      yield* play.expect(HtmlLocator.role("img", { name: "You approved" })).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {},
+          Layer.mergeAll(
+            Layer.mergeAll(
+              ListPullRequests.layer,
+              ListPullRequestPartitions.layer,
+              RestoredPullRequestList.layer,
+            ).pipe(Layer.provideMerge(advisoryApproval)),
+            ImageLightbox.layer,
+            Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
+          ),
+        ),
+      ),
+    ),
 );
 
 it.effect("pull requests: a stack rebases through a confirm that lists its layers", () =>
