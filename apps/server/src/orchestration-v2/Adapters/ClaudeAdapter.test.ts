@@ -3569,6 +3569,79 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       assert.equal(prepared.tokensAtCut, 50_000);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "prepares a background compaction from a transcript longer than a JavaScript string",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bg-cmp-large-",
+        });
+        const sourceSessionId = "44444444-4444-4444-8444-444444444444";
+        const projectDir = NodePath.join(configDir, "projects", "-workspace");
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+        const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
+        const uuid = (index: number) =>
+          `dddddddd-0000-4000-8000-${String(index).padStart(12, "0")}`;
+        const entry = (index: number, type: "user" | "assistant", text: string) =>
+          encodeJsonString({
+            type,
+            uuid: uuid(index),
+            parentUuid: index === 1 ? null : uuid(index - 1),
+            sessionId: sourceSessionId,
+            cwd: "/workspace",
+            isSidechain: false,
+            timestamp: "2026-12-10T00:00:00.000Z",
+            message:
+              type === "user"
+                ? { role: "user", content: text }
+                : { role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn" },
+          });
+        const forks: Array<string | undefined> = [];
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          backgroundCompaction: true,
+          runtimePolicy: { cwd: configDir },
+          query: {
+            sessionId: sourceSessionId,
+            onForkSession: (input) => {
+              forks.push(input.options?.upToMessageId);
+              return Effect.succeed({ sessionId: sourceSessionId });
+            },
+          },
+        });
+        yield* h.startTurn("Start");
+        yield* h.claude.emitTo(
+          0,
+          F.result({ uuid: uuid(9_999), sessionId: sourceSessionId, result: "done" }),
+        );
+        yield* h.awaitTerminal(1);
+
+        // Every record fits in a string; the whole file (about 540 MB) does not.
+        const filler = "x".repeat(1024 * 1024);
+        yield* fileSystem.writeFileString(sourcePath, `${entry(1, "user", "Start")}\n`);
+        for (let index = 2; index <= 516; index++) {
+          yield* fileSystem.writeFileString(
+            sourcePath,
+            `${entry(index, index % 2 === 0 ? "assistant" : "user", filler)}\n`,
+            { flag: "a" },
+          );
+        }
+        yield* fileSystem.writeFileString(
+          sourcePath,
+          `${entry(517, "assistant", "Done")}\n${entry(518, "user", "Next")}\n`,
+          { flag: "a" },
+        );
+
+        const prepared = yield* h.runtime.prepareCompaction!({
+          providerThread: h.providerThread,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        });
+        assert.isNull(prepared);
+        assert.deepEqual(forks, [uuid(517)]);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("ClaudeAdapter skills, steering & model/selection updates", () => {
