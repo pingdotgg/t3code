@@ -817,6 +817,7 @@ export function planDelegateRoleModelReset(
       writes.set(member.environmentId, {
         environmentId: member.environmentId,
         label: environment.label,
+        serverVersion: environment.serverConfig.environment?.serverVersion,
         previous: settings,
         patch: {
           projectSettingsOverrides: {
@@ -836,6 +837,7 @@ export function planDelegateRoleModelReset(
         {
           environmentId: environment.environmentId,
           label: environment.label,
+          serverVersion: environment.serverConfig.environment?.serverVersion,
           previous: settings,
           patch: { delegateRoles: { [roleId]: { modelSelection: null } } },
         },

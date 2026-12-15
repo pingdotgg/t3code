@@ -185,6 +185,7 @@ export function useUpdateScopedSettings() {
 }
 
 export function useResetDelegateRoleModel() {
+  const m = useMessages();
   const { scope, environments } = useSettingsScope();
   const run = useRunScopedPlan();
   return (roleId: string) =>
