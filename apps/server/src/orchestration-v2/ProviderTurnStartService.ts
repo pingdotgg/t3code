@@ -1310,9 +1310,10 @@ export const layer: Layer.Layer<
       }
       // Compaction must not bring back a branch and worktree removed after the work landed. Its
       // error avoids the missing-workspace code, which blocks the send that would restore them.
+      const skipGitRestore =
+        isCompactionCommandMessage(providerMessage) && projection.thread.branch !== null;
       if (
-        isCompactionCommandMessage(providerMessage) &&
-        projection.thread.branch !== null &&
+        skipGitRestore &&
         projection.thread.worktreePath !== null &&
         !(yield* fileSystem
           .exists(projection.thread.worktreePath)
@@ -1340,7 +1341,9 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const recreateResult = yield* Effect.result(
+        skipGitRestore ? Effect.undefined : restoreMissingWorktree(projection.thread),
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
