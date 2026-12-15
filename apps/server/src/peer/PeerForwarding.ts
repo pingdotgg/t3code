@@ -278,7 +278,7 @@ const make = Effect.gen(function* () {
     if (action !== "disable_auto_settle" && action !== "enable_auto_settle") return;
     yield* forwardingCaller(scope);
     const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(linkStorageFailure));
-    if (peer.capabilities.threadAutoSettleOptOut === true) return;
+    if (peer.capabilities.mcpThreadAutoSettleActions === true) return;
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: `${peer.link.label} runs an older T3 Code that cannot turn a thread's auto-settle off or on. Update T3 Code there, then retry.`,

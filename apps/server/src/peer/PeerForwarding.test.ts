@@ -994,9 +994,25 @@ it.effect("turns auto-settle off or on there only when that environment can", ()
         expect(failureOf(fenced)?.message, environmentId).not.toContain("older T3 Code");
       }
 
+      // A box that can opt out from the UI but predates these actions still rejects them.
       yield* Ref.update(b.descriptor, (current) => ({
         ...current,
         capabilities: { ...current.capabilities, threadAutoSettleOptOut: true },
+      }));
+      const uiOnly = yield* a.call("thread:laptop-full", "t3_thread_organize", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        action: "disable_auto_settle",
+      });
+      expect(failureOf(uiOnly)).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining("older T3 Code"),
+      });
+      expect((yield* Ref.get(seen)).stops).toEqual([]);
+
+      yield* Ref.update(b.descriptor, (current) => ({
+        ...current,
+        capabilities: { ...current.capabilities, mcpThreadAutoSettleActions: true },
       }));
       const held = yield* a.call("thread:laptop-full", "t3_thread_organize", {
         environmentId: box.environmentId,
