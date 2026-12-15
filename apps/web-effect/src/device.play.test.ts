@@ -232,7 +232,9 @@ it.effect("a device the agent opens is saved in its thread's panel before the pa
     const thread = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") };
     yield* QueueAgentDevice.make({ opened: { thread, target } }).effect;
     // The picking tab becomes the device's, in front.
+    // The saved panel names its environment, so stopping the device closes only its tabs.
     assert.deepStrictEqual(JSON.parse(values.get("t3code.effect.rightPanel.thread-1") ?? "null"), {
+      environmentId: memoryEnvironmentId,
       surfaces: [
         { id: "diff", kind: "diff", path: "", revealLine: 0 },
         { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: target },

@@ -93,7 +93,10 @@ describe("ThreadNow", () => {
   it.effect("Force stop runs once until the server answers, then says what it did", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadNow, nowProps);
-      s.shared(I18n, { locale: "en" }).loaded("runStop", null).loaded("goal", null);
+      s.shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", null)
+        .keepPending("work");
       s.send(ThreadNowMessage.PressedForceStop({ runId })).expectExact(
         ForceStopThread.make({ threadId, runId, locale: "en" }),
       );
@@ -120,7 +123,10 @@ describe("ThreadNow", () => {
   it.effect("without Force stop on this server, the press does nothing", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadNow, { ...nowProps, canForceStop: false });
-      s.shared(I18n, { locale: "en" }).loaded("runStop", null).loaded("goal", null);
+      s.shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", null)
+        .keepPending("work");
       s.send(ThreadNowMessage.PressedForceStop({ runId }));
       assert.isFalse(s.model.forceStopping);
     }),
@@ -129,7 +135,10 @@ describe("ThreadNow", () => {
   it.effect("the goal's Resume and Clear ask for their commands as the composer's sends", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadNow, nowProps);
-      s.shared(I18n, { locale: "en" }).loaded("runStop", null).loaded("goal", null);
+      s.shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", null)
+        .keepPending("work");
       s.send(ThreadNowMessage.PressedResumeGoal()).emitted(
         ThreadNowEvents.RequestedCommand({
           text: "/goal resume",
