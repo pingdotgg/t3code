@@ -1,6 +1,7 @@
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -40,6 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -655,6 +657,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly serverSettings?: CodexAdapter.CodexAdapterOptions["serverSettings"];
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -688,6 +691,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
     serverConfig,
+    ...(options.serverSettings === undefined ? {} : { serverSettings: options.serverSettings }),
     sampleUsage:
       options.sampleUsage ??
       (yield* CodexSampleUsage.CodexSampleUsage.pipe(
@@ -1094,6 +1098,101 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* turn.respond({ requestId: request.id, decision: "cancel" });
         yield* turn.awaitTerminal();
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("remembers a built-in tool across Codex sessions and asks again after revocation", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const responses: unknown[] = [];
+      let toolName = "delegate_task";
+      const open = Effect.fnUntraced(function* (scenario: string) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        return yield* openCodexHarness({
+          scenario,
+          serverSettings,
+          runtimePolicy: { runtimeMode: "approval-required" },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const response = yield* controller.sendServerRequest(
+                  "mcpServer/elicitation/request",
+                  {
+                    threadId,
+                    turnId,
+                    serverName: "t3-code-direct",
+                    mode: "form",
+                    message: `Allow the t3-code-direct MCP server to run tool "${toolName}"?`,
+                    _meta: {
+                      codex_approval_kind: "mcp_tool_call",
+                      tool_name: toolName,
+                      persist: ["session", "always"],
+                    },
+                    requestedSchema: { type: "object", properties: {} },
+                  },
+                );
+                responses.push(response);
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+      });
+
+      const first = yield* open("mcp-approval-first");
+      const original = yield* first.thread.startTurn("Delegate a task.");
+      const request = yield* original.awaitRequest();
+      const item = first.harness.turnItems().findLast((entry) => entry.type === "approval_request");
+      assert.deepEqual(
+        item?.options?.find((option) => option.decision === "acceptAlways"),
+        {
+          decision: "acceptAlways",
+          label: "Always allow in this project",
+          scope: "project",
+        },
+      );
+      yield* original.respond({ requestId: request.id, decision: "acceptAlways" });
+      yield* original.awaitTerminal();
+
+      const saved = {
+        projectId: first.thread.appThread.projectId,
+        instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+        server: "t3-code-direct",
+        tool: "delegate_task",
+      } as const;
+      assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [saved]);
+      const second = yield* open("mcp-approval-second");
+      yield* second.thread.turn("Delegate a task in a new thread.");
+      assert.isEmpty(second.harness.requests());
+      assert.deepEqual(responses, [
+        { action: "accept", content: {} },
+        { action: "accept", content: {} },
+      ]);
+
+      toolName = "t3_thread_wait";
+      const otherTool = yield* second.thread.startTurn("Wait for a thread.");
+      const waitRequest = yield* otherTool.awaitRequest();
+      yield* otherTool.respond({ requestId: waitRequest.id, decision: "cancel" });
+      yield* otherTool.awaitTerminal();
+
+      yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
+      toolName = "delegate_task";
+      const afterRevoke = yield* second.thread.startTurn("Delegate again.");
+      const afterRevokeRequest = yield* afterRevoke.awaitRequest();
+      yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
+      yield* afterRevoke.awaitTerminal();
+      assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest())),
+    ),
   );
 
   it.effect.each([
