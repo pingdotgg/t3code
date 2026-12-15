@@ -913,6 +913,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       "usage_limit",
       {
         type: "provider.quota",
+        message: "Usage limit reached for 5 hour. Your limit will reset at 2026-12-15 04:10:25",
+      },
+      "2026-12-14T20:11:25.000Z",
+    ],
+    [
+      "usage_limit",
+      {
+        type: "provider.quota",
         message: "Subscription quota exceeded.",
         status: 429,
         response: {
@@ -924,7 +932,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       },
     ],
     ["usage_limit", { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 }],
-  ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error]) =>
+  ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error, resetAt]) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...promptSeq(),
@@ -938,6 +946,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         message: error.message,
         code: error.type,
       });
+      assert.equal(terminal.failure?.resetAt, resetAt);
       assert.equal(errorItems(harness)[0]?.failure?.class, failureClass);
     }),
   );

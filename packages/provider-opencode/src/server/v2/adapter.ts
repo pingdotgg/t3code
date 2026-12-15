@@ -690,6 +690,19 @@ const claudeUsageLimit = (message: string | undefined) =>
     ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
     : undefined;
 
+const zaiResetAt = (message: string) => {
+  const match =
+    /^Usage limit reached for 5 hour\. Your limit will reset at (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\.?\s*$/.exec(
+      message,
+    );
+  if (!match) return null;
+  // Z.ai's five-hour resets have been observed in UTC+8. Allow a minute for the quota to refresh.
+  const iso = `${match[1]}T${match[2]}.000+08:00`;
+  const reset = DateTime.makeZonedFromString(iso);
+  if (Option.isNone(reset) || DateTime.formatIsoOffset(reset.value) !== iso) return null;
+  return DateTime.formatIso(DateTime.add(reset.value, { minutes: 1 }));
+};
+
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
 const isUsageLimit = (error: {
@@ -3323,7 +3336,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? null,
+              resetAt: claudeUsageLimit(message)?.resetAt ?? zaiResetAt(message),
             }),
           });
         }
