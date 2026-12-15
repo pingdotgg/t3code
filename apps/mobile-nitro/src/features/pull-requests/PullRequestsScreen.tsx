@@ -7,7 +7,7 @@ import {
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   pullRequestViewMatches,
-  withLoadedPullRequestMatches,
+  missedPullRequestMatches,
   withoutScratchProjectScope,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -248,12 +248,15 @@ export function PullRequestsScreen() {
       listing === null
         ? []
         : filterPullRequestList(
-            withLoadedPullRequestMatches(
-              listing.entries,
-              baseline.listing?.entries ?? [],
-              parsePullRequestQuery(query).text,
-              scopedPullRequestListKey,
-            ),
+            [
+              ...listing.entries,
+              ...missedPullRequestMatches(
+                listing.entries,
+                baseline.listing?.entries ?? [],
+                parsePullRequestQuery(query).text,
+                scopedPullRequestListKey,
+              ),
+            ],
             controls,
             listing.viewers,
             query,

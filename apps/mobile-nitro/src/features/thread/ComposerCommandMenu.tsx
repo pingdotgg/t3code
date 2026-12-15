@@ -8,7 +8,7 @@ import {
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
+import { missedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -551,30 +551,36 @@ function usePullRequestSearch(input: {
     };
   }
   const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const unique = new Map<string, (typeof listed)[number]>();
-  for (const entry of withLoadedPullRequestMatches(
-    listed,
-    ready ? (AsyncResult.getOrElse(baseline, () => null)?.entries ?? []) : [],
-    input.query,
-    threadPullRequestKeyOf,
-  )) {
-    if (
-      entry.projectId === input.projectId &&
-      entry.repository.toLowerCase() === repository &&
-      words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+  const byRecency = (entries: typeof listed) =>
+    entries
+      .filter(
+        (entry) =>
+          entry.projectId === input.projectId &&
+          entry.repository.toLowerCase() === repository &&
+          words.every((word) =>
+            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+          ),
       )
-    ) {
-      const key = threadPullRequestKeyOf(entry);
-      if (!unique.has(key)) unique.set(key, entry);
-    }
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const unique = new Map<string, (typeof listed)[number]>();
+  for (const entry of [
+    ...byRecency(listed),
+    ...byRecency(
+      missedPullRequestMatches(
+        listed,
+        ready ? (AsyncResult.getOrElse(baseline, () => null)?.entries ?? []) : [],
+        input.query,
+        threadPullRequestKeyOf,
+      ),
+    ),
+  ]) {
+    const key = threadPullRequestKeyOf(entry);
+    if (!unique.has(key)) unique.set(key, entry);
   }
   return {
     entries: withLinkedComposerPullRequestsFirst({
       keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
+      matches: [...unique.values()],
       linked,
       query: input.query,
       limit: 20,

@@ -50,7 +50,7 @@ import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
-import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
+import { missedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -398,6 +398,14 @@ export function useComposerMenuItems({
               },
             ]
           : [];
+      const inPullRequestRepository = (
+        entry: NonNullable<typeof pullRequestLookup.data>["entries"][number],
+      ) =>
+        entry.projectId === pullRequestProjectId &&
+        entry.repository.trim().toLowerCase() === pullRequestRepository.trim().toLowerCase();
+      const answeredPullRequests = (pullRequestLookup.data?.entries ?? []).filter(
+        inPullRequestRepository,
+      );
       const matches = /^\d*$/u.test(composerTrigger.query)
         ? filterComposerPullRequestMatches({
             keyOf: threadPullRequestKeyOf,
@@ -410,30 +418,30 @@ export function useComposerMenuItems({
           })
         : withLinkedComposerPullRequestsFirst({
             keyOf: threadPullRequestKeyOf,
-            matches: rankPullRequestMatches(
-              withLoadedPullRequestMatches(
-                pullRequestLookup.data?.entries ?? [],
-                pullRequestBaselineLookup.data?.entries ?? [],
+            // Rows the host's search missed follow its ranked answer rather than reshuffling it.
+            matches: [
+              ...rankPullRequestMatches(
+                answeredPullRequests.filter((entry) => {
+                  const provider = pullRequestLookup.data?.providers.find(
+                    (candidate) => candidate.host === entry.host,
+                  );
+                  return (
+                    provider?.searchesOnHost === true ||
+                    matchesPullRequestQuery(entry, composerTrigger.query)
+                  );
+                }),
                 composerTrigger.query,
-                threadPullRequestKeyOf,
-              ).filter((entry) => {
-                if (
-                  entry.projectId !== pullRequestProjectId ||
-                  entry.repository.trim().toLowerCase() !==
-                    pullRequestRepository.trim().toLowerCase()
-                ) {
-                  return false;
-                }
-                const provider = pullRequestLookup.data?.providers.find(
-                  (candidate) => candidate.host === entry.host,
-                );
-                return (
-                  provider?.searchesOnHost === true ||
-                  matchesPullRequestQuery(entry, composerTrigger.query)
-                );
-              }),
-              composerTrigger.query,
-            ),
+              ),
+              ...rankPullRequestMatches(
+                missedPullRequestMatches(
+                  answeredPullRequests,
+                  pullRequestBaselineLookup.data?.entries ?? [],
+                  composerTrigger.query,
+                  threadPullRequestKeyOf,
+                ).filter(inPullRequestRepository),
+                composerTrigger.query,
+              ),
+            ],
             linked: linkedPullRequests,
             query: composerTrigger.query,
             limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,

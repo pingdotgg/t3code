@@ -46,7 +46,7 @@ import {
   pullRequestListRowsAreEqual,
   scopedPullRequestListKey as pullRequestKey,
   type EnvironmentPullRequestListEntry,
-  withLoadedPullRequestMatches,
+  missedPullRequestMatches,
   withoutScratchProjectScope,
   pullRequestProjectChoices,
 } from "./pullRequestList";
@@ -215,12 +215,15 @@ export function PullRequestsScreen(
   const entries = useMemo(
     () =>
       filterPullRequestList(
-        withLoadedPullRequestMatches(
-          result.entries,
-          baseline.entries,
-          parsePullRequestQuery(query).text,
-          pullRequestKey,
-        ),
+        [
+          ...result.entries,
+          ...missedPullRequestMatches(
+            result.entries,
+            baseline.entries,
+            parsePullRequestQuery(query).text,
+            pullRequestKey,
+          ),
+        ],
         controls,
         result.data?.viewers ?? {},
         query,

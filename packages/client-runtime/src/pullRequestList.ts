@@ -279,22 +279,21 @@ function matchesPullRequestWords(entry: PullRequestListEntry, words: readonly st
 }
 
 /**
- * Host text search can skip fields a row shows (Bitbucket ignores branches), so add the loaded
- * rows that match `text` locally and the host's answer left out.
+ * Host text search can skip fields a row shows (Bitbucket ignores branches), so callers append the
+ * loaded rows that match `text` locally and the host's answer left out, after the host's answer.
  */
-export function withLoadedPullRequestMatches<Entry extends PullRequestListEntry>(
+export function missedPullRequestMatches<Entry extends PullRequestListEntry>(
   found: readonly Entry[],
   loaded: readonly Entry[],
   text: string,
   keyOf: (entry: Entry) => string,
 ): readonly Entry[] {
   const words = searchWords(text);
-  if (!words.length) return found;
+  if (!words.length) return [];
   const listed = new Set(found.map(keyOf));
-  const missed = loaded.filter(
+  return loaded.filter(
     (entry) => !listed.has(keyOf(entry)) && matchesPullRequestWords(entry, words),
   );
-  return missed.length ? [...found, ...missed] : found;
 }
 
 export function filterPullRequestList<

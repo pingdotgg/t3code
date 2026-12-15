@@ -8,7 +8,7 @@ import {
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
-import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
+import { missedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -197,24 +197,31 @@ export function useComposerPullRequestSearch(input: {
     const words = foldPullRequestCompletionSearch(query ?? "")
       .split(/\s+/)
       .filter(Boolean);
+    const answered = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])];
+    const byRecency = (entries: ReadonlyArray<(typeof answered)[number]>) =>
+      entries
+        .filter(
+          (entry) =>
+            entry.projectId === input.projectId &&
+            entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
+            words.every((word) =>
+              foldPullRequestCompletionSearch(
+                `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+              ).includes(word),
+            ),
+        )
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     const found = [
-      ...(exactEntry ? [exactEntry] : []),
-      ...withLoadedPullRequestMatches(
-        list.data?.entries ?? [],
-        baseline.data?.entries ?? [],
-        query ?? "",
-        threadPullRequestKeyOf,
-      ),
-    ].filter(
-      (entry) =>
-        entry.projectId === input.projectId &&
-        entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
-        words.every((word) =>
-          foldPullRequestCompletionSearch(
-            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
-          ).includes(word),
+      ...byRecency(answered),
+      ...byRecency(
+        missedPullRequestMatches(
+          list.data?.entries ?? [],
+          baseline.data?.entries ?? [],
+          query ?? "",
+          threadPullRequestKeyOf,
         ),
-    );
+      ),
+    ];
     const unique = new Map<string, (typeof found)[number]>();
     for (const entry of found) {
       const key = threadPullRequestKeyOf(entry);
@@ -222,9 +229,7 @@ export function useComposerPullRequestSearch(input: {
     }
     return withLinkedComposerPullRequestsFirst({
       keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
+      matches: [...unique.values()],
       linked,
       query: query ?? "",
       limit: 20,
