@@ -8,6 +8,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -495,6 +496,17 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           false,
         );
 
+        // Unchanged subsequent sync keeps existing materialized targets and manifest untouched.
+        const managedSkillDest = path.join(configDest, "managed", "SKILL.md");
+        const manifestPath = path.join(configDest, ".t3-managed-skills.json");
+        const initialManagedInode = (yield* fs.stat(managedSkillDest)).ino;
+        const initialManifestInode = (yield* fs.stat(manifestPath)).ino;
+        const initialManifest = yield* fs.readFileString(manifestPath);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect((yield* fs.stat(managedSkillDest)).ino).toEqual(initialManagedInode);
+        expect((yield* fs.stat(manifestPath)).ino).toEqual(initialManifestInode);
+        expect(yield* fs.readFileString(manifestPath)).toBe(initialManifest);
+
         // Updates propagate, removed skills are pruned, and skills with escaping symlinks are skipped.
         yield* fs.writeFileString(path.join(workingSkill, "SKILL.md"), "managed v2");
         yield* fs.remove(path.join(configSkills, "review"), { recursive: true });
@@ -502,9 +514,11 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(path.join(configSkills, "escaped", "SKILL.md"), "escaped");
         yield* fs.symlink(outsideSecret, path.join(configSkills, "escaped", "leak.txt"));
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readFileString(path.join(configDest, "managed", "SKILL.md"))).toBe(
-          "managed v2",
-        );
+        expect(yield* fs.readFileString(managedSkillDest)).toBe("managed v2");
+        if (Option.isSome(initialManagedInode)) {
+          expect((yield* fs.stat(managedSkillDest)).ino).not.toEqual(initialManagedInode);
+        }
+        expect(yield* fs.readFileString(manifestPath)).not.toBe(initialManifest);
         expect(yield* fs.exists(path.join(configDest, "review"))).toBe(false);
         expect(yield* fs.exists(path.join(configDest, "escaped"))).toBe(false);
 
