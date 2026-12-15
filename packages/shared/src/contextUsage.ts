@@ -40,32 +40,23 @@ interface ContextUsageNode {
   readonly children: readonly ContextUsageNode[];
 }
 
-/**
- * Folds entries into a tree along their paths, largest first, summing each group. A level holding
- * a single group gives way to that group's children, so a breakdown never opens onto one lone row.
- */
-function contextUsageTree(entries: readonly ContextUsageEntry[]): readonly ContextUsageNode[] {
-  return foldLevel(entries, 0);
-}
-
-function foldLevel(
+/** Folds entries into a tree along their paths, largest first, summing each group. */
+function contextUsageTree(
   entries: readonly ContextUsageEntry[],
-  depth: number,
+  depth = 0,
 ): readonly ContextUsageNode[] {
-  const nodes = copySorted(
+  return copySorted(
     Object.entries(groupBy(entries, (entry) => entry.path[depth]!)).map(([label, members]) => ({
       label,
       tokens: sumTokens(members),
       count: members.length,
-      children: foldLevel(
+      children: contextUsageTree(
         members.filter((entry) => entry.path.length > depth + 1),
         depth + 1,
       ),
     })),
     (left, right) => right.tokens - left.tokens,
   );
-  const [only] = nodes;
-  return nodes.length === 1 && only!.children.length > 0 ? only!.children : nodes;
 }
 
 /**

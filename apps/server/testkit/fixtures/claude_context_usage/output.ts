@@ -40,6 +40,9 @@ export function assertClaudeContextUsageOutput(
       "```",
     ].join("\n"),
   );
-  assert.include(replies[0], "<summary>MCP tools · 8 · 1.89K</summary>");
+  assert.include(
+    replies[0],
+    "<summary>MCP tools · 8 · 1.89K</summary>\n\n<details>\n<summary>claude_ai_Claude_Docs · 8 · 1.89K</summary>",
+  );
   assert.notInclude(replies[0], "## Context Usage");
 }
