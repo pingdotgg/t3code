@@ -203,6 +203,14 @@ describe("ServerSettingsPatch legacy fallback", () => {
     expect(encoded.fallbackModelSelection).toEqual(other);
     expect(encoded.fallbackModelSelections).toEqual([other]);
     expect(syncFallbackModelSelections(singularOnly).fallbackModelSelections).toEqual([]);
+    // Settings assembled without decoding may carry either field alone, or neither.
+    const partial = { fallbackModelSelection: fallback } as Parameters<
+      typeof globalFallbackModelSelections
+    >[0];
+    expect(globalFallbackModelSelections(partial)).toEqual([fallback]);
+    expect(
+      globalFallbackModelSelections({} as Parameters<typeof globalFallbackModelSelections>[0]),
+    ).toEqual([]);
   });
 });
 

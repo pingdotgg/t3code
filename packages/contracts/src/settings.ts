@@ -2111,16 +2111,18 @@ type FallbackModelSettings = Pick<
 
 /**
  * The fallback list, from whichever field the settings carry: a server from before the list
- * sends only the singular selection, which reads as the one-entry list.
+ * sends only the singular selection, which reads as the one-entry list. Settings assembled
+ * without decoding may carry neither field, which reads as no fallbacks.
  */
 export const globalFallbackModelSelections = (
   settings: FallbackModelSettings,
-): ReadonlyArray<ModelSelection> =>
-  settings.fallbackModelSelections.length > 0
-    ? settings.fallbackModelSelections
-    : settings.fallbackModelSelection !== null
-      ? [settings.fallbackModelSelection]
-      : settings.fallbackModelSelections;
+): ReadonlyArray<ModelSelection> => {
+  const selections = settings.fallbackModelSelections ?? [];
+  if (selections.length > 0) return selections;
+  return settings.fallbackModelSelection !== null && settings.fallbackModelSelection !== undefined
+    ? [settings.fallbackModelSelection]
+    : selections;
+};
 
 /**
  * Mirrors the first list entry into the singular field older clients read. The list is
