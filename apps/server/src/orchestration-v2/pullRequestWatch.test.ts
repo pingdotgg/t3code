@@ -627,6 +627,26 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  it("wakes when a second batch finishes on the same head while an earlier failure remains", () => {
+    const lint = check("lint", "failure");
+    const unit = check("unit", "success");
+    const pending = detail({ checks: [lint, unit, check("e2e", "pending")] });
+    const done = detail({ checks: [lint, unit, check("e2e", "success")] });
+
+    const failed = evaluatePullRequestWatch(watch(), pending, noRemarks);
+    assert.deepEqual(failed.changes, [{ kind: "checks-failed", failed: [lint] }]);
+    const firstBatch = evaluatePullRequestWatch(failed.next, done, noRemarks);
+    assert.deepEqual(firstBatch.changes, [{ kind: "checks-finished", passed: 2, failing: [lint] }]);
+
+    const secondPending = evaluatePullRequestWatch(firstBatch.next, pending, noRemarks);
+    assert.deepEqual(secondPending.changes, []);
+    const secondBatch = evaluatePullRequestWatch(secondPending.next, done, noRemarks);
+    assert.deepEqual(secondBatch.changes, [
+      { kind: "checks-finished", passed: 2, failing: [lint] },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(secondBatch.next, done, noRemarks).changes, []);
+  });
+
   // A check that started and finished between reads left the agent waiting on a watch that never woke.
   it("reports passed once more for a check that shows up already passed where none is required", () => {
     const first = evaluatePullRequestWatch(
