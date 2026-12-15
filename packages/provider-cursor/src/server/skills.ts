@@ -2,6 +2,7 @@
 
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -13,12 +14,13 @@ import {
   SKILL_MENTION_PATTERN,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
 const SLASH_SKILL_PATTERN = new RegExp(
-  `(?:^|\\s)\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
 const MAX_SKILL_DEPTH = 10;
@@ -207,11 +209,11 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
     if (!insideRoot) {
       return;
     }
-    const entries = yield* orUndefined(fileSystem.readDirectory(directory), input.budget);
+    const entries = yield* orUndefined(fileSystem.readDirectoryEntries(directory), input.budget);
     if (!entries) {
       return;
     }
-    for (const entry of [...entries].sort()) {
+    for (const { name: entry, type } of entries.toSorted(compareEntryNames)) {
       // Installed dependencies can exhaust the shared budget and hide unrelated skills.
       if (entry === "node_modules") continue;
       // Files spend no directory budget, so a separate cap keeps a huge file tree bounded.
@@ -220,11 +222,12 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         return;
       }
       input.budget.remainingStats -= 1;
+      if (type === "File") continue;
       const child = path.join(directory, entry);
-      const info = yield* orUndefined(fileSystem.stat(child), input.budget);
+      const childType = yield* orUndefined(resolveEntryType(fileSystem, child, type), input.budget);
       // Only directories can hold skills, so only they spend the budget: a skill
       // shipping many ordinary files must not hide its siblings.
-      if (info?.type !== "Directory") continue;
+      if (childType !== "Directory") continue;
       if (depth >= MAX_SKILL_DEPTH) continue;
       if (input.budget.remainingEntries === 0) {
         input.budget.exhausted = true;
