@@ -281,3 +281,52 @@ it.live.each([
       ),
     ),
 );
+
+it.live.each(["codex", "codex-personal"])(
+  "managed Codex instance %s uses CODEX_HOME from its environment as the shared home",
+  (id) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const customHome = yield* fs.makeTempDirectoryScoped({ prefix: "codex-env-home-" });
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const installer = yield* CodexInstallation.makeCodexInstallation({
+        baseDir: serverConfig.baseDir,
+      }).pipe(
+        Effect.provide(ModelManifest.layerTest),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("unexpected request")),
+        ),
+      );
+      const runtime = yield* makeCodexManagedRuntime({
+        instanceId: ProviderInstanceId.make(id),
+        enabled: true,
+        config: decodeSettings({ setupMode: "managed" }),
+        environment: { CODEX_HOME: customHome },
+      }).pipe(
+        Effect.provide(
+          CodexManagedTokenBroker.layer.pipe(Layer.provideMerge(ServerSecretStore.layer)),
+        ),
+        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(
+            EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
+          ),
+        }),
+        Effect.provideService(CodexInstallation.CodexInstallation, installer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("unexpected request")),
+        ),
+      );
+      // regression: #56748 the shared home fell back to ~/.codex and was recreated there.
+      assert.equal(runtime.homeLayout.sharedHomePath, customHome);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3-managed-runtime-",
+        }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      ),
+    ),
+);
