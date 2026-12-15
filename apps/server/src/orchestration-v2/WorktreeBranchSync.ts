@@ -1,6 +1,7 @@
 import { CommandId } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -55,9 +56,12 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
       (thread) =>
         thread.worktreePath === matchingThreads.get(thread.id) && thread.branch !== input.refName,
     );
+    // Same order as the shell snapshot: each update stamps updatedAt, so this keeps recency order.
     sharing.sort(
       (a, b) =>
-        Number(a.archivedAt !== null) - Number(b.archivedAt !== null) || a.id.localeCompare(b.id),
+        Number(a.archivedAt !== null) - Number(b.archivedAt !== null) ||
+        DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
     if (sharing.length === 0) return;
     // Status events may queue behind a generated rename or another checkout.

@@ -81,6 +81,7 @@ it.effect(
           makeThread(ThreadId.make("generated"), now, {
             branch: "t3/unify-converter-branches",
             worktreePath: "/worktree",
+            updatedAt: DateTime.add(now, { minutes: 1 }),
           }),
           makeThread(ThreadId.make("shared"), now, {
             branch: "t3/bfc349ae",
@@ -131,8 +132,8 @@ it.effect(
             ];
           }),
           [
-            ["generated", "union", "t3/unify-converter-branches", "/worktree"],
             ["shared", "union", "t3/bfc349ae", "/link/worktree"],
+            ["generated", "union", "t3/unify-converter-branches", "/worktree"],
             ["archived", "union", "t3/bfc349ae", "/worktree"],
           ],
         );
