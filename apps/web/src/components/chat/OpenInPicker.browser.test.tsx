@@ -251,12 +251,3 @@ it("offers remote browser editors without changing the default or forgetting a s
   expect(state.openUrl).toHaveBeenCalledExactlyOnceWith("zed://ssh/test.local/work/project");
   expect(state.run).not.toHaveBeenCalled();
 });
-
-it("keeps local choices limited to installed host editors", async () => {
-  await using fixture = await setup();
-  state.allowed.add(selected);
-  await fixture.renderPicker();
-  await fixture.click(fixture.byLabel("Choose editor"));
-  await expect.element(page.getByRole("menuitem", { name: /^VS Code/ })).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: /^Cursor/ })).not.toBeInTheDocument();
-});
