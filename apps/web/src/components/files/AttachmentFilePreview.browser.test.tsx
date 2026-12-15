@@ -172,9 +172,13 @@ describe("bounded binary previews", () => {
       const hebrew = names().find((name) => name.textContent?.startsWith("דוח"))!;
       expect(hebrew.getAttribute("dir")).toBe("rtl");
       await act(() => hebrew.closest("button")!.click());
-      const header = screen.container.querySelector<HTMLSpanElement>("span.flex-1.truncate")!;
-      await vi.waitFor(() => expect(header.textContent).toBe("דוח שנתי מפורט לשנה הקודמת.txt"));
-      expect(header.getAttribute("dir")).toBe("rtl");
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("pre")?.textContent).toBe("שלום"),
+      );
+      const heading = [...screen.container.querySelectorAll("span")].find(
+        (span) => span.textContent === "דוח שנתי מפורט לשנה הקודמת.txt",
+      );
+      expect(heading?.getAttribute("dir")).toBe("rtl");
     } finally {
       URL.revokeObjectURL(src);
     }

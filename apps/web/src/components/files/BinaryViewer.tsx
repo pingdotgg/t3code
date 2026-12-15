@@ -8,6 +8,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { textDirection } from "~/textDirection";
 
 import {
   Select,
@@ -32,7 +33,6 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { textDirection } from "~/textDirection";
 import { archiveImageUrl } from "./archiveImageUrl";
 import { PreviewImage } from "./PreviewImage";
 import { readBoundedDocument } from "./readBoundedDocument";
