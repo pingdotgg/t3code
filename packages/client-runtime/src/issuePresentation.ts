@@ -1,6 +1,13 @@
-import type { IssueDetail, IssueEvent } from "@t3tools/contracts";
+import type { IssueDetail, IssueEvent, IssueState } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+export function issueStateKind(state: IssueState) {
+  if (state.category === "open") return state.inProgress ? "in-progress" : "open";
+  return state.closeReason !== undefined && state.closeReason !== "completed"
+    ? "canceled"
+    : "completed";
+}
 
 /** "completed" → "Completed"; a reason the tracker spells with a dash reads as words. */
 function issueCloseReasonLabel(reason: string): string {

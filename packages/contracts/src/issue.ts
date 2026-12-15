@@ -58,6 +58,7 @@ export type IssueStateCategory = typeof IssueStateCategory.Type;
 export const IssueState = Schema.Struct({
   category: IssueStateCategory,
   name: TrimmedNonEmptyString,
+  inProgress: Schema.optional(Schema.Boolean),
   /** How a closed state ended, where the tracker says: `completed`, or its word for not done. */
   closeReason: Schema.optional(TrimmedNonEmptyString),
 });

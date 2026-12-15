@@ -91,6 +91,7 @@ const isClosed = (status: JiraApi.JiraStatus) => status.statusCategory?.key === 
 const toState = (status: JiraApi.JiraStatus): IssueState => ({
   category: isClosed(status) ? "closed" : "open",
   name: status.name,
+  ...(status.statusCategory?.key === "indeterminate" ? { inProgress: true } : {}),
 });
 
 /**

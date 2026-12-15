@@ -20,11 +20,14 @@ import type {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
-/** Lowercased names of the states a project treats as finished, read by `closedStateNames`. */
-export type ClosedStates = ReadonlySet<string>;
+/** Lowercased state names a project classifies as finished or in progress, read by `projectStates`. */
+export interface ProjectStates {
+  readonly closed: ReadonlySet<string>;
+  readonly inProgress: ReadonlySet<string>;
+}
 
 /** The finished states of Azure's stock processes, for a project whose types report none. */
-const STOCK_CLOSED_STATES: ClosedStates = new Set([
+const STOCK_CLOSED_STATES: ReadonlySet<string> = new Set([
   "closed",
   "done",
   "removed",
@@ -32,14 +35,17 @@ const STOCK_CLOSED_STATES: ClosedStates = new Set([
   "completed",
 ]);
 
+/** The active states of Azure's stock processes, for a project whose types report none. */
+const STOCK_IN_PROGRESS_STATES: ReadonlySet<string> = new Set(["active", "doing", "committed"]);
+
 const FINISHED_CATEGORIES: ReadonlySet<string> = new Set(["Resolved", "Completed", "Removed"]);
 
 /** The stock Basic, Agile and Scrum states, for a work item whose type reports none. */
 const STOCK_STATES: ReadonlyArray<IssueState> = [
   { category: "open", name: "New" },
   { category: "open", name: "To Do" },
-  { category: "open", name: "Active" },
-  { category: "open", name: "Doing" },
+  { category: "open", name: "Active", inProgress: true },
+  { category: "open", name: "Doing", inProgress: true },
   { category: "closed", name: "Resolved" },
   { category: "closed", name: "Done" },
   { category: "closed", name: "Closed" },
@@ -52,16 +58,25 @@ type WorkItemTypes = ReadonlyArray<{
 }>;
 
 /**
- * A project's finished states, from its work item types' state categories. Custom processes
- * name their own columns, so the category, not the name, says whether one is finished.
+ * A project's finished and in-progress states, from its work item types' state categories. Custom
+ * processes name their own columns, so the category, not the name, classifies each one.
  */
-export function closedStateNames(types: WorkItemTypes): ClosedStates {
-  const names = types.flatMap((type) =>
+export function projectStates(types: WorkItemTypes): ProjectStates {
+  const hasStates = types.some((type) => (type.states?.length ?? 0) > 0);
+  const closed = types.flatMap((type) =>
     (type.states ?? []).flatMap((state) =>
       FINISHED_CATEGORIES.has(state.category) ? [state.name.toLowerCase()] : [],
     ),
   );
-  return names.length === 0 ? STOCK_CLOSED_STATES : new Set(names);
+  const inProgress = types.flatMap((type) =>
+    (type.states ?? []).flatMap((state) =>
+      state.category === "InProgress" ? [state.name.toLowerCase()] : [],
+    ),
+  );
+  return {
+    closed: closed.length === 0 ? STOCK_CLOSED_STATES : new Set(closed),
+    inProgress: hasStates ? new Set(inProgress) : STOCK_IN_PROGRESS_STATES,
+  };
 }
 
 const Identity = Schema.Struct({
@@ -148,9 +163,13 @@ function toActor(value: typeof IdentityValue.Type | undefined): IssueActor | nul
     : { login, name: trimmed(value.displayName), avatarUrl: trimmed(value.imageUrl) };
 }
 
-function toIssueState(name: string | null | undefined, closed: ClosedStates): IssueState {
+function toIssueState(name: string | null | undefined, states: ProjectStates): IssueState {
   const state = trimmed(name) ?? "New";
-  return { category: closed.has(state.toLowerCase()) ? "closed" : "open", name: state };
+  const key = state.toLowerCase();
+  if (states.closed.has(key)) return { category: "closed", name: state };
+  return states.inProgress.has(key)
+    ? { category: "open", name: state, inProgress: true }
+    : { category: "open", name: state };
 }
 
 /** Azure keeps tags as one `; `-separated string, with no colour anywhere. */
@@ -182,7 +201,7 @@ function bodyFieldOf(fields: typeof Fields.Type): BodyField {
 }
 
 /** Null for a row this cannot place: no title, no dates, or no project to build a link from. */
-function toWorkItem(raw: typeof WorkItem.Type, closed: ClosedStates): AzureDevOpsWorkItem | null {
+function toWorkItem(raw: typeof WorkItem.Type, states: ProjectStates): AzureDevOpsWorkItem | null {
   const fields = raw.fields ?? {};
   const title = trimmed(fields["System.Title"]);
   const createdAt = trimmed(fields["System.CreatedDate"]);
@@ -200,7 +219,7 @@ function toWorkItem(raw: typeof WorkItem.Type, closed: ClosedStates): AzureDevOp
     title,
     url,
     author: toActor(fields["System.CreatedBy"]),
-    state: toIssueState(fields["System.State"], closed),
+    state: toIssueState(fields["System.State"], states),
     createdAt,
     updatedAt,
     closedAt: trimmed(fields["Microsoft.VSTS.Common.ClosedDate"]),
@@ -227,9 +246,11 @@ export function workItemStates(
   const type = types.find((entry) => entry.name.toLowerCase() === item.workItemType?.toLowerCase());
   const own = (type?.states ?? []).flatMap((state): ReadonlyArray<IssueState> => {
     const name = trimmed(state.name);
-    return name === null
-      ? []
-      : [{ category: FINISHED_CATEGORIES.has(state.category) ? "closed" : "open", name }];
+    if (name === null) return [];
+    if (FINISHED_CATEGORIES.has(state.category)) return [{ category: "closed", name }];
+    return state.category === "InProgress"
+      ? [{ category: "open", name, inProgress: true }]
+      : [{ category: "open", name }];
   });
   const states = own.length === 0 ? STOCK_STATES : own;
   return states.some((state) => state.name === item.state.name) ? states : [...states, item.state];
@@ -238,13 +259,13 @@ export function workItemStates(
 /** The `{ count, value }` page `wit/workitemsbatch` answers; a row this cannot place is skipped. */
 export function decodeWorkItemsJson(
   raw: string,
-  closed: ClosedStates,
+  states: ProjectStates,
 ): Result.Result<ReadonlyArray<AzureDevOpsWorkItem>, DecodeFailure> {
   return Result.map(decodeWorkItemList(raw), (page) =>
     (page.value ?? []).flatMap((entry) => {
       const item = decodeWorkItemEntry(entry);
       if (Exit.isFailure(item)) return [];
-      return toWorkItem(item.value, closed) ?? [];
+      return toWorkItem(item.value, states) ?? [];
     }),
   );
 }
@@ -252,9 +273,9 @@ export function decodeWorkItemsJson(
 /** Null where az answered with a work item this cannot place, which the caller reports as such. */
 export function decodeWorkItemJson(
   raw: string,
-  closed: ClosedStates,
+  states: ProjectStates,
 ): Result.Result<AzureDevOpsWorkItem | null, DecodeFailure> {
-  return Result.map(decodeWorkItem(raw), (item) => toWorkItem(item, closed));
+  return Result.map(decodeWorkItem(raw), (item) => toWorkItem(item, states));
 }
 
 /** Azure names comment reactions after its own icons; the six it has map onto the contract's. */
@@ -370,7 +391,7 @@ function identityLogin(value: unknown): string | null {
  */
 export function decodeUpdatesJson(
   raw: string,
-  closed: ClosedStates,
+  states: ProjectStates,
 ): Result.Result<
   { readonly events: ReadonlyArray<IssueEvent>; readonly count: number },
   DecodeFailure
@@ -395,8 +416,8 @@ export function decodeUpdatesJson(
         });
       const state = fields["System.State"];
       if (typeof state?.oldValue === "string" && typeof state.newValue === "string") {
-        const was = toIssueState(state.oldValue, closed);
-        const now = toIssueState(state.newValue, closed);
+        const was = toIssueState(state.oldValue, states);
+        const now = toIssueState(state.newValue, states);
         add(
           was.category === now.category
             ? "state-changed"

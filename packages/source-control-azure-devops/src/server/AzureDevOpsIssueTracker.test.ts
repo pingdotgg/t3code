@@ -178,7 +178,7 @@ describe("AzureDevOpsIssueTracker", () => {
         state: { category: "closed", name: "Shipped" },
         // Its own type's workflow, in Azure's order, not the stock list or another type's.
         states: [
-          { category: "open", name: "Active" },
+          { category: "open", name: "Active", inProgress: true },
           { category: "closed", name: "Shipped" },
         ],
         author: { login: "octo@acme.test", name: "Octo Cat" },

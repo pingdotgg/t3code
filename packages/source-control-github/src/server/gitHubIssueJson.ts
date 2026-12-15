@@ -82,7 +82,13 @@ export const ISSUE_STATES: ReadonlyArray<IssueState> = [OPEN, COMPLETED, NOT_PLA
 
 /** A status's category decides whether it opens or closes the issue, and why it closed. */
 export function toPlanningState(status: Issues.PlanningStatusFields): IssueState {
-  if (status.category.state !== "CLOSED") return { category: "open", name: status.name };
+  if (status.category.state !== "CLOSED") {
+    return {
+      category: "open",
+      name: status.name,
+      ...(status.category.key === "started" ? { inProgress: true } : {}),
+    };
+  }
   const reason = status.category.stateReason;
   return {
     category: "closed",

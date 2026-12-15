@@ -1,3 +1,4 @@
+import { issueStateKind } from "@t3tools/client-runtime/issue-presentation";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
@@ -77,11 +78,17 @@ export function useSidebarLinkedIssueState(
                 get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
               )?.state,
           );
-          const open = states.find((state) => state?.category === "open");
+          const inProgress = states.find(
+            (state) => state !== undefined && issueStateKind(state) === "in-progress",
+          );
+          if (inProgress !== undefined) return inProgress;
+          const open = states.find(
+            (state) => state !== undefined && issueStateKind(state) === "open",
+          );
           if (open !== undefined) return open;
           if (states.includes(undefined)) return null;
           return (
-            states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
+            states.find((state) => state !== undefined && issueStateKind(state) === "canceled") ??
             states[0] ??
             null
           );
