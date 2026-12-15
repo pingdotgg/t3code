@@ -91,6 +91,13 @@ const MAX_IMPORTED_TRANSCRIPT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
 const MAX_IMPORT_HISTORY_BYTES = 32 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
+/** The transcript bytes one import may read. A reference so a test can scale it down. */
+export const ImportByteBudget = Context.Reference<number>(
+  "t3/AgentSessionScanner/ImportByteBudget",
+  {
+    defaultValue: () => MAX_IMPORT_BYTES,
+  },
+);
 const MAX_IMPORT_TRANSCRIPTS = 100;
 const MAX_IMPORT_RECORDS = 100_000;
 // Past this many bytes of uuid links a Claude import keeps file order.
@@ -2485,7 +2492,7 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
-    let bytesRemaining = MAX_IMPORT_BYTES;
+    let bytesRemaining = yield* ImportByteBudget;
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
@@ -2629,18 +2636,19 @@ export const make = Effect.gen(function* () {
           }
           const worktree = yield* rootWorktree(path.resolve(expandedCwd));
 
-          const { claudeBranch } = snapshot;
+          // Discarded turns that pushed messages out of the history window take a second read
+          // to tell which messages of the active branch belong in it. A file the scan's byte
+          // budget cannot hold twice keeps file order instead.
+          const claudeBranch =
+            snapshot.droppedMessageCount > 0 && identity.size > bytesRemaining
+              ? undefined
+              : snapshot.claudeBranch;
           if (claudeBranch !== undefined && snapshot.droppedMessageCount === 0) {
             snapshot = {
               ...snapshot,
               records: snapshot.records.filter((record) => onClaudeBranch(claudeBranch, record)),
             };
           } else if (claudeBranch !== undefined) {
-            // Discarded turns pushed messages out of the history window, so only a second read
-            // can tell which messages of the active branch belong in it.
-            if (identity.size > bytesRemaining) {
-              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-            }
             bytesRemaining -= identity.size;
             const activeBranch = yield* readTranscript(
               transcript.filePath,

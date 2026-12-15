@@ -1287,8 +1287,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
     // A rewind to "Say pear" links the next prompt to that prompt's parent and leaves the
     // discarded turn in the file.
-    const scanRewoundClaudeSession = Effect.fn(function* (discardedReplyCount: number) {
+    const scanRewoundClaudeSession = Effect.fn(function* (
+      discardedReplyCount: number,
+      // How many times the import's byte budget lets it read the file.
+      readsInBudget = 2,
+    ) {
       const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
       const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
       yield* TestClock.setTime(nowMs);
       const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
@@ -1312,8 +1317,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
       const text = (value: string) => ({ type: "text", text: value });
       const toolUse = { type: "tool_use", id: "tool", name: "Read", input: {} };
+      const filePath = path.join(claudeHomePath, "projects", "-selected", "claude-rewound.jsonl");
       yield* writeTranscript({
-        filePath: path.join(claudeHomePath, "projects", "-selected", "claude-rewound.jsonl"),
+        filePath,
         contents: [
           prompt("u1", null, "Say apple"),
           reply("a1", "u1", "msg-1", text("apple")),
@@ -1347,11 +1353,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         mtimeMs: nowMs - 60 * 1000,
       });
 
+      const { size } = yield* fileSystem.stat(filePath);
       const [thread] = yield* runRecentThreads({
         claudeHomePath,
         codexHomePath,
         workspaceRoot: workspace,
-      });
+      }).pipe(
+        Effect.provideService(AgentSessionScanner.ImportByteBudget, Number(size) * readsInBudget),
+      );
       return {
         messages: thread?.messages.map((message) => message.text),
         omittedMessageCount: thread?.omittedMessageCount,
@@ -1388,6 +1397,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           omittedMessageCount: 0,
         });
         expect(thread.fileOrderMessages).toHaveLength(200);
+      }),
+    );
+
+    it.effect("imports a rewound Claude session too large to read twice in file order", () =>
+      Effect.gen(function* () {
+        const thread = yield* scanRewoundClaudeSession(200, 1.5);
+
+        expect(thread.messages).toHaveLength(200);
+        expect(thread.messages).toContain("pear 199");
       }),
     );
 
