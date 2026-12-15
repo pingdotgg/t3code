@@ -5,6 +5,7 @@ import {
   type MoorageArtifactAddNotePictureInput,
   type MoorageArtifactInput,
   type MoorageArtifactNumbersInput,
+  type MoorageArtifactBringBackInput,
   type MoorageArtifactResolveCommentInput,
   type MoorageArtifactShareInput,
   type MoorageArtifactsListInput,
@@ -12,6 +13,7 @@ import {
   type MoorageArtifactUpdateInput,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -104,9 +106,24 @@ export const makeArtifactRpcHandlers = Effect.gen(function* () {
     [WS_METHODS.moorageArtifactsUpdate]: (input: MoorageArtifactUpdateInput) =>
       withArtifacts((service) => service.update(input)),
     [WS_METHODS.moorageArtifactsRemove]: ({ numbers }: MoorageArtifactNumbersInput) =>
-      withStore((service) => service.remove(numbers).pipe(counted)),
-    [WS_METHODS.moorageArtifactsBringBack]: ({ numbers }: MoorageArtifactNumbersInput) =>
-      withStore((service) => service.bringBack(numbers).pipe(counted)),
+      withStore((service) =>
+        service.remove(numbers).pipe(
+          Effect.map(({ count, removedAt }) => ({
+            count,
+            removedAt:
+              removedAt === null ? null : DateTime.formatIso(DateTime.makeUnsafe(removedAt)),
+          })),
+        ),
+      ),
+    [WS_METHODS.moorageArtifactsBringBack]: ({
+      numbers,
+      removedAt,
+    }: MoorageArtifactBringBackInput) =>
+      withStore((service) =>
+        service
+          .bringBack(numbers, removedAt === undefined ? undefined : Date.parse(removedAt))
+          .pipe(counted),
+      ),
     [WS_METHODS.moorageArtifactsEmptyBin]: () =>
       withStore((service) => service.emptyBin.pipe(counted)),
     [WS_METHODS.moorageArtifactsAddComment]: ({

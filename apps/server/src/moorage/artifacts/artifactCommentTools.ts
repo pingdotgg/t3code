@@ -18,7 +18,8 @@ import * as ArtifactComments from "./ArtifactComments.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 
 const LISTED = 30;
-/** Every open comment is given, and only this many of the newest resolved ones. */
+/** Only this many of the newest open comments are given, and of the newest resolved ones. */
+const OPEN_GIVEN = 50;
 const RESOLVED_GIVEN = 5;
 
 const ArtifactNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
@@ -39,7 +40,7 @@ const ListedArtifact = Schema.Struct({
 const ArtifactCommentsTool = Tool.make("artifact_comments", {
   ...shared,
   description:
-    "Read the comments and versions of an artifact (a kept page, picture or file) this thread made. Without `number`, list this thread's artifacts. With it, get the open comments on every version, each with its `version`, and the newest resolved ones.",
+    "Read the comments and versions of an artifact (a kept page, picture or file) this thread made. Without `number`, list this thread's artifacts. With it, get the newest open comments on every version, each with its `version`, and the newest resolved ones.",
   parameters: Schema.Struct({ number: Schema.optional(ArtifactNumber) }),
   success: Schema.Union([
     Schema.Struct({ artifacts: Schema.Array(ListedArtifact) }),
@@ -49,6 +50,8 @@ const ArtifactCommentsTool = Tool.make("artifact_comments", {
       comments: Schema.Array(
         Schema.Struct({ ...MoorageArtifactComment.fields, version: Schema.Number }),
       ),
+      /** Older open comments that were left out. */
+      openNotShown: Schema.Number,
       /** Older resolved comments that were left out. */
       resolvedNotShown: Schema.Number,
     }),
@@ -148,17 +151,21 @@ const handlers = Effect.gen(function* () {
           ...comment,
           version: versionOf.get(number) ?? 1,
         }));
+        const open = all.filter((comment) => comment.resolvedAt === null);
         const resolved = all.filter((comment) => comment.resolvedAt !== null);
-        const given = new Set(
-          resolved
-            .toSorted((a, b) => a.resolvedAt!.localeCompare(b.resolvedAt!))
-            .slice(-RESOLVED_GIVEN),
-        );
+        const givenOpen = open
+          .toSorted((a, b) => a.madeAt.localeCompare(b.madeAt))
+          .slice(-OPEN_GIVEN);
+        const givenResolved = resolved
+          .toSorted((a, b) => a.resolvedAt!.localeCompare(b.resolvedAt!))
+          .slice(-RESOLVED_GIVEN);
+        const given = new Set([...givenOpen, ...givenResolved]);
         return {
           artifact: listed(artifact),
           versions,
-          comments: all.filter((comment) => comment.resolvedAt === null || given.has(comment)),
-          resolvedNotShown: resolved.length - given.size,
+          comments: all.filter((comment) => given.has(comment)),
+          openNotShown: open.length - givenOpen.length,
+          resolvedNotShown: resolved.length - givenResolved.length,
         };
       }).pipe(
         Effect.catchTags({

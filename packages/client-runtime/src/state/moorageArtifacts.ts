@@ -21,8 +21,11 @@ import {
 interface Seen {
   /** Which subscription saw them: a change of one artifact made while away is not sent again. */
   readonly subscription: number;
+  /** The highest seen: a change of one artifact can arrive after a later list change. */
   readonly revision: number;
   readonly count: number;
+  /** The last event that named no artifact: a list change, or the start of a stream. */
+  readonly listed: number;
   readonly artifacts: ReadonlyMap<number, number>;
 }
 
@@ -45,13 +48,16 @@ export function createMoorageArtifactsEnvironmentAtoms<R, E>(
             subscription: ++subscriptions,
             revision: 0,
             count: 0,
+            listed: 0,
             artifacts: new Map(),
           }),
           (seen, change): Seen => {
             const count = seen.count + 1;
+            const revision = Math.max(seen.revision, change.revision);
+            if (change.artifacts === undefined) return { ...seen, revision, count, listed: count };
             const artifacts = new Map(seen.artifacts);
-            for (const number of change.artifacts ?? []) artifacts.set(number, count);
-            return { ...seen, revision: change.revision, count, artifacts };
+            for (const number of change.artifacts) artifacts.set(number, count);
+            return { ...seen, revision, count, artifacts };
           },
         ),
         Stream.drop(1),
@@ -69,14 +75,17 @@ export function createMoorageArtifactsEnvironmentAtoms<R, E>(
   const changedRevision = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => seenOf(environmentId, get, (seen) => seen.revision)),
   );
-  /** Moves when the lists change, when this artifact alone did, and on subscribing again. */
+  /**
+   * Moves when the lists change, when this artifact alone did, and when a stream starts again:
+   * the server resubscribes within one subscription, and a comment made meanwhile is not sent.
+   */
   const changedArtifact = Atom.family((key: string) => {
     const [environmentId, number] = JSON.parse(key) as [EnvironmentId, number];
     return Atom.make((get) =>
       seenOf(
         environmentId,
         get,
-        (seen) => `${seen.subscription}:${seen.revision}:${seen.artifacts.get(number) ?? 0}`,
+        (seen) => `${seen.subscription}:${seen.listed}:${seen.artifacts.get(number) ?? 0}`,
       ),
     );
   });

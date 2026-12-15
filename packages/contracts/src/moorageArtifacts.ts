@@ -319,6 +319,13 @@ export const MoorageArtifactNumbersInput = Schema.Struct({
 });
 export type MoorageArtifactNumbersInput = typeof MoorageArtifactNumbersInput.Type;
 
+export const MoorageArtifactBringBackInput = Schema.Struct({
+  ...MoorageArtifactNumbersInput.fields,
+  /** Only the versions a Remove put in the bin at that moment, so undoing it leaves older ones. */
+  removedAt: Schema.optionalKey(IsoDateTime),
+});
+export type MoorageArtifactBringBackInput = typeof MoorageArtifactBringBackInput.Type;
+
 export const MoorageArtifactsEmptyBinInput = Schema.Struct({});
 
 export const MoorageArtifactAddCommentInput = Schema.Struct({
@@ -353,6 +360,13 @@ export type MoorageArtifactShareResult = typeof MoorageArtifactShareResult.Type;
 /** How many artifacts the call changed. One already in the asked state counts as none. */
 export const MoorageArtifactsCountResult = Schema.Struct({ count: NonNegativeInt });
 export type MoorageArtifactsCountResult = typeof MoorageArtifactsCountResult.Type;
+
+export const MoorageArtifactsRemoveResult = Schema.Struct({
+  count: NonNegativeInt,
+  /** When they went into the bin; null when nothing did. */
+  removedAt: Schema.NullOr(IsoDateTime),
+});
+export type MoorageArtifactsRemoveResult = typeof MoorageArtifactsRemoveResult.Type;
 
 export class MoorageArtifactNotFoundError extends Schema.TaggedError<MoorageArtifactNotFoundError>()(
   "MoorageArtifactNotFoundError",
@@ -496,11 +510,11 @@ export const MoorageArtifactsRpcs = [
   }),
   Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsRemove, {
     payload: MoorageArtifactNumbersInput,
-    success: MoorageArtifactsCountResult,
+    success: MoorageArtifactsRemoveResult,
     error: readError,
   }),
   Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsBringBack, {
-    payload: MoorageArtifactNumbersInput,
+    payload: MoorageArtifactBringBackInput,
     success: MoorageArtifactsCountResult,
     error: readError,
   }),

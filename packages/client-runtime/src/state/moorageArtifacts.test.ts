@@ -128,5 +128,10 @@ it.effect("reads an opened page once, and again only for a change it has not see
     serverRevision = 4;
     yield* change(4);
     expect(reads).toBe(3);
+
+    // A stream started again opens with the revision already seen, and the artifact may have
+    // changed alone while it was down.
+    yield* change(4);
+    expect(reads).toBe(3);
   }),
 );

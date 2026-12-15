@@ -99,7 +99,8 @@ fork's file.
   the same series (`artifacts.series`: its full path where known, else its name) is the next
   version, also when the earlier ones are in the bin. Versions go by when each file was made, not
   when it was kept. Each version keeps its own number, its own comments and its own share link, and
-  lists show only the newest (`newest`, in the bin too); Remove and Bring back take every version.
+  lists show only the newest (`newest`, in the bin too); Remove and Bring back take every version,
+  but undoing a Remove brings back only what it binned (by its `removedAt`), not older versions.
   A person's files never become versions, since pasted pictures share one name, and neither do files
   found after a crash, whose names are made up. Agents read and write comments through their own
   tool group, `artifact_comments` and `artifact_comment` (also in `evals/mcp-tool-use/run.ts`), and

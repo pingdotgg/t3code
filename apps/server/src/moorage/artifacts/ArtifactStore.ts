@@ -158,11 +158,17 @@ export class ArtifactStore extends Context.Service<
       | MoorageArtifactRejectedError
       | MoorageArtifactsUnavailableError
     >;
+    /** Bins every version of the artifacts, and says how many went in and when. */
     readonly remove: (
       numbers: ReadonlyArray<number>,
-    ) => Effect.Effect<number, MoorageArtifactsUnavailableError>;
+    ) => Effect.Effect<
+      { readonly count: number; readonly removedAt: number | null },
+      MoorageArtifactsUnavailableError
+    >;
+    /** Every version of the artifacts, or with `removedAt` only those binned at that moment. */
     readonly bringBack: (
       numbers: ReadonlyArray<number>,
+      removedAt?: number,
     ) => Effect.Effect<number, MoorageArtifactsUnavailableError>;
     /** Deletes the records in the bin for good, and the bytes nothing else uses. */
     readonly emptyBin: Effect.Effect<number, MoorageArtifactsUnavailableError>;
@@ -795,7 +801,8 @@ const make: Effect.Effect<
               WHERE number IN ${sql.in(rows.map((row) => row.number))} AND stopped_at IS NULL
             `;
           }
-          return [rows.length > 0, rows.length] as const;
+          const count = rows.length;
+          return [count > 0, { count, removedAt: count > 0 ? at : null }] as const;
         }),
       );
     },
@@ -803,11 +810,12 @@ const make: Effect.Effect<
   );
 
   const bringBack: ArtifactStore["Service"]["bringBack"] = Effect.fn("ArtifactStore.bringBack")(
-    (numbers: ReadonlyArray<number>) =>
+    (numbers: ReadonlyArray<number>, removedAt?: number) =>
       committing(
         sql`
           UPDATE artifacts SET removed_at = NULL
-          WHERE number IN ${wholeOf(numbers)} AND removed_at IS NOT NULL
+          WHERE number IN ${wholeOf(numbers)}
+            AND ${removedAt === undefined ? sql`removed_at IS NOT NULL` : sql`removed_at = ${removedAt}`}
           RETURNING number
         `.pipe(Effect.map((rows) => [rows.length > 0, rows.length] as const)),
       ),
