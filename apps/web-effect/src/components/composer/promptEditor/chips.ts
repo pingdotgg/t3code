@@ -270,9 +270,14 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     const pos = typeof props.getPos === "function" ? props.getPos() : undefined;
     return typeof pos === "number" ? pos : undefined;
   };
+  // apps/web's ReactRenderer span: a plain inline box around the chip's own box, so its caret
+  // spacer (promptEditor.css) sits on the preceding text's line when the chip wraps.
   const dom = document.createElement("span");
-  dom.className = CHIP_NODE;
+  dom.className = "composer-chip-node";
   dom.contentEditable = "false";
+  const box = document.createElement("span");
+  box.className = CHIP_NODE;
+  dom.append(box);
   const drawByName: Record<string, (current: ProseMirrorNode) => HTMLElement> = {
     "composer-mention": drawMention,
     "composer-skill": drawSkill,
@@ -281,7 +286,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     "composer-context-reference": drawContextReference,
   };
   const draw = drawByName[node.type.name] ?? drawUnknown;
-  const paint = () => dom.replaceChildren(draw(node));
+  const paint = () => box.replaceChildren(draw(node));
   const handle = { refresh: paint };
   context.views.add(handle);
   paint();
@@ -620,12 +625,19 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       }
       return true;
     },
-    selectNode: () => dom.setAttribute("data-composer-chip-selected", ""),
-    deselectNode: () => dom.removeAttribute("data-composer-chip-selected"),
+    selectNode: () => {
+      dom.setAttribute("data-composer-chip-selected", "");
+      box.setAttribute("data-composer-chip-selected", "");
+    },
+    deselectNode: () => {
+      dom.removeAttribute("data-composer-chip-selected");
+      box.removeAttribute("data-composer-chip-selected");
+    },
     // The chip's own controls take their presses; ProseMirror would select the chip instead.
     stopEvent: (event) =>
       event.target instanceof Element &&
       event.target !== dom &&
+      event.target !== box &&
       event.target.closest("button, a[href]") !== null &&
       dom.contains(event.target),
     ignoreMutation: () => true,

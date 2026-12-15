@@ -181,6 +181,15 @@
   display: none;
 }
 
+/* Chromium paints the caret before a wrapped chip on the chip's line. An empty
+   inline box keeps it beside the preceding text. Selected chips need a single
+   box for their range highlight. */
+.composer-tiptap
+  .composer-chip-node:not([data-composer-chip-selected], .composer-chip-range-selected)::before {
+  content: "";
+  display: inline-block;
+}
+
 .composer-tiptap .composer-chip-range-selected {
   position: relative;
 }

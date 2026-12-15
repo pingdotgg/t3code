@@ -7,6 +7,7 @@ import { expect } from "vite-plus/test";
 import { Laptop, Server, type IconNode } from "lucide";
 
 import { LINUX_PATH } from "../../../lib/machineGlyphs.ts";
+import "./promptEditor.css";
 import { chipView, type ChipContext, type ChipEvent, type PromptEditorRecord } from "./chips.ts";
 
 const record = environmentContextRecord(EnvironmentId.make("env-laptop"), "Laptop");
@@ -75,11 +76,32 @@ const drawnFile = (
     nodeSize: 1,
   };
   const props = { node, getPos: () => 0 } as unknown as NodeViewRendererProps;
-  const dom = chipView(props, context).dom;
+  const view = chipView(props, context);
+  const dom = view.dom;
   const chip = dom instanceof HTMLElement ? dom.querySelector("button") : null;
-  if (chip === null) throw new Error("file chip without a button");
-  return { chip, events };
+  if (chip === null || !(dom instanceof HTMLElement)) throw new Error("file chip without a button");
+  return { chip, events, dom, view };
 };
+
+it("a chip keeps the caret beside the text before it when it wraps, as apps/web (#56161)", () => {
+  const { dom, view } = drawnFile({ size: "1 KB" });
+  const editor = document.createElement("div");
+  editor.className = "composer-tiptap";
+  editor.append("Some words ", dom);
+  document.body.append(editor);
+  try {
+    // An empty inline box ahead of the chip's own box holds the caret on the text's line.
+    const spacer = () => getComputedStyle(dom, "::before");
+    assert.strictEqual(getComputedStyle(dom).display, "inline");
+    assert.strictEqual(spacer().display, "inline-block");
+    assert.strictEqual(spacer().content, '""');
+    // A selected chip keeps a single box for its highlight.
+    view.selectNode?.();
+    assert.strictEqual(spacer().content, "none");
+  } finally {
+    editor.remove();
+  }
+});
 
 it("a file chip names the file where it sits in the text, without a thumbnail or its size", () => {
   const { chip, events } = drawnFile({ size: "1 KB" });
