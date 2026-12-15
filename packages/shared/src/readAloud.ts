@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
-import { markdownMathRanges, mayContainMath } from "./markdownMath.ts";
+import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -18,7 +18,7 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectiv
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?؟۔…:;。！？：；]["'”’)\]]*$/u;
+const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]]*$/u;
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese or Japanese sentence end, which no space follows.
 const WORD = /[^\s。！？]*[。！？]+["'”’）」』]?|[^\s。！？]+/gu;
@@ -433,7 +433,8 @@ export function readAloudSpeech(
       for (const child of node.children) block(child);
   };
   const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
-  const tree = used.parse(markdown);
+  const tree =
+    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
   block(tree);
@@ -451,7 +452,7 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   let offset = text.length - text.trimStart().length;
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
-    const sentence = [...part.matchAll(/[.!?؟۔](?:\s|$)|[。！？]["'”’）」』]?/gu)].at(-1);
+    const sentence = [...part.matchAll(/[.!?؟۔।॥](?:\s|$)|[。！？]["'”’）」』]?/gu)].at(-1);
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
@@ -472,7 +473,7 @@ const MAX_LEAD_IN = 400;
  * voice reads the word in context, unless that sentence runs too long before it.
  */
 export function readAloudSentenceStart(text: string, at: number) {
-  const ends = [...text.slice(0, at).matchAll(/[.!?؟۔]\s+|[。！？]["'”’）」』]?\s*|\n/gu)];
+  const ends = [...text.slice(0, at).matchAll(/[.!?؟۔।॥]\s+|[。！？]["'”’）」』]?\s*|\n/gu)];
   const end = ends.at(-1);
   const start = end ? end.index + end[0].length : 0;
   return at - start > MAX_LEAD_IN ? at : start;

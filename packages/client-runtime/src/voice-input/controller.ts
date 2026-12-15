@@ -111,7 +111,7 @@ export interface VoiceRecorder {
 export type VoiceRecordingHandler = (
   uri: string,
   options: { readonly signal: AbortSignal },
-) => Promise<void>;
+) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
@@ -144,6 +144,8 @@ export type VoiceInputControllerDependencies = {
     text: string,
     selection: { readonly start: number; readonly end: number },
   ) => void;
+  /** Fires before returning to idle, only after a recording or transcript reached the draft. */
+  readonly onDraftCommitted?: () => void;
   readonly onStateChange: (state: VoiceInputState) => void;
 };
 
@@ -225,19 +227,23 @@ export function resolveTranscriptCommit(
     const rightEdge = auto
       ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
+    // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
+    // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
+    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
+    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
-      leftEdge.test(left) &&
+      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
         /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
-      rightEdge.test(right) &&
+      (rightEdge.test(right) || opensQuote.test(right)) &&
       (!left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
@@ -622,10 +628,12 @@ export class VoiceInputController {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
           return;
         }
-        await this.recordingHandler(recordingUri, {
+        const result = await this.recordingHandler(recordingUri, {
           signal: this.transcriptionAbortController.signal,
         });
-        if (this.isCurrent(operationToken)) this.setState(IDLE_STATE);
+        if (!this.isCurrent(operationToken)) return;
+        if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
+        this.setState(IDLE_STATE);
         return;
       }
       if (
@@ -726,6 +734,7 @@ export class VoiceInputController {
       }
 
       this.dependencies.commitDraft(result.text, result.selection);
+      this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
