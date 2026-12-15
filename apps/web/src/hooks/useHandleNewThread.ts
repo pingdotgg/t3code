@@ -50,6 +50,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
@@ -178,10 +179,15 @@ export function createNewThreadHandler(router: AnyRouter) {
     );
     // The sidebar opens the tab that lists the new thread. A scratch project reads as a regular
     // one until its machine's config arrives, so the tab waits for that config.
-    if (project && environmentServerConfigs.has(projectRef.environmentId)) {
-      useUiStateStore
-        .getState()
-        .setSidebarThreadTab(project.isScratch === true ? "no-project" : "projects");
+    const projectTab = project?.isScratch === true ? "no-project" : "projects";
+    const uiState = useUiStateStore.getState();
+    if (
+      project &&
+      environmentServerConfigs.has(projectRef.environmentId) &&
+      uiState.sidebarThreadTab !== projectTab
+    ) {
+      useThreadSelectionStore.getState().clearSelection();
+      uiState.setSidebarThreadTab(projectTab);
     }
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
