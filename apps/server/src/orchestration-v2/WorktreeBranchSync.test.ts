@@ -24,6 +24,7 @@ it.effect(
       const reconciled = yield* Deferred.make<void>();
       const quiescence = Quiescence.makeController();
       const commands: OrchestrationV2ServerCommand[] = [];
+      const realPathCalls: string[] = [];
       const now = yield* DateTime.now;
 
       const databaseLayer = SqlitePersistence.layerMemory;
@@ -62,7 +63,10 @@ it.effect(
         decoratedThreads,
         Layer.succeed(Quiescence.Quiescence, quiescence.tracker),
         FileSystem.layerNoop({
-          realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
+          realPath: (path) => {
+            realPathCalls.push(path);
+            return Effect.succeed(path === "/link/worktree" ? "/worktree" : path);
+          },
         }),
       );
 
@@ -127,6 +131,7 @@ it.effect(
             ["archived", "union", "t3/bfc349ae", "/worktree"],
           ],
         );
+        assert.deepEqual(realPathCalls.toSorted(), ["/link/worktree", "/other"]);
       }).pipe(Effect.provide(layer));
     }),
 );
