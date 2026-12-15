@@ -298,6 +298,13 @@ const Preferences = Schema.Struct({
   threadListToggledGroups: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
+  threadListStuckShelfExpanded: Schema.Boolean,
+  /** Pipeline parents, as `environmentId:threadId`, that list all their steps. */
+  threadListExpandedPipelines: Schema.Array(Schema.String),
+  /** The pipeline last started from an issue, by name: ids differ per machine. */
+  linearLastPipelineName: Schema.NullOr(Schema.String),
+  /** The project picked for launches from an unbound team's issues, by `launchProjectChoiceKey`. */
+  linearLaunchProjects: Schema.Record(Schema.String, Schema.String),
   /** Accounts that chose "Don't show this again" on the post-sign-in T3 Connect sheet. */
   connectOnboardingOptOutAccounts: Schema.Array(Schema.String),
   /** The chosen question kind filter on the Workflows Needs-you tab. */
@@ -365,6 +372,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
+  threadListStuckShelfExpanded: false,
+  threadListExpandedPipelines: [],
+  linearLastPipelineName: null,
+  linearLaunchProjects: {},
   connectOnboardingOptOutAccounts: [],
   workflowQuestionKind: null,
   hostPressureDismissals: [],
@@ -551,6 +562,25 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.threadListSettledShelfExpanded,
       DEFAULT_PREFERENCES.threadListSettledShelfExpanded,
+    ),
+    threadListStuckShelfExpanded: fieldOr(
+      Schema.Boolean,
+      record.threadListStuckShelfExpanded,
+      DEFAULT_PREFERENCES.threadListStuckShelfExpanded,
+    ),
+    threadListExpandedPipelines: decodeUniqueKeys(
+      record.threadListExpandedPipelines,
+      DEFAULT_PREFERENCES.threadListExpandedPipelines,
+    ),
+    linearLastPipelineName: fieldOr(
+      Schema.NullOr(Schema.String),
+      record.linearLastPipelineName,
+      DEFAULT_PREFERENCES.linearLastPipelineName,
+    ),
+    linearLaunchProjects: fieldOr(
+      Schema.Record(Schema.String, Schema.String),
+      record.linearLaunchProjects,
+      DEFAULT_PREFERENCES.linearLaunchProjects,
     ),
     connectOnboardingOptOutAccounts: fieldOr(
       Schema.Array(Schema.String),

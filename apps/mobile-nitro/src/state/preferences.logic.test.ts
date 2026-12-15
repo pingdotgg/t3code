@@ -123,6 +123,10 @@ describe("decodePreferences", () => {
       threadListToggledGroups: ["group-1", "settled:group-2"],
       threadListSnoozedShelfExpanded: true,
       threadListSettledShelfExpanded: false,
+      threadListStuckShelfExpanded: true,
+      threadListExpandedPipelines: ["env-1:thread-1"],
+      linearLastPipelineName: "Ship it",
+      linearLaunchProjects: { "linear:team-1": "proj-1" },
       connectOnboardingOptOutAccounts: ["user_1"],
       workflowQuestionKind: "approval",
       hostPressureDismissals: [
