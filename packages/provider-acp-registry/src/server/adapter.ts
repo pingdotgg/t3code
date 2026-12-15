@@ -182,7 +182,9 @@ function makeAcpRegistryRuntime(
 
 const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
-) => initializeResult.agentInfo?.name === "hermes-agent";
+) =>
+  initializeResult.agentInfo?.name === "hermes-agent" ||
+  initializeResult.agentInfo?.name === "builder-code";
 
 export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(function* (
   options: AcpRegistryAdapterOptions,
