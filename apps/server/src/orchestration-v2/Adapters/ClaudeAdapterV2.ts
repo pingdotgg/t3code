@@ -94,6 +94,7 @@ import {
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
   BOT_MESSAGE_OWNER_TOOL,
+  BOT_SECRETS_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
   botBuiltInTools,
   botSkillInvocationAllowed,
@@ -103,6 +104,11 @@ import {
   claudeDisallowedToolsForBot,
 } from "../../bots/toolPolicy.ts";
 import * as BotMemoryScope from "../../bots/BotMemoryScope.ts";
+import {
+  botSecretInstructions,
+  withBotSecretEnvironment,
+} from "../../bots/botSecretEnvironment.ts";
+import { botSecretRedactor, rememberBotSecrets } from "../../bots/botSecretRedaction.ts";
 import { resolveInsideBrain } from "../../bots/BotWorkspace.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -2802,6 +2808,17 @@ const subagentInstructions =
       },
     });
 
+// The model reads a tool's output with every bot secret replaced by its name.
+const redactBotSecretToolOutput: HookCallback = (hookInput) => {
+  if (hookInput.hook_event_name !== "PostToolUse") return Promise.resolve({});
+  const redacted = botSecretRedactor().redact(hookInput.tool_response);
+  return Promise.resolve(
+    redacted === hookInput.tool_response
+      ? {}
+      : { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: redacted } },
+  );
+};
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2831,6 +2848,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  /** Rewrites each tool's output before the model reads it, for a bot holding secrets. */
+  readonly onToolOutput?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3012,7 +3031,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onToolOutput !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3034,6 +3056,9 @@ export function makeClaudeQueryOptions(input: {
                 }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onToolOutput === undefined
+              ? {}
+              : { PostToolUse: [{ hooks: [input.onToolOutput] }] }),
           },
         }
       : {}),
@@ -3203,6 +3228,7 @@ export function claudeMcpQueryOverrides(input: {
           ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.filter((tool) => botToolAllowed(bot, tool)),
           BOT_SKILL_PROPOSE_TOOL,
           ...(botToolAllowed(bot, BOT_MESSAGE_OWNER_TOOL) ? [BOT_MESSAGE_OWNER_TOOL] : []),
+          ...(botToolAllowed(bot, BOT_SECRETS_TOOL) ? [BOT_SECRETS_TOOL] : []),
         ]
       : input.readOnlySandbox
         ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
@@ -15473,6 +15499,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          // A bot's owner turn gets the secrets they saved in this process's environment only.
+          const botSecrets =
+            queryPolicy.bot?.secretsRevision === undefined || mcpSession?.botSecrets === undefined
+              ? []
+              : yield* mcpSession.botSecrets;
+          rememberBotSecrets(botSecrets);
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -15491,13 +15523,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
-            environment: claudeQueryEnvironment(
-              adapterOptions.environment,
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
+            environment: withBotSecretEnvironment(
+              claudeQueryEnvironment(
+                adapterOptions.environment,
+                turnInput.appThread,
+                turnInput.appThread.lineage.relationshipToParent === "subagent"
+                  ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+                  : undefined,
+                shouldResume,
+              ),
+              botSecrets,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
@@ -15510,7 +15545,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : {
                   bot: {
-                    instructions: queryPolicy.bot.instructions,
+                    instructions:
+                      botSecrets.length === 0
+                        ? queryPolicy.bot.instructions
+                        : `${queryPolicy.bot.instructions}\n\n${botSecretInstructions(botSecrets)}`,
                     ...(queryPolicy.bot.skills === undefined
                       ? {}
                       : { skillsPluginDir: queryPolicy.bot.skills.pluginDir }),
@@ -15531,6 +15569,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(botSecrets.length === 0 ? {} : { onToolOutput: redactBotSecretToolOutput }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

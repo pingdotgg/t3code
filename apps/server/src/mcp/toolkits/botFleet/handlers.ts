@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
+import * as BotSecretUse from "../../../bots/BotSecretUse.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botTurnToolPolicy } from "../../../bots/toolPolicy.ts";
@@ -24,6 +25,7 @@ import {
   BOT_CREATE_TOOL,
   BOT_KILL_SWITCH_TOOL,
   BOT_REQUEST_SECRET_TOOL,
+  BOT_SECRETS_TOOL,
   BOT_LIST_TOOL,
   BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
@@ -433,6 +435,25 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         })
         .pipe(Effect.mapError(toFailure));
       return { requestId: request.requestId, expiresAt: request.expiresAt };
+    }),
+  ),
+  [BOT_SECRETS_TOOL]: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const botThreads = yield* BotThreads.BotThreads;
+      const secretUse = yield* BotSecretUse.BotSecretUse;
+      if (scope.thread === undefined || scope.thread.subagent === true) {
+        return yield* denied(`Only a bot's own threads can call ${BOT_SECRETS_TOOL}.`);
+      }
+      const threadId = scope.thread.threadId;
+      const callerBot = yield* botThreads
+        .forThread(threadId)
+        .pipe(Effect.mapError(botThreadsFailure));
+      if (callerBot === undefined) {
+        return yield* denied(`Only a bot's own threads can call ${BOT_SECRETS_TOOL}.`);
+      }
+      const secrets = yield* secretUse.saved(callerBot.botId).pipe(Effect.mapError(toFailure));
+      return { secrets };
     }),
   ),
   [BOT_KILL_SWITCH_TOOL]: McpToolAccess.writes((params) =>

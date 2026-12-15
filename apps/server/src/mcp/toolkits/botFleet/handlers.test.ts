@@ -24,6 +24,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
+import * as BotSecretUse from "../../../bots/BotSecretUse.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
@@ -38,6 +39,7 @@ import {
   BOT_LIST_TOOL,
   BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
+  BOT_SECRETS_TOOL,
   BotFleetToolkit,
   MAX_BOT_HOPS,
   formatBotAskerId,
@@ -202,7 +204,8 @@ const callTool = (
     | typeof BOT_LIST_TOOL
     | typeof BOT_CREATE_TOOL
     | typeof BOT_MESSAGE_TOOL
-    | typeof BOT_MESSAGE_OWNER_TOOL,
+    | typeof BOT_MESSAGE_OWNER_TOOL
+    | typeof BOT_SECRETS_TOOL,
   input: Record<string, unknown>,
 ) =>
   Effect.gen(function* () {
@@ -341,6 +344,7 @@ it.effect("McpServer hides botFleet tools while scope.bots is off and exposes th
         ),
         Layer.provide(Layer.mock(BotSafety.BotSafety)({})),
         Layer.provide(Layer.mock(BotSecretRequests.BotSecretRequests)({})),
+        Layer.provide(Layer.mock(BotSecretUse.BotSecretUse)({})),
       ),
     ),
   ),
@@ -902,6 +906,50 @@ it.effect("t3_bot_message_owner refuses the main chat, deep hops, and non-bot th
     expect(subagent).toMatchObject({ code: "capability_denied" });
 
     expect(ownerWakes).toHaveLength(0);
+  }),
+);
+
+it.effect("bot_secrets lists a bot's saved secrets by name and host, in its own threads only", () =>
+  Effect.gen(function* () {
+    const secretUse = Layer.mock(BotSecretUse.BotSecretUse)({
+      saved: () =>
+        Effect.succeed([
+          {
+            keyName: "GITHUB_SYNC_TOKEN",
+            approvedHost: "github.com",
+            savedAt: "2026-12-15T00:00:00.000Z",
+          },
+        ]),
+    });
+    const from = (threadId: ThreadId) =>
+      callTool(BOT_SECRETS_TOOL, {}).pipe(
+        Effect.provide(
+          handlersWith({
+            scope: {
+              thread: {
+                threadId,
+                providerSessionId: "session:bot-fleet",
+                providerInstanceId: CLAUDE_INSTANCE,
+              },
+            },
+            botThreads: { threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY } },
+          }).pipe(Layer.provideMerge(secretUse)),
+        ),
+      );
+    const listed = yield* from(ALPHA_THREAD_ID);
+    expect(listed).toEqual({
+      secrets: [
+        {
+          keyName: "GITHUB_SYNC_TOKEN",
+          approvedHost: "github.com",
+          savedAt: "2026-12-15T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(yield* from(REGULAR_THREAD_ID)).toMatchObject({ code: "capability_denied" });
+    const tool = mcpToolName(T3_MCP_SERVER_NAME, BOT_SECRETS_TOOL);
+    expect(botToolAllowed({ mcpServers: [], allow: [], deny: [] }, tool)).toBe(true);
+    expect(botToolAllowed({ mcpServers: [], allow: ["*"], deny: [tool] }, tool)).toBe(false);
   }),
 );
 
