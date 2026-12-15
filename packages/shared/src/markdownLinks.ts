@@ -3,6 +3,7 @@ import {
   isHostPath,
   isNetworkPath,
   isWindowsAbsolutePath,
+  isWindowsDrivePath,
   stripSlashPrefixedWindowsDrive,
   workspaceRelativeFilePath,
 } from "./path.ts";
@@ -14,6 +15,8 @@ import {
   resolvePathLinkTarget,
   splitFilePathPosition,
 } from "./fileLinks.ts";
+
+export { decodeString as decodeMarkdownString } from "micromark-util-decode-string";
 
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
 // Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
@@ -146,10 +149,30 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * the source also compiles as an ICU pattern, so iOS's parser can match it itself.
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
-export const INLINE_CODE_FILE_LINK_REGEX = new RegExp(
-  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
-  "u",
-);
+const inlineCodeFileLinkRegex = (drives: string) =>
+  new RegExp(
+    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
+    "u",
+  );
+
+export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
+const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
+
+/** The inline code file pattern for a host. Only a host that says it cannot open drive paths
+ * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
+export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
+  return windowsDrivePaths === false
+    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
+    : INLINE_CODE_FILE_LINK_REGEX;
+}
+
+/** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
+ * so the shared classifier decides paths with spaces. */
+export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
+  if (fileLink.test(code)) return true;
+  if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
+  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
+}
 
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
@@ -344,6 +367,15 @@ export function markdownDestinationHostPath(source: string): string | null {
   return stripSlashPrefixedWindowsDrive(
     safeDecodeURIComponent(splitMarkdownLinkSearchAndHash(source).path),
   );
+}
+
+/**
+ * The key a message's media sizes use for an image `src`. Clients read the percent-encoded `src`
+ * the chat pipeline renders, and mobile parsers may not encode it, so both key by the decoded host path.
+ */
+export function markdownImageSizeKey(destination: string): string {
+  const normalized = normalizeMarkdownLinkDestination(destination);
+  return markdownDestinationHostPath(normalized) ?? normalized;
 }
 
 const DIRECT_IMAGE_SOURCE_PATTERN = /^(?:https?:|data:|blob:|\/\/)/i;
@@ -729,9 +761,15 @@ export function extractInlineCodeSpans(text: string): string[] {
  * with that container. A full parse would be exact but costs about 100x this scan, which runs on
  * every streamed chunk.
  */
-function visitMarkdownLines(
+export function visitMarkdownLines(
   text: string,
-  visit: (line: string, start: number, code: boolean, boundary?: "start" | "around") => void,
+  visit: (
+    line: string,
+    start: number,
+    code: boolean,
+    boundary?: "start" | "around",
+    containerLine?: number,
+  ) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
@@ -796,7 +834,7 @@ function visitMarkdownLines(
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
       ) {
-        visit(line, start, false);
+        visit(line, start, false, undefined, index);
         continue;
       }
       containers.length = matched;
@@ -815,8 +853,8 @@ function visitMarkdownLines(
       const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
       if (indent >= 4) {
         if (!paragraph && !closedContainer) indentedCode = true;
-        // Inside a paragraph an indented line is text, where only a backtick run opens code (a span).
-        if (opener && (!paragraph || opener[0] === "`")) {
+        // Inside a paragraph, indented backticks are inline delimiters, not a fence.
+        if (opener && !paragraph) {
           fence = { marker: opener, indented: true };
           visit(line, start, true);
         } else {
@@ -880,7 +918,13 @@ function visitMarkdownLines(
       }
       const heading =
         ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
-      visit(line, start, false, heading ? "around" : paragraph ? undefined : "start");
+      visit(
+        line,
+        start,
+        false,
+        heading ? "around" : paragraph ? undefined : "start",
+        containers.length > 0 ? index : undefined,
+      );
       if (heading) {
         paragraph = false;
       } else if (
@@ -1006,7 +1050,8 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
@@ -1040,6 +1085,7 @@ function visitLinkTails(
         end <= nextBoundary &&
         end - length <= paragraphEnd(bracket.lastIndex)
       ) {
+        visitCode?.(match.index, end);
         bracket.lastIndex = end;
       }
     } else if (match[0].startsWith("\n")) {
@@ -1056,12 +1102,27 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
 }
 
+/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
+export function maskMultilineCodeSpans(text: string): string {
+  if (!text.includes("`") || !text.includes("\n")) return text;
+  let masked = "";
+  let cursor = 0;
+  visitLinkTails(text, undefined, (start, end) => {
+    const span = text.slice(start, end);
+    if (!span.includes("\n")) return;
+    masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
+    cursor = end;
+  });
+  return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
+  if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
     if (image) {
@@ -1085,11 +1146,12 @@ export function resolveMarkdownFileLink(
   href: string | undefined,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
 ): { sourcePath: string; targetPath: string; position: FilePathPosition } | null {
   const source = href ? parseMarkdownFileLink(href) : null;
   if (!source) return null;
 
-  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir);
+  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir, homeDirectory);
   if (!targetPath) return null;
   return {
     sourcePath: source.path,
@@ -1105,6 +1167,7 @@ function resolveParsedFileLinkTarget(
   target: FilePathPosition,
   cwd: string | undefined,
   baseDir: string | undefined,
+  homeDirectory: string | undefined,
 ): string | null {
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) {
@@ -1115,7 +1178,9 @@ function resolveParsedFileLinkTarget(
       : pathWithPosition;
   }
   if (!baseDir) return null;
-  if (isHostPath(target.path)) return resolvePathLinkTarget(pathWithPosition, baseDir);
+  if (isHostPath(target.path)) {
+    return resolvePathLinkTarget(pathWithPosition, baseDir, homeDirectory);
+  }
   return formatFilePathPosition({ ...target, path: resolveMarkdownLinkPath(target.path, baseDir) });
 }
 

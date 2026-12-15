@@ -751,33 +751,52 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("records command failure output in provider update state", () =>
-    Effect.gen(function* () {
-      const { registry } = yield* makeRegistry();
-      const updater = yield* makeTestRunner(registry);
-
-      const result = yield* updater.updateProvider(CODEX_DRIVER);
-      const updateState = result.providers[0]?.updateState;
-
-      assert.strictEqual(updateState?.status, "failed");
-      assert.strictEqual(
-        updateState?.message,
+  it.effect.each([
+    {
+      name: "last error line",
+      stdout: "checking install\n",
+      stderr: "Error: Could not detect the Codex installation method.\n\n",
+      code: 1,
+      message:
         "Update command exited with code 1: Error: Could not detect the Codex installation method.",
-      );
-      assert.include(updateState?.output ?? "", "checking install");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          layerNonWindowsPlatform,
-          layerLatestVersionHttpClient("1.0.0"),
-          layerMockSpawner(() => ({
-            stdout: "checking install\n",
-            stderr: "Error: Could not detect the Codex installation method.\n\n",
-            code: 1,
-          })),
+      output: "checking install",
+    },
+    {
+      name: "npm system error over its trailing hints",
+      stdout: "",
+      stderr: [
+        "npm error code EACCES",
+        "npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex'",
+        "npm error If you believe this might be a permissions issue, please double-check the permissions.",
+        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
+      ].join("\n"),
+      code: 243,
+      message:
+        "Update command exited with code 243: npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex'",
+      output: "npm error code EACCES",
+    },
+  ] as const)(
+    "records command failure output in provider update state: $name",
+    ({ stdout, stderr, code, message, output }) =>
+      Effect.gen(function* () {
+        const { registry } = yield* makeRegistry();
+        const updater = yield* makeTestRunner(registry);
+
+        const result = yield* updater.updateProvider(CODEX_DRIVER);
+        const updateState = result.providers[0]?.updateState;
+
+        assert.strictEqual(updateState?.status, "failed");
+        assert.strictEqual(updateState?.message, message);
+        assert.include(updateState?.output ?? "", output);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            layerMockSpawner(() => ({ stdout, stderr, code })),
+          ),
         ),
       ),
-    ),
   );
 
   it.effect(
@@ -889,6 +908,7 @@ describe("providerMaintenanceRunner", () => {
 
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
+    const localAccount = ProviderInstanceId.make("codex_local_account");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -896,6 +916,7 @@ describe("providerMaintenanceRunner", () => {
         [
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
+          { ...baseProvider, instanceId: localAccount },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
@@ -903,6 +924,12 @@ describe("providerMaintenanceRunner", () => {
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
       const updater = yield* makeTestRunner({
         ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
+          Effect.succeed({
+            ...lifecycleFor(provider),
+            ...(instanceId === localAccount ? { update: null } : {}),
+            ...(instanceId === CODEX_WORK_INSTANCE_ID ? {} : { installPath: "/bin/codex" }),
+          }),
         prepareUpdate: (instanceIds) =>
           Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
       });
@@ -928,7 +955,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
-        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",
