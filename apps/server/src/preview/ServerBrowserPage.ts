@@ -1075,6 +1075,8 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
   // still be in use while Playwright waits for the field to become actionable.
   const arm = () => {
     view.addEventListener("keydown", preventRedirect, options);
+    // A keydown that removes the field drops its character without a beforeinput.
+    view.addEventListener("keypress", preventRedirect, options);
     view.addEventListener("beforeinput", preventRedirect, options);
     field?.addEventListener(
       "blur",
