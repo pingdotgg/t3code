@@ -95,6 +95,16 @@ it.live("keeps the punctuation after a file chip on the chip's line, as apps/web
   }),
 );
 
+it.live("a plain Windows file path in chat becomes a file link, as apps/web (#56306)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("Open C:\\Users\\me\\app.ts, then run it");
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelectorAll(".t3-chat-file-link").length).toBe(1),
+    );
+    expect(container.querySelector(".t3-chat-file-link")?.textContent).toContain("app.ts");
+  }),
+);
+
 it("reads inline HTML text run together and a Codex template as its card, as apps/web's minimap", () => {
   expect(
     markdownPlainText(

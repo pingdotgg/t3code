@@ -55,6 +55,7 @@ import {
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
@@ -1182,13 +1183,16 @@ type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
   readonly kind?: ReferenceAutolink["kind"];
 };
 
-/** apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path in prose links to itself. */
+/**
+ * apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path in prose links to itself; a
+ * drive path (`C:\x`) as a Markdown link to it does.
+ */
 const absoluteFilePathLinks = (text: string): ReadonlyArray<TextLink> =>
   absoluteFilePathMatches(text).map(({ index, path }) => ({
     index,
     text: path,
     label: path,
-    url: path,
+    url: isWindowsDrivePath(path) ? `file:///${path.replaceAll("\\", "/")}` : path,
   }));
 
 function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<TextLink>) {
