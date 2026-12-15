@@ -34,6 +34,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { cn } from "~/lib/utils";
 import { relayEnvironmentDiscovery } from "~/state/relay";
+import { textDirection } from "~/textDirection";
 import { useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
@@ -64,7 +65,7 @@ export interface SavedCloudEnvironmentConnection {
   readonly serverConfig?: Pick<ServerConfig, "environment"> | null;
 }
 
-function RemoteEnvironmentRowsSkeleton() {
+export function RemoteEnvironmentRowsSkeleton() {
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -97,7 +98,6 @@ export function CloudEnvironmentConnectRows({
   readonly empty?: ReactNode;
   readonly onDiscoveryReady?: () => void;
   readonly selection?: {
-    readonly autoSelectedComputers?: Set<EnvironmentId>;
     readonly selectedIds: ReadonlySet<EnvironmentId>;
     readonly onChange: (environmentId: EnvironmentId, selected: boolean) => void;
   };
@@ -221,39 +221,6 @@ export function CloudEnvironmentConnectRows({
   const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
     isVisibleEnvironment(environment.environmentId),
   );
-  const selectNewComputers = useEffectEvent(
-    (environments: typeof environmentsState.environments) => {
-      const seen = selection?.autoSelectedComputers;
-      if (!selection || !seen) return;
-      for (const { environment, status, availability } of environments.values()) {
-        if (!isVisibleEnvironment(environment.environmentId)) continue;
-        const id = environment.environmentId;
-        if (availability === "checking") continue;
-        if (
-          discoveredCompatibilityError(status) !== null ||
-          savedById.get(id)?.connection.phase === "unsupported"
-        ) {
-          seen.add(id);
-          if (selection.selectedIds.has(id)) selection.onChange(id, false);
-          continue;
-        }
-        if (seen.has(id)) continue;
-        seen.add(id);
-        selection.onChange(id, true);
-        if (!savedById.has(id)) {
-          void connectEnvironment(environment).then((connected) => {
-            if (!connected) selection.onChange(id, false);
-          });
-        }
-      }
-    },
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-selects newly discovered machines from the discovery store and starts their relay connections
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- Discovery results arrive from an external store and auto-selection starts relay connections, which mark themselves connecting.
-    selectNewComputers(environmentsState.environments);
-  }, [environmentsState.environments]);
-
   // Discovery clears its list on refresh, so poll only until a machine appears.
   const shouldRefreshWhileEmpty =
     refreshWhileEmpty && visibleEnvironments.length === 0 && !environmentsState.offline;
@@ -486,7 +453,9 @@ export function CloudEnvironmentConnectRows({
                 kind={machineKind}
                 className="size-4 shrink-0 text-muted-foreground"
               />
-              <p className="truncate text-sm font-medium">{environment.label}</p>
+              <p className="truncate text-sm font-medium" dir={textDirection(environment.label)}>
+                {environment.label}
+              </p>
             </div>
             <p
               className={cn(

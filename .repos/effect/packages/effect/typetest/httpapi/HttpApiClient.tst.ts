@@ -1,5 +1,5 @@
 /** @effect-diagnostics missingEffectContext:skip-file */
-import { Effect, hole, Schema, type Stream } from "effect"
+import { Context, Effect, hole, Layer, Schema, type Stream } from "effect"
 import type * as Sse from "effect/encoding/Sse"
 import { FetchHttpClient, HttpClient, type HttpClientError, type HttpClientResponse } from "effect/http"
 import {
@@ -1564,6 +1564,35 @@ describe("HttpApiClient", () => {
           string,
           CustomClientError | HttpClientError.HttpClientError | Schema.SchemaError,
           CustomService
+        >
+      >()
+    })
+  })
+
+  describe("fromGroup", () => {
+    it("requires HttpClient when building a service and only the service when calling it", () => {
+      const Users = HttpApiGroup.make("users").add(
+        HttpApiEndpoint.get("getUser", "/users/:id", {
+          params: { id: Schema.String },
+          success: Schema.Struct({ id: Schema.String })
+        })
+      )
+
+      class UsersClient extends Context.Service<UsersClient>()("UsersClient", {
+        make: HttpApiClient.fromGroup(Users)
+      }) {}
+
+      expect(Layer.effect(UsersClient, UsersClient.make)).type.toBe<
+        Layer.Layer<UsersClient, never, HttpClient.HttpClient>
+      >()
+      expect(HttpApiClient.fromGroup).type.not.toBeCallableWith(Users, {
+        transformResponse: () => Effect.fail("offline" as const)
+      })
+      expect(Effect.flatMap(UsersClient, (users) => users.getUser({ params: { id: "1" } }))).type.toBe<
+        Effect.Effect<
+          { readonly id: string },
+          HttpClientError.HttpClientError | Schema.SchemaError,
+          UsersClient
         >
       >()
     })

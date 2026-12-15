@@ -210,33 +210,17 @@ const NUMPAD_NAVIGATION_KEYS = new Map<string, number>(
 );
 
 export function ghosttyKeyForEvent(event: Pick<KeyboardEvent, "code" | "key">): number {
+  // Named keys follow OS remaps, e.g. Caps Lock as Escape reports code CapsLock, key Escape.
+  // Android browsers can also omit the physical code for keys such as Backspace.
   return (
-    (event.code.startsWith("Numpad") && NUMPAD_NAVIGATION_KEYS.get(event.key)) ||
-    ghosttyKeyForCode(event.code) ||
-    // Android browsers can omit the physical code for keys such as Backspace.
-    ghosttyKeyForCode(event.key)
+    (event.code.startsWith("Numpad")
+      ? NUMPAD_NAVIGATION_KEYS.get(event.key)
+      : ghosttyKeyForCode(event.key)) || ghosttyKeyForCode(event.code)
   );
 }
 
 export interface GhosttyKeyboardLayoutMap {
   get(code: string): string | undefined;
-}
-
-let keyboardLayoutMapPromise: Promise<GhosttyKeyboardLayoutMap | undefined> | undefined;
-
-export function loadGhosttyKeyboardLayoutMap(): Promise<GhosttyKeyboardLayoutMap | undefined> {
-  if (keyboardLayoutMapPromise) return keyboardLayoutMapPromise;
-  const browserNavigator = globalThis.navigator as
-    | (Navigator & {
-        readonly keyboard?: {
-          getLayoutMap(): Promise<GhosttyKeyboardLayoutMap>;
-        };
-      })
-    | undefined;
-  const keyboard = browserNavigator?.keyboard;
-  const promise = keyboard?.getLayoutMap().catch(() => undefined) ?? Promise.resolve(undefined);
-  keyboardLayoutMapPromise = promise;
-  return promise;
 }
 
 // Browsers omit consumed modifiers; macOS Option composes layout characters too.

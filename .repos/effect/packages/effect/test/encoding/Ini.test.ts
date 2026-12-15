@@ -52,4 +52,35 @@ key=yes
       { only: "\\", "C:\\": { key: "yes" } }
     )
   })
+
+  it("replaces scalar and array values with matching sections and merges repeated sections", () => {
+    assert.deepStrictEqual(
+      Ini.parse(`
+a=1
+empty=1
+items[]=1
+parent[]=1
+
+[a]
+b=2
+
+[a]
+c=3
+
+[empty]
+
+[items]
+k=v
+
+[parent.child]
+k=v
+`),
+      {
+        a: { b: "2", c: "3" },
+        empty: {},
+        items: { k: "v" },
+        parent: { child: { k: "v" } }
+      }
+    )
+  })
 })

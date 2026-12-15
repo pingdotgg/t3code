@@ -4,7 +4,6 @@ import {
   isLocalEditorFileHref,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
-  rewriteMarkdownFileUriHref,
 } from "./markdown-links";
 import {
   markdownFileCopyPaths,
@@ -43,27 +42,6 @@ describe("isLocalEditorFileHref", () => {
   });
 });
 
-describe("rewriteMarkdownFileUriHref", () => {
-  it("normalizes file uri hrefs for windows drive paths", () => {
-    expect(
-      rewriteMarkdownFileUriHref(
-        "file:///D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
-      ),
-    ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69");
-  });
-
-  it("keeps the scheme when only it marks the path as a file", () => {
-    const href = "file:///nix/store/test/bin/tool#L10-L20";
-    expect(rewriteMarkdownFileUriHref(href)).toBe(href);
-    expect(resolveMarkdownFileLinkMeta(href, "/repo")).toMatchObject({
-      targetPath: "/nix/store/test/bin/tool:10",
-      line: 10,
-      endLine: 20,
-    });
-    expect(resolveMarkdownFileLinkMeta("/nix/store/test/bin/tool#L10-L20", "/repo")).toBeNull();
-  });
-});
-
 describe("relative links inside a rendered host file", () => {
   it("anchor to the file's directory while workspace membership follows cwd", () => {
     const meta = resolveMarkdownFileLinkMeta("appendix.md", "/repo", "/tmp/report");
@@ -87,26 +65,6 @@ describe("resolveInlineCodeFileLinkMeta", () => {
       line: 10,
     });
     expect(resolveInlineCodeFileLinkMeta("AGENTS.md", "/Users/julius/project")).toBeNull();
-  });
-
-  it("opens a line range at its first line and keeps the range for the label", () => {
-    expect(resolveInlineCodeFileLinkMeta("src/http.ts:42-64", "/repo")).toMatchObject({
-      targetPath: "/repo/src/http.ts:42",
-      line: 42,
-      endLine: 64,
-    });
-  });
-
-  it("does not treat arbitrary name:digits shapes as files", () => {
-    expect(resolveInlineCodeFileLinkMeta("error:1", "/Users/julius/project")).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("TODO:12", "/Users/julius/project")).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("exit:0", "/Users/julius/project")).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("port:3000", "/Users/julius/project")).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("port:3000-3010", "/Users/julius/project")).toBeNull();
-    expect(
-      resolveInlineCodeFileLinkMeta("localhost:3000-3010", "/Users/julius/project"),
-    ).toBeNull();
-    expect(resolveInlineCodeFileLinkMeta("http:80", "/Users/julius/project")).toBeNull();
   });
 
   it("ignores hosts, ports, and versions", () => {

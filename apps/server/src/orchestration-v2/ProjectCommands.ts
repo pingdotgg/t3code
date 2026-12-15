@@ -136,6 +136,20 @@ export function planProjectCommand(input: {
           workspaceRoot,
           conflictingProjectId: state.workspaceOwner.projectId,
         });
+  const invalidScriptId = (
+    scripts: ReadonlyArray<ProjectScript> | undefined,
+    existingIds?: ReadonlySet<string>,
+  ) => {
+    if (scripts === undefined) return undefined;
+    for (const script of scripts) {
+      if (!existingIds?.has(script.id) && !isScriptRunCommand(`script.${script.id}.run`)) {
+        return invariant(
+          `Script IDs must be 1-${MAX_SCRIPT_ID_LENGTH} lowercase letters, digits or hyphens, starting with a letter or digit (got ${script.id.length} characters).`,
+        );
+      }
+    }
+    return undefined;
+  };
   const occurredAt = DateTime.formatIso(input.now);
   const base = {
     eventId: input.eventId,
@@ -155,6 +169,8 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
+      const scriptError = invalidScriptId(command.scripts);
+      if (scriptError !== undefined) return scriptError;
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
       return Result.succeed({
@@ -188,14 +204,11 @@ export function planProjectCommand(input: {
       }
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
-        const existingIds = new Set(project.scripts.map((script) => script.id));
-        for (const script of command.scripts) {
-          if (!existingIds.has(script.id) && !isScriptRunCommand(`script.${script.id}.run`)) {
-            return invariant(
-              `Script IDs must be 1-${MAX_SCRIPT_ID_LENGTH} lowercase letters, digits or hyphens, starting with a letter or digit (got ${script.id.length} characters).`,
-            );
-          }
-        }
+        const scriptError = invalidScriptId(
+          command.scripts,
+          new Set(project.scripts.map((script) => script.id)),
+        );
+        if (scriptError !== undefined) return scriptError;
       }
       if (command.workspaceRoot !== undefined) {
         const conflict = requireWorkspaceAvailable(command.workspaceRoot);

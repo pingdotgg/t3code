@@ -1,0 +1,30 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export class SandboxContainer extends Cloudflare.Container<SandboxContainer, {}>()(
+  "SandboxContainer",
+) {}
+
+export const SandboxLive = /* @__PURE__ */ SandboxContainer.make(
+  {
+    main: import.meta.url,
+    env: {
+      GREETING: "hello-from-env",
+    },
+    observability: {
+      logs: {
+        enabled: true,
+      },
+    },
+  },
+  Effect.gen(function* () {
+    return SandboxContainer.of({
+      fetch: Effect.succeed(
+        HttpServerResponse.text(`Hello from Sandbox container! GREETING=${process.env.GREETING}`),
+      ),
+    });
+  }),
+);
+
+export default SandboxLive;

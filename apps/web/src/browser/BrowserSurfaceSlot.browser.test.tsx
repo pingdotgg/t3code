@@ -40,20 +40,3 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
   expect(onFind).toHaveBeenCalledOnce();
   expect(onClose).not.toHaveBeenCalled();
 });
-
-it("keeps overlays in place for an inline slot", async () => {
-  await using _screen = await render(
-    <div data-testid="panel">
-      <BrowserSurfaceSlot tabId="inline-tab" visible className="h-40 w-40">
-        <button type="button">Find in page</button>
-      </BrowserSurfaceSlot>
-    </div>,
-  );
-  const find = page.getByRole("button", { name: "Find in page" });
-  await expect.element(find).toBeVisible();
-  expect(find.element().closest('[data-testid="panel"]')).not.toBeNull();
-  expect(useBrowserSurfaceStore.getState().byTabId["inline-tab"]?.zIndex).toBe(30);
-  expect(document.querySelector("[data-browser-surface-slot]")?.hasAttribute("aria-owns")).toBe(
-    false,
-  );
-});

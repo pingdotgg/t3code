@@ -1,0 +1,201 @@
+import { AlchemyContext } from "alchemy/AlchemyContext";
+import type * as Bundle from "alchemy/Bundle/Bundle";
+import { getStableContextDir, resolveMainPath } from "alchemy/Bundle/TempRoot";
+import { sha256Object } from "alchemy/Util/sha256";
+import * as Effect from "effect/Effect";
+import {
+  type ContainerRuntime,
+  type ContainerRuntimeSettings,
+  makeContainerBootstrap,
+  resolveContainerRuntime,
+} from "./ContainerRuntime.ts";
+import { Docker } from "./Docker.ts";
+import { bundleMainProgram, containerBundleLayout } from "./ImageSource.ts";
+
+/**
+ * INTERNAL — image machinery for the effectful `Docker.Service` platform.
+ *
+ * NOT exported from the Docker barrel. Bundles a `main` Effect program with
+ * rolldown, bakes it into a generated bun Dockerfile, and builds the image
+ * with the Docker CLI against the service's Docker context — so the image is
+ * present in the exact engine the Swarm service schedules from. There is no
+ * registry push: the built image is content-addressed (`<name>:<hash>`) and
+ * only rebuilt when the bundle, Dockerfile, or environment image changes.
+ *
+ * Multi-node swarms need the image on every node; for those, build with
+ * `Docker.Image` + a `registry` and pass the pushed ref as `image` instead.
+ */
+
+/** The props subset that describes a bundled `main` service image. */
+export interface BundledServiceSource {
+  main: string;
+  image?: string;
+  /** See `BundledImageSource.runtime`. */
+  runtime?: ContainerRuntime;
+  handler?: string;
+  port?: number;
+  /**
+   * Bundler configuration for `main`. Unused code is tree-shaken.
+   * `effect`, alchemy, and `@distilled.cloud` are marked pure so unused
+   * parts prune more aggressively. List extra packages with
+   * `pure.packages`, or disable with `pure: false`.
+   */
+  build?: Bundle.BundleConfig;
+}
+
+/** The resolved (built) local image. */
+export interface ResolvedServiceImage {
+  /** Full image reference, `<name>:<codeHash>`. */
+  imageRef: string;
+  /** Content hash identifying the image (also the image tag). */
+  codeHash: string;
+}
+
+/**
+ * The generated entry for `Docker.Service` containers: a shim importing only
+ * `@alchemy.run/docker/Bootstrap` plus the user's `main` — see that
+ * module for why the entry never imports alchemy's own dependencies.
+ */
+export const makeServiceBunBootstrap =
+  (handler: string) =>
+  (importPath: string): string =>
+    `
+import { bootstrap } from "@alchemy.run/docker/Bootstrap";
+import { ${handler} as entrypoint } from ${JSON.stringify(importPath)};
+
+await bootstrap(entrypoint);
+`;
+
+/**
+ * Init-time constructor for the service-image resolver. Resolves the services
+ * that are only available at provider-layer construction (Docker, the
+ * `.alchemy` directory) and returns
+ * `resolve` (build the image if its content hash isn't present in the target
+ * engine) and `hash` (content hash only, for `diff`).
+ */
+export const makeServiceImage = Effect.gen(function* () {
+  const docker = yield* Docker;
+  const { dotAlchemy } = yield* AlchemyContext;
+  /**
+   * Generated Dockerfile for a bundled `main` program. The environment
+   * preamble is the `image` ref or the default bun base (`oven/bun` is
+   * Docker-Hub only).
+   */
+  const generateDockerfile = (source: BundledServiceSource, runtime: ContainerRuntimeSettings) => {
+    const layout = containerBundleLayout(runtime);
+    const lines = [`FROM ${source.image ?? runtime.baseImage}`, `WORKDIR /app`, ...layout.copy];
+    if (source.port !== undefined) {
+      lines.push(`ENV PORT=${String(source.port)}`, `EXPOSE ${String(source.port)}`);
+    }
+    lines.push(layout.entrypoint);
+    return `${lines.join("\n")}\n`;
+  };
+
+  /**
+   * Bundle a `main` source and compute its content-addressed code hash. The
+   * hash covers the full image identity — the bundle output (bootstrap entry
+   * included, so bootstrap-template changes invalidate it) and the generated
+   * Dockerfile — so `diff` and `resolve` always agree.
+   */
+  const computeCodeHash = Effect.fn(function* (options: {
+    source: BundledServiceSource;
+    isExternal?: boolean;
+  }) {
+    const handler = options.source.handler ?? "default";
+    const runtime = yield* resolveContainerRuntime(options.source.runtime);
+    const bootstrap =
+      runtime.preset === "bun"
+        ? makeServiceBunBootstrap(handler)
+        : makeContainerBootstrap(
+            runtime.platformModule,
+            "alchemy/Runtime/ContainerProcess",
+            handler,
+            "server",
+          );
+    const bundled = yield* bundleMainProgram({ ...options, bootstrap, runtime });
+    const dockerfile = generateDockerfile(options.source, runtime);
+    const codeHash = (yield* sha256Object({
+      bundleHash: bundled.hash,
+      dockerfile,
+    })).slice(0, 16);
+    return { bundled, dockerfile, codeHash };
+  });
+
+  /** Observe a locally-present tag in the target engine. Missing → undefined. */
+  const imageExists = (imageRef: string, context: string | undefined) =>
+    docker.image.inspect(imageRef, context).pipe(
+      Effect.map(() => true),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+    );
+
+  /**
+   * Resolve the image for a bundled service: compute the content-addressed
+   * tag, then build only when that exact tag is not already present in the
+   * target Docker context (crash-safe convergence).
+   */
+  const resolve = Effect.fn(function* (options: {
+    /** Logical resource id — keys the stable build-context directory. */
+    id: string;
+    source: BundledServiceSource;
+    /** Image repository name (the service's physical name). */
+    name: string;
+    /** Docker context the swarm service is deployed to. */
+    context: string | undefined;
+    isExternal?: boolean;
+    /** Plan-status session used to emit build progress notes. */
+    session: { note: (message: string) => Effect.Effect<void> };
+  }) {
+    const { id, source, session } = options;
+    yield* session.note(`Bundling ${id} program...`);
+    const { bundled, dockerfile, codeHash } = yield* computeCodeHash({
+      source,
+      isExternal: options.isExternal,
+    });
+    const imageRef = `${options.name}:${codeHash}`;
+
+    if (yield* imageExists(imageRef, options.context)) {
+      return { imageRef, codeHash } satisfies ResolvedServiceImage;
+    }
+
+    const realMain = yield* resolveMainPath(source.main);
+    const contextDir = yield* getStableContextDir(realMain, dotAlchemy, `${id}-image`);
+    yield* docker.materialize({
+      context: contextDir,
+      dockerfile,
+      // Entry chunk becomes `index.mjs`; all other chunks keep their emitted
+      // `*.js` names so the entry's relative imports resolve.
+      files: bundled.files.map((file, index) => ({
+        path: index === 0 ? "index.mjs" : file.path,
+        content: file.content,
+      })),
+    });
+    yield* session.note(`Building container image ${imageRef}...`);
+    yield* docker.image.build({
+      context: contextDir,
+      tag: imageRef,
+      engineContext: options.context,
+    });
+    yield* session.note(`Built ${imageRef}`);
+    return { imageRef, codeHash } satisfies ResolvedServiceImage;
+  });
+
+  /**
+   * Content hash without building the image. Runs the bundler (bootstrap
+   * entry included) so the hash reflects the exact image `resolve` would
+   * build — bootstrap-template changes and user-code edits both surface as
+   * drift. The provider calls this from `diff` and compares against
+   * `output.code.hash`.
+   */
+  const hash = Effect.fn(function* (options: {
+    source: BundledServiceSource;
+    isExternal?: boolean;
+  }) {
+    const { codeHash } = yield* computeCodeHash(options);
+    return codeHash;
+  });
+
+  return { resolve, hash };
+});
+
+/** The resolver service returned by {@link makeServiceImage}. */
+export interface ServiceImage extends Effect.Success<typeof makeServiceImage> {}

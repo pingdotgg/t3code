@@ -18,7 +18,6 @@ const INPUT_QUEUE_CAPACITY: usize = 64;
 const MAX_HISTORY_RETAINED_ENTRIES: usize = 20_000;
 const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
-const MAX_PROCESS_COMMAND_BYTES: usize = 16 * 1_024;
 const MAX_PROCESS_STATUS_BYTES: usize = 256;
 const HISTORY_CHUNK_SNAPSHOTS: usize = 32;
 const TWO_STAGE_PROCESS_REFRESH: bool = cfg!(any(
@@ -75,6 +74,9 @@ enum Command {
         #[cfg(target_os = "macos")]
         #[serde(default)]
         identities: bool,
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        footprints: bool,
         version: u32,
         request_id: String,
     },
@@ -124,6 +126,7 @@ struct Capabilities {
     process_start_time: bool,
     process_tree: bool,
     process_identities: bool,
+    process_footprints: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -157,6 +160,13 @@ enum IoSemantics {
     AllIo,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ElectronRole {
+    Renderer,
+    Gpu,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProcessSample {
@@ -166,6 +176,8 @@ struct ProcessSample {
     run_time_ms: u64,
     name: String,
     command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    electron_role: Option<ElectronRole>,
     status: String,
     cpu_percent: f32,
     cpu_time_ms: u64,
@@ -206,10 +218,13 @@ mod mac_process_identities {
         ppid: i32,
         pgid: i32,
         start_time_micros: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        footprint_bytes: Option<u64>,
         name: String,
     }
 
     unsafe extern "C" {
+        fn t3_physical_footprint(pid: i32) -> u64;
         fn t3_process_identities(
             context: *mut c_void,
             visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
@@ -231,23 +246,54 @@ mod mac_process_identities {
             ppid,
             pgid,
             start_time_micros,
+            footprint_bytes: None,
             name: unsafe { CStr::from_ptr(name) }
                 .to_string_lossy()
                 .into_owned(),
         });
     }
 
-    pub fn read() -> Vec<Identity> {
+    pub fn read(footprints: Option<&super::CollectorConfig>) -> Vec<Identity> {
         let mut rows = Vec::<Identity>::new();
         if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
             rows.clear();
+        }
+        if let Some(config) = footprints {
+            // The desktop can be the server's parent. Select their union before measuring.
+            let mut roots = std::collections::HashSet::from([config.root_pid]);
+            for row in &rows {
+                let pid = row.pid as u32;
+                if let Some(expected) = config.external_processes.get(&pid) {
+                    let start_ms = row.start_time_micros as u64 / 1_000_000 * 1_000;
+                    if super::matches_external_identity(start_ms, *expected) {
+                        roots.insert(pid);
+                    }
+                }
+            }
+            let identities = rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.pid as u32,
+                        row.ppid as u32,
+                        row.start_time_micros as u64,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let tracked = super::select_tracked_pids(&identities, &roots);
+            rows.retain(|row| tracked.contains(&(row.pid as u32)));
+            for row in &mut rows {
+                // SAFETY: the kernel validates the PID and the C helper owns the output buffer.
+                let bytes = unsafe { t3_physical_footprint(row.pid) };
+                row.footprint_bytes = (bytes > 0).then_some(bytes);
+            }
         }
         rows
     }
     #[test]
     fn reports_the_same_process_group_and_start_second_as_ps() {
         use std::process::{Command, id};
-        let row = read()
+        let row = read(None)
             .into_iter()
             .find(|row| row.pid == id() as i32)
             .unwrap();
@@ -744,27 +790,23 @@ impl Collector {
                     return None;
                 }
                 let disk_usage = details.disk_usage();
-                let command = if details.cmd().is_empty() {
-                    process.name().to_string_lossy().into_owned()
-                } else {
-                    details
-                        .cmd()
-                        .iter()
-                        .map(|part| part.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                };
+                let name = truncate_utf8(
+                    process.name().to_string_lossy().into_owned(),
+                    MAX_PROCESS_NAME_BYTES,
+                );
+                // Derive labels here so snapshots and history never hold command lines.
+                let command = script_provider(&name, details.cmd())
+                    .map_or_else(|| name.clone(), str::to_owned);
+                let electron_role = electron_role(details.cmd());
 
                 Some(ProcessSample {
                     pid,
                     ppid: process.parent().map(Pid::as_u32).unwrap_or(0),
                     start_time_ms: process.start_time().saturating_mul(1_000),
                     run_time_ms: process.run_time().saturating_mul(1_000),
-                    name: truncate_utf8(
-                        process.name().to_string_lossy().into_owned(),
-                        MAX_PROCESS_NAME_BYTES,
-                    ),
-                    command: truncate_utf8(command, MAX_PROCESS_COMMAND_BYTES),
+                    name,
+                    command,
+                    electron_role,
                     status: truncate_utf8(
                         format!("{:?}", process.status()),
                         MAX_PROCESS_STATUS_BYTES,
@@ -878,6 +920,48 @@ fn process_refresh_kind() -> ProcessRefreshKind {
         .with_disk_usage()
         .with_cmd(UpdateKind::Always)
         .without_tasks()
+}
+
+fn script_provider(name: &str, args: &[std::ffi::OsString]) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    if !matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "node" | "bun" | "deno"
+    ) {
+        return None;
+    }
+    let args = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    [
+        "codex",
+        "claude",
+        "cursor",
+        "opencode",
+        "grok",
+        "antigravity",
+    ]
+    .into_iter()
+    .find(|provider| {
+        args.iter().any(|arg| {
+            arg.contains(*provider) || (*provider == "antigravity" && arg.contains("gemini"))
+        })
+    })
+}
+
+fn electron_role(args: &[std::ffi::OsString]) -> Option<ElectronRole> {
+    let has = |flag| {
+        args.iter()
+            .any(|arg| arg.as_encoded_bytes().eq_ignore_ascii_case(flag))
+    };
+    if has(b"--type=renderer") {
+        Some(ElectronRole::Renderer)
+    } else if has(b"--type=gpu-process") {
+        Some(ElectronRole::Gpu)
+    } else {
+        None
+    }
 }
 
 /// Name and parent pid from `/proc/<pid>/stat`: `pid (comm) state ppid ...`.
@@ -1156,6 +1240,7 @@ fn main() -> io::Result<()> {
                 process_start_time: true,
                 process_tree: true,
                 process_identities: cfg!(target_os = "macos"),
+                process_footprints: cfg!(target_os = "macos"),
             },
         },
     )?;
@@ -1286,6 +1371,7 @@ fn main() -> io::Result<()> {
                     #[cfg(target_os = "macos")]
                     Command::ProcessTable {
                         identities: true,
+                        footprints,
                         request_id,
                         ..
                     } => {
@@ -1295,7 +1381,13 @@ fn main() -> io::Result<()> {
                                 version: PROTOCOL_VERSION,
                                 event_type: "processTable",
                                 request_id: &request_id,
-                                processes: mac_process_identities::read(),
+                                processes: if footprints {
+                                    config.as_ref().map_or_else(Vec::new, |c| {
+                                        mac_process_identities::read(Some(c))
+                                    })
+                                } else {
+                                    mac_process_identities::read(None)
+                                },
                             },
                         )?;
                     }
@@ -1441,7 +1533,8 @@ mod tests {
             .find(|process| process.pid == config.root_pid)
             .expect("selected process");
 
-        assert!(!process.command.is_empty());
+        assert!(!process.name.is_empty());
+        assert_eq!(process.command, process.name);
         assert!(process.resident_bytes > 0);
         assert!(process.cpu_percent.is_finite());
     }
@@ -1711,6 +1804,7 @@ mod tests {
             run_time_ms: 0,
             name: "process".to_owned(),
             command,
+            electron_role: None,
             status: "Run".to_owned(),
             cpu_percent: 0.0,
             cpu_time_ms: 0,
@@ -1857,6 +1951,21 @@ mod tests {
         assert!(refresh_kind.cpu());
         assert!(refresh_kind.memory());
         assert!(refresh_kind.disk_usage());
+    }
+
+    #[test]
+    fn recognizes_fixed_labels_for_script_providers_and_electron_processes() {
+        let args = [
+            "node",
+            "/opt/node_modules/@anthropic-ai/claude-code/cli.js",
+            "--type=renderer",
+            "--label=example",
+        ]
+        .map(std::ffi::OsString::from);
+
+        assert_eq!(script_provider("node.exe", &args), Some("claude"));
+        assert_eq!(script_provider("sh", &args), None);
+        assert!(matches!(electron_role(&args), Some(ElectronRole::Renderer)));
     }
 
     #[test]

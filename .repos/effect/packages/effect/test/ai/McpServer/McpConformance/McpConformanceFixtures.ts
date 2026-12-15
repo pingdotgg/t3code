@@ -33,6 +33,11 @@ const TestTool = Tool.make("TestTool", {
   success: Schema.String
 })
 
+const BooleanTool = Tool.make("BooleanTool", {
+  parameters: Tool.EmptyParams,
+  success: Schema.Boolean
+})
+
 const makeStructuredTool = (protocolVersion: string) =>
   Tool.make("StructuredTool", {
     parameters: Tool.EmptyParams,
@@ -80,6 +85,7 @@ const NaNFieldTool = Tool.make("NaNFieldTool", {
 const makeTestToolkitLayer = (observations: Ref.Ref<Observations>, protocolVersion: string) => {
   const TestToolkit = Toolkit.make(
     TestTool,
+    BooleanTool,
     makeStructuredTool(protocolVersion),
     LogLevelTool,
     RequestMetadataTool,
@@ -95,6 +101,7 @@ const makeTestToolkitLayer = (observations: Ref.Ref<Observations>, protocolVersi
           ...current,
           toolInvocations: current.toolInvocations + 1
         })).pipe(Effect.as(value)),
+      BooleanTool: () => Effect.succeed(true),
       StructuredTool: () => Effect.succeed({ value: "structured" }),
       LogLevelTool: () => CurrentLogLevel,
       RequestMetadataTool: () =>

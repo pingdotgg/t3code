@@ -4,6 +4,7 @@ interface WorkspaceFileDragEvent {
     readonly files: Iterable<File>;
     readonly items?: Iterable<{
       readonly kind: string;
+      readonly type?: string;
       getAsFile(): File | null;
       webkitGetAsEntry(): { readonly isDirectory: boolean } | null;
     }>;
@@ -35,23 +36,29 @@ export function splitTransferredFiles(
 ): {
   files: File[];
   folders: File[];
+  /** Image items with no file yet, as Chromium offers a Universal Clipboard photo still on its way. */
+  unreadyImages: number;
 } {
   if (dataTransfer.items === undefined)
-    return { files: Array.from(dataTransfer.files), folders: [] };
+    return { files: Array.from(dataTransfer.files), folders: [], unreadyImages: 0 };
 
   const files: File[] = [];
   const folders: File[] = [];
+  let unreadyImages = 0;
   for (const item of dataTransfer.items) {
     if (item.kind !== "file") continue;
     const file = item.getAsFile();
-    if (file === null) continue;
+    if (file === null) {
+      if (item.type?.toLowerCase().startsWith("image/")) unreadyImages += 1;
+      continue;
+    }
     if (item.webkitGetAsEntry()?.isDirectory === true) {
       folders.push(file);
     } else {
       files.push(file);
     }
   }
-  return { files, folders };
+  return { files, folders, unreadyImages };
 }
 
 export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {

@@ -21,11 +21,54 @@ permissions:
   pull-requests: read
 
 jobs:
-  cleanup_pr:
-    name: Tear down relay preview
+  # An unapproved `Deploy relay preview` run in `status=waiting` holds the
+  # `relay-preview-<n>` concurrency slot for up to 30 days. Cancel any waiting
+  # deploy for this PR before `cleanup_pr` requests that lock so teardown can
+  # never deadlock behind an abandoned approval prompt.
+  unblock_pr:
+    name: Cancel waiting preview deploy
     if: >-
       github.ref == 'refs/heads/main' &&
       github.event_name == 'pull_request_target' &&
+      (
+        (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
+        (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+      )
+    permissions:
+      actions: write
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Cancel waiting Deploy relay preview runs for PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/relay-preview.yml/runs?status=waiting&per_page=100" \
+            | jq -r --argjson pr "$PR_NUMBER" --arg head_ref "$HEAD_REF" --arg head_sha "$HEAD_SHA" '
+              .workflow_runs[]
+              | select(
+                  any(.pull_requests[]?; .number == $pr)
+                  or ((.pull_requests | length) == 0 and (.head_branch == $head_ref or .head_sha == $head_sha))
+                )
+              | .id
+            ')
+          for id in $ids; do
+            echo "Cancelling waiting Deploy relay preview run $id for PR #$PR_NUMBER"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+          done
+
+  cleanup_pr:
+    name: Tear down relay preview
+    needs: unblock_pr
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'pull_request_target' &&
+      needs.unblock_pr.result != 'skipped' &&
       (
         (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
         (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
@@ -100,6 +143,10 @@ jobs:
   list_closed_previews:
     name: List closed relay previews
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target'
+    permissions:
+      actions: write
+      issues: read
+      pull-requests: read
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     outputs:
@@ -119,6 +166,38 @@ jobs:
           json=$(printf '%s\n' "$numbers" | jq -Rsc 'split("\n") | map(select(length > 0) | tonumber)')
           echo "Closed relay:preview PRs: $json"
           echo "numbers=$json" >> "$GITHUB_OUTPUT"
+
+      # Clear any unapproved `Deploy relay preview` runs holding the PR's
+      # concurrency lock before `sweep_pr` queues up.
+      - name: Cancel waiting preview deploys for closed PRs
+        if: steps.list.outputs.numbers != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBERS: ${{ steps.list.outputs.numbers }}
+        run: |
+          set -euo pipefail
+          waiting=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/relay-preview.yml/runs?status=waiting&per_page=100" \
+            | jq -s '[.[].workflow_runs[] | {id, head_branch, head_sha, pr_numbers: [.pull_requests[]?.number]}]')
+          [ "$(echo "$waiting" | jq 'length')" -gt 0 ] || exit 0
+          for pr in $(echo "$NUMBERS" | jq -r '.[]'); do
+            pr_meta=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state,headRefName,headRefOid) || continue
+            pr_state=$(echo "$pr_meta" | jq -r '.state')
+            [ "$pr_state" = "OPEN" ] && continue
+            head_ref=$(echo "$pr_meta" | jq -r '.headRefName')
+            head_sha=$(echo "$pr_meta" | jq -r '.headRefOid')
+            ids=$(echo "$waiting" | jq -r --argjson pr "$pr" --arg head_ref "$head_ref" --arg head_sha "$head_sha" '
+              .[]
+              | select(
+                  any(.pr_numbers[]; . == $pr)
+                  or ((.pr_numbers | length) == 0 and (.head_branch == $head_ref or .head_sha == $head_sha))
+                )
+              | .id
+            ')
+            for id in $ids; do
+              echo "Cancelling waiting Deploy relay preview run $id for closed PR #$pr"
+              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+            done
+          done
 
   sweep_pr:
     name: Retry teardown for PR ${{ matrix.number }}

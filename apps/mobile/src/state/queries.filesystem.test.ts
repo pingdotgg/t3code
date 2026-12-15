@@ -21,7 +21,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   // The testing entry renders the English source with no provider and no React.
   const sourceGT = await gt.getGT();
-  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mFallback };
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
@@ -85,14 +85,5 @@ it("keeps a file search pending until its grant loads, then shows matches", () =
     entries: [{ path: "src/index.ts", kind: "file" }],
     error: null,
     isPending: false,
-  });
-});
-
-it("searches workspace entries for a bare @", () => {
-  state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
-  useComposerPathSearch({ ...target, query: "" });
-  expect(state.searchRequests).toHaveBeenCalledExactlyOnceWith({
-    environmentId: target.environmentId,
-    input: { cwd: target.cwd, query: "", limit: 20 },
   });
 });

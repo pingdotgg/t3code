@@ -20,14 +20,15 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as SecureStore from "expo-secure-store";
-import { msg, useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { useMessages, msg, useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -51,6 +52,7 @@ export type SideChatMessage = Pick<
  * what the parent's composer would send, which its thread gets only on its next send.
  */
 export function useStartSideChat() {
+  const m = useMessages();
   const gt = useGT();
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -155,6 +157,9 @@ export function useStartSideChat() {
         runtimeMode: settings.runtimeMode,
         interactionMode: "default",
         createdAt: new Date().toISOString(),
+        // The server confirms a resent command id from its receipt, so a lost reply cannot
+        // restore a question it already accepted.
+        resendUntilAnswered: true,
       },
     });
     if (turn._tag === "Failure") {
@@ -162,6 +167,13 @@ export function useStartSideChat() {
       discard();
       return false;
     }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: source.environmentId,
+      threadTitle: titleSeed || sideChat.title,
+      projectTitle:
+        appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
+          .label ?? "T3 Code",
+    });
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };

@@ -1,50 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { AuthSessionId, type WorkflowRun } from "@t3tools/contracts";
+import type { WorkflowRun } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
-import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { ThreadToolSessionConnector } from "./thread.ts";
 import { workflowCommand } from "./workflow.ts";
-
-/** The label of each MCP session the CLI opened, in order. */
-const sessionLabels: Array<string> = [];
-
-vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
-  return {
-    ...actual,
-    layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: (input) =>
-        Effect.map(
-          DateTime.now,
-          (expiresAt) => (
-            sessionLabels.push(input.label),
-            {
-              sessionId: AuthSessionId.make("test-session"),
-              token: "synthetic-token",
-              expiresAt,
-            }
-          ),
-        ),
-      revokeSession: () => Effect.succeed(true),
-    }),
-  };
-});
 
 const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
   runId: "run-1",
@@ -65,11 +39,7 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
 });
 
 /** Runs `t3 workflow <args>` against a live-looking server whose t3_workflow is `call`. */
-const runCli = (
-  args: ReadonlyArray<string>,
-  call: McpBridge.McpToolSession["call"] = () => Effect.die("no tool call expected"),
-  env: NodeJS.ProcessEnv = {},
-) =>
+const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -82,19 +52,19 @@ const runCli = (
       }),
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, input) => {
-          calls.push(input);
-          return call(tool, input);
-        },
-      }),
-    );
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
       baseDir,
     ]).pipe(
+      Effect.provideService(ThreadToolSessionConnector, () =>
+        Effect.succeed({
+          call: (tool, input) => {
+            calls.push(input);
+            return call(tool, input);
+          },
+        }),
+      ),
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
@@ -102,7 +72,7 @@ const runCli = (
   }).pipe(
     Effect.scoped,
     // Not this process's own: a test run inside an agent's thread would answer as that thread.
-    Effect.provideService(HostProcess.Environment, env),
+    Effect.provideService(HostProcess.Environment, {}),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -115,7 +85,7 @@ const runCli = (
 
 /** Answers each action with the run in `status`, as the server does. */
 const serving =
-  (status: WorkflowRun["status"]): McpBridge.McpToolSession["call"] =>
+  (status: WorkflowRun["status"]): McpToolSession["call"] =>
   () =>
     Effect.succeed({ structuredContent: { run: makeRun(status), steps: [] } });
 
@@ -147,120 +117,20 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
   }),
 );
 
-it.effect("reports what the server refused instead of calling it unreachable", () =>
+it.effect("list pages with --limit and --before, and says on stderr when more runs follow", () =>
   Effect.gen(function* () {
-    // A blank key is refused here, before the server is asked.
-    const blank = yield* runCli(["start", "review", "--key", " "], () =>
-      Effect.die("the server is not asked"),
-    );
-    assert.strictEqual(blank.error?.message, "--key cannot be blank.");
+    const page =
+      (more: boolean): McpToolSession["call"] =>
+      () =>
+        Effect.succeed({ structuredContent: { runs: [makeRun("completed")], more } });
+    // Stderr is kept across calls in a test, so the quiet last page goes first.
+    const last = yield* runCli(["list", "--limit", "1", "--before", "run-0"], page(false));
+    assert.isUndefined(last.error);
+    assert.deepStrictEqual(last.calls, [{ action: "list", limit: 1, before: "run-0" }]);
+    assert.deepStrictEqual(last.errors, []);
 
-    const refused = yield* runCli(["start", "review", "--key", "r1"], () =>
-      Effect.fail(
-        new McpBridge.AcpMcpBridgeError({
-          message: "T3 Code MCP tools/call failed.",
-          rpcError: {
-            code: -32602,
-            message: 'Expected a non-blank string\n  at ["idempotencyKey"]',
-          },
-        }),
-      ),
-    );
-    assert.strictEqual(refused.error?._tag, "ThreadToolFailedError");
-    assert.strictEqual(
-      refused.error?.message,
-      'The server refused the arguments: Expected a non-blank string at ["idempotencyKey"]',
-    );
-
-    const unreachable = yield* runCli(["start", "review", "--key", "pr-1"], () =>
-      Effect.fail(new McpBridge.AcpMcpBridgeError({ message: "fetch failed" })),
-    );
-    assert.strictEqual(unreachable.error?._tag, "ThreadServerUnreachableError");
-  }),
-);
-
-it.effect("signal sends only one complete address to the server", () =>
-  Effect.gen(function* () {
-    const byRun = ["--run", "run-1", "--wait", "approve"];
-    const byChannel = ["--workflow", "review", "--channel", "pr-1"];
-    for (const [address, sent] of [
-      [byRun, true],
-      [byChannel, true],
-      [[...byRun, ...byChannel], false],
-      [[], false],
-      [["--run", "run-1"], false],
-      [["--wait", "approve"], false],
-      [["--workflow", "review"], false],
-      [["--channel", "pr-1"], false],
-    ] as const) {
-      const { error, calls } = yield* runCli(["signal", "{}", ...address], () =>
-        Effect.succeed({ structuredContent: { delivery: "delivered" } }),
-      );
-      assert.strictEqual(error?._tag, sent ? undefined : "ThreadUsageError");
-      assert.lengthOf(calls, sent ? 1 : 0);
-    }
-  }),
-);
-
-it.effect("signal from an agent's shell answers in the name of the agent's thread", () =>
-  Effect.gen(function* () {
-    const answer = ["signal", '{"choice":"Ship"}', "--run", "run-1", "--wait", "approve"];
-    const delivered = Effect.succeed({ structuredContent: { delivery: "delivered" } });
-    const read = (tool: string) =>
-      tool === "t3_thread_read"
-        ? Effect.succeed({ structuredContent: { thread: { title: "Release reviewer agent" } } })
-        : delivered;
-
-    sessionLabels.length = 0;
-    const fromThread = yield* runCli(answer, read, { T3CODE_THREAD_ID: "thread-7" });
-    assert.isUndefined(fromThread.error);
-    assert.deepStrictEqual(fromThread.calls.at(0), { threadId: "thread-7", limit: 1, runLimit: 1 });
-    assert.strictEqual(sessionLabels.at(-1), "Release reviewer agent");
-
-    // A thread it cannot read, or no thread at all, answers as the command.
-    for (const [env, call] of [
-      [
-        { T3CODE_THREAD_ID: "gone" },
-        (tool: string) =>
-          tool === "t3_thread_read"
-            ? Effect.fail(new McpBridge.AcpMcpBridgeError({ message: "Thread not found." }))
-            : delivered,
-      ],
-      [{}, () => delivered],
-    ] as const) {
-      sessionLabels.length = 0;
-      const { error } = yield* runCli(answer, call, env);
-      assert.isUndefined(error);
-      assert.strictEqual(sessionLabels.at(-1), "t3 workflow signal");
-    }
-  }),
-);
-
-it.effect("list --tag and questions --kind ask the server for only those", () =>
-  Effect.gen(function* () {
-    const listed = yield* runCli(["list", "--tag", "backlog", "--json"], () =>
-      Effect.succeed({
-        structuredContent: { runs: [{ ...makeRun("waiting"), tags: ["backlog"] }] },
-      }),
-    );
-    assert.deepStrictEqual(listed.calls, [{ action: "list", tag: "backlog" }]);
-    const asked = yield* runCli(["questions", "--kind", "feature"], () =>
-      Effect.succeed({
-        structuredContent: {
-          questions: [
-            {
-              runId: "run-1",
-              name: "wanted",
-              kind: "feature",
-              request: { title: "Wanted?", choices: ["Yes"], kind: "feature" },
-              askedAt: "2026-11-20T00:00:00.000Z",
-              thread: null,
-            },
-          ],
-        },
-      }),
-    );
-    assert.deepStrictEqual(asked.calls, [{ action: "questions", kind: "feature" }]);
-    assert.include((yield* TestConsole.logLines).join("\n"), "run-1  wanted  feature");
+    const first = yield* runCli(["list", "--limit", "1"], page(true));
+    assert.deepStrictEqual(first.calls, [{ action: "list", limit: 1 }]);
+    assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
   }),
 );

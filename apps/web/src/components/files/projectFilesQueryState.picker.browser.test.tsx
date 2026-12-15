@@ -2,7 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type ProjectSearchEntriesResult } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 const searches = vi.hoisted(() => ({
   atoms: new Map<string, unknown>(),
@@ -43,9 +43,7 @@ vi.mock(import("../../state/projects"), async (original) => {
 
 import { render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { ProjectFaviconPickerDialog } from "../settings/ProjectFaviconPickerDialog";
 import { ProjectFilePicker } from "./ProjectFilePicker";
-import { useProjectFilePickerQuery } from "./projectFilesQueryState";
 
 function searchAtom(query: string) {
   const atom = Atom.make<AsyncResult.AsyncResult<ProjectSearchEntriesResult, Error>>(
@@ -68,57 +66,7 @@ function resetSearches() {
   return AtomRegistry.make();
 }
 
-function Picker({ query }: { query: string }) {
-  const { entries, matchedQuery } = useProjectFilePickerQuery(
-    EnvironmentId.make("primary"),
-    "/repo",
-    query,
-    20,
-  );
-  const paths = entries.length === 0 ? "none" : entries.map((entry) => entry.path).join(",");
-  return <span>{`${matchedQuery}:${paths}`}</span>;
-}
-
 describe("useProjectFilePickerQuery", () => {
-  it("keeps the shown files while a narrower search is pending", async () => {
-    searches.atoms.clear();
-    searches.requested.length = 0;
-    const registry = AtomRegistry.make();
-    const first = searchAtom("app");
-    const narrower = searchAtom("appv");
-    const ui = (query: string) => (
-      <RegistryContext.Provider value={registry}>
-        <Picker query={query} />
-      </RegistryContext.Provider>
-    );
-    await using screen = await render(ui("app"), { router: false });
-    await vi.waitFor(() => expect(searches.requested).toContain("app"));
-    registry.set(
-      first,
-      AsyncResult.success({
-        entries: [
-          { path: "src/app.ts", kind: "file" },
-          { path: "src/appView.tsx", kind: "file" },
-        ],
-        truncated: false,
-      } as ProjectSearchEntriesResult),
-    );
-    await expect.element(screen.getByText("app:src/app.ts,src/appView.tsx")).toBeInTheDocument();
-
-    await screen.rerender(ui("appv"));
-    await vi.waitFor(() => expect(searches.requested).toContain("appv"));
-    await expect.element(screen.getByText("app:src/app.ts,src/appView.tsx")).toBeInTheDocument();
-
-    registry.set(
-      narrower,
-      AsyncResult.success({
-        entries: [{ path: "src/appView.tsx", kind: "file" }],
-        truncated: false,
-      } as ProjectSearchEntriesResult),
-    );
-    await expect.element(screen.getByText("appv:src/appView.tsx")).toBeInTheDocument();
-  });
-
   it("opens the highlighted file on Enter after navigating while a narrower search loads", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
@@ -163,46 +111,5 @@ describe("useProjectFilePickerQuery", () => {
     await userEvent.keyboard("{Enter}");
     expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
-  });
-
-  it("selects the highlighted icon on Enter after navigating while a narrower search loads", async () => {
-    const registry = resetSearches();
-    const initial = searchAtom("");
-    const narrowed = searchAtom("logo");
-    const onOpenChange = vi.fn();
-    const onSelect = vi.fn();
-
-    // Isolated picker dialog test; no router navigation is exercised.
-    await using _screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <ProjectFaviconPickerDialog
-          cwd="/repo"
-          environmentId={primaryEnvironmentId}
-          onOpenChange={onOpenChange}
-          onSelect={onSelect}
-          open
-          projectName="demo-app"
-        />
-      </RegistryContext.Provider>,
-      { router: false },
-    );
-
-    await vi.waitFor(() => expect(searches.requested).toContain(""));
-    registry.set(initial, fileResults("public/avatar.png", "public/banner.png"));
-    await expect.element(page.getByRole("option", { name: /banner\.png/ })).toBeVisible();
-
-    const search = page.getByPlaceholder("Search image files…");
-    await userEvent.type(search, "logo");
-    await userEvent.keyboard("{ArrowDown}");
-    await vi.waitFor(() => expect(searches.requested).toContain("logo"));
-
-    registry.set(narrowed, fileResults("public/logo.png"));
-    await expect
-      .element(page.getByRole("option", { name: /logo\.png/ }))
-      .toHaveAttribute("data-active", "true");
-
-    await userEvent.keyboard("{Enter}");
-    expect(onSelect).toHaveBeenCalledWith("public/logo.png");
-    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

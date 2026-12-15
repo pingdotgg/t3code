@@ -8,6 +8,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { pullRequestRepository } from "../shared/definition.ts";
 import * as Credentials from "./TanStackSourceCredentials.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
 
@@ -139,7 +140,7 @@ export const make = Effect.gen(function* () {
 
   return (input: PullRequestEventsInput): Stream.Stream<void> => {
     const host = Hosts.tanStackSourceHost(input.host);
-    const repository = Hosts.tanStackSourceRepositoryPath(input.repository);
+    const repository = Hosts.tanStackSourceRepositoryPath(pullRequestRepository(input.repository));
     if (host === null || repository === null) return Stream.empty;
     const target = { host, repository, number: input.number };
     const cursor = { lastEventId: undefined as string | undefined };

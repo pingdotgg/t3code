@@ -4,7 +4,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { PullRequestCardGroup, PullRequestCardRow } from "./PullRequestControls";
-import { pullRequestLayerParams } from "./pullRequestStack";
+import { pullRequestLayerParams } from "@t3tools/client-runtime/pull-request-stack";
 import { pullRequestStatus } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import type { PullRequestStackState } from "./usePullRequestStack";

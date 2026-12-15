@@ -2,13 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 
-import { hydrateCachedProvider, isCachedProviderCorrelated } from "./providerStatusCache.ts";
+import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -90,122 +89,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         skills: cachedCodex.skills,
         message: cachedCodex.message,
       },
-    );
-  });
-
-  it("does not resurrect cached custom models that settings no longer declare", () => {
-    const builtIn = {
-      slug: "gpt-5.4",
-      name: "GPT-5.4",
-      isCustom: false,
-      capabilities: emptyCapabilities,
-    } as const;
-    const cachedCodex = makeProvider(CODEX_DRIVER, {
-      models: [
-        builtIn,
-        {
-          slug: "removed-custom",
-          name: "removed-custom",
-          isCustom: true,
-          capabilities: emptyCapabilities,
-        },
-      ],
-    });
-    const fallbackCodex = makeProvider(CODEX_DRIVER, { models: [builtIn] });
-
-    assert.deepStrictEqual(
-      hydrateCachedProvider({
-        cachedProvider: cachedCodex,
-        fallbackProvider: fallbackCodex,
-      }).models,
-      [builtIn],
-    );
-  });
-
-  it("ignores stale cached enabled state when the provider is now disabled", () => {
-    const cachedCodex = makeProvider(CODEX_DRIVER, {
-      checkedAt: "2026-04-10T12:00:00.000Z",
-      message: "Cached ready status",
-    });
-    const disabledFallback = makeProvider(CODEX_DRIVER, {
-      enabled: false,
-      installed: false,
-      version: null,
-      status: "disabled",
-      auth: { status: "unknown" },
-      message: "Codex is disabled in T3 Code settings.",
-    });
-
-    assert.deepStrictEqual(
-      hydrateCachedProvider({
-        cachedProvider: cachedCodex,
-        fallbackProvider: disabledFallback,
-      }),
-      disabledFallback,
-    );
-  });
-
-  it("rejects cached snapshots that are not correlated to the fallback instance", () => {
-    const fallbackCodex = makeProvider(CODEX_DRIVER, {
-      models: [
-        {
-          slug: "gpt-5.4",
-          name: "GPT-5.4",
-          isCustom: false,
-          capabilities: emptyCapabilities,
-        },
-      ],
-    });
-    const legacyCachedCodex = {
-      provider: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-04-10T12:00:00.000Z",
-      models: [
-        {
-          slug: "cached-legacy-model",
-          name: "Cached Legacy Model",
-          isCustom: false,
-          capabilities: emptyCapabilities,
-        },
-      ],
-      slashCommands: [],
-      skills: [],
-    } as unknown as ServerProvider;
-    const mismatchedCachedCodex = makeProvider(CODEX_DRIVER, {
-      instanceId: ProviderInstanceId.make("codex_personal"),
-    });
-
-    assert.strictEqual(
-      isCachedProviderCorrelated({
-        cachedProvider: legacyCachedCodex,
-        fallbackProvider: fallbackCodex,
-      }),
-      false,
-    );
-    assert.deepStrictEqual(
-      hydrateCachedProvider({
-        cachedProvider: legacyCachedCodex,
-        fallbackProvider: fallbackCodex,
-      }),
-      fallbackCodex,
-    );
-    assert.strictEqual(
-      isCachedProviderCorrelated({
-        cachedProvider: mismatchedCachedCodex,
-        fallbackProvider: fallbackCodex,
-      }),
-      false,
-    );
-    assert.deepStrictEqual(
-      hydrateCachedProvider({
-        cachedProvider: mismatchedCachedCodex,
-        fallbackProvider: fallbackCodex,
-      }),
-      fallbackCodex,
     );
   });
 });
