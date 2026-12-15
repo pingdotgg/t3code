@@ -287,7 +287,10 @@ it.layer(
   it.effect("weighs only batches from the same agent session", () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;
-      const { profile } = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
+      const { profileStore: profile } = yield* resolveAntigravityInstanceDirectories(
+        stateDir,
+        instanceId,
+      );
       yield* makeProfile({
         profile,
         steps: (logUri) => [

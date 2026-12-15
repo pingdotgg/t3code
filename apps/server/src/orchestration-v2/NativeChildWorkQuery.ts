@@ -98,7 +98,7 @@ const make = Effect.gen(function* () {
         subagent.providerInstanceId,
       ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
       const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
+        profileDirectory: directories.profileStore,
         rootSessionId,
         nativeTaskId,
         launch: { title: subagent.title, prompt: subagent.prompt },

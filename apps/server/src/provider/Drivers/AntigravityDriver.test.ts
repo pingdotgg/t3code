@@ -159,7 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   );
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
-  const profileDirectory = directories.profile;
+  const profileDirectory = directories.profileStore;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
   const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
 
@@ -383,6 +383,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     fs,
     path,
     profileDirectory,
+    launchDirectory: directories.profile,
     instancePath,
     first,
     second,
@@ -458,11 +459,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           expect(launch.args).toEqual([
             "acp",
             "--gemini-dir",
-            h.profileDirectory,
+            h.launchDirectory,
             "--app-data-dir",
             "antigravity-acp",
           ]);
-          expect(launch.profileDirectory).toBe(h.profileDirectory);
+          expect(launch.profileDirectory).toBe(h.launchDirectory);
           expect(launch.forceFileStorage).toBe("1");
           expect(launch.extendEnv).toBe(false);
         }
@@ -571,7 +572,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
-            h.profileDirectory,
+            h.launchDirectory,
             "--app-data-dir",
             "antigravity-acp",
           ]);
@@ -1094,7 +1095,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           config.stateDir,
           instanceId,
         );
-        const legacyRoot = path.join(directories.profile, "antigravity-acp", "tmp");
+        const legacyRoot = path.join(directories.profileStore, "antigravity-acp", "tmp");
         for (const root of [directories.runtimeTemp, legacyRoot]) {
           const orphan = path.join(root, "run-orphan", "_MEI123", "google3");
           yield* fs.makeDirectory(orphan, { recursive: true });

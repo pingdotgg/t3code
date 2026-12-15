@@ -1642,6 +1642,15 @@ describe("UsageService", () => {
           "conversations",
         );
         yield* Effect.promise(() => writeAntigravityStep(conversations));
+        // The short link agy is started through, as profile setup leaves it.
+        const store = NodePath.dirname(NodePath.dirname(conversations));
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(
+            store,
+            NodePath.join(NodePath.dirname(store), NodePath.basename(store).slice(0, 12)),
+            "junction",
+          ),
+        );
         const denied = {
           ...settings,
           providerInstances: {

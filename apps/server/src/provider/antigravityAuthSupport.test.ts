@@ -619,5 +619,68 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         );
       }),
     );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "starts agy through the short link and keeps the profile in the folder older servers open",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped().pipe(Effect.flatMap(fs.realPath));
+          const directories = yield* resolveAntigravityInstanceDirectories(
+            stateDir,
+            ProviderInstanceId.make("antigravity"),
+          );
+          const prepare = prepareAntigravityProfile({
+            profileDirectory: directories.profileStore,
+            profileAlias: directories.profile,
+          });
+          const storedToken = path.join(
+            directories.profileStore,
+            "antigravity-acp",
+            "acp_token.json",
+          );
+
+          const fresh = yield* prepare;
+          expect(fresh.geminiHome).toBe(directories.profile);
+          yield* fs.writeFileString(fresh.tokenPath, "signed-in-on-this-version");
+          expect(yield* fs.readFileString(storedToken)).toBe("signed-in-on-this-version");
+
+          yield* fs.remove(directories.profile);
+          yield* fs.writeFileString(storedToken, "signed-in-on-an-older-version");
+          const upgraded = yield* prepare;
+          expect(upgraded.geminiHome).toBe(directories.profile);
+          expect(yield* fs.readFileString(upgraded.tokenPath)).toBe(
+            "signed-in-on-an-older-version",
+          );
+          expect((yield* prepare).geminiHome).toBe(directories.profile);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps the long path when the short name belongs to another folder",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped().pipe(Effect.flatMap(fs.realPath));
+          const directories = yield* resolveAntigravityInstanceDirectories(
+            stateDir,
+            ProviderInstanceId.make("antigravity"),
+          );
+          const other = path.join(stateDir, "other-profile");
+          yield* fs.makeDirectory(other);
+          yield* fs.makeDirectory(path.dirname(directories.profile), { recursive: true });
+          yield* fs.symlink(other, directories.profile);
+
+          const profile = yield* prepareAntigravityProfile({
+            profileDirectory: directories.profileStore,
+            profileAlias: directories.profile,
+          });
+          expect(profile.geminiHome).toBe(directories.profileStore);
+          expect(yield* fs.readDirectory(other)).toEqual([]);
+          expect(yield* fs.readLink(directories.profile)).toBe(other);
+        }),
+    );
   },
 );
