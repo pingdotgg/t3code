@@ -45,15 +45,17 @@ import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoR
 import { definition } from "../shared/definition.ts";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
-/** A 403: the token lacks a scope, such as read:user or read:issue, that the rest of the API does not need. */
-const isForbidden = (error: PullRequestProviderError) =>
-  isForgejoCliError(error.cause) && error.cause.reason === "forbidden";
+/** On a 403 (the token lacks a scope, such as read:user or read:issue, that the rest of the API does not need), answer `fallback`. */
 const whenForbidden =
   <B>(fallback: B) =>
   <A, R>(
     effect: Effect.Effect<A, PullRequestProviderError, R>,
   ): Effect.Effect<A | B, PullRequestProviderError, R> =>
-    Effect.catchIf(effect, isForbidden, () => Effect.succeed(fallback));
+    Effect.catchIf(
+      effect,
+      (error) => isForgejoCliError(error.cause) && error.cause.reason === "forbidden",
+      () => Effect.succeed(fallback),
+    );
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
