@@ -6983,19 +6983,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             subagents: sql<PayloadRow>`
               SELECT subagent.payload_json FROM orchestration_v2_projection_subagents AS subagent
               WHERE subagent.thread_id = ${threadId}
-                AND subagent.status IN ('pending', 'starting', 'running', 'waiting')
                 AND (
-                  subagent.origin = 'provider_native'
-                  OR subagent.run_id IN (
-                    SELECT run_id FROM orchestration_v2_projection_runs
-                    WHERE thread_id = ${threadId}
-                      AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  (
+                    subagent.status IN ('pending', 'starting', 'running', 'waiting')
+                    AND (
+                      subagent.origin = 'provider_native'
+                      OR subagent.run_id IN (
+                        SELECT run_id FROM orchestration_v2_projection_runs
+                        WHERE thread_id = ${threadId}
+                          AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                      )
+                      OR subagent.subagent_id IN (
+                        SELECT json_extract(item.payload_json, '$.subagentId')
+                        FROM orchestration_v2_projection_turn_items AS item
+                        WHERE item.thread_id = ${threadId} AND item.type = 'subagent'
+                          AND item.status IN ('pending', 'running', 'waiting')
+                      )
+                    )
                   )
-                  OR subagent.subagent_id IN (
-                    SELECT json_extract(item.payload_json, '$.subagentId')
-                    FROM orchestration_v2_projection_turn_items AS item
-                    WHERE item.thread_id = ${threadId} AND item.type = 'subagent'
-                      AND item.status IN ('pending', 'running', 'waiting')
+                  OR (
+                    subagent.origin = 'app_owned'
+                    AND subagent.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+                    AND (
+                      subagent.completion_delivery_state IS NULL
+                      OR subagent.completion_delivery_state = 'pending'
+                    )
+                    AND subagent.run_id IN (
+                      SELECT run_id FROM orchestration_v2_projection_runs
+                      WHERE thread_id = ${threadId}
+                        AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                    )
                   )
                 )
               ORDER BY COALESCE(subagent.started_at, ''), subagent.subagent_id ASC

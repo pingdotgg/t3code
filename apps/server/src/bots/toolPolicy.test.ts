@@ -98,6 +98,21 @@ describe("botToolAllowed", () => {
     );
   });
 
+  it("ties destination discovery to delegation while keeping explicit denies and link management closed", () => {
+    const delegate = "mcp__t3-code__delegate_task";
+    for (const name of ["t3_project_list", "t3_environment_links"]) {
+      const tool = "mcp__t3-code__" + name;
+      assert.isFalse(botToolAllowed(policy, tool));
+      assert.isFalse(botToolAllowed({ ...policy, allow: [tool] }, tool));
+      assert.isTrue(botToolAllowed({ ...policy, allow: [delegate] }, tool));
+      assert.isFalse(botToolAllowed({ ...policy, allow: ["*"], deny: [tool] }, tool));
+      assert.isFalse(botToolAllowed({ ...policy, allow: ["*"], deny: [delegate] }, tool));
+    }
+    for (const name of ["t3_environment_link", "t3_environment_unlink", "t3_thread_handoff"]) {
+      assert.isFalse(botToolAllowed({ ...policy, allow: ["*"] }, "mcp__t3-code__" + name));
+    }
+  });
+
   it("treats glob metacharacters other than * literally", () => {
     const dotted = { mcpServers: [], allow: ["a.b"], deny: [] };
     assert.isTrue(botToolAllowed(dotted, "a.b"));

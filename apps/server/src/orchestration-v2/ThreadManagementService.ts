@@ -137,6 +137,7 @@ function existingThreadIdsForCommand(
         ? [command.sourceThreadId]
         : [command.sourceThreadId, command.targetThreadId];
     case "delegated_task.request":
+    case "delegated_task.project.request":
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
@@ -823,6 +824,12 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+      case "delegated_task.project.request":
+        return assertProviderInstanceEnabled({
+          projectId: command.projectId,
+          commandId: command.commandId,
+          instanceId: command.modelSelection.instanceId,
+        });
       case "delegated_task.request":
         return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
           Effect.flatMap((parent) =>

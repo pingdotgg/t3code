@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -88,15 +89,28 @@ const ResolvedKey = Schema.Struct({
   personId: Schema.String,
   displayName: Schema.String,
   email: Schema.optionalKey(Schema.String),
+  orgRole: Schema.optionalKey(Schema.String),
   pubkeys: Schema.Array(Schema.String),
 });
 type ResolvedKey = typeof ResolvedKey.Type;
 const decodeResolved = Schema.decodeUnknownEffect(ResolvedKey);
 const decodeShareTargets = Schema.decodeUnknownEffect(
   Schema.Struct({
-    people: Schema.Array(Schema.Struct({ id: Schema.String, email: Schema.String })),
+    people: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        email: Schema.String,
+        orgRole: Schema.optionalKey(Schema.String),
+      }),
+    ),
   }),
 );
+
+const guestStatusFromOrgRole = (orgRole: string | undefined): boolean | undefined => {
+  if (orgRole === "multi_channel_guest" || orgRole === "single_channel_guest") return true;
+  if (orgRole === "super_admin" || orgRole === "admin" || orgRole === "member") return false;
+  return undefined;
+};
 const PubkeysJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodePubkeys = Schema.decodeUnknownOption(PubkeysJson);
 const encodePubkeys = Schema.encodeSync(PubkeysJson);
@@ -147,7 +161,6 @@ const make = Effect.gen(function* () {
   const bots = new Map<BotId, Bot>();
   const sessions = new Map<BotId, BotSession>();
   let waker: BotWaker | null = null;
-  let ownerPersonId: string | null = null;
   let hostPubkey: string | null = null;
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
@@ -187,12 +200,11 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
-  const owner = Effect.gen(function* () {
-    if (ownerPersonId !== null) return ownerPersonId;
-    const identity = yield* relay.call("teamrelay.whoami", []).pipe(Effect.flatMap(decodeIdentity));
-    ownerPersonId = identity.personId;
-    return identity.personId;
-  });
+  const fetchOwnerIdentity = relay
+    .call("teamrelay.whoami", [])
+    .pipe(Effect.flatMap(decodeIdentity), Effect.timeout("2 seconds"));
+
+  const owner = fetchOwnerIdentity.pipe(Effect.map((identity) => identity.personId));
 
   /** The active person holding `pubkey`, or undefined for a bot, a host or a stranger. */
   const resolveKey = Effect.fn("TeamRelayBots.resolveKey")(function* (pubkey: string) {
@@ -216,21 +228,34 @@ const make = Effect.gen(function* () {
     return resolved;
   });
 
-  // Some relays omit email from resolvekey. Share targets exclude the owner and, unlike
-  // listpeople, are available to members. Only the relay-verified person id identifies the asker.
-  const askerEmail = Effect.fn("TeamRelayBots.askerEmail")(function* (person: ResolvedKey) {
+  // Some relays omit email (and orgRole) from resolvekey. Share targets exclude the owner and,
+  // unlike listpeople, are available to members. Only the relay-verified person id identifies the asker.
+  const askerDetails = Effect.fn("TeamRelayBots.askerDetails")(function* (
+    person: ResolvedKey,
+    knownOwner: TeamRelayIdentity | undefined,
+  ) {
     const email = person.email?.trim();
-    if (email) return email;
-    if (person.personId === (yield* owner)) {
-      const identity = yield* relay
-        .call("teamrelay.whoami", [])
-        .pipe(Effect.flatMap(decodeIdentity));
-      return identity.personId === person.personId ? identity.email.trim() : undefined;
+    const knownGuest =
+      guestStatusFromOrgRole(person.orgRole) ??
+      (knownOwner !== undefined && knownOwner.personId === person.personId
+        ? guestStatusFromOrgRole(knownOwner.orgRole)
+        : undefined);
+    if (email && knownGuest !== undefined) return { email, guest: knownGuest };
+    const identity = knownOwner ?? (yield* fetchOwnerIdentity);
+    if (identity.personId === person.personId) {
+      return {
+        email: email || identity.email.trim() || undefined,
+        guest: knownGuest ?? guestStatusFromOrgRole(identity.orgRole),
+      };
     }
     const targets = yield* relay
       .call("teamrelay.sharetargets", [])
       .pipe(Effect.flatMap(decodeShareTargets));
-    return targets.people.find((target) => target.id === person.personId)?.email.trim();
+    const target = targets.people.find((candidate) => candidate.id === person.personId);
+    return {
+      email: email || target?.email.trim() || undefined,
+      guest: knownGuest ?? guestStatusFromOrgRole(target?.orgRole),
+    };
   });
 
   const relayRow = (botId: BotId) =>
@@ -339,28 +364,53 @@ const make = Effect.gen(function* () {
         ref: event.id,
       });
     }
-    if (bot.kind === "personal" && person.personId !== (yield* owner)) {
-      return yield* audit({
-        botId: bot.id,
-        kind: "wake",
-        subject: `group:${groupId}`,
-        outcome: "refused-not-owner",
-        askerId: person.personId,
-        ref: event.id,
-      });
+    let ownerIdentity: TeamRelayIdentity | undefined;
+    if (bot.kind === "personal") {
+      const checkedOwner = yield* fetchOwnerIdentity.pipe(Effect.option);
+      if (Option.isNone(checkedOwner) || checkedOwner.value.personId.trim() === "") {
+        return yield* audit({
+          botId: bot.id,
+          kind: "wake",
+          subject: `group:${groupId}`,
+          outcome: "refused-owner-unverified",
+          askerId: person.personId,
+          ref: event.id,
+        });
+      }
+      ownerIdentity = checkedOwner.value;
+      if (person.personId !== ownerIdentity.personId) {
+        return yield* audit({
+          botId: bot.id,
+          kind: "wake",
+          subject: `group:${groupId}`,
+          outcome: "refused-not-owner",
+          askerId: person.personId,
+          ref: event.id,
+        });
+      }
     }
     // A bot without a manual gateway uses the server's one TruSphere gateway client, if enrolled.
     const hasGateway =
       bot.gateway !== undefined ||
       (yield* sql`SELECT 1 FROM trusphere_gateway_client WHERE id = 1`).length > 0;
-    const email = hasGateway
-      ? yield* askerEmail(person).pipe(Effect.orElseSucceed(() => undefined))
-      : undefined;
+    const baseGuest =
+      guestStatusFromOrgRole(person.orgRole) ??
+      (ownerIdentity !== undefined && ownerIdentity.personId === person.personId
+        ? guestStatusFromOrgRole(ownerIdentity.orgRole)
+        : undefined);
+    const details =
+      hasGateway || (bot.kind === "team" && baseGuest === undefined)
+        ? yield* askerDetails(person, ownerIdentity).pipe(
+            Effect.timeout("2 seconds"),
+            Effect.orElseSucceed(() => ({ email: person.email?.trim(), guest: baseGuest })),
+          )
+        : { email: undefined, guest: baseGuest };
     const asker: BotAsker = {
       channel: TEAM_RELAY_BOT_CHANNEL,
       id: person.personId,
       ...(bot.kind === "personal" ? { verifiedOwnerDm: true as const } : {}),
-      ...(email ? { email } : {}),
+      ...(details.guest === undefined ? {} : { guest: details.guest }),
+      ...(hasGateway && details.email ? { email: details.email } : {}),
       displayName: person.displayName.trim() || "Team Relay user",
     };
     const conversationKey = rootId === null ? groupId : `${groupId}/${rootId}`;
@@ -382,7 +432,8 @@ const make = Effect.gen(function* () {
     const botThread = yield* host.ensureBotThread(threadId, session.pubkey);
     yield* sql`UPDATE team_relay_bot_thread SET bot_thread_group_id = ${botThread}
       WHERE thread_id = ${threadId}`;
-    if (person.personId === (yield* owner)) return;
+    if (bot.kind === "personal" || person.personId === (ownerIdentity?.personId ?? (yield* owner)))
+      return;
     const shared = yield* sql`SELECT 1 FROM team_relay_bot_share
       WHERE thread_id = ${threadId} AND person_id = ${person.personId}`;
     if (shared.length > 0) return;

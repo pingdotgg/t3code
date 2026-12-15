@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -91,6 +92,7 @@ function layerExecutorFor(input: {
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
 }) {
@@ -100,7 +102,7 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
-        steer: () => Effect.void,
+        steer: input.steer ?? (() => Effect.void),
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal: (request) =>
@@ -670,5 +672,99 @@ it.effect.each([3, 4])(
         yield* Ref.get(events),
         processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
       );
+    }),
+);
+
+it.effect(
+  "does not accept a skipped delegated-completion steer and settles without retrying when already promoted",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make("message:delegated-steer");
+      const parentRunId = RunId.make("run:delegated-parent");
+      const promotedRunId = RunId.make("run:delegated-promoted");
+      const taskId = NodeId.make("node:delegated-task");
+      const dispatched = yield* Ref.make<ReadonlyArray<string>>([]);
+      const steerEffect: EffectOutbox.OrchestrationEffectV2 = {
+        ...restartEffect(now, { type: "detach" }),
+        request: {
+          type: "provider-turn.steer",
+          providerSessionId: oldSessionId,
+          providerThreadId,
+          providerTurnId,
+          messageId,
+        },
+      };
+
+      const skippedLayer = layerExecutorFor({
+        events: dispatched,
+        steer: () => Effect.succeed("skipped" as const),
+        threads: {
+          dispatch: (command) =>
+            Ref.update(dispatched, (list) => [...list, command.type]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* executor.execute(steerEffect);
+      }).pipe(Effect.provide(skippedLayer));
+      assert.deepEqual(yield* Ref.get(dispatched), []);
+
+      const promotedLayer = layerExecutorFor({
+        events: dispatched,
+        steer: () =>
+          Effect.fail(
+            new ProviderTurnControlService.ProviderTurnControlError({
+              threadId,
+              operation: "steer",
+              providerTurnId,
+              turnCompleted: true,
+              turnEnded: true,
+              cause: "turn already ended",
+            }),
+          ),
+        threads: {
+          getThreadRecords: () =>
+            Effect.succeed({
+              messages: [
+                {
+                  id: messageId,
+                  runId: promotedRunId,
+                  text: "Delegated task finished",
+                  attachments: [],
+                  createdBy: "agent",
+                  creationSource: "server",
+                  delegatedCompletion: { parentRunId, generation: 1, taskIds: [taskId] },
+                },
+              ],
+              runs: [
+                {
+                  id: parentRunId,
+                  delegatedCompletion: {
+                    disposition: "open",
+                    nextGeneration: 2,
+                    delivery: { generation: 1, messageId, taskIds: [taskId] },
+                  },
+                },
+                {
+                  id: promotedRunId,
+                  userMessageId: messageId,
+                  status: "starting",
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: (command) =>
+            Ref.update(dispatched, (list) => [...list, command.type]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* executor.execute(steerEffect);
+      }).pipe(Effect.provide(promotedLayer));
+      assert.deepEqual(yield* Ref.get(dispatched), []);
     }),
 );

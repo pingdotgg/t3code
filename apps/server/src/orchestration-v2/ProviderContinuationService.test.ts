@@ -539,4 +539,45 @@ describe("ProviderContinuationService", () => {
       );
     }),
   );
+
+  it.effect("does not loop forever retrying a delegated completion for a missing thread", () =>
+    Effect.gen(function* () {
+      const missingThreadId = ThreadId.make("thread:missing-delegated-continuation");
+      let reads = 0;
+      const cleared = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId: missingThreadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          delivery: "message_text",
+          clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+          delegatedCompletion: {
+            parentRunId: RunId.make("run:missing-parent"),
+            generation: 1,
+            messageId: MessageId.make("message:missing-delegated"),
+          },
+        });
+        yield* Deferred.await(cleared);
+        yield* TestClock.adjust("1 hour");
+        yield* Effect.yieldNow;
+        assert.equal(reads, 1);
+      }).pipe(
+        Effect.provide(
+          harnessLayer("continuation-missing-delegated", {
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: (tid, sections, filter) => {
+                if (tid === missingThreadId) reads += 1;
+                return store.getThreadRecords(tid, sections, filter);
+              },
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+  );
 });

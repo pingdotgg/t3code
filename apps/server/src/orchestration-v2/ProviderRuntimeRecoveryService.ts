@@ -2,9 +2,12 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isProviderNativeSubagentThread,
+  type NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type ProviderThreadId,
   type RunAttemptId,
+  type RunId,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -691,7 +694,98 @@ export const make = Effect.gen(function* () {
           },
         });
       }
+      const cutRunIds = new Set(runs.map((run) => run.id));
+      const readRecoveryError = (cause: unknown) =>
+        new ProviderRuntimeRecoveryError({
+          operation: "read-projections",
+          threadId: projection.thread.id,
+          cause,
+        });
+      const reconcileRecoveryError = (cause: unknown) =>
+        new ProviderRuntimeRecoveryError({
+          operation: "reconcile",
+          threadId: projection.thread.id,
+          cause,
+        });
+      const interruptCache = new Map<RunId, boolean>();
+      const runHasInterruptRequest = (runId: RunId) => {
+        const cached = interruptCache.get(runId);
+        if (cached !== undefined) return Effect.succeed(cached);
+        return projections.hasRunInterruptRequest(projection.thread.id, runId).pipe(
+          Effect.mapError(readRecoveryError),
+          Effect.tap((requested) => Effect.sync(() => interruptCache.set(runId, requested))),
+        );
+      };
+      const threadOpen =
+        projection.thread.archivedAt === null && projection.thread.deletedAt === null;
+      const pendingNotificationItems = threadOpen
+        ? projection.turnItems.filter(
+            (item) =>
+              item.runId !== null &&
+              cutRunIds.has(item.runId) &&
+              item.type === "notification" &&
+              item.status === "pending",
+          )
+        : [];
+      const reopenedNotificationItemIds = new Set<string>();
+      const reopenByParentRunId = new Map<
+        RunId,
+        { readonly parentRun: OrchestrationV2Run; readonly taskIds: Set<NodeId> }
+      >();
+      if (pendingNotificationItems.length > 0) {
+        const hostRunIds = Array.from(
+          new Set(
+            pendingNotificationItems.flatMap((item) => (item.runId === null ? [] : [item.runId])),
+          ),
+        );
+        const { messages: hostMessages } = yield* projections
+          .getThreadRecords(projection.thread.id, ["messages"], {
+            messageRunIds: hostRunIds,
+            messageRoles: ["user"],
+          })
+          .pipe(Effect.mapError(readRecoveryError));
+        const pendingByItemId = new Map(pendingNotificationItems.map((item) => [item.id, item]));
+        const parentRunsById = new Map<RunId, OrchestrationV2Run>(
+          projection.runs.map((run) => [run.id, run]),
+        );
+        for (const message of hostMessages) {
+          const ownership = message.delegatedCompletion;
+          if (ownership === undefined || message.runId === null) continue;
+          const itemId = ids.derive.userTurnItem({ messageId: message.id });
+          const item = pendingByItemId.get(itemId);
+          if (item === undefined) continue;
+          if (yield* runHasInterruptRequest(message.runId)) continue;
+          let parentRun = parentRunsById.get(ownership.parentRunId);
+          if (parentRun === undefined) {
+            const loaded = yield* projections
+              .getThreadRecords(projection.thread.id, ["runs"], {
+                runIds: [ownership.parentRunId],
+              })
+              .pipe(Effect.mapError(readRecoveryError));
+            parentRun = loaded.runs.find((candidate) => candidate.id === ownership.parentRunId);
+            if (parentRun !== undefined) parentRunsById.set(parentRun.id, parentRun);
+          }
+          const cohort = parentRun?.delegatedCompletion;
+          if (
+            parentRun === undefined ||
+            cohort === undefined ||
+            cohort.disposition !== "open" ||
+            cohort.delivery?.messageId === message.id
+          ) {
+            continue;
+          }
+          reopenedNotificationItemIds.add(item.id);
+          const entry = reopenByParentRunId.get(parentRun.id) ?? {
+            parentRun,
+            taskIds: new Set<NodeId>(),
+          };
+          for (const taskId of ownership.taskIds) entry.taskIds.add(taskId);
+          reopenByParentRunId.set(parentRun.id, entry);
+        }
+      }
+      const cutRunEventIndexById = new Map<RunId, number>();
       for (const run of runs) {
+        cutRunEventIndexById.set(run.id, events.length);
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -804,7 +898,9 @@ export const make = Effect.gen(function* () {
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: cancelledItem(item, now),
+            payload: reopenedNotificationItemIds.has(item.id)
+              ? { ...item, status: "interrupted", completedAt: now, updatedAt: now }
+              : cancelledItem(item, now),
           });
         }
         // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
@@ -839,27 +935,184 @@ export const make = Effect.gen(function* () {
         });
       }
       // Blocking waits die with their turn; let child results wake the parent continuation as async tasks.
-      const cutRunIds = new Set(runs.map((run) => run.id));
+      const settledOnlyToDeliverByParentRunId = new Map<
+        RunId,
+        { readonly parentRun: OrchestrationV2Run; readonly tasks: Array<OrchestrationV2Subagent> }
+      >();
+      const cutRunsById = new Map(runs.map((run) => [run.id, run]));
       for (const task of projection.subagents ?? []) {
         if (
           task.origin !== "app_owned" ||
           task.runId === null ||
           !cutRunIds.has(task.runId) ||
           task.completionWake !== "settled_only" ||
-          !isOrchestrationV2WorkActive(task.status)
-        )
+          task.cancelledRunId !== undefined ||
+          task.completionDelivery?.state === "acknowledged" ||
+          task.completionDelivery?.state === "delivered" ||
+          task.completionDelivery?.state === "disposed"
+        ) {
           continue;
-        events.push({
-          id: yield* allocateEventId(),
-          type: "subagent.updated",
-          threadId: projection.thread.id,
-          runId: task.runId,
-          nodeId: task.id,
-          driver: task.driver,
-          providerInstanceId: task.providerInstanceId,
-          occurredAt: now,
-          payload: { ...task, completionWake: "always", updatedAt: now },
-        });
+        }
+        const ownerRun = cutRunsById.get(task.runId);
+        if (
+          ownerRun === undefined ||
+          ownerRun.delegatedCompletion?.disposition === "stopped" ||
+          ownerRun.delegatedCompletion?.disposition === "disposed"
+        ) {
+          continue;
+        }
+        if (isOrchestrationV2WorkActive(task.status)) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "subagent.updated",
+            threadId: projection.thread.id,
+            runId: task.runId,
+            nodeId: task.id,
+            driver: task.driver,
+            providerInstanceId: task.providerInstanceId,
+            occurredAt: now,
+            payload: { ...task, completionWake: "always", updatedAt: now },
+          });
+          continue;
+        }
+        if (
+          !threadOpen ||
+          !["completed", "failed", "interrupted", "cancelled"].includes(task.status) ||
+          (yield* runHasInterruptRequest(task.runId))
+        ) {
+          continue;
+        }
+        const entry = settledOnlyToDeliverByParentRunId.get(task.runId) ?? {
+          parentRun: ownerRun,
+          tasks: [],
+        };
+        entry.tasks.push({ ...task, completionWake: "always" });
+        settledOnlyToDeliverByParentRunId.set(task.runId, entry);
+      }
+      const deliveryParentRunIds = Array.from(
+        new Set([...reopenByParentRunId.keys(), ...settledOnlyToDeliverByParentRunId.keys()]),
+      );
+      if (deliveryParentRunIds.length > 0) {
+        let nextMessageOrdinal: number | undefined;
+        for (const parentRunId of deliveryParentRunIds) {
+          const reopenEntry = reopenByParentRunId.get(parentRunId);
+          const settledOnlyEntry = settledOnlyToDeliverByParentRunId.get(parentRunId);
+          const tasksById = new Map<NodeId, OrchestrationV2Subagent>();
+          if (reopenEntry !== undefined) {
+            const { subagents } = yield* projections
+              .getThreadRecords(projection.thread.id, ["subagents"], {
+                subagentRunIds: [parentRunId],
+              })
+              .pipe(Effect.mapError(readRecoveryError));
+            for (const task of subagents) {
+              if (
+                task.origin === "app_owned" &&
+                task.runId === parentRunId &&
+                reopenEntry.taskIds.has(task.id) &&
+                task.completionDelivery?.state === "delivered"
+              ) {
+                tasksById.set(task.id, task);
+              }
+            }
+          }
+          if (settledOnlyEntry !== undefined) {
+            for (const task of settledOnlyEntry.tasks) {
+              tasksById.set(task.id, task);
+            }
+          }
+          const tasksToDeliver = Array.from(tasksById.values());
+          if (tasksToDeliver.length === 0) continue;
+          const cutEventIndex = cutRunEventIndexById.get(parentRunId);
+          const cutEvent = cutEventIndex === undefined ? undefined : events[cutEventIndex];
+          const parentRun =
+            cutEvent?.type === "run.updated"
+              ? cutEvent.payload
+              : (reopenEntry?.parentRun ?? settledOnlyEntry?.parentRun);
+          if (
+            parentRun === undefined ||
+            parentRun.delegatedCompletion?.disposition === "stopped" ||
+            parentRun.delegatedCompletion?.disposition === "disposed"
+          ) {
+            continue;
+          }
+          const cohort = parentRun.delegatedCompletion;
+          if (cohort?.delivery != null) {
+            for (const task of tasksToDeliver) {
+              events.push({
+                id: yield* allocateEventId(),
+                type: "subagent.updated",
+                threadId: projection.thread.id,
+                ...(task.runId === null ? {} : { runId: task.runId }),
+                nodeId: task.id,
+                driver: task.driver,
+                providerInstanceId: task.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...task,
+                  completionDelivery: { state: "pending", observedByRunId: null },
+                  updatedAt: now,
+                },
+              });
+            }
+            continue;
+          }
+          nextMessageOrdinal ??=
+            (yield* projections
+              .getMessageCount(projection.thread.id)
+              .pipe(Effect.mapError(readRecoveryError))) + 1;
+          const messageId = yield* ids.allocate
+            .message({
+              threadId: projection.thread.id,
+              ordinal: nextMessageOrdinal,
+            })
+            .pipe(Effect.mapError(reconcileRecoveryError));
+          nextMessageOrdinal += 1;
+          const generation = cohort?.nextGeneration ?? 1;
+          const nextCohort = {
+            ...cohort,
+            disposition: "open" as const,
+            nextGeneration: generation + 1,
+            delivery: {
+              generation,
+              messageId,
+              taskIds: tasksToDeliver.map((task) => task.id),
+            },
+          };
+          for (const task of tasksToDeliver) {
+            events.push({
+              id: yield* allocateEventId(),
+              type: "subagent.updated",
+              threadId: projection.thread.id,
+              ...(task.runId === null ? {} : { runId: task.runId }),
+              nodeId: task.id,
+              driver: task.driver,
+              providerInstanceId: task.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                ...task,
+                completionDelivery: { state: "claimed", observedByRunId: null },
+                updatedAt: now,
+              },
+            });
+          }
+          if (cutEventIndex !== undefined && cutEvent?.type === "run.updated") {
+            events[cutEventIndex] = {
+              ...cutEvent,
+              payload: { ...cutEvent.payload, delegatedCompletion: nextCohort },
+            };
+          } else {
+            events.push({
+              id: yield* allocateEventId(),
+              type: "run.updated",
+              threadId: projection.thread.id,
+              runId: parentRun.id,
+              ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
+              providerInstanceId: parentRun.providerInstanceId,
+              occurredAt: now,
+              payload: { ...parentRun, delegatedCompletion: nextCohort },
+            });
+          }
+        }
       }
       const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));
       // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.

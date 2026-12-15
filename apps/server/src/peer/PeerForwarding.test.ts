@@ -3,14 +3,18 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BotId,
   EnvironmentId,
   managedPolicyDeniedMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
+  type Project,
   type SourceControlCloneRepositoryInput,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  TeamRelayError,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -24,6 +28,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BotSafety from "../bots/BotSafety.ts";
+import * as BotSecretRequests from "../bots/BotSecretRequests.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -42,6 +52,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -303,7 +314,12 @@ const mcpClient = McpSchema.McpServerClient.of({
  */
 const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+  const config = yield* ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-peer-forwarding-laptop-",
+  }).pipe(Layer.provide(NodeServices.layer), Layer.build);
+  const baseDir = Context.get(config, ServerConfig.ServerConfig).baseDir;
   const layerHere = Layer.mergeAll(
+    McpHttpServer.layerToolSearch,
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit,
@@ -317,13 +333,9 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
+    Layer.provide(Layer.succeedContext(config)),
     Layer.provide(NodeServices.layer),
-    Layer.provide(PeerForwarding.layer),
+    Layer.provideMerge(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(
@@ -343,6 +355,10 @@ const makeLaptop = Effect.gen(function* () {
                     : { runtimeMode: "full-access" },
                 ),
           ),
+        getThreadRecords: () =>
+          Effect.succeed({
+            runs: [{ id: RunId.make("run:mcp-test"), userMessageId: "message:owner" }],
+          } as never),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
@@ -351,10 +367,53 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(BotThreads.BotThreads)({
+          forThread: (id) =>
+            Effect.succeed(
+              id.startsWith("thread:bot-")
+                ? {
+                    botId: BotId.make("bot-helper"),
+                    name: "Helper",
+                    brainPath: "/bots/helper",
+                    kind: id === "thread:bot-team" ? ("team" as const) : ("personal" as const),
+                    enabled: true,
+                    toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                    instructions: "",
+                    rulesRev: 0,
+                    runtimeMode: "approval-required" as const,
+                  }
+                : undefined,
+            ),
+          askerForMessage: (id) =>
+            Effect.succeed(
+              id === "thread:bot-guest"
+                ? { channel: "slack", id: "guest", displayName: "Guest" }
+                : BotThreads.T3_OWNER_ASKER,
+            ),
+        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          listPage: () =>
+            Effect.succeed({
+              projects: ["code", "bots/helper"].map((title) => ({
+                id: ProjectId.make("project:" + title),
+                title,
+                workspaceRoot: baseDir + "/" + title,
+                repositoryIdentity: null,
+                defaultModelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "internal-default",
+                },
+                scripts: [],
+                createdAt: "2026-10-01T00:00:00.000Z",
+                updatedAt: "2026-10-01T00:00:00.000Z",
+                deletedAt: null,
+              })),
+              nextCursor: null,
+            }),
+        }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         ServerSettings.layerTest(),
@@ -413,13 +472,193 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    forwarding: Context.get(here, PeerForwarding.PeerForwarding),
+    scopeOf,
+    call,
+    callAsClient,
+  };
 });
 
 const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("a writable link is private only for its assigned and currently signed-in owner", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const list = a.call(
+        "thread:bot-owner",
+        "t3_environment_links",
+        {},
+        new Set(["bot", "orchestration"]),
+      );
+      expect((yield* list).structuredContent).toMatchObject({
+        links: [{ privateForOwner: false }],
+      });
+      const projects = yield* a.call(
+        "thread:bot-owner",
+        "t3_project_list",
+        {},
+        new Set(["bot", "orchestration"]),
+      );
+      expect(projects.structuredContent).toMatchObject({
+        projects: [{ title: "code", scripts: [], defaultModelSelection: null }],
+      });
+      for (const caller of ["thread:bot-guest", "thread:bot-team"]) {
+        for (const [name, args] of [
+          ["t3_environment_links", {}],
+          ["t3_project_list", {}],
+          ["orchestrator_capabilities", { environmentId: box.environmentId }],
+        ] as const) {
+          const denied = yield* a
+            .call(caller, name, args, new Set(["bot", "orchestration"]))
+            .pipe(Effect.result);
+          expect(denied._tag === "Failure" || denied.success.isError).toBe(true);
+        }
+      }
+      const current = yield* Ref.make("owner-1");
+      const configured = list.pipe(
+        Effect.provide(
+          Layer.merge(
+            ManagedPolicy.layerTest({
+              schemaVersion: 1,
+              organization: "Acme",
+              privateBotEnvironment: { environmentId: box.environmentId, ownerPersonId: "owner-1" },
+            }),
+            Layer.mock(TeamRelay.TeamRelay)({
+              call: () =>
+                Ref.get(current).pipe(
+                  Effect.map((personId) => ({
+                    personId,
+                    email: "owner@example.com",
+                    displayName: "Owner",
+                    orgRole: "member",
+                  })),
+                ),
+            }),
+          ),
+        ),
+      );
+      const verified = yield* configured;
+      expect(verified.structuredContent).toMatchObject({ links: [{ privateForOwner: true }] });
+      expect(JSON.stringify(verified.structuredContent)).not.toContain("owner-1");
+      yield* Ref.set(current, "owner-2");
+      expect((yield* configured).structuredContent).toMatchObject({
+        links: [{ privateForOwner: false }],
+      });
+
+      // Owner identity is also enforced on actual forwarded calls (reads, sends, interrupts),
+      // blocking both account switches and sign-out before any bearer token leaves for the VM.
+      const relayState = yield* Ref.make<
+        { readonly kind: "signed_in"; readonly personId: string } | { readonly kind: "signed_out" }
+      >({ kind: "signed_in", personId: "owner-1" });
+      const ownershipLayer = Layer.merge(
+        ManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Acme",
+          privateBotEnvironment: { environmentId: box.environmentId, ownerPersonId: "owner-1" },
+        }),
+        Layer.mock(TeamRelay.TeamRelay)({
+          call: () =>
+            Ref.get(relayState).pipe(
+              Effect.flatMap((state) =>
+                state.kind === "signed_out"
+                  ? Effect.fail(
+                      new TeamRelayError({ reason: "refused", status: 403, detail: "signed out" }),
+                    )
+                  : Effect.succeed({
+                      personId: state.personId,
+                      email: "owner@example.com",
+                      displayName: "Owner",
+                      orgRole: "member",
+                    }),
+              ),
+            ),
+        }),
+      );
+      const runWithOwnership = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(Effect.provide(ownershipLayer));
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+      // Verified owner can discover and read on the private machine (bot), and act (non-bot).
+      const verifiedList = yield* runWithOwnership(
+        a.call(
+          "thread:bot-owner",
+          "t3_thread_list",
+          { environmentId: box.environmentId, projectId: boxProject },
+          new Set(["bot", "orchestration"]),
+        ),
+      );
+      expect(verifiedList.isError).toBe(false);
+      const verifiedSend = yield* runWithOwnership(
+        a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          message: "Run checks on private VM.",
+          clientRequestId: "private-send-1",
+        }),
+      );
+      expect(verifiedSend.isError).toBe(false);
+
+      // Account switch and sign-out both refuse discovery and execution before touching the VM.
+      for (const nextState of [
+        { kind: "signed_in", personId: "owner-2" } as const,
+        { kind: "signed_out" } as const,
+      ]) {
+        yield* Ref.set(relayState, nextState);
+        yield* Ref.set(b.bearers, []);
+        for (const [caller, tool, args, caps] of [
+          [
+            "thread:bot-owner",
+            "t3_thread_list",
+            { environmentId: box.environmentId, projectId: boxProject },
+            new Set(["bot", "orchestration"] as const),
+          ],
+          [
+            "thread:bot-owner",
+            "t3_thread_read",
+            { environmentId: box.environmentId, threadId: boxThread },
+            new Set(["bot", "orchestration"] as const),
+          ],
+          [
+            "thread:bot-owner",
+            "t3_thread_interrupt",
+            { environmentId: box.environmentId, threadId: boxThread, stop: true },
+            new Set(["bot", "orchestration"] as const),
+          ],
+          [
+            "thread:laptop-full",
+            "t3_thread_send",
+            {
+              environmentId: box.environmentId,
+              threadId: boxThread,
+              message: "Should be rejected.",
+              clientRequestId: `private-send-${nextState.kind}`,
+            },
+            undefined,
+          ],
+        ] as const) {
+          const refused = yield* runWithOwnership(a.call(caller, tool, args, caps));
+          const failure = failureOf(refused);
+          expect(failure, `${nextState.kind}:${tool}`).toMatchObject({
+            code: "capability_denied",
+          });
+          expect(failure.message).toContain("Unable to verify the owner of this private machine");
+          expect(failure.message).not.toContain("owner-1");
+        }
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+      }
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
@@ -837,4 +1076,433 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "enforces effective bot.runtimeMode and managed ceiling on forwarded calls while preserving ordinary threads",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<Seen>(nothingSeen);
+        const linkSession = yield* Ref.make("");
+        const b = yield* serveBox(seen, linkSession);
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b, "full-access");
+        yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+        const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+        const botCaps = new Set<McpInvocationContext.McpCapability>(["bot", "orchestration"]);
+        const botScope = a.scopeOf("thread:bot-owner", botCaps);
+
+        // Bot thread shell is full-access, but bot.runtimeMode is approval-required.
+        // Forwarded launch without runtimeMode inherits the narrowed T3-Mode-Limit header.
+        const botLaunch = yield* a.forwarding.call(
+          botScope,
+          ProjectToolkit.tools.t3_thread_launch,
+          box.environmentId,
+          {
+            environmentId: box.environmentId,
+            projectId: boxProject,
+            title: "Bot launch",
+            modelSelection: codex,
+            message: "Run checks.",
+            clientRequestId: "bot-mode-1",
+          },
+        );
+        expect(botLaunch.projectId).toBe(boxProject);
+        expect((yield* Ref.get(seen)).launches.at(-1)).toMatchObject({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        });
+
+        // Requesting a runtimeMode above bot.runtimeMode is refused locally before contacting box.
+        yield* Ref.set(b.bearers, []);
+        const botEscalated = yield* a.forwarding
+          .call(botScope, ProjectToolkit.tools.t3_thread_launch, box.environmentId, {
+            environmentId: box.environmentId,
+            projectId: boxProject,
+            title: "Bot escalate",
+            modelSelection: codex,
+            runtimeMode: "auto",
+            message: "Should fail.",
+            clientRequestId: "bot-mode-2",
+          })
+          .pipe(Effect.flip);
+        expect(botEscalated).toMatchObject({ code: "runtime_mode_escalation_denied" });
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+
+        // Forwarding an interrupt to an auto thread on box is rejected because T3-Mode-Limit is approval-required.
+        const botInterruptAbove = yield* a.call(
+          "thread:bot-owner",
+          "t3_thread_interrupt",
+          {
+            environmentId: box.environmentId,
+            threadId: boxThread,
+          },
+          botCaps,
+        );
+        expect(failureOf(botInterruptAbove)).toMatchObject({
+          code: "runtime_mode_escalation_denied",
+        });
+
+        // Ordinary full-access thread without a managed ceiling still launches in full-access.
+        const plainLaunch = yield* a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Plain launch",
+          modelSelection: codex,
+          message: "Ordinary run.",
+          clientRequestId: "plain-mode-1",
+        });
+        expect(plainLaunch.isError).toBe(false);
+        expect((yield* Ref.get(seen)).launches.at(-1)).toMatchObject({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+
+        // Managed ceiling caps forwarded T3-Mode-Limit and rejects explicit escalation.
+        const ceilingLayer = ManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Acme",
+          limits: { maxRuntimeMode: "auto" },
+        });
+        const cappedLaunch = yield* a
+          .call("thread:laptop-full", "t3_thread_launch", {
+            environmentId: box.environmentId,
+            projectId: boxProject,
+            title: "Capped launch",
+            modelSelection: codex,
+            message: "Capped run.",
+            clientRequestId: "plain-mode-2",
+          })
+          .pipe(Effect.provide(ceilingLayer));
+        expect(cappedLaunch.isError).toBe(false);
+        expect((yield* Ref.get(seen)).launches.at(-1)).toMatchObject({
+          runtimeMode: "auto",
+          interactionMode: "default",
+        });
+
+        yield* Ref.set(b.bearers, []);
+        const cappedEscalation = yield* a
+          .call("thread:laptop-full", "t3_thread_launch", {
+            environmentId: box.environmentId,
+            projectId: boxProject,
+            title: "Capped escalate",
+            modelSelection: codex,
+            runtimeMode: "full-access",
+            message: "Should fail.",
+            clientRequestId: "plain-mode-3",
+          })
+          .pipe(Effect.provide(ceilingLayer));
+        expect(failureOf(cappedEscalation)).toMatchObject({
+          code: "runtime_mode_escalation_denied",
+        });
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "authoritatively filters remote custom brain roots and consolidates t3_environment_links whoami",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<Seen>(nothingSeen);
+        const linkSession = yield* Ref.make("");
+        const validProjectId = ProjectId.make("project:box-valid");
+        const customBotsRootId = ProjectId.make("project:box-custom-bots");
+        const customBrainChildId = ProjectId.make("project:box-custom-child");
+        const builtinBrainId = ProjectId.make("project:box-builtin-brain");
+        const archivedId = ProjectId.make("project:box-archived");
+        const deletedId = ProjectId.make("project:box-deleted");
+        const makeRemoteProject = (
+          id: ProjectId,
+          title: string,
+          workspaceRoot: string,
+          extra: Partial<Project> = {},
+        ): Project => ({
+          id,
+          title,
+          workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-18T00:00:00.000Z",
+          updatedAt: "2026-10-18T00:00:00.000Z",
+          deletedAt: null,
+          ...extra,
+        });
+        const remoteProjects: ReadonlyArray<Project> = [
+          makeRemoteProject(validProjectId, "Valid App", "/srv/code"),
+          makeRemoteProject(customBotsRootId, "Bots", "/custom/peer-data/bots"),
+          makeRemoteProject(customBrainChildId, "VM Bot", "/custom/peer-data/bots/vm-bot-12345678"),
+          makeRemoteProject(builtinBrainId, "Builtin Brain", "/Users/owner/.trucode/bots/other"),
+          makeRemoteProject(archivedId, "Archived App", "/srv/archived", {
+            archivedAt: "2026-10-19T00:00:00.000Z",
+          }),
+        ];
+
+        const customBox = yield* servePeer(
+          box,
+          Layer.mergeAll(
+            McpHttpServer.layerOrchestratorToolkit,
+            McpHttpServer.layerProjectRegistration,
+            McpHttpServer.layerThreadToolkit,
+            McpHttpServer.layerBotFleetToolkit,
+          ).pipe(
+            Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(boxThreads(seen, linkSession)),
+            Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+            Layer.provide(boxLaunches(seen)),
+            Layer.provide(
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "/projects",
+              }),
+            ),
+            Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+            Layer.provide(
+              Layer.mock(ProjectService.ProjectService)({
+                listPage: () => Effect.succeed({ projects: [...remoteProjects], nextCursor: null }),
+                getById: (id) =>
+                  Effect.succeed(
+                    Option.fromNullishOr(remoteProjects.find((project) => project.id === id)),
+                  ),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(BotService.BotService)({
+                list: () =>
+                  Effect.succeed({
+                    bots: [
+                      {
+                        id: BotId.make("bot-remote"),
+                        name: "VM Bot",
+                        kind: "personal" as const,
+                        owner: "owner",
+                        instructions: "Remote bot",
+                        rulesRev: 1,
+                        modelSelection: {
+                          instanceId: ProviderInstanceId.make("codex"),
+                          model: "gpt-5",
+                        },
+                        runtimeMode: "approval-required" as const,
+                        projectId: customBotsRootId,
+                        workspaceStrategy: {
+                          type: "existing_worktree" as const,
+                          worktreePath: "/custom/peer-data/bots/vm-bot-12345678",
+                        },
+                        brainPath: "/custom/peer-data/bots/vm-bot-12345678",
+                        toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                        wake: { mentions: true, directMessages: true, routines: false },
+                        enabled: true,
+                        createdAt: "2026-10-18T00:00:00.000Z",
+                        updatedAt: "2026-10-18T00:00:00.000Z",
+                      },
+                    ],
+                  }),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(BotThreads.BotThreads)({
+                forThread: () => Effect.undefined,
+              }),
+            ),
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(BotSafety.BotSafety)({}),
+                Layer.mock(BotSecretRequests.BotSecretRequests)({}),
+                Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+                Layer.mock(SecretRequests.SecretRequests)({}),
+                Layer.mock(PeerForwarding.PeerForwarding)({}),
+                Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+                Layer.mock(ThreadImportService.ThreadImportService)({}),
+                HandoffTestkit.layerUnused,
+                Layer.mock(PeerLinks.PeerLinks)({}),
+              ),
+            ),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-custom-brain-" }).pipe(
+                Layer.provide(NodeServices.layer),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed([
+                  {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    installed: true,
+                    version: "test",
+                    status: "ready" as const,
+                    auth: { status: "authenticated" as const },
+                    checkedAt: "2026-10-18T00:00:00.000Z",
+                    models: [
+                      {
+                        slug: "gpt-5",
+                        name: "GPT-5",
+                        isCustom: false,
+                        capabilities: null,
+                      },
+                    ],
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ]),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                list: () => Effect.succeed([ProviderInstanceId.make("codex")]),
+              }),
+            ),
+            Layer.provide(ServerSettings.layerTest({ botsEnabled: true })),
+          ),
+        );
+        yield* customBox.settings.updateSettings({ botsEnabled: true });
+
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, customBox, "full-access");
+        yield* Ref.set(linkSession, (yield* customBox.linkedSessions)[0]!.sessionId);
+
+        const botCaps = new Set<McpInvocationContext.McpCapability>(["bot", "orchestration"]);
+
+        // Single whoami per t3_environment_links call with consistent privateForOwner + blockers.
+        const whoamiCalls = yield* Ref.make(0);
+        const currentOwner = yield* Ref.make("owner-1");
+        const ownershipLayer = Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            privateBotEnvironment: {
+              environmentId: box.environmentId,
+              ownerPersonId: "owner-1",
+            },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              Ref.update(whoamiCalls, (count) => count + 1).pipe(
+                Effect.andThen(Ref.get(currentOwner)),
+                Effect.map((personId) => ({
+                  personId,
+                  email: "owner@example.com",
+                  displayName: "Owner",
+                  orgRole: "member",
+                })),
+              ),
+          }),
+        );
+
+        const linksVerified = yield* a
+          .call("thread:bot-owner", "t3_environment_links", {}, botCaps)
+          .pipe(Effect.provide(ownershipLayer));
+        expect(yield* Ref.get(whoamiCalls)).toBe(1);
+        expect(linksVerified.structuredContent).toMatchObject({
+          links: [{ environmentId: box.environmentId, privateForOwner: true, canDelegate: true }],
+        });
+
+        yield* Ref.set(whoamiCalls, 0);
+        yield* Ref.set(currentOwner, "owner-2");
+        const linksMismatch = yield* a
+          .call("thread:bot-owner", "t3_environment_links", {}, botCaps)
+          .pipe(Effect.provide(ownershipLayer));
+        expect(yield* Ref.get(whoamiCalls)).toBe(1);
+        expect(linksMismatch.structuredContent).toMatchObject({
+          links: [
+            {
+              environmentId: box.environmentId,
+              privateForOwner: false,
+              canDelegate: false,
+              delegationBlockers: [expect.stringContaining("Unable to verify the owner")],
+            },
+          ],
+        });
+
+        yield* Ref.set(currentOwner, "owner-1");
+
+        // Bot listing hides custom brain root, custom brain child, builtin brain, and archived projects.
+        const listedForBot = yield* a
+          .call(
+            "thread:bot-owner",
+            "t3_project_list",
+            { environmentId: box.environmentId },
+            botCaps,
+          )
+          .pipe(Effect.provide(ownershipLayer));
+        expect(listedForBot.isError).toBe(false);
+        expect(listedForBot.structuredContent).toMatchObject({
+          projects: [{ id: validProjectId, title: "Valid App" }],
+        });
+        expect(
+          (listedForBot.structuredContent as { readonly projects: ReadonlyArray<unknown> })
+            .projects,
+        ).toHaveLength(1);
+
+        // Bot reads, capabilities, and launches reject custom brain roots, builtin brains, archived, and deleted projects.
+        for (const [projectId, expectedLaunchCode] of [
+          [customBotsRootId, "capability_denied"],
+          [customBrainChildId, "capability_denied"],
+          [builtinBrainId, "capability_denied"],
+          [archivedId, "invalid_request"],
+          [deletedId, "invalid_request"],
+        ] as const) {
+          const readBlocked = yield* a
+            .call(
+              "thread:bot-owner",
+              "t3_project_read",
+              { environmentId: box.environmentId, projectId },
+              botCaps,
+            )
+            .pipe(Effect.provide(ownershipLayer));
+          expect(failureOf(readBlocked), `read:${projectId}`).toMatchObject({
+            code: "invalid_request",
+          });
+
+          const capsBlocked = yield* a
+            .call(
+              "thread:bot-owner",
+              "orchestrator_capabilities",
+              { environmentId: box.environmentId, projectId },
+              botCaps,
+            )
+            .pipe(Effect.provide(ownershipLayer));
+          expect(failureOf(capsBlocked), `caps:${projectId}`).toMatchObject({
+            code: expectedLaunchCode,
+          });
+
+          const launchBlocked = yield* a.forwarding
+            .call(
+              a.scopeOf("thread:bot-owner", botCaps),
+              ProjectToolkit.tools.t3_thread_launch,
+              box.environmentId,
+              {
+                environmentId: box.environmentId,
+                projectId,
+                title: "Blocked",
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+                message: "Should not run.",
+              },
+            )
+            .pipe(Effect.provide(ownershipLayer), Effect.flip);
+          expect(launchBlocked, `launch:${projectId}`).toMatchObject({
+            code: expectedLaunchCode,
+          });
+        }
+        expect((yield* Ref.get(seen)).launches).toEqual([]);
+
+        // Ordinary thread still lists all remote projects unchanged.
+        const listedForPlain = yield* a.call("thread:laptop-full", "t3_project_list", {
+          environmentId: box.environmentId,
+        });
+        expect(listedForPlain.isError).toBe(false);
+        expect(
+          (listedForPlain.structuredContent as { readonly projects: ReadonlyArray<unknown> })
+            .projects,
+        ).toHaveLength(remoteProjects.length);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

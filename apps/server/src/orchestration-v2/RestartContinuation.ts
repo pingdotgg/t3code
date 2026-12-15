@@ -128,13 +128,23 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       !isOrchestrationV2WorkActive(task.status)
     )
       return false;
-    return (
-      (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [task.runId],
-      })).turnItems.length > 0
-    );
+    if (task.cancelledRunId !== undefined || task.completionDelivery?.state === "disposed") {
+      return true;
+    }
+    const parent = yield* getThreadRecords(lineage.parentThreadId, ["runs", "turnItems"], {
+      runIds: [task.runId],
+      turnItemTypes: ["run_interrupt_request"],
+      turnItemStatuses: ["completed"],
+      turnItemRunIds: [task.runId],
+    });
+    const parentRun = parent.runs.find((run) => run.id === task.runId);
+    if (
+      parentRun?.delegatedCompletion?.disposition === "stopped" ||
+      parentRun?.delegatedCompletion?.disposition === "disposed"
+    ) {
+      return true;
+    }
+    return parent.turnItems.length > 0;
   },
 );
 

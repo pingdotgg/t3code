@@ -591,6 +591,17 @@ export const layerWithOptions = (
               ? yield* botThreads.value.forThread(threadId)
               : undefined;
             if (bot !== undefined) {
+              const isHelper = thread.lineage.relationshipToParent === "subagent";
+              const turnPolicy = botTurnToolPolicies.get(threadId) ?? bot.toolPolicy;
+              const effectivePolicy = isHelper
+                ? {
+                    ...turnPolicy,
+                    mcpServers: turnPolicy.mcpServers.filter(
+                      (name) =>
+                        bot.toolPolicy.mcpServers.includes(name) && name !== bot.gateway?.name,
+                    ),
+                  }
+                : turnPolicy;
               return {
                 browser: false,
                 device: false,
@@ -600,12 +611,12 @@ export const layerWithOptions = (
                   resolveBotAgentTools(
                     settings,
                     thread.projectId,
-                    botTurnToolPolicies.get(threadId) ?? bot.toolPolicy,
+                    effectivePolicy,
                     bot.gateway === undefined ? undefined : { name: bot.gateway.name },
                   ),
                 ),
                 botTurnServer:
-                  bot.gateway !== undefined && Option.isSome(botGateway)
+                  !isHelper && bot.gateway !== undefined && Option.isSome(botGateway)
                     ? yield* botGateway.value.turnServer(threadId)
                     : undefined,
               };
@@ -895,7 +906,7 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     ...gatewaySignInRequiredFor(threadId),
-                    ...botGatewayExpiryFor(threadId),
+                    ...(subagent ? {} : botGatewayExpiryFor(threadId)),
                     tools: yield* routeThroughGateway(
                       threadId,
                       providerInstanceId,
@@ -935,7 +946,7 @@ export const layerWithOptions = (
             yield* mcpSessions.set({
               ...credential.config,
               ...gatewaySignInRequiredFor(threadId),
-              ...botGatewayExpiryFor(threadId),
+              ...(subagent ? {} : botGatewayExpiryFor(threadId)),
               tools: yield* routeThroughGateway(
                 threadId,
                 providerInstanceId,

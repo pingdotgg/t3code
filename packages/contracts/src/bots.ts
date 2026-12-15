@@ -125,6 +125,11 @@ export const BotAsker = Schema.Struct({
   /** Set by Team Relay only after verifying the DM sender against the host's identity. */
   verifiedOwnerDm: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * Set by the channel adapter when the upstream identity service reports guest (`true`) vs
+   * internal org-member (`false`) status. Omitted when unavailable.
+   */
+  guest: Schema.optionalKey(Schema.Boolean),
+  /**
    * Set by the server on a bot-channel asker only: the sending bot is a personal bot of the same
    * owner, and the turn it sent from was started by the owner, directly or through such bots.
    * Never read from message text.

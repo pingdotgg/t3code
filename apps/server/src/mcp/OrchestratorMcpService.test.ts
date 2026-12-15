@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type BotAsker,
   BotId,
   CommandId,
   ContextTransferId,
@@ -75,6 +76,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
+import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -1815,6 +1817,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
           for (const provider of providers) {
+            assert.equal(byId.get(provider.instanceId)?.authStatus, provider.auth.status);
             assert.deepEqual(
               byId.get(provider.instanceId)?.models.map((model) => model.id),
               provider.models.map((model) => model.slug),
@@ -2471,6 +2474,25 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect.each([
+    {
+      name: "the owner's personal bot can target a local project",
+      native: true,
+      asker: "owner",
+      project: true,
+    },
+    {
+      name: "another asker cannot target a local project",
+      native: true,
+      asker: "slack",
+      project: true,
+    },
+    {
+      name: "a team bot cannot target a local project",
+      native: true,
+      asker: "owner",
+      project: true,
+      team: true,
+    },
     { name: "a Claude-like helper runs as the bot's own thread", native: true, asker: "owner" },
     { name: "the owner may use an unfenced provider", native: false, asker: "owner" },
     {
@@ -2483,11 +2505,11 @@ describe("OrchestratorMcpService provider resolution", () => {
     { name: "a bot's helper may not delegate again", native: true, asker: "owner", nested: true },
   ] as const)("bot delegate_task: $name", ({ native, asker, ...rest }) =>
     Effect.gen(function* () {
+      const project = "project" in rest && rest.project;
+      const otherProjectId = ProjectId.make("project:other");
       const nested = "nested" in rest && rest.nested;
       const team = "team" in rest && rest.team;
-      const dispatched = yield* Ref.make<
-        ReadonlyArray<{ readonly runtimeMode?: string; readonly commandId?: CommandId }>
-      >([]);
+      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
       const task = {
         id: taskId,
         threadId: parentThreadId,
@@ -2534,15 +2556,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           assertProviderInstanceEnabled: () => Effect.void,
           dispatch: (command) =>
-            Ref.update(dispatched, (commands) => [
-              ...commands,
-              {
-                ...("runtimeMode" in command && typeof command.runtimeMode === "string"
-                  ? { runtimeMode: command.runtimeMode }
-                  : {}),
-                ...("commandId" in command ? { commandId: command.commandId } : {}),
-              },
-            ]).pipe(
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
               Effect.andThen(Effect.sync(() => void (delegated = true))),
               Effect.as({
                 sequence: 1,
@@ -2563,6 +2577,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ? {
                     botId: BotId.make("bot-helper"),
                     name: "Helper",
+                    brainPath: "/bots/helper",
                     kind: team ? ("team" as const) : ("personal" as const),
                     enabled: true,
                     toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
@@ -2598,7 +2613,19 @@ describe("OrchestratorMcpService provider resolution", () => {
               } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
           }),
         ),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) =>
+            id === otherProjectId
+              ? Effect.succeedSome({ id, title: "Code", workspaceRoot: "/work/code" } as Project)
+              : id === projectId
+                ? Effect.succeedSome({
+                    id,
+                    title: "Workspace",
+                    workspaceRoot: "/work/workspace",
+                    deletedAt: null,
+                  } as Project)
+                : Effect.succeedNone,
+        }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -2613,6 +2640,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             task: "Summarize the diff.",
             mode: "async",
             clientRequestId: "bot-delegate-1",
+            ...(project ? { target: { projectId: otherProjectId } } : {}),
           })
           .pipe(Effect.result);
         const commands = yield* Ref.get(dispatched);
@@ -2620,7 +2648,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           SELECT thread_id, channel FROM bot_conversation
         `;
         const turns = yield* sql<{ readonly message_id: string }>`SELECT message_id FROM bot_turn`;
-        if (nested || (!native && (team || asker !== "owner"))) {
+        if (nested || ((!native || project) && (team || asker !== "owner"))) {
           assert.isTrue(Result.isFailure(result));
           if (Result.isFailure(result)) assert.equal(result.failure.code, "capability_denied");
           assert.lengthOf(commands, 0);
@@ -2630,7 +2658,13 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.isTrue(Result.isSuccess(result));
         assert.lengthOf(commands, 1);
         // The parent here is full-access; a bot's helper never runs above approval-required.
-        assert.equal(commands[0]?.runtimeMode, "approval-required");
+        assert.deepInclude(commands[0], {
+          type: project ? "delegated_task.project.request" : "delegated_task.request",
+          ...(project ? { projectId: otherProjectId } : {}),
+          completionWake: "always",
+          parentThreadId,
+          runtimeMode: "approval-required",
+        });
         const commandId = commands[0]?.commandId;
         assert.isDefined(commandId);
         const child = IdAllocator.derive.delegatedTaskThread({ commandId: commandId! });
@@ -2640,6 +2674,1322 @@ describe("OrchestratorMcpService provider resolution", () => {
         ]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(layerDependencies))));
     }),
+  );
+
+  it.effect(
+    "bot delegate_task enforces sibling/guest/disabled boundaries, excludes brain and archived projects, and preserves personal bot parent without brainPath",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const otherProjectId = ProjectId.make("project:code");
+          const botsRootProjectId = ProjectId.make("project:bots-root");
+          const otherBrainProjectId = ProjectId.make("project:other-brain");
+          const builtinBrainProjectId = ProjectId.make("project:builtin-brain");
+          const archivedProjectId = ProjectId.make("project:archived");
+          const deletedProjectId = ProjectId.make("project:deleted");
+          const remoteEnvId = EnvironmentId.make("env:remote-box");
+          const configLayer = ServerConfig.layerTest(process.cwd(), {
+            prefix: "t3-bot-delegate-boundaries-",
+          }).pipe(Layer.provide(NodeServices.layer));
+          const configCtx = yield* Layer.build(configLayer);
+          const baseDir = configCtx.mapUnsafe.get(ServerConfig.ServerConfig.key) as {
+            readonly baseDir: string;
+          };
+          const projectMap = new Map<ProjectId, Project>([
+            [
+              projectId,
+              {
+                id: projectId,
+                title: "Bots",
+                workspaceRoot: `${baseDir.baseDir}/bots`,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              otherProjectId,
+              {
+                id: otherProjectId,
+                title: "Code",
+                workspaceRoot: "/work/code",
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              botsRootProjectId,
+              {
+                id: botsRootProjectId,
+                title: "Bots Root",
+                workspaceRoot: `${baseDir.baseDir}/bots`,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              otherBrainProjectId,
+              {
+                id: otherBrainProjectId,
+                title: "Other Bot Brain",
+                workspaceRoot: `${baseDir.baseDir}/bots/other-bot`,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              builtinBrainProjectId,
+              {
+                id: builtinBrainProjectId,
+                title: "Built-in Brain",
+                workspaceRoot: "/Users/owner/.trucode/bots/another",
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              archivedProjectId,
+              {
+                id: archivedProjectId,
+                title: "Archived",
+                workspaceRoot: "/work/archived",
+                archivedAt: "2026-10-01T00:00:00.000Z",
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              deletedProjectId,
+              {
+                id: deletedProjectId,
+                title: "Deleted",
+                workspaceRoot: "/work/deleted",
+                deletedAt: "2026-10-01T00:00:00.000Z",
+              } as Project,
+            ],
+          ]);
+
+          const runCase = (options: {
+            readonly asker: BotAsker;
+            readonly target?: {
+              readonly projectId?: ProjectId;
+              readonly environmentId?: EnvironmentId;
+            };
+            readonly enabled?: boolean;
+            readonly allow?: ReadonlyArray<string>;
+            readonly brainPath?: string;
+            readonly native?: boolean;
+          }) =>
+            Effect.gen(function* () {
+              const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+              const remoteCalls = yield* Ref.make(0);
+              const task = {
+                id: taskId,
+                threadId: parentThreadId,
+                runId: parentRunId,
+                parentNodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: codexInstanceId,
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: null,
+                prompt: "Work on repo.",
+                title: null,
+                model: "gpt-5.4",
+                status: "running",
+                result: null,
+                startedAt: null,
+                completedAt: null,
+              };
+              let delegated = false;
+              const botParent = () => {
+                const projection = parentProjection(delegated ? [task] : []);
+                return {
+                  ...projection,
+                  thread: {
+                    ...projection.thread,
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: parentThreadId,
+                    },
+                  },
+                } as unknown as OrchestrationV2ThreadProjection;
+              };
+              const deps = Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SqlitePersistence.layerMemory,
+                Layer.succeedContext(configCtx),
+                Layer.mock(ThreadManagementService.ThreadManagementService)({
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(threadId === parentThreadId ? botParent() : childProjection),
+                  isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.andThen(Effect.sync(() => void (delegated = true))),
+                      Effect.as({
+                        sequence: 1,
+                        storedEvents: [
+                          {
+                            sequence: 1,
+                            commandId: null,
+                            event: { type: "subagent.updated", payload: task },
+                          },
+                        ],
+                      } as never),
+                    ),
+                }),
+                Layer.mock(BotThreads.BotThreads)({
+                  forThread: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId
+                        ? {
+                            botId: BotId.make("bot-sevro"),
+                            name: "Sevro",
+                            ...(options.brainPath === undefined
+                              ? {}
+                              : { brainPath: options.brainPath }),
+                            kind: "personal" as const,
+                            enabled: options.enabled ?? true,
+                            toolPolicy: {
+                              mcpServers: [],
+                              allow: [...(options.allow ?? ["*"])],
+                              deny: [],
+                            },
+                            instructions: "",
+                            rulesRev: 0,
+                            runtimeMode: "approval-required" as const,
+                          }
+                        : undefined,
+                    ),
+                  askerForMessage: () => Effect.succeed(options.asker),
+                }),
+                providerRegistryLayer([
+                  providerSnapshot({
+                    instanceId: codexInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    model: "gpt-5.4",
+                  }),
+                ]),
+                Layer.succeed(
+                  ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+                  ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+                    list: () => Effect.succeed([codexInstanceId]),
+                    get: (instanceId) =>
+                      Effect.succeed({
+                        instanceId,
+                        getCapabilities: () =>
+                          Effect.succeed({
+                            toolPolicy: {
+                              enforcement: (options.native ?? true) ? "native" : "none",
+                            },
+                          }),
+                      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+                  }),
+                ),
+                Layer.mock(ProjectService.ProjectService)({
+                  getById: (id) => Effect.succeed(Option.fromNullishOr(projectMap.get(id))),
+                }),
+                Layer.mock(SecretRequests.SecretRequests)({}),
+                Layer.mock(RemoteDelegation.RemoteDelegation)({
+                  delegate: () =>
+                    Ref.update(remoteCalls, (count) => count + 1).pipe(Effect.as({ taskId })),
+                }),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ServerSettings.layerTest(),
+              );
+              return yield* Effect.gen(function* () {
+                const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+                const result = yield* service
+                  .delegateTask(scope, {
+                    task: "Work on repo.",
+                    mode: "async",
+                    clientRequestId: "bot-boundary-1",
+                    ...(options.target === undefined ? {} : { target: options.target }),
+                  })
+                  .pipe(Effect.result);
+                return {
+                  result,
+                  commands: yield* Ref.get(dispatched),
+                  remoteCalls: yield* Ref.get(remoteCalls),
+                };
+              }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(deps))));
+            });
+
+          // Even an owner-rooted sibling bot cannot cross-project, go remote, or run unfenced.
+          const ownerRootedSibling: BotAsker = {
+            channel: BotThreads.BOT_CHANNEL,
+            id: BotThreads.formatBotAskerId("bot-other", 1),
+            displayName: "Sibling Bot",
+            ownerRooted: true,
+          };
+          for (const target of [
+            { projectId: otherProjectId },
+            { environmentId: remoteEnvId },
+          ] as const) {
+            const denied = yield* runCase({ asker: ownerRootedSibling, target });
+            assert.isTrue(Result.isFailure(denied.result));
+            if (Result.isFailure(denied.result)) {
+              assert.equal(denied.result.failure.code, "capability_denied");
+              assert.notInclude(denied.result.failure.message, "provider cannot limit");
+            }
+            assert.lengthOf(denied.commands, 0);
+            assert.equal(denied.remoteCalls, 0);
+          }
+          const unfencedSibling = yield* runCase({ asker: ownerRootedSibling, native: false });
+          assert.isTrue(Result.isFailure(unfencedSibling.result));
+          if (Result.isFailure(unfencedSibling.result)) {
+            assert.equal(unfencedSibling.result.failure.code, "capability_denied");
+          }
+
+          // Disabled bot and policy-denied delegate_task are refused.
+          const disabled = yield* runCase({ asker: BotThreads.T3_OWNER_ASKER, enabled: false });
+          assert.isTrue(Result.isFailure(disabled.result));
+          if (Result.isFailure(disabled.result)) {
+            assert.equal(disabled.result.failure.code, "capability_denied");
+          }
+          const policyDenied = yield* runCase({
+            asker: BotThreads.T3_OWNER_ASKER,
+            allow: ["Read"],
+          });
+          assert.isTrue(Result.isFailure(policyDenied.result));
+          if (Result.isFailure(policyDenied.result)) {
+            assert.equal(policyDenied.result.failure.code, "capability_denied");
+          }
+
+          // Verified Relay owner DM works cross-project even when the personal bot has no brainPath.
+          const relayOwner = yield* runCase({
+            asker: {
+              channel: TEAM_RELAY_BOT_CHANNEL,
+              id: "person-owner",
+              displayName: "Owner",
+              verifiedOwnerDm: true,
+            },
+            target: { projectId: otherProjectId },
+          });
+          assert.isTrue(Result.isSuccess(relayOwner.result));
+          assert.lengthOf(relayOwner.commands, 1);
+          assert.deepInclude(relayOwner.commands[0], {
+            type: "delegated_task.project.request",
+            projectId: otherProjectId,
+            parentThreadId,
+            runtimeMode: "approval-required",
+          });
+
+          // Brain projects (local root, child brain, built-in path, or explicit own brain project) are denied.
+          for (const brainTarget of [
+            botsRootProjectId,
+            otherBrainProjectId,
+            builtinBrainProjectId,
+            projectId,
+          ]) {
+            const brainDenied = yield* runCase({
+              asker: BotThreads.T3_OWNER_ASKER,
+              brainPath: `${baseDir.baseDir}/bots/sevro`,
+              target: { projectId: brainTarget },
+            });
+            assert.isTrue(Result.isFailure(brainDenied.result));
+            if (Result.isFailure(brainDenied.result)) {
+              assert.equal(brainDenied.result.failure.code, "capability_denied");
+              assert.include(brainDenied.result.failure.message.toLowerCase(), "brain");
+            }
+            assert.lengthOf(brainDenied.commands, 0);
+          }
+
+          // Archived and deleted projects are refused as invalid targets.
+          for (const inactiveTarget of [archivedProjectId, deletedProjectId]) {
+            const inactive = yield* runCase({
+              asker: BotThreads.T3_OWNER_ASKER,
+              target: { projectId: inactiveTarget },
+            });
+            assert.isTrue(Result.isFailure(inactive.result));
+            if (Result.isFailure(inactive.result)) {
+              assert.equal(inactive.result.failure.code, "invalid_request");
+            }
+            assert.lengthOf(inactive.commands, 0);
+          }
+        }),
+      ),
+  );
+
+  it.effect("orchestrator_capabilities tells the truth about what a bot can delegate", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+        const codeProjectId = ProjectId.make("project:code");
+        const conflictProjectId = ProjectId.make("project:conflict");
+        const brainProjectId = ProjectId.make("project:brain");
+        const archivedProjectId = ProjectId.make("project:archived");
+        const configLayer = ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3-bot-capabilities-",
+        }).pipe(Layer.provide(NodeServices.layer));
+        const configCtx = yield* Layer.build(configLayer);
+        const baseDir = configCtx.mapUnsafe.get(ServerConfig.ServerConfig.key) as {
+          readonly baseDir: string;
+        };
+        const projectMap = new Map<ProjectId, Project>([
+          [
+            projectId,
+            {
+              id: projectId,
+              title: "Workspace",
+              workspaceRoot: "/work/workspace",
+              deletedAt: null,
+            } as Project,
+          ],
+          [
+            codeProjectId,
+            {
+              id: codeProjectId,
+              title: "Code",
+              workspaceRoot: "/work/code",
+              deletedAt: null,
+            } as Project,
+          ],
+          [
+            conflictProjectId,
+            {
+              id: conflictProjectId,
+              title: "Conflict",
+              workspaceRoot: "/work/conflict",
+              deletedAt: null,
+            } as Project,
+          ],
+          [
+            brainProjectId,
+            {
+              id: brainProjectId,
+              title: "Bots",
+              workspaceRoot: `${baseDir.baseDir}/bots`,
+              deletedAt: null,
+            } as Project,
+          ],
+          [
+            archivedProjectId,
+            {
+              id: archivedProjectId,
+              title: "Archived",
+              workspaceRoot: "/work/archived",
+              archivedAt: "2026-10-01T00:00:00.000Z",
+              deletedAt: null,
+            } as Project,
+          ],
+        ]);
+
+        const inspect = (options: {
+          readonly kind?: "personal" | "team";
+          readonly asker: BotAsker;
+          readonly enabled?: boolean;
+          readonly subagent?: boolean;
+          readonly allow?: ReadonlyArray<string>;
+          readonly targetProjectId?: ProjectId;
+        }) => {
+          const parentState = () => {
+            const base = parentProjection([]);
+            return {
+              ...base,
+              thread: {
+                ...base.thread,
+                lineage: {
+                  parentThreadId: options.subagent ? ThreadId.make("thread:bot-root") : null,
+                  relationshipToParent: options.subagent ? "subagent" : null,
+                  rootThreadId: parentThreadId,
+                },
+              },
+            } as unknown as OrchestrationV2ThreadProjection;
+          };
+          const deps = Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.succeedContext(configCtx),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadRecords: () => Effect.succeed(parentState()),
+            }),
+            Layer.mock(BotThreads.BotThreads)({
+              forThread: () =>
+                Effect.succeed({
+                  botId: BotId.make("bot-sevro"),
+                  name: "Sevro",
+                  kind: options.kind ?? "personal",
+                  enabled: options.enabled ?? true,
+                  toolPolicy: {
+                    mcpServers: [],
+                    allow: [...(options.allow ?? ["*"])],
+                    deny: [],
+                  },
+                  instructions: "",
+                  rulesRev: 0,
+                  runtimeMode: "approval-required" as const,
+                  gateway: {
+                    name: "trusphere-gateway",
+                    mcpUrl: "https://gateway.example.test/mcp",
+                    tokenUrl: "https://gateway.example.test/token",
+                    clientId: "client-1",
+                    subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
+                    extraParams: [],
+                  },
+                }),
+              askerForMessage: () => Effect.succeed(options.asker),
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([
+                providerSnapshot({
+                  instanceId: claudeInstanceId,
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  model: "claude-sonnet-4-6",
+                }),
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+              ]),
+              refreshWorkspaceSnapshot: () => Effect.succeed([]),
+            }),
+            Layer.succeed(
+              ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+              ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+                list: () => Effect.succeed([claudeInstanceId, codexInstanceId]),
+                get: (instanceId) =>
+                  Effect.succeed({
+                    instanceId,
+                    getCapabilities: () =>
+                      Effect.succeed({
+                        toolPolicy: {
+                          enforcement: instanceId === claudeInstanceId ? "native" : "none",
+                        },
+                      }),
+                  } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+              }),
+            ),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: (id) => Effect.succeed(Option.fromNullishOr(projectMap.get(id))),
+              workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            ServerSettings.layerTest({
+              providerInstances: {
+                [claudeInstanceId]: {
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  enabled: true,
+                },
+                [codexInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+              },
+              projectSettingsOverrides: {
+                [codeProjectId]: {
+                  providerInstances: { [codexInstanceId]: { enabled: false } },
+                },
+                [conflictProjectId]: {
+                  mcpServers: {
+                    "trusphere-gateway": {
+                      enabled: true,
+                      transport: { type: "http", url: "https://other.example.test/mcp" },
+                    },
+                  },
+                },
+              },
+            }),
+          );
+          return Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            return yield* service
+              .capabilities(
+                scope,
+                options.targetProjectId === undefined ? {} : { projectId: options.targetProjectId },
+              )
+              .pipe(Effect.result);
+          }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(deps))));
+        };
+
+        // Owner of a personal bot can run both fenced and unfenced providers, at bot.runtimeMode.
+        const ownerResult = yield* inspect({ asker: BotThreads.T3_OWNER_ASKER });
+        assert.isTrue(Result.isSuccess(ownerResult));
+        if (Result.isSuccess(ownerResult)) {
+          const caps = ownerResult.success;
+          assert.equal(caps.runtimeMode, "approval-required");
+          assert.isTrue(caps.features.appOwnedSubagents);
+          assert.isFalse(caps.features.batchThreadCreation);
+          assert.isFalse(caps.features.scheduledTasks);
+          assert.equal(caps.features.maxBatchThreads, 0);
+          assert.isTrue(
+            caps.providers.find((p) => p.providerInstanceId === claudeInstanceId)?.canRunChildTask,
+          );
+          assert.isTrue(
+            caps.providers.find((p) => p.providerInstanceId === codexInstanceId)?.canRunChildTask,
+          );
+        }
+
+        // Cross-project capabilities reflect destination project's provider disablement and gateway conflicts.
+        const codeCaps = yield* inspect({
+          asker: BotThreads.T3_OWNER_ASKER,
+          targetProjectId: codeProjectId,
+        });
+        assert.isTrue(Result.isSuccess(codeCaps));
+        if (Result.isSuccess(codeCaps)) {
+          assert.isTrue(
+            codeCaps.success.providers.find((p) => p.providerInstanceId === claudeInstanceId)
+              ?.canRunChildTask,
+          );
+          assert.isFalse(
+            codeCaps.success.providers.find((p) => p.providerInstanceId === codexInstanceId)
+              ?.canRunChildTask,
+          );
+        }
+        const conflictCaps = yield* inspect({
+          asker: BotThreads.T3_OWNER_ASKER,
+          targetProjectId: conflictProjectId,
+        });
+        assert.isTrue(Result.isSuccess(conflictCaps));
+        if (Result.isSuccess(conflictCaps)) {
+          assert.isFalse(conflictCaps.success.features.appOwnedSubagents);
+          for (const provider of conflictCaps.success.providers) {
+            assert.isFalse(provider.canRunChildTask);
+            assert.include(provider.constraints.join(" "), "conflicts with the bot gateway");
+          }
+        }
+        const brainCaps = yield* inspect({
+          asker: BotThreads.T3_OWNER_ASKER,
+          targetProjectId: brainProjectId,
+        });
+        assert.isTrue(Result.isFailure(brainCaps));
+        if (Result.isFailure(brainCaps)) {
+          assert.equal(brainCaps.failure.code, "capability_denied");
+        }
+        const archivedCaps = yield* inspect({
+          asker: BotThreads.T3_OWNER_ASKER,
+          targetProjectId: archivedProjectId,
+        });
+        assert.isTrue(Result.isFailure(archivedCaps));
+        if (Result.isFailure(archivedCaps)) {
+          assert.equal(archivedCaps.failure.code, "invalid_request");
+        }
+
+        // Guest, owner-rooted sibling bot, and team bot cannot run with unrestricted shell/file tools,
+        // and with an isolated tool policy can only run natively fenced providers (never cross-project).
+        const safeNonOwnerTools = [
+          "WebSearch",
+          "mcp__t3-code__orchestrator_capabilities",
+          "mcp__t3-code__delegate_task",
+          "mcp__t3-code__task_status",
+          "mcp__t3-code__task_cancel",
+        ];
+        const restrictedCases = [
+          {
+            kind: "personal" as const,
+            asker: { channel: "slack", id: "guest-1", displayName: "Guest" },
+          },
+          {
+            kind: "personal" as const,
+            asker: {
+              channel: BotThreads.BOT_CHANNEL,
+              id: BotThreads.formatBotAskerId("bot-other", 1),
+              displayName: "Sibling",
+              ownerRooted: true as const,
+            },
+          },
+          { kind: "team" as const, asker: BotThreads.T3_OWNER_ASKER },
+        ];
+        for (const restricted of restrictedCases) {
+          const unrestrictedCaps = yield* inspect(restricted);
+          assert.isTrue(Result.isSuccess(unrestrictedCaps));
+          if (Result.isSuccess(unrestrictedCaps)) {
+            assert.isFalse(unrestrictedCaps.success.features.appOwnedSubagents);
+            const claude = unrestrictedCaps.success.providers.find(
+              (p) => p.providerInstanceId === claudeInstanceId,
+            );
+            const codex = unrestrictedCaps.success.providers.find(
+              (p) => p.providerInstanceId === codexInstanceId,
+            );
+            assert.isFalse(claude?.canRunChildTask);
+            assert.include((claude?.constraints ?? []).join(" "), "memory fencing");
+            assert.isFalse(codex?.canRunChildTask);
+            assert.include(codex?.constraints ?? [], BotThreads.UNFENCED_BOT_REFUSAL);
+          }
+          const isolatedCaps = yield* inspect({ ...restricted, allow: safeNonOwnerTools });
+          assert.isTrue(Result.isSuccess(isolatedCaps));
+          if (Result.isSuccess(isolatedCaps)) {
+            const claude = isolatedCaps.success.providers.find(
+              (p) => p.providerInstanceId === claudeInstanceId,
+            );
+            const codex = isolatedCaps.success.providers.find(
+              (p) => p.providerInstanceId === codexInstanceId,
+            );
+            assert.isTrue(isolatedCaps.success.features.appOwnedSubagents);
+            assert.isTrue(claude?.canRunChildTask);
+            assert.isFalse(codex?.canRunChildTask);
+            assert.isFalse(codex?.canRunCrossProviderChildTask);
+            assert.include(codex?.constraints ?? [], BotThreads.UNFENCED_BOT_REFUSAL);
+          }
+          const crossDenied = yield* inspect({
+            ...restricted,
+            allow: safeNonOwnerTools,
+            targetProjectId: codeProjectId,
+          });
+          assert.isTrue(Result.isFailure(crossDenied));
+          if (Result.isFailure(crossDenied)) {
+            assert.equal(crossDenied.failure.code, "capability_denied");
+          }
+        }
+
+        // Disabled bot, helper subagent, and policy-denied delegate_task report no runnable child tasks.
+        for (const blocked of [
+          { asker: BotThreads.T3_OWNER_ASKER, enabled: false },
+          { asker: BotThreads.T3_OWNER_ASKER, subagent: true },
+          { asker: BotThreads.T3_OWNER_ASKER, allow: ["mcp__t3-code__orchestrator_capabilities"] },
+        ]) {
+          const blockedCaps = yield* inspect(blocked);
+          assert.isTrue(Result.isSuccess(blockedCaps));
+          if (Result.isSuccess(blockedCaps)) {
+            assert.isFalse(blockedCaps.success.features.appOwnedSubagents);
+            for (const provider of blockedCaps.success.providers) {
+              assert.isFalse(provider.canRunChildTask);
+              assert.isFalse(provider.canRunCrossProviderChildTask);
+              assert.isNotEmpty(provider.constraints);
+            }
+          }
+        }
+      }),
+    ),
+  );
+
+  it.effect(
+    "bot helpers reject private brain cwds (implicit, same-project, symlinks, custom brainPath), isolate non-owners, keep safe projects available, and preserve non-bot sessions",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+          const configLayer = ServerConfig.layerTest(process.cwd(), {
+            prefix: "t3-bot-brain-isolation-",
+          }).pipe(Layer.provide(NodeServices.layer));
+          const configCtx = yield* Layer.build(configLayer);
+          const baseDir = (
+            configCtx.mapUnsafe.get(ServerConfig.ServerConfig.key) as {
+              readonly baseDir: string;
+            }
+          ).baseDir;
+          const externalRoot = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-bot-brain-external-",
+          });
+
+          // Real filesystem fixtures: default bots root, descendant, custom brainPath, symlinks, and ordinary project.
+          const botsRoot = `${baseDir}/bots`;
+          const botBrainDir = `${botsRoot}/sevro-1234`;
+          const botBrainNotes = `${botBrainDir}/notes`;
+          const customBrainDir = `${externalRoot}/custom-brain/sevro`;
+          const customBrainSub = `${customBrainDir}/journal`;
+          const safeRepoDir = `${externalRoot}/safe-repo`;
+          const linkToBotsRoot = `${externalRoot}/link-bots`;
+          const linkToBotBrain = `${externalRoot}/link-sevro`;
+          const linkToCustomBrain = `${externalRoot}/link-custom`;
+          const danglingBrainLink = `${externalRoot}/dangling-brain`;
+          const builtinBotsDir = `${externalRoot}/.trucode/bots/other-bot`;
+          const linkToBuiltinBrain = `${externalRoot}/link-builtin-brain`;
+
+          yield* fs.makeDirectory(botBrainNotes, { recursive: true });
+          yield* fs.makeDirectory(customBrainSub, { recursive: true });
+          yield* fs.makeDirectory(safeRepoDir, { recursive: true });
+          yield* fs.makeDirectory(builtinBotsDir, { recursive: true });
+          yield* fs.symlink(botsRoot, linkToBotsRoot);
+          yield* fs.symlink(botBrainDir, linkToBotBrain);
+          yield* fs.symlink(customBrainDir, linkToCustomBrain);
+          yield* fs.symlink(`${botBrainDir}/future-subdir`, danglingBrainLink);
+          yield* fs.symlink(builtinBotsDir, linkToBuiltinBrain);
+
+          const botsProjectId = ProjectId.make("project:bots");
+          const safeProjectId = ProjectId.make("project:safe-repo");
+          const otherSafeProjectId = ProjectId.make("project:other-safe");
+          const missingProjectId = ProjectId.make("project:missing");
+          const customBrainProjectId = ProjectId.make("project:custom-brain");
+          const customBrainSubProjectId = ProjectId.make("project:custom-brain-sub");
+          const linkBotsProjectId = ProjectId.make("project:link-bots");
+          const linkBrainSubProjectId = ProjectId.make("project:link-brain-future");
+          const linkCustomProjectId = ProjectId.make("project:link-custom");
+          const danglingLinkProjectId = ProjectId.make("project:dangling-brain");
+          const linkBuiltinProjectId = ProjectId.make("project:link-builtin-brain");
+
+          const projectMap = new Map<ProjectId, Project>([
+            [
+              botsProjectId,
+              {
+                id: botsProjectId,
+                title: "Bots",
+                workspaceRoot: botsRoot,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              safeProjectId,
+              {
+                id: safeProjectId,
+                title: "Safe Repo",
+                workspaceRoot: safeRepoDir,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              otherSafeProjectId,
+              {
+                id: otherSafeProjectId,
+                title: "Other Safe",
+                workspaceRoot: `${externalRoot}/other-safe`,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              customBrainProjectId,
+              {
+                id: customBrainProjectId,
+                title: "Custom Brain",
+                workspaceRoot: customBrainDir,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              customBrainSubProjectId,
+              {
+                id: customBrainSubProjectId,
+                title: "Custom Brain Sub",
+                workspaceRoot: customBrainSub,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              linkBotsProjectId,
+              {
+                id: linkBotsProjectId,
+                title: "Symlink Bots",
+                workspaceRoot: linkToBotsRoot,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              linkBrainSubProjectId,
+              {
+                id: linkBrainSubProjectId,
+                title: "Symlink Brain Nonexistent Descendant",
+                workspaceRoot: `${linkToBotBrain}/not-yet-created`,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              linkCustomProjectId,
+              {
+                id: linkCustomProjectId,
+                title: "Symlink Custom Brain",
+                workspaceRoot: linkToCustomBrain,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              danglingLinkProjectId,
+              {
+                id: danglingLinkProjectId,
+                title: "Dangling Brain Symlink",
+                workspaceRoot: danglingBrainLink,
+                deletedAt: null,
+              } as Project,
+            ],
+            [
+              linkBuiltinProjectId,
+              {
+                id: linkBuiltinProjectId,
+                title: "Symlink Builtin Brain",
+                workspaceRoot: linkToBuiltinBrain,
+                deletedAt: null,
+              } as Project,
+            ],
+          ]);
+
+          const safeNonOwnerAllow = [
+            "WebSearch",
+            "WebFetch",
+            "mcp__t3-code__orchestrator_capabilities",
+            "mcp__t3-code__delegate_task",
+            "mcp__t3-code__task_status",
+            "mcp__t3-code__task_cancel",
+          ];
+
+          const harness = (options: {
+            readonly isBot?: boolean;
+            readonly kind?: "personal" | "team";
+            readonly asker?: BotAsker;
+            readonly allow?: ReadonlyArray<string>;
+            readonly deny?: ReadonlyArray<string>;
+            readonly brainPath?: string;
+            readonly parentProjectId: ProjectId;
+            readonly parentWorktreePath?: string | null;
+            readonly provideOnly?: boolean;
+          }) =>
+            Effect.gen(function* () {
+              const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+              const task = {
+                id: taskId,
+                threadId: parentThreadId,
+                runId: parentRunId,
+                parentNodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: claudeInstanceId,
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: null,
+                prompt: "Run helper.",
+                title: null,
+                model: "claude-sonnet-4-6",
+                status: "running",
+                result: null,
+                startedAt: null,
+                completedAt: null,
+              };
+              let delegated = false;
+              const makeParent = () => {
+                const base = parentProjection(delegated ? [task] : [], {
+                  instanceId: claudeInstanceId,
+                  model: "claude-sonnet-4-6",
+                });
+                return {
+                  ...base,
+                  thread: {
+                    ...base.thread,
+                    projectId: options.parentProjectId,
+                    worktreePath: options.parentWorktreePath ?? null,
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: parentThreadId,
+                    },
+                  },
+                  runs: base.runs.map((run) => ({
+                    ...run,
+                    providerInstanceId: claudeInstanceId,
+                  })),
+                } as unknown as OrchestrationV2ThreadProjection;
+              };
+              const callerScope: McpInvocationScope = {
+                ...scope,
+                thread: {
+                  ...scope.thread!,
+                  providerInstanceId: claudeInstanceId,
+                },
+              };
+              const deps = Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SqlitePersistence.layerMemory,
+                Layer.succeedContext(configCtx),
+                Layer.mock(ThreadManagementService.ThreadManagementService)({
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(threadId === parentThreadId ? makeParent() : childProjection),
+                  isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.andThen(Effect.sync(() => void (delegated = true))),
+                      Effect.as({
+                        sequence: 1,
+                        storedEvents: [
+                          {
+                            sequence: 1,
+                            commandId: null,
+                            event: { type: "subagent.updated", payload: task },
+                          },
+                        ],
+                      } as never),
+                    ),
+                }),
+                Layer.mock(BotThreads.BotThreads)({
+                  forThread: (threadId) =>
+                    Effect.succeed(
+                      options.isBot !== false && threadId === parentThreadId
+                        ? {
+                            botId: BotId.make("bot-sevro"),
+                            name: "Sevro",
+                            kind: options.kind ?? "personal",
+                            enabled: true,
+                            toolPolicy: {
+                              mcpServers: [],
+                              allow: [...(options.allow ?? ["*"])],
+                              deny: [...(options.deny ?? [])],
+                            },
+                            instructions: "",
+                            rulesRev: 0,
+                            runtimeMode: "approval-required" as const,
+                            ...(options.brainPath === undefined
+                              ? {}
+                              : { brainPath: options.brainPath }),
+                          }
+                        : undefined,
+                    ),
+                  askerForMessage: () => Effect.succeed(options.asker ?? BotThreads.T3_OWNER_ASKER),
+                }),
+                Layer.mock(ProviderRegistry.ProviderRegistry)({
+                  getProviders: Effect.succeed([
+                    providerSnapshot({
+                      instanceId: claudeInstanceId,
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      model: "claude-sonnet-4-6",
+                    }),
+                    providerSnapshot({
+                      instanceId: codexInstanceId,
+                      driver: ProviderDriverKind.make("codex"),
+                      model: "gpt-5.4",
+                    }),
+                  ]),
+                  refreshWorkspaceSnapshot: () => Effect.succeed([]),
+                }),
+                Layer.succeed(
+                  ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+                  ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+                    list: () => Effect.succeed([claudeInstanceId, codexInstanceId]),
+                    get: (instanceId) =>
+                      Effect.succeed({
+                        instanceId,
+                        getCapabilities: () =>
+                          Effect.succeed({
+                            toolPolicy: {
+                              enforcement: instanceId === claudeInstanceId ? "native" : "none",
+                            },
+                          }),
+                      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+                  }),
+                ),
+                Layer.mock(ProjectService.ProjectService)({
+                  getById: (id) => Effect.succeed(Option.fromNullishOr(projectMap.get(id))),
+                  workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+                }),
+                Layer.mock(SecretRequests.SecretRequests)({}),
+                Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ServerSettings.layerTest(),
+              );
+              const serviceLayer = options.provideOnly
+                ? layerOrchestratorService.pipe(Layer.provide(deps))
+                : layerOrchestratorService.pipe(Layer.provideMerge(deps));
+              return {
+                dispatched,
+                delegate: (target?: {
+                  readonly projectId?: ProjectId;
+                  readonly providerInstanceId?: ProviderInstanceId;
+                  readonly model?: string;
+                }) =>
+                  Effect.gen(function* () {
+                    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+                    return yield* service
+                      .delegateTask(callerScope, {
+                        task: "Run helper.",
+                        mode: "async",
+                        clientRequestId: "bot-brain-isolation-1",
+                        ...(target === undefined ? {} : { target }),
+                      })
+                      .pipe(Effect.result);
+                  }).pipe(Effect.provide(serviceLayer)),
+                capabilities: (targetProjectId?: ProjectId) =>
+                  Effect.gen(function* () {
+                    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+                    return yield* service
+                      .capabilities(
+                        callerScope,
+                        targetProjectId === undefined ? {} : { projectId: targetProjectId },
+                      )
+                      .pipe(Effect.result);
+                  }).pipe(Effect.provide(serviceLayer)),
+              };
+            });
+
+          // 1. Implicit and same-project starts inside brain root, brain descendant, custom brainPath,
+          //    or symlinked worktree are rejected even when Layer.provide (not provideMerge) is used.
+          for (const brainParent of [
+            { parentProjectId: botsProjectId, parentWorktreePath: null, brainPath: botBrainDir },
+            {
+              parentProjectId: botsProjectId,
+              parentWorktreePath: botBrainDir,
+              brainPath: botBrainDir,
+            },
+            {
+              parentProjectId: safeProjectId,
+              parentWorktreePath: botBrainNotes,
+              brainPath: botBrainDir,
+            },
+            {
+              parentProjectId: safeProjectId,
+              parentWorktreePath: customBrainSub,
+              brainPath: customBrainDir,
+            },
+            {
+              parentProjectId: safeProjectId,
+              parentWorktreePath: linkToBotBrain,
+              brainPath: botBrainDir,
+            },
+            {
+              parentProjectId: safeProjectId,
+              parentWorktreePath: `${linkToBotBrain}/not-yet-created`,
+              brainPath: botBrainDir,
+            },
+            {
+              parentProjectId: safeProjectId,
+              parentWorktreePath: danglingBrainLink,
+              brainPath: botBrainDir,
+            },
+            {
+              parentProjectId: safeProjectId,
+              parentWorktreePath: linkToCustomBrain,
+              brainPath: customBrainDir,
+            },
+          ]) {
+            const h = yield* harness({ ...brainParent, provideOnly: true });
+            const implicitDelegate = yield* h.delegate();
+            assert.isTrue(Result.isFailure(implicitDelegate));
+            if (Result.isFailure(implicitDelegate)) {
+              assert.equal(implicitDelegate.failure.code, "capability_denied");
+              assert.include(implicitDelegate.failure.message, "t3_project_list");
+              assert.include(implicitDelegate.failure.message, "target.projectId");
+            }
+            const sameProjectDelegate = yield* h.delegate({
+              projectId: brainParent.parentProjectId,
+            });
+            assert.isTrue(Result.isFailure(sameProjectDelegate));
+            if (Result.isFailure(sameProjectDelegate)) {
+              assert.equal(sameProjectDelegate.failure.code, "capability_denied");
+              assert.include(sameProjectDelegate.failure.message, "target.projectId");
+            }
+            const implicitCaps = yield* h.capabilities();
+            assert.isTrue(Result.isSuccess(implicitCaps));
+            if (Result.isSuccess(implicitCaps)) {
+              assert.isFalse(implicitCaps.success.features.appOwnedSubagents);
+              for (const provider of implicitCaps.success.providers) {
+                assert.isFalse(provider.canRunChildTask);
+                assert.include(provider.constraints.join(" "), "t3_project_list");
+                assert.include(provider.constraints.join(" "), "projectId");
+              }
+            }
+            const sameProjectCaps = yield* h.capabilities(brainParent.parentProjectId);
+            assert.isTrue(Result.isFailure(sameProjectCaps));
+            if (Result.isFailure(sameProjectCaps)) {
+              assert.equal(sameProjectCaps.failure.code, "capability_denied");
+            }
+            assert.lengthOf(yield* Ref.get(h.dispatched), 0);
+          }
+
+          // 2. Owner with brain default (or missing default project) still gets safe ordinary projects,
+          //    while explicit brain/custom-brain/symlink destinations are refused.
+          const brainOwner = yield* harness({
+            parentProjectId: botsProjectId,
+            parentWorktreePath: botBrainDir,
+            brainPath: customBrainDir,
+            provideOnly: true,
+          });
+          for (const blockedTarget of [
+            customBrainProjectId,
+            customBrainSubProjectId,
+            linkBotsProjectId,
+            linkBrainSubProjectId,
+            linkCustomProjectId,
+            danglingLinkProjectId,
+            linkBuiltinProjectId,
+          ]) {
+            const deniedDelegate = yield* brainOwner.delegate({ projectId: blockedTarget });
+            assert.isTrue(Result.isFailure(deniedDelegate));
+            if (Result.isFailure(deniedDelegate)) {
+              assert.equal(deniedDelegate.failure.code, "capability_denied");
+              assert.include(deniedDelegate.failure.message, "target.projectId");
+            }
+            const deniedCaps = yield* brainOwner.capabilities(blockedTarget);
+            assert.isTrue(Result.isFailure(deniedCaps));
+            if (Result.isFailure(deniedCaps)) {
+              assert.equal(deniedCaps.failure.code, "capability_denied");
+            }
+          }
+          const safeCaps = yield* brainOwner.capabilities(safeProjectId);
+          assert.isTrue(Result.isSuccess(safeCaps));
+          if (Result.isSuccess(safeCaps)) {
+            assert.isTrue(safeCaps.success.features.appOwnedSubagents);
+            assert.isTrue(
+              safeCaps.success.providers.find((p) => p.providerInstanceId === claudeInstanceId)
+                ?.canRunChildTask,
+            );
+          }
+          const safeDelegate = yield* brainOwner.delegate({ projectId: safeProjectId });
+          assert.isTrue(Result.isSuccess(safeDelegate));
+          const safeCommands = yield* Ref.get(brainOwner.dispatched);
+          assert.lengthOf(safeCommands, 1);
+          assert.deepInclude(safeCommands[0], {
+            type: "delegated_task.project.request",
+            projectId: safeProjectId,
+          });
+
+          const missingDefaultOwner = yield* harness({
+            parentProjectId: missingProjectId,
+            parentWorktreePath: null,
+          });
+          const missingDefaultCaps = yield* missingDefaultOwner.capabilities();
+          assert.isTrue(Result.isSuccess(missingDefaultCaps));
+          if (Result.isSuccess(missingDefaultCaps)) {
+            assert.isFalse(missingDefaultCaps.success.features.appOwnedSubagents);
+            for (const provider of missingDefaultCaps.success.providers) {
+              assert.isFalse(provider.canRunChildTask);
+              assert.include(provider.constraints.join(" "), "t3_project_list");
+              assert.include(provider.constraints.join(" "), "projectId");
+            }
+          }
+          const missingDefaultDelegate = yield* missingDefaultOwner.delegate();
+          assert.isTrue(Result.isFailure(missingDefaultDelegate));
+          if (Result.isFailure(missingDefaultDelegate)) {
+            assert.equal(missingDefaultDelegate.failure.code, "capability_denied");
+            assert.include(missingDefaultDelegate.failure.message, "t3_project_list");
+            assert.include(missingDefaultDelegate.failure.message, "target.projectId");
+          }
+          const missingDefaultSafeTarget = yield* missingDefaultOwner.delegate({
+            projectId: otherSafeProjectId,
+          });
+          assert.isTrue(Result.isSuccess(missingDefaultSafeTarget));
+
+          // 3. Non-owner requests in a safe ordinary project are refused whenever shell/file tools
+          //    (or wildcard allow globs) are allowed, and succeed only with isolated tools + native fence.
+          const guestAsker: BotAsker = { channel: "slack", id: "guest-1", displayName: "Guest" };
+          for (const unsafePolicy of [
+            { allow: ["*"], deny: [] },
+            {
+              allow: ["*"],
+              deny: ["Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep"],
+            },
+            { allow: ["Bash", "mcp__t3-code__delegate_task"], deny: [] },
+            { allow: ["PowerShell", "mcp__t3-code__delegate_task"], deny: [] },
+            { allow: ["Read", "mcp__t3-code__delegate_task"], deny: [] },
+            { allow: ["Write", "Edit", "mcp__t3-code__delegate_task"], deny: [] },
+            { allow: ["Glob", "Grep", "mcp__t3-code__delegate_task"], deny: [] },
+          ]) {
+            const unsafeGuest = yield* harness({
+              parentProjectId: safeProjectId,
+              asker: guestAsker,
+              allow: unsafePolicy.allow,
+              deny: unsafePolicy.deny,
+            });
+            const deniedImplicit = yield* unsafeGuest.delegate();
+            assert.isTrue(Result.isFailure(deniedImplicit));
+            if (Result.isFailure(deniedImplicit)) {
+              assert.equal(deniedImplicit.failure.code, "capability_denied");
+              assert.include(deniedImplicit.failure.message, "memory fencing");
+            }
+            const deniedSame = yield* unsafeGuest.delegate({ projectId: safeProjectId });
+            assert.isTrue(Result.isFailure(deniedSame));
+            if (Result.isFailure(deniedSame)) {
+              assert.equal(deniedSame.failure.code, "capability_denied");
+            }
+            const deniedCaps = yield* unsafeGuest.capabilities();
+            assert.isTrue(Result.isSuccess(deniedCaps));
+            if (Result.isSuccess(deniedCaps)) {
+              assert.isFalse(deniedCaps.success.features.appOwnedSubagents);
+              assert.isFalse(
+                deniedCaps.success.providers.find((p) => p.providerInstanceId === claudeInstanceId)
+                  ?.canRunChildTask,
+              );
+            }
+            assert.lengthOf(yield* Ref.get(unsafeGuest.dispatched), 0);
+          }
+
+          // Non-owner with isolated tools in a safe ordinary project succeeds on native Claude,
+          // fails on unfenced Codex, and fails if the workspace is a private brain.
+          const isolatedGuest = yield* harness({
+            parentProjectId: safeProjectId,
+            asker: guestAsker,
+            allow: safeNonOwnerAllow,
+          });
+          const isolatedCaps = yield* isolatedGuest.capabilities();
+          assert.isTrue(Result.isSuccess(isolatedCaps));
+          if (Result.isSuccess(isolatedCaps)) {
+            assert.isTrue(isolatedCaps.success.features.appOwnedSubagents);
+            assert.isTrue(
+              isolatedCaps.success.providers.find((p) => p.providerInstanceId === claudeInstanceId)
+                ?.canRunChildTask,
+            );
+            assert.isFalse(
+              isolatedCaps.success.providers.find((p) => p.providerInstanceId === codexInstanceId)
+                ?.canRunChildTask,
+            );
+          }
+          const isolatedUnfenced = yield* isolatedGuest.delegate({
+            providerInstanceId: codexInstanceId,
+            model: "gpt-5.4",
+          });
+          assert.isTrue(Result.isFailure(isolatedUnfenced));
+          if (Result.isFailure(isolatedUnfenced)) {
+            assert.equal(isolatedUnfenced.failure.code, "capability_denied");
+          }
+          const isolatedFenced = yield* isolatedGuest.delegate();
+          assert.isTrue(Result.isSuccess(isolatedFenced));
+          assert.lengthOf(yield* Ref.get(isolatedGuest.dispatched), 1);
+
+          const isolatedGuestInBrain = yield* harness({
+            parentProjectId: botsProjectId,
+            parentWorktreePath: botBrainDir,
+            brainPath: botBrainDir,
+            asker: guestAsker,
+            allow: safeNonOwnerAllow,
+          });
+          const guestBrainDenied = yield* isolatedGuestInBrain.delegate();
+          assert.isTrue(Result.isFailure(guestBrainDenied));
+          if (Result.isFailure(guestBrainDenied)) {
+            assert.equal(guestBrainDenied.failure.code, "capability_denied");
+            assert.notInclude(guestBrainDenied.failure.message, "t3_project_list");
+          }
+
+          // Team bot and owner-rooted sibling bot are also refused with unrestricted tools,
+          // and allowed only with isolated tools + native enforcement in a safe ordinary project.
+          const ownerRootedSibling: BotAsker = {
+            channel: BotThreads.BOT_CHANNEL,
+            id: BotThreads.formatBotAskerId("bot-other", 1),
+            displayName: "Sibling",
+            ownerRooted: true,
+          };
+          for (const nonOwnerCase of [
+            { kind: "team" as const, asker: BotThreads.T3_OWNER_ASKER },
+            { kind: "personal" as const, asker: ownerRootedSibling },
+          ]) {
+            const unsafeNonOwner = yield* harness({
+              parentProjectId: safeProjectId,
+              kind: nonOwnerCase.kind,
+              asker: nonOwnerCase.asker,
+              allow: ["Read", "Write", "mcp__t3-code__delegate_task"],
+            });
+            const deniedNonOwner = yield* unsafeNonOwner.delegate();
+            assert.isTrue(Result.isFailure(deniedNonOwner));
+            if (Result.isFailure(deniedNonOwner)) {
+              assert.equal(deniedNonOwner.failure.code, "capability_denied");
+              assert.include(deniedNonOwner.failure.message, "memory fencing");
+            }
+            const safeNonOwner = yield* harness({
+              parentProjectId: safeProjectId,
+              kind: nonOwnerCase.kind,
+              asker: nonOwnerCase.asker,
+              allow: safeNonOwnerAllow,
+            });
+            const allowedNonOwner = yield* safeNonOwner.delegate();
+            assert.isTrue(Result.isSuccess(allowedNonOwner));
+          }
+
+          // 4. Ordinary non-bot sessions are preserved without bot restrictions.
+          const nonBotSession = yield* harness({
+            isBot: false,
+            parentProjectId: botsProjectId,
+            parentWorktreePath: botBrainDir,
+          });
+          const nonBotCaps = yield* nonBotSession.capabilities();
+          assert.isTrue(Result.isSuccess(nonBotCaps));
+          if (Result.isSuccess(nonBotCaps)) {
+            assert.isTrue(nonBotCaps.success.features.appOwnedSubagents);
+            assert.isTrue(
+              nonBotCaps.success.providers.find((p) => p.providerInstanceId === claudeInstanceId)
+                ?.canRunChildTask,
+            );
+          }
+          const nonBotDelegate = yield* nonBotSession.delegate();
+          assert.isTrue(Result.isSuccess(nonBotDelegate));
+          assert.lengthOf(yield* Ref.get(nonBotSession.dispatched), 1);
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
@@ -4773,5 +6123,102 @@ describe("OrchestratorMcpService thread stop", () => {
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+
+  it.effect(
+    "delegated_task.project.request preserves the original bot as parent, clears brain checkout metadata, and refuses subagent helpers",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("mcp-bot-project-parent");
+        const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));
+        const layerDatabase = SqlitePersistence.layerMemory;
+        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+          { name: "mcp-bot-project-parent" },
+          layerAdapters,
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        );
+        const botsProjectId = ProjectId.make("project:bots");
+        const destinationProjectId = ProjectId.make("project:destination");
+        const botThreadId = ThreadId.make("thread:bot-original");
+        const helperCommandId = CommandId.make("command:bot-project-helper");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:bot-parent"),
+            threadId: botThreadId,
+            projectId: botsProjectId,
+            title: "Sevro",
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: "main",
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:bot-parent"),
+            threadId: botThreadId,
+            messageId: MessageId.make("msg:bot-parent"),
+            text: "Fix the destination project.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentProjection = yield* orchestrator.getThreadProjection(botThreadId);
+          const parentRun = parentProjection.runs[0]!;
+          assert.isNotNull(parentRun.rootNodeId);
+          yield* orchestrator.dispatch({
+            type: "delegated_task.project.request",
+            projectId: destinationProjectId,
+            commandId: helperCommandId,
+            parentThreadId: botThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            task: "Inspect tests in destination project.",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          const childId = IdAllocator.derive.delegatedTaskThread({ commandId: helperCommandId });
+          const child = yield* orchestrator.getThreadProjection(childId);
+          assert.equal(child.thread.projectId, destinationProjectId);
+          assert.equal(child.thread.lineage.parentThreadId, botThreadId);
+          assert.equal(child.thread.lineage.rootThreadId, botThreadId);
+          assert.equal(child.thread.lineage.relationshipToParent, "subagent");
+          assert.isNull(child.thread.worktreePath);
+          assert.isNull(child.thread.branch);
+          assert.isNull(child.thread.branchPullRequest ?? null);
+          assert.deepEqual(child.thread.issues ?? [], []);
+          assert.isNull(child.thread.group ?? null);
+
+          const childRun = child.runs[0]!;
+          assert.isNotNull(childRun.rootNodeId);
+          const nestedError = yield* Effect.flip(
+            orchestrator.dispatch({
+              type: "delegated_task.project.request",
+              projectId: ProjectId.make("project:third"),
+              commandId: CommandId.make("command:nested-project-helper"),
+              parentThreadId: childId,
+              parentRunId: childRun.id,
+              parentNodeId: childRun.rootNodeId!,
+              modelSelection,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              task: "Attempt nested cross-project delegation.",
+              completionWake: "always",
+              createdBy: "agent",
+              creationSource: "mcp",
+            }),
+          );
+          assert.equal(nestedError._tag, "OrchestratorDispatchError");
+        }).pipe(Effect.provide(layerOrchestrator));
+      }),
   );
 });

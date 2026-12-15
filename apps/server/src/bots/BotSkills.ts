@@ -34,7 +34,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as BotThreads from "./BotThreads.ts";
 import { BOT_SKILLS_PLUGIN } from "./toolPolicy.ts";
 
 /** A bot turn's skills: the accepted versions it loads and the plugin folder T3 wrote for them. */
@@ -113,7 +112,6 @@ const skillMarkdown = (name: string, description: string, body: string) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const botThreads = yield* BotThreads.BotThreads;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -292,14 +290,32 @@ const make = Effect.gen(function* () {
 
   const propose: BotSkills["Service"]["propose"] = Effect.fn("BotSkills.propose")(
     function* (threadId, input) {
-      const policy = yield* botThreads
-        .forThread(threadId)
-        .pipe(Effect.mapError(failed("Could not read the bot thread.")));
-      if (policy === undefined) {
+      const rows = yield* sql<{
+        readonly bot_id: string;
+        readonly channel: string;
+        readonly relationship_to_parent: string | null;
+      }>`
+        SELECT
+          c.bot_id,
+          c.channel,
+          CASE WHEN json_valid(t.payload_json)
+            THEN json_extract(t.payload_json, '$.lineage.relationshipToParent')
+          END AS relationship_to_parent
+        FROM bot_conversation c
+        LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
+        WHERE c.thread_id = ${threadId}
+      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed("Could not read the bot thread.")));
+      const row = rows[0];
+      if (
+        row === undefined ||
+        row.channel === "delegate" ||
+        row.relationship_to_parent === "subagent"
+      ) {
         return yield* fail("invalid", "Only a bot's own turn can propose a skill.");
       }
-      yield* requireBot(policy.botId);
-      const version = yield* addVersion(policy.botId, input, "bot");
+      const botId = BotId.make(row.bot_id);
+      yield* requireBot(botId);
+      const version = yield* addVersion(botId, input, "bot");
       return { name: input.name, version };
     },
   );

@@ -14,6 +14,7 @@ import {
   BotError,
   BotId,
   DEFAULT_SERVER_SETTINGS,
+  MessageId,
   TeamRelayError,
   ThreadId,
   teamRelayConversationKey,
@@ -25,6 +26,7 @@ import {
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type { BotWakeInput } from "../bots/BotService.ts";
+import { resolveBotTurnIdentity } from "../orchestration-v2/BotTurnIdentity.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -74,6 +76,7 @@ interface Person {
   readonly name: string;
   confidential: boolean;
   email?: string;
+  orgRole?: string;
 }
 
 interface Channel {
@@ -141,6 +144,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const shares = new Map<string, Map<string, Level>>();
   /** The thread argument of each `teamrelay.sharetargets` call ([] for a new thread). */
   const shareTargetCalls: Array<ReadonlyArray<unknown>> = [];
+  /** Signaled on every `teamrelay.whoami` attempt (`personId` or `"unsigned"`). */
+  const whoamiAttempts = yield* Queue.unbounded<string>();
   const events: Array<NostrEvent> = [];
   /** Ephemeral events relayed, never stored, and kinds refused as unknown. */
   const relayed: Array<NostrEvent> = [];
@@ -545,13 +550,18 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
               personId: person.id,
               displayName: person.name,
               email: person.email,
+              ...(person.orgRole === undefined ? {} : { orgRole: person.orgRole }),
               pubkeys: keysOf(person.id),
             },
           });
         }
-        if (!caller) return reply({ error: "unknown key" }, 403);
+        if (!caller) {
+          if (method === "teamrelay.whoami") yield* Queue.offer(whoamiAttempts, "unsigned");
+          return reply({ error: "unknown key" }, 403);
+        }
         switch (method) {
           case "teamrelay.whoami":
+            yield* Queue.offer(whoamiAttempts, caller.id);
             return reply({
               result: {
                 personId: caller.id,
@@ -673,6 +683,16 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
               result: {
                 people: [
                   { id: "p-bob", email: "bob@x.test", displayName: "Bob", orgRole: "member" },
+                  ...([...people.values()].some((person) => person.id === "p-ext-guest")
+                    ? [
+                        {
+                          id: "p-ext-guest",
+                          email: "guest@x.test",
+                          displayName: "Taylor Guest",
+                          orgRole: "single_channel_guest",
+                        },
+                      ]
+                    : []),
                 ],
                 groups: [{ id: "g-1", name: "Design" }],
                 channels: [{ id: "c-1", groupId: "launch", name: "", kind: "public" }],
@@ -741,6 +761,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     http,
     next,
     shareTargetCalls,
+    whoamiAttempts,
     bots,
     addMember,
     approveBot,
@@ -2253,7 +2274,8 @@ describe("TeamRelayBots", () => {
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
         expect(answer.tags).toContainEqual(["also", "channel"]);
 
-        // A relay that includes the email on resolvekey needs no directory lookup.
+        // A relay that includes email and role needs no directory lookup.
+        fake.people.get(BOB)!.orgRole = "member";
         fake.people.get(BOB)!.email = "current@x.test";
         // A broadcast in a known thread must not trigger the implicit follow-up wake.
         yield* post(fake, BOB_KEY, "launch", "@here", [
@@ -2426,5 +2448,161 @@ describe("TeamRelayBots", () => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "propagates trustworthy guest status from team-relay wakes and avoids assuming membership when omitted",
+    () =>
+      withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+        Effect.gen(function* () {
+          yield* save(bots, waker, bot("team"));
+          const helper = botKeyOf(fake, "team");
+          fake.approveBot(helper);
+          const { gateway: _manual, ...noGatewayTeamBot } = bot("team");
+          yield* save(bots, waker, noGatewayTeamBot);
+
+          const guestKey = new Uint8Array(32).fill(11);
+          const guestPubkey = publicKeyOf(guestKey);
+          const unknownKey = new Uint8Array(32).fill(12);
+          const unknownPubkey = publicKeyOf(unknownKey);
+
+          fake.people.get(BOB)!.orgRole = "member";
+          fake.people.set(guestPubkey, {
+            id: "p-ext-guest",
+            name: "Taylor Guest",
+            confidential: false,
+            email: "guest@x.test",
+          });
+          fake.people.set(unknownPubkey, {
+            id: "p-unknown-role",
+            name: "Jordan Unspecified",
+            confidential: false,
+          });
+
+          const bob = yield* bobConnection(fake);
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.groupCreate,
+              created_at: NOW,
+              tags: [["h", "team-room"]],
+              content: "",
+            }),
+          );
+          yield* fake.addMember("team-room", helper);
+          yield* fake.addMember("team-room", "p-ext-guest");
+          yield* fake.addMember("team-room", "p-unknown-role");
+
+          // 1. Relay-reported guest on TEAM_RELAY_BOT_CHANNEL resolves to guest identity.
+          yield* post(fake, guestKey, "team-room", "@Helper help", [["p", helper]]);
+          const guestWake = yield* Queue.take(waker.wakes);
+          expect(guestWake.asker).toEqual({
+            channel: "team-relay",
+            id: "p-ext-guest",
+            guest: true,
+            displayName: "Taylor Guest",
+          });
+          const guestIdentity = yield* resolveBotTurnIdentity({
+            botKind: "team",
+            asker: guestWake.asker,
+            isHelper: false,
+            messageId: MessageId.make("msg-guest"),
+            relay: Option.none(),
+          });
+          expect(guestIdentity.role).toBe("guest");
+          expect(guestIdentity.trusphereGuest).toBe(true);
+          expect(guestIdentity.ownerGatewayEligible).toBe(false);
+          expect(guestIdentity.instruction).toContain(
+            'guest requester, display name "Taylor Guest"',
+          );
+          expect(guestIdentity.instruction).toContain(
+            "do not assume internal team membership or permissions",
+          );
+
+          // 2. Relay-reported org member on TEAM_RELAY_BOT_CHANNEL resolves as verified team member.
+          yield* post(fake, BOB_KEY, "team-room", "@Helper status", [["p", helper]]);
+          const memberWake = yield* Queue.take(waker.wakes);
+          expect(memberWake.asker).toEqual({
+            channel: "team-relay",
+            id: "p-bob",
+            guest: false,
+            displayName: "Bob",
+          });
+          const memberIdentity = yield* resolveBotTurnIdentity({
+            botKind: "team",
+            asker: memberWake.asker,
+            isHelper: false,
+            messageId: MessageId.make("msg-member"),
+            relay: Option.none(),
+          });
+          expect(memberIdentity.role).toBe("team");
+          expect(memberIdentity.trusphereGuest).toBe(false);
+          expect(memberIdentity.instruction).toContain(
+            'team channel requester, display name "Bob"',
+          );
+          expect(memberIdentity.instruction).not.toContain("could not verify whether");
+
+          // 3. When orgRole is omitted by the relay, guest is undefined and identity avoids assuming membership.
+          yield* post(fake, unknownKey, "team-room", "@Helper question", [["p", helper]]);
+          const unknownWake = yield* Queue.take(waker.wakes);
+          expect(unknownWake.asker).toEqual({
+            channel: "team-relay",
+            id: "p-unknown-role",
+            displayName: "Jordan Unspecified",
+          });
+          const unknownIdentity = yield* resolveBotTurnIdentity({
+            botKind: "team",
+            asker: unknownWake.asker,
+            isHelper: false,
+            messageId: MessageId.make("msg-unknown"),
+            relay: Option.none(),
+          });
+          expect(unknownIdentity.role).toBe("team");
+          expect(unknownIdentity.trusphereGuest).toBeUndefined();
+          expect(unknownIdentity.instruction).toContain(
+            "do not assume internal team membership or permissions",
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "stops waking a personal bot over DM immediately after host sign-out or account change",
+    () =>
+      withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+        Effect.gen(function* () {
+          yield* save(bots, waker, bot("personal"));
+          const pal = botKeyOf(fake, "personal");
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const { groupId } = yield* chat.act({ _tag: "startDm", people: [pal] });
+          yield* chat.act({ _tag: "post", groupId: groupId!, content: "before sign-out" });
+          const firstWake = yield* Queue.take(waker.wakes);
+          expect(firstWake.asker.verifiedOwnerDm).toBe(true);
+
+          // Host signs out (unbound host key -> 403 on whoami) while Alice still posts from another device.
+          yield* Queue.takeAll(fake.whoamiAttempts);
+          const aliceRecord = fake.people.get(ALICE)!;
+          fake.people.set(ALICE_LAPTOP, aliceRecord);
+          fake.people.delete(ALICE);
+          yield* post(fake, ALICE_LAPTOP_KEY, groupId!, "after sign-out");
+          expect(yield* Queue.take(fake.whoamiAttempts)).toBe("unsigned");
+
+          // Host binds a different TruSphere account: Alice's old account can no longer wake the bot.
+          fake.people.set(ALICE, { id: "p-switched", name: "Switched Owner", confidential: false });
+          yield* fake.addMember(groupId!, "p-switched");
+          yield* post(fake, ALICE_LAPTOP_KEY, groupId!, "from old owner after switch");
+          expect(yield* Queue.take(fake.whoamiAttempts)).toBe("p-switched");
+
+          // Verify the new live owner can still wake, and neither stale DM woke the bot.
+          yield* post(fake, ALICE_KEY, groupId!, "from new owner");
+          const secondWake = yield* Queue.take(waker.wakes);
+          expect(secondWake.text).toBe("from new owner");
+          expect(secondWake.asker.id).toBe("p-switched");
+          expect(secondWake.asker.verifiedOwnerDm).toBe(true);
+          expect(yield* Queue.size(waker.wakes)).toBe(0);
+          const outcomes = (yield* auditOutcomes).map((row) => row.outcome);
+          expect(outcomes).toContain("refused-owner-unverified");
+          expect(outcomes).toContain("refused-not-owner");
+        }),
+      ),
   );
 });

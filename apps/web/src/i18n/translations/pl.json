@@ -12968,6 +12968,8 @@
   "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
   "a7035bda0397843c": "Nie udało się anulować przeniesienia",
   "7741c39a6118bd1b": "Zostaw tutaj",
+  "93bd7cf5a02734da": ["Oczekiwanie na potwierdzenie przeniesienia przez urządzenie ", ["machine"]],
+  "7afdb5afe2112ad2": "Do czasu potwierdzenia przeniesienia ten wątek jest dostępny tylko do odczytu. Jeśli przenoszenie się zatrzyma, sprawdź połączenie i zaloguj się na konto użyte do rozpoczęcia przenoszenia.",
   "9fc74d4e879282e0": ["Przenoszenie na ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ten wątek jest kontynuowany na ", ["machine"]],
   "99203222db28dd1c": "Ta kopia jest tylko do odczytu.",

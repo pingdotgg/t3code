@@ -12047,6 +12047,8 @@
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
   "7741c39a6118bd1b": "Le garder ici",
+  "93bd7cf5a02734da": ["En attente de la confirmation du transfert par ", ["machine"]],
+  "7afdb5afe2112ad2": "Ce fil est en lecture seule jusqu’à la confirmation du transfert. Si le transfert se bloque, vérifiez la connexion et connectez-vous avec le compte qui l’a lancé.",
   "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "99203222db28dd1c": "Cette copie est en lecture seule.",

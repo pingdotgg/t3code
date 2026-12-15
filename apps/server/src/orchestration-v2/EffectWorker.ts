@@ -377,9 +377,11 @@ export const layerExecutor: Layer.Layer<
                   : { modelSelection: effect.request.modelSelection }),
               })
               .pipe(
-                Effect.tap(() =>
+                Effect.tap((outcome) =>
                   Effect.gen(function* () {
-                    if (effect.request.type !== "provider-turn.steer") return;
+                    if (outcome === "skipped" || effect.request.type !== "provider-turn.steer") {
+                      return;
+                    }
                     const messageId = effect.request.messageId;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -400,20 +402,45 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
+                      (!error.turnCompleted && !error.turnEnded && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
+                    const messageId = effect.request.messageId;
+                    const delegatedSteerStillPending = (
+                      proj: ProjectionStore.ProjectionRecords<"messages" | "runs">,
+                    ) => {
+                      const msg = proj.messages.find((item) => item.id === messageId);
+                      const ownership = msg?.delegatedCompletion;
+                      if (msg === undefined || ownership === undefined) return false;
+                      const hostRun = proj.runs.find((item) => item.id === msg.runId);
+                      const cohort = proj.runs.find(
+                        (item) => item.id === ownership.parentRunId,
+                      )?.delegatedCompletion;
+                      return (
+                        hostRun !== undefined &&
+                        hostRun.userMessageId !== msg.id &&
+                        cohort?.disposition === "open" &&
+                        cohort.delivery?.messageId === msg.id &&
+                        cohort.delivery.generation === ownership.generation &&
+                        cohort.delivery.taskIds.length > 0
+                      );
+                    };
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
-                      { messageIds: [effect.request.messageId] },
+                      { messageIds: [messageId] },
                     );
-                    const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
+                    if (message.delegatedCompletion === undefined) {
+                      if (!error.turnCompleted && !error.steerDeclined) return yield* error;
+                    } else if (!delegatedSteerStillPending(projection)) {
+                      // Already promoted by continuation or disposed by Stop; do not retry and block the lane.
+                      return;
+                    }
                     // Notifications must be queued messages.
                     const queued =
                       message.delegatedCompletion !== undefined ||
@@ -475,6 +502,20 @@ export const layerExecutor: Layer.Layer<
                                 instanceId: disabledError.instanceId,
                               },
                             ),
+                          OrchestratorDispatchError: (dispatchError) =>
+                            message.delegatedCompletion === undefined
+                              ? Effect.fail(dispatchError)
+                              : threads
+                                  .getThreadRecords(effect.threadId, ["messages", "runs"], {
+                                    messageIds: [messageId],
+                                  })
+                                  .pipe(
+                                    Effect.flatMap((refreshed) =>
+                                      delegatedSteerStillPending(refreshed)
+                                        ? Effect.fail(dispatchError)
+                                        : Effect.void,
+                                    ),
+                                  ),
                         }),
                       );
                   }),

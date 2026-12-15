@@ -11982,6 +11982,8 @@
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "7741c39a6118bd1b": "Dejarlo aquí",
+  "93bd7cf5a02734da": ["Esperando a que ", ["machine"], " confirme el traslado"],
+  "7afdb5afe2112ad2": "Este hilo es de solo lectura hasta que se confirme el traslado. Si se detiene, comprueba la conexión e inicia sesión con la cuenta que inició el traslado.",
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "99203222db28dd1c": "Esta copia es de solo lectura.",

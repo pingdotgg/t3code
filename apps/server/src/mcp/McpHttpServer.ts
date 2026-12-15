@@ -1922,8 +1922,9 @@ const layerDeferredListing = McpServer.visibility(
 const layerBotToolFence = McpServer.visibility(
   Effect.gen(function* () {
     const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+    const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // Untraced: it runs once per tool on every list request.
-    return Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+    return Effect.fnUntraced(function* ({ method, target, payload }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list" && method !== "tools/call") return true;
       if (Option.isNone(bots)) return target !== BOT_ROUTINES_TOOL;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -1934,10 +1935,98 @@ const layerBotToolFence = McpServer.visibility(
       if (bot === null) return false;
       // A bot's own routines tool means nothing outside a bot's thread.
       if (bot === undefined) return target !== BOT_ROUTINES_TOOL;
-      return (
-        target !== McpToolExposure.TOOL_CALL &&
-        botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
-      );
+      if (
+        target === McpToolExposure.TOOL_CALL ||
+        !botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
+      )
+        return false;
+      const currentScope = Option.getOrUndefined(scope);
+      const caller = currentScope?.thread;
+      // A helper shares its parent's bot record, but cannot manage the bot or its fleet.
+      if (
+        caller?.subagent === true &&
+        (target === BOT_ROUTINES_TOOL || target.startsWith("t3_bot_") || target === "delegate_task")
+      )
+        return false;
+      const args =
+        Predicate.hasProperty(payload, "arguments") && Predicate.isObject(payload.arguments)
+          ? (payload.arguments as Record<string, unknown>)
+          : undefined;
+      const requestedEnvId =
+        args !== undefined &&
+        typeof args["environmentId"] === "string" &&
+        args["environmentId"].trim() !== ""
+          ? args["environmentId"]
+          : undefined;
+      const targetsRemoteEnv =
+        requestedEnvId !== undefined &&
+        currentScope !== undefined &&
+        requestedEnvId !== currentScope.environmentId;
+      const requestedProjectId =
+        target === "orchestrator_capabilities" &&
+        args !== undefined &&
+        typeof args["projectId"] === "string" &&
+        args["projectId"].trim() !== ""
+          ? args["projectId"]
+          : undefined;
+      const discoveryTool =
+        target === "t3_environment_links" ||
+        target === "t3_project_list" ||
+        target === "t3_project_read";
+      // Links, project listings, and cross-project/remote discovery are private to the
+      // person who paired this device. Validate again on each call because a provider
+      // session can span different askers (owner, guest, or sibling bot).
+      if (discoveryTool || targetsRemoteEnv || requestedProjectId !== undefined) {
+        if (method === "tools/list") {
+          return (
+            bot.enabled &&
+            bot.kind === "personal" &&
+            caller !== undefined &&
+            !caller.subagent &&
+            Option.isSome(threads)
+          );
+        }
+        if (!caller || Option.isNone(threads)) return false;
+        const shell = yield* threads.value
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          !discoveryTool &&
+          !targetsRemoteEnv &&
+          requestedProjectId !== undefined &&
+          shell !== null &&
+          requestedProjectId === shell.projectId
+        ) {
+          return true;
+        }
+        if (
+          !bot.enabled ||
+          bot.kind !== "personal" ||
+          caller.subagent ||
+          shell === null ||
+          shell.deletedAt != null ||
+          !shell.activeRunId ||
+          shell.lineage.relationshipToParent === "subagent" ||
+          shell.providerInstanceId !== caller.providerInstanceId
+        )
+          return false;
+        const runId = shell.activeRunId;
+        const records = yield* threads.value
+          .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+          .pipe(Effect.orElseSucceed(() => null));
+        const run = records?.runs.find((entry) => entry.id === runId);
+        if (
+          !run ||
+          (run.providerInstanceId !== undefined &&
+            run.providerInstanceId !== caller.providerInstanceId)
+        )
+          return false;
+        const asker = yield* bots.value
+          .askerForMessage(threadId, run.userMessageId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return BotThreads.canRunUnfenced(bot.kind, asker);
+      }
+      return true;
     });
   }),
   { global: true },

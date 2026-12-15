@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -24,6 +24,13 @@ import * as KevBinding from "./KevBinding.ts";
 
 const SWEEP_EVERY = "15 minutes";
 const PROVISION_PATH = "/api/v1/mcp-gateway/provision";
+const PROVISION_TIMEOUT = "15 seconds";
+const RELAY_STATUS_TIMEOUT = "5 seconds";
+
+const normalizeEmail = (email: string | null | undefined): string | undefined => {
+  const trimmed = email?.trim().toLowerCase();
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+};
 
 /** TruSphere's base URL rule: https, or http on this machine for development. */
 const TruSphereUrl = Schema.String.check(
@@ -73,52 +80,120 @@ const make = Effect.gen(function* () {
     yield* secrets.remove(TRUSPHERE_GATEWAY_SECRET);
   });
 
-  const provision = Effect.fnUntraced(function* (base: string) {
+  type RelayIdentityCheck =
+    | { readonly state: "connected"; readonly email: string }
+    | { readonly state: "signed-out" }
+    | { readonly state: "unavailable" };
+
+  const readRelayIdentity: Effect.Effect<RelayIdentityCheck> = relay.status.pipe(
+    Effect.timeout(RELAY_STATUS_TIMEOUT),
+    Effect.map((status): RelayIdentityCheck => {
+      if (status.state === "connected") {
+        const email = status.identity?.email?.trim() ?? "";
+        return email === "" ? { state: "unavailable" } : { state: "connected", email };
+      }
+      if (status.state === "unbound" || status.state === "not-configured") {
+        return { state: "signed-out" };
+      }
+      return { state: "unavailable" };
+    }),
+    Effect.orElseSucceed((): RelayIdentityCheck => ({ state: "unavailable" })),
+  );
+
+  const provision = Effect.fnUntraced(function* (base: string, ownerEmail: string) {
     const endpoint = `${base}${PROVISION_PATH}`;
     const body = new TextEncoder().encode(
       yield* encodeProvisionBody({ deviceLabel: NodeOS.hostname().trim().slice(0, 64) }),
     );
     const headers = yield* binding.authorize({ endpoint, body, bot: "trucode-gateway" });
-    if (Option.isNone(headers)) return;
-    const response = yield* http.execute(
-      HttpClientRequest.post(endpoint).pipe(
-        HttpClientRequest.acceptJson,
-        HttpClientRequest.setHeaders(headers.value),
-        HttpClientRequest.bodyUint8Array(body, "application/json"),
-      ),
+    if (Option.isNone(headers)) return false;
+    const response = yield* http
+      .execute(
+        HttpClientRequest.post(endpoint).pipe(
+          HttpClientRequest.acceptJson,
+          HttpClientRequest.setHeaders(headers.value),
+          HttpClientRequest.bodyUint8Array(body, "application/json"),
+        ),
+      )
+      .pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.timeout(PROVISION_TIMEOUT),
+        Effect.option,
+      );
+    if (Option.isNone(response)) {
+      yield* Effect.logWarning("the TruSphere gateway provision request failed");
+      return false;
+    }
+    if (response.value.status < 200 || response.value.status >= 300) {
+      yield* Effect.logWarning("the TruSphere gateway provision request was refused", {
+        status: response.value.status,
+      });
+      return false;
+    }
+    const decoded = yield* response.value.json.pipe(
+      Effect.flatMap(decodeProvisionReply),
+      Effect.option,
     );
-    const reply = (yield* decodeProvisionReply(yield* response.json)).data;
-    const ownerEmail = yield* relay.status.pipe(
-      Effect.map((status) => status.identity?.email ?? null),
-      Effect.orElseSucceed(() => null),
-    );
+    if (Option.isNone(decoded)) {
+      yield* Effect.logWarning("the TruSphere gateway provision reply was not usable", {
+        status: response.value.status,
+      });
+      return false;
+    }
+    const reply = decoded.value.data;
     // The secret is sealed before the client is recorded, so no bot attaches one it can't use.
     yield* secrets.set(TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode(reply.clientSecret));
-    yield* sql`DELETE FROM trusphere_gateway_client`;
     yield* sql`
-      INSERT INTO trusphere_gateway_client (id, base_url, trusphere_bot_id, client_id, mcp_url,
-        token_url, subject_token_type, owner_email, provisioned_at)
+      INSERT OR REPLACE INTO trusphere_gateway_client (id, base_url, trusphere_bot_id, client_id,
+        mcp_url, token_url, subject_token_type, owner_email, provisioned_at)
       VALUES (1, ${base}, ${reply.botId}, ${reply.clientId}, ${reply.gatewayUrl}, ${reply.tokenUrl},
         ${reply.subjectTokenType}, ${ownerEmail}, ${DateTime.formatIso(yield* DateTime.now)})
     `;
+    return true;
   });
 
   const sweep: TruSphereGateway["Service"]["sweep"] = Effect.gen(function* () {
     const base = yield* currentBase;
     if (base === null) return yield* drop;
-    const held = yield* sql<{ readonly base_url: string }>`
-      SELECT base_url FROM trusphere_gateway_client
+    const heldRows = yield* sql<{
+      readonly base_url: string;
+      readonly owner_email: string | null;
+    }>`
+      SELECT base_url, owner_email FROM trusphere_gateway_client WHERE id = 1
     `.pipe(NodeSqliteClient.readOnly);
-    if (held[0]?.base_url === base && Option.isSome(yield* secrets.get(TRUSPHERE_GATEWAY_SECRET))) {
+    const held = heldRows[0];
+    if (held !== undefined && held.base_url !== base) {
+      yield* drop;
+    }
+    const identity = yield* readRelayIdentity;
+    if (identity.state === "unavailable") return;
+    const hasSecret = Option.isSome(yield* secrets.get(TRUSPHERE_GATEWAY_SECRET));
+    const hasHeldForBase = held !== undefined && held.base_url === base && hasSecret;
+    if (identity.state === "signed-out") {
+      if (held !== undefined || hasSecret) yield* drop;
       return;
     }
+    const heldEmail = hasHeldForBase ? normalizeEmail(held.owner_email) : undefined;
+    const liveEmail = normalizeEmail(identity.email);
+    if (hasHeldForBase && heldEmail !== undefined && heldEmail === liveEmail) {
+      return;
+    }
+    const accountSwitched = hasHeldForBase && heldEmail !== undefined && heldEmail !== liveEmail;
     const wanted = yield* sql<{ readonly n: number }>`
       SELECT COUNT(*) AS n FROM bot WHERE enabled = 1 AND gateway_json IS NULL
     `.pipe(NodeSqliteClient.readOnly);
-    if ((wanted[0]?.n ?? 0) === 0) return;
-    yield* provision(base);
+    if ((wanted[0]?.n ?? 0) === 0) {
+      if (accountSwitched) yield* drop;
+      return;
+    }
+    const updated = yield* provision(base, identity.email);
+    if (!updated && accountSwitched) {
+      // Never retain the previous signed-in account's client or secret after an account switch.
+      yield* drop;
+    }
   }).pipe(
-    Effect.catchCause((cause) => Effect.logWarning("the TruSphere gateway sweep failed", cause)),
+    // Never log raw causes here: HTTP and schema errors can embed binding tokens or client secrets.
+    Effect.catchCause(() => Effect.logWarning("the TruSphere gateway sweep failed")),
     Effect.withSpan("TruSphereGateway.sweep"),
   );
 

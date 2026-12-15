@@ -29,8 +29,6 @@ const isOwnerTurn = (asker: Pick<BotAsker, "channel">) => asker.channel === BOT_
 export const askerMemoryFolder = (asker: Pick<BotAsker, "channel" | "id">) =>
   `${ASKERS_FOLDER}/${bytesToHex(sha256(encoder.encode(`${asker.channel}:${asker.id}`))).slice(0, 24)}`;
 
-const oneLine = (text: string) => text.replaceAll(/\s+/gu, " ").trim().slice(0, 80);
-
 /** The asker's own memory, read through the same fence as writes: null when there is none. */
 const readAskerMemory = Effect.fnUntraced(function* (brainPath: string, folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -55,15 +53,14 @@ export const scopeTurn = Effect.fnUntraced(function* (
 ) {
   if (bot.brainPath === undefined || isOwnerTurn(asker)) return undefined;
   const folder = askerMemoryFolder(asker);
-  const name = oneLine(asker.displayName) || "this person";
   const remembered = yield* readAskerMemory(bot.brainPath, folder);
   return {
     folder,
     mayChangeRoutines: bot.kind !== undefined && mayChangeRoutines(bot.kind, asker),
     instructions: [
       "## This turn's asker",
-      `This turn is for ${name}, not your owner. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
-      ...(remembered === null ? [] : [`### What you remember about ${name}`, remembered]),
+      `This requester has a separate memory folder. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about this requester in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
+      ...(remembered === null ? [] : [`### What you remember about this requester`, remembered]),
     ].join("\n\n"),
   };
 });
