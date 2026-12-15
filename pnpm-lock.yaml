@@ -201,6 +201,9 @@ catalogs:
     '@cloudflare/workers-types':
       specifier: 5.20261129.1
       version: 5.20261129.1
+    '@distilled.cloud/axiom':
+      specifier: 1.0.0-rc.23
+      version: 1.0.0-rc.23
     '@distilled.cloud/cloudflare':
       specifier: 1.0.0-rc.23
       version: 1.0.0-rc.23
@@ -1673,6 +1676,9 @@ importers:
       '@clerk/backend':
         specifier: 3.39.0
         version: 3.39.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@distilled.cloud/axiom':
+        specifier: 'catalog:'
+        version: 1.0.0-rc.23(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@distilled.cloud/cloudflare':
         specifier: 'catalog:'
         version: 1.0.0-rc.23(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
