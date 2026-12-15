@@ -1141,8 +1141,9 @@ function enclosingWrappers(node: Node): Element[] {
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) {
     const wrappers: Element[] = [node];
-    for (let parent = node.parentElement; isQuote(parent); parent = parent.parentElement) {
-      wrappers.push(parent);
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
+      if (isQuote(parent)) wrappers.push(parent);
     }
     return wrappers;
   }
@@ -1228,12 +1229,13 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     container.replaceChildren(copy);
   }
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
-  const top = wrappers.at(-1)?.parentNode ?? ancestor;
+  const top = wrappers[0]?.parentNode ?? ancestor;
   const chain: Node[] = [];
   for (let node: Node | null = range.startContainer; node && node !== top; node = node.parentNode) {
     chain.unshift(node);
   }
   let clone: Node | null = container;
+  for (let depth = 1; depth < wrappers.length; depth += 1) clone = clone?.firstChild ?? null;
   // A row copied from mid-row lacks its earlier cells; padding waits so the chain walk stays intact.
   const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
