@@ -10,7 +10,7 @@ const parser = unified().use(remarkParse).use(remarkGfm);
 /** Hard breaks as U+2028, as iOS draws them; soft breaks stay "\n". */
 function plainText(node: Nodes): string {
   if (node.type === "text" || node.type === "inlineCode") return node.value;
-  if (node.type === "break" || (node.type === "html" && /^<br\b/i.test(node.value))) {
+  if (node.type === "break" || (node.type === "html" && /^<\/?br[\s/>]/i.test(node.value))) {
     return "\u2028";
   }
   return "children" in node ? node.children.map(plainText).join("") : "";
