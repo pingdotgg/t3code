@@ -2,6 +2,7 @@ import {
   type OrchestrationV2Notification,
   MessageId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
@@ -16,6 +17,8 @@ import * as Queue from "effect/Queue";
 export interface ProviderContinuationRequest {
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
+  /** The originating instance for buffered wakes tied to an adapter's local output. */
+  readonly providerInstanceId?: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly detail: string | null;
   readonly notification?: OrchestrationV2Notification;

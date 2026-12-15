@@ -454,7 +454,13 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
   }
 }
 
+class OrchestratorBufferedWakeStaleError extends Schema.TaggedError<OrchestratorBufferedWakeStaleError>()(
+  "OrchestratorBufferedWakeStaleError",
+  { threadId: ThreadId, providerInstanceId: ProviderInstanceId },
+) {}
+
 export const OrchestratorV2Error = Schema.Union([
+  OrchestratorBufferedWakeStaleError,
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
   OrchestratorCommandRejectedError,
@@ -475,8 +481,16 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+export type BufferedWakeDispatchCommand = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "message.dispatch" }
+> & {
+  readonly expectedProviderInstanceId?: ProviderInstanceId;
+};
+
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | BufferedWakeDispatchCommand
   | RunInterruptCommand;
 
 export interface OrchestratorV2DispatchResult {
@@ -8254,7 +8268,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: BufferedWakeDispatchCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -8288,6 +8302,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    // Queue advancement and picker changes can move the selection after the wake was offered.
+    if (
+      command.expectedProviderInstanceId !== undefined &&
+      command.expectedProviderInstanceId !== projection.thread.modelSelection.instanceId
+    ) {
+      return yield* new OrchestratorBufferedWakeStaleError({
+        threadId: command.threadId,
+        providerInstanceId: command.expectedProviderInstanceId,
+      });
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -18903,7 +18927,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            cause._tag === "OrchestratorBufferedWakeStaleError"
           ) {
             return yield* cause;
           }

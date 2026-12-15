@@ -107,6 +107,96 @@ const makeGuard = Effect.fnUntraced(function* () {
 });
 
 describe("ProviderContinuationService", () => {
+  it.effect(
+    "drops a buffered wake when the picker switches to another instance during dispatch",
+    () =>
+      Effect.gen(function* () {
+        const readOldSelection = yield* Deferred.make<void>();
+        const resumeDispatch = yield* Deferred.make<void>();
+        const replacement = {
+          ...modelSelection,
+          instanceId: ProviderInstanceId.make("codex-other"),
+        };
+        let pauseNextPreflight = false;
+        let retired = 0;
+        const runtime = ProviderReplayHarness.layerWithRegistry(
+          { name: "continuation-concurrent-provider-switch" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            { ...idleAdapter, instanceId: replacement.instanceId },
+          ]),
+          {
+            runEffectWorker: false,
+            settings: ProviderReplayHarness.enabledInstanceSettings({
+              driver,
+              modelSelection: replacement,
+            }),
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: (tid, sections, filter) => {
+                const read = store.getThreadRecords(tid, sections, filter);
+                if (!pauseNextPreflight || tid !== threadId || sections.length !== 0) return read;
+                pauseNextPreflight = false;
+                return read.pipe(
+                  Effect.tap(() =>
+                    Deferred.succeed(readOldSelection, undefined).pipe(
+                      Effect.andThen(Deferred.await(resumeDispatch)),
+                    ),
+                  ),
+                );
+              },
+            }),
+          },
+        );
+        yield* Effect.gen(function* () {
+          yield* createThread(threadId);
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          const offer = {
+            threadId,
+            providerThreadId,
+            providerInstanceId: instanceId,
+            driver,
+            detail: "Buffered on the first instance",
+            clearIfCurrent: () =>
+              Effect.sync(() => {
+                retired += 1;
+              }),
+          };
+          pauseNextPreflight = true;
+          yield* requests.offer(offer);
+          yield* Deferred.await(readOldSelection);
+          yield* orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("switch-continuation-provider"),
+            threadId,
+            modelSelection: replacement,
+          });
+          const promptCommitted = yield* awaitEvent(
+            (event) =>
+              event.type === "message.updated" &&
+              event.threadId === threadId &&
+              event.payload.text === "Follow-up prompt",
+          );
+          yield* requests.offer({ ...offer, detail: "Follow-up prompt", delivery: "message_text" });
+          yield* Deferred.succeed(resumeDispatch, undefined);
+          yield* Fiber.join(promptCommitted);
+
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(projection.thread.modelSelection, replacement);
+          assert.deepEqual(
+            projection.runs.map((run) => run.providerInstanceId),
+            [replacement.instanceId],
+          );
+          assert.deepEqual(
+            projection.messages.map((message) => [message.text, message.creationSource]),
+            [["Follow-up prompt", "server"]],
+          );
+          assert.equal(retired, 1);
+        }).pipe(Effect.provide(runtime), Effect.scoped);
+      }),
+  );
+
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);
