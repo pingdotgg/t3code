@@ -168,6 +168,7 @@ function makeFakes() {
     },
   });
   const client: CopilotSdkClient = {
+    connected: () => true,
     start: async () => {
       startCalls += 1;
       if (startFailure !== undefined) throw startFailure;
@@ -927,6 +928,25 @@ it.effect("settles an Autopilot turn on session.autopilot_stopped", () =>
       event("session.autopilot_stopped", { reason: "task_complete", requestId: "message:go" }),
     );
     assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not report a capped or blocked prompt as finished", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const capped = yield* startPrompt(runtime);
+    fakes.emit(
+      event("session.autopilot_stopped", { reason: "cap_reached", requestId: "message:go" }),
+    );
+    assert.strictEqual((yield* Fiber.join(capped)).stopReason, "max_turn_requests");
+
+    const blocked = yield* startPrompt(runtime);
+    const warning = { warningType: "policy_blocked", message: "Company rule" };
+    fakes.emit(event("session.warning", { ...warning, originatingMessageId: "previous" }));
+    fakes.emit(event("session.warning", { ...warning, originatingMessageId: "message:go" }));
+    fakes.emit(event("session.idle"));
+    assert.strictEqual((yield* Fiber.join(blocked).pipe(Effect.flip)).message, "Company rule");
   }).pipe(Effect.scoped),
 );
 

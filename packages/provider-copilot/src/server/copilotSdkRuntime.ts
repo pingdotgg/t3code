@@ -111,6 +111,7 @@ export interface CopilotSdkControls {
     readonly text: string;
     readonly images?: ReadonlyArray<{ readonly data: string; readonly mimeType: string }>;
   }) => Effect.Effect<string, AcpErrors.AcpError>;
+  readonly disconnected: () => boolean;
   readonly compact: Effect.Effect<void, AcpErrors.AcpError>;
   readonly rollback: (turnEventId: string) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, AcpErrors.AcpError>;
@@ -146,6 +147,9 @@ const requireControls = (
   const controls = controlsByRuntime.get(runtime);
   return controls === undefined ? unsupported(method) : Effect.succeed(controls);
 };
+
+export const isCopilotSdkDisconnected = (runtime: AcpSessionRuntime.AcpSessionRuntime["Service"]) =>
+  controlsByRuntime.get(runtime)?.disconnected() === true;
 
 export const copilotSdkSteering = {
   send: (
@@ -457,6 +461,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       !ours(event.data.originatingMessageId)
     )
       return;
+    // A prompt a hook or policy blocked never runs: Copilot only warns and goes idle.
+    if (
+      event.type === "session.warning" &&
+      event.data.warningType === "policy_blocked" &&
+      event.data.originatingMessageId === messageId &&
+      !prompt.userCancelled
+    ) {
+      yield* settlePrompt(Effect.fail(requestError("session/prompt", event.data.message)));
+      return;
+    }
     if (event.type === "session.autopilot_stopped" && event.data.reason === "error") {
       yield* settlePrompt(
         Effect.fail(
@@ -474,11 +488,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           ? event.data.aborted === true
           : event.data.reason === "aborted";
       const cancelled = activePrompt?.userCancelled === true || (!steered && abortedEvent);
+      const capped =
+        event.type === "session.autopilot_stopped" && event.data.reason === "cap_reached";
       const usage = promptUsage;
       promptUsage = undefined;
       yield* settlePrompt(
         Effect.succeed({
-          stopReason: cancelled ? "cancelled" : "end_turn",
+          stopReason: cancelled ? "cancelled" : capped ? "max_turn_requests" : "end_turn",
           ...(usage === undefined
             ? {}
             : { usage: { ...usage, totalTokens: usage.inputTokens + usage.outputTokens } }),
@@ -493,7 +509,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
             code: -32603,
             errorMessage: hint === undefined ? event.data.message : `${event.data.message} ${hint}`,
             method: "session/prompt",
-            data: { errorType: event.data.errorType },
+            data: { errorType: event.data.errorType, statusCode: event.data.statusCode },
           }),
         ),
       );
@@ -941,12 +957,14 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     meta?: unknown,
   ) {
     const turnEventId = stringField(unknownRecord(meta), FORK_EVENT_META_KEY);
-    const active = yield* requireSession;
+    // A runtime that replaced a dead one has no session yet; forking needs only the client.
+    const active = session;
+    if (active === undefined) yield* connect;
     let boundary: string | undefined;
     if (turnEventId !== undefined) {
       // After an earlier fork the active session is that fork, not the one being forked.
       const history = yield* sdk("session/fork", () =>
-        active.sessionId === sessionId ? active.history() : client.sessionHistory(sessionId),
+        active?.sessionId === sessionId ? active.history() : client.sessionHistory(sessionId),
       );
       if (!history.some((event) => event.id === turnEventId)) {
         return yield* new AcpErrors.AcpRequestError({
@@ -1011,6 +1029,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       }
       return messageId;
     }),
+    disconnected: () => !client.connected(),
     compact: Effect.gen(function* () {
       const active = yield* requireSession;
       const result = yield* sdk("copilot/compact", () => active.compact());

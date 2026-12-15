@@ -52,11 +52,14 @@ import {
   copilotSdkProposedPlan,
   copilotSkillCommandNames,
   copilotSkillCommandText,
+  copilotSlashCommand,
+  t3OwnedCopilotCommand,
 } from "./copilotSdkEvents.ts";
 import {
   compactCopilotSdkSession,
   copilotSdkMcpAppControls,
   copilotSdkSteering,
+  isCopilotSdkDisconnected,
   makeCopilotSdkRuntime,
   type CopilotSdkRuntimeOptions,
   rollbackCopilotSdkSession,
@@ -132,11 +135,22 @@ const gitHubCopilotApprovalOptions: NonNullable<AcpAdapterV2Flavor["approvalOpti
   ];
 };
 
+/** Copilot reports a used-up quota as `quota`, or as an ordinary `query` error with HTTP 402. */
+function isCopilotUsageLimit(cause: unknown) {
+  const error = isAcpRequestError(cause) ? unknownRecord(cause.data) : undefined;
+  return (
+    error?.errorType === "quota" ||
+    error?.errorType === "rate_limit" ||
+    error?.statusCode === 402 ||
+    error?.statusCode === 429
+  );
+}
+
 function gitHubCopilotPromptFailure(cause: unknown) {
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
+    class: isCopilotUsageLimit(cause) ? "usage_limit" : "provider_error",
   });
 }
 
@@ -159,6 +173,8 @@ type CopilotRuntimeInput = AcpAdapterV2RuntimeInput & Pick<CopilotSdkRuntimeOpti
 function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
   const routing = makeCopilotSubagentRouting();
   const sessionSkills = new Map<string, ReadonlySet<string>>();
+  const skillCommandText = (sessionId: string, text: string) =>
+    copilotSkillCommandText(text, (name) => sessionSkills.get(sessionId)?.has(name) === true);
   const makeRuntime = options.makeRuntime ?? makeDefaultRuntime(options);
   return {
     driver: GITHUB_COPILOT_PROVIDER,
@@ -173,7 +189,19 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     extractSubagentUpdate: extractCopilotSubagentUpdate,
     restartRuntimeAfterPromptError: isCopilotLostSessionError,
     reportsPerTurnPromptUsage: true,
-    steering: copilotSdkSteering,
+    isRuntimeDisconnected: isCopilotSdkDisconnected,
+    steering: {
+      ...copilotSdkSteering,
+      // Copilot runs skills only between turns and ignores one sent as a steer.
+      declines: (sessionId, text) => {
+        const command = copilotSlashCommand(skillCommandText(sessionId, text));
+        return (
+          command !== undefined &&
+          (sessionSkills.get(sessionId)?.has(command.name) === true ||
+            t3OwnedCopilotCommand(command.name) !== undefined)
+        );
+      },
+    },
     closesAssistantMessage: copilotSdkClosesAssistantMessage,
     compactSession: {
       supported: () => true,
@@ -206,8 +234,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     rewriteUserText: (text, turnInput) =>
       Effect.sync(() => {
         const id = turnInput.providerThread.nativeThreadRef?.nativeId;
-        const skills = id == null ? undefined : sessionSkills.get(id);
-        return copilotSkillCommandText(text, (name) => skills?.has(name) === true);
+        return id == null ? text : skillCommandText(id, text);
       }),
     makeRuntime: (input) =>
       makeRuntime({

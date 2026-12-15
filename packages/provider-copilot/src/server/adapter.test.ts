@@ -103,12 +103,16 @@ const makeTestLayer = () => {
   );
 };
 
+const AFTER_RESTART = "still there?";
+
 function makeFakeSdkClient() {
   const calls: Array<string> = [];
   const firstSend = Deferred.makeUnsafe<void>();
+  const sendAfterRestart = Deferred.makeUnsafe<void>();
   const steerInterrupted = Deferred.makeUnsafe<void>();
   let listener: (next: SessionEvent) => void = () => undefined;
   let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
+  let connected = true;
   const session: CopilotSdkSession = {
     sessionId: "copilot-session-1",
     on: (handler) => {
@@ -117,7 +121,7 @@ function makeFakeSdkClient() {
     },
     send: async ({ prompt }) => {
       calls.push(`send:${prompt}`);
-      Deferred.doneUnsafe(firstSend, Exit.void);
+      Deferred.doneUnsafe(prompt.includes(AFTER_RESTART) ? sendAfterRestart : firstSend, Exit.void);
       return `msg:${prompt}`;
     },
     abort: async () => {
@@ -176,7 +180,10 @@ function makeFakeSdkClient() {
   };
 
   const client: CopilotSdkClient = {
-    start: async () => undefined,
+    start: async () => {
+      connected = true;
+    },
+    connected: () => connected,
     ping: async () => undefined,
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
@@ -187,7 +194,10 @@ function makeFakeSdkClient() {
       sessionConfig = config;
       return session;
     },
-    resumeSession: async () => session,
+    resumeSession: async (sessionId) => {
+      calls.push(`resume:${sessionId}`);
+      return session;
+    },
     fork: async () => "copilot-session-2",
     sessionHistory: async () => [],
     generateText: async () => "",
@@ -199,7 +209,11 @@ function makeFakeSdkClient() {
     calls,
     client,
     firstSend,
+    sendAfterRestart,
     steerInterrupted,
+    disconnect: () => {
+      connected = false;
+    },
     emit: (next: SessionEvent) => listener(next),
     sessionConfig: () => sessionConfig!,
   };
@@ -270,6 +284,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
       () =>
         Effect.gen(function* () {
           const fake = makeFakeSdkClient();
+          let runtimes = 0;
           const adapter = yield* makeGitHubCopilotAdapterV2({
             instanceId: INSTANCE_ID,
             settings: SETTINGS,
@@ -277,11 +292,13 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             fileSystem: yield* FileSystem.FileSystem,
             path: yield* Path.Path,
             selfInvocation: yield* resolveSelfInvocation(),
-            makeRuntime: (runtimeInput) =>
-              makeCopilotSdkRuntime({
+            makeRuntime: (runtimeInput) => {
+              runtimes += 1;
+              return makeCopilotSdkRuntime({
                 ...runtimeInput,
                 client: fake.client,
-              }),
+              });
+            },
           });
 
           const threadId = ThreadId.make("thread-1");
@@ -416,6 +433,25 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             });
           }
 
+          // Copilot ignores a skill sent mid-turn, so the orchestrator has to queue it.
+          const declined = yield* session
+            .steerTurn({
+              threadId,
+              runId,
+              providerThread,
+              providerTurnId,
+              message: {
+                messageId: MessageId.make("msg-steer-skill"),
+                text: "$grilling again",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(declined._tag, "ProviderAdapterSteerDeclinedError");
+          assert.notInclude(fake.calls.join(), "grilling again");
+
           // Exercise active steering through typed CopilotSdkControls and confirm delivery.
           const steerFiber = yield* session
             .steerTurn({
@@ -495,6 +531,29 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           }
           assert.strictEqual(compactTerminalStatus, "completed");
           assert.include(fake.calls, "compact");
+
+          // Copilot exiting between turns costs the next message nothing: a new process takes it.
+          fake.disconnect();
+          yield* session.startTurn(
+            makeTurnInput(threadId, providerThread, RunId.make("run-3"), 3, AFTER_RESTART),
+          );
+          assert.strictEqual(runtimes, 2);
+          yield* Deferred.await(fake.sendAfterRestart);
+          assert.include(fake.calls, "resume:copilot-session-1");
+          assert.lengthOf(
+            fake.calls.filter((call) => call.startsWith("send:") && call.includes(AFTER_RESTART)),
+            1,
+          );
+          fake.emit(
+            event("session.error", { errorType: "query", statusCode: 402, message: "No credits" }),
+          );
+          while (true) {
+            const next = yield* Queue.take(received);
+            if (next.type !== "turn.terminal") continue;
+            assert.strictEqual(next.status, "failed");
+            assert.strictEqual(next.failure?.class, "usage_limit");
+            break;
+          }
 
           yield* Fiber.interrupt(drain);
         }).pipe(Effect.scoped),

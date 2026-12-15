@@ -173,6 +173,8 @@ export interface CopilotSdkSession {
 
 export interface CopilotSdkClient {
   readonly start: () => Promise<void>;
+  /** False once the Copilot process is gone. */
+  readonly connected: () => boolean;
   readonly ping: () => Promise<unknown>;
   readonly authStatus: () => Promise<{
     readonly isAuthenticated: boolean;
@@ -509,6 +511,14 @@ export function makeCopilotSdkClient(input: {
   });
   return {
     start: () => client.start(),
+    connected: () => {
+      try {
+        // The getter throws without a connection; the SDK offers no other public way to ask.
+        return client.rpc !== undefined;
+      } catch {
+        return false;
+      }
+    },
     ping: () => client.ping(),
     authStatus: () => client.getAuthStatus(),
     getQuota: async () => {

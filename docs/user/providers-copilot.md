@@ -16,7 +16,8 @@ If `copilot` is not on your `PATH`, set **Binary path** in the provider's settin
 ## Steering a running turn
 
 Send a follow-up while Copilot works, with or without images. It stops the tool the main agent is
-running and answers right away, while background agents keep working.
+running and answers right away, while background agents keep working. A skill you pick waits in the
+queue until the turn ends, because Copilot runs skills only between turns.
 
 A steer uses the running turn's permissions. If you change **Permissions** while Copilot works, the
 change applies from the next turn. To apply it sooner, stop the turn first.
