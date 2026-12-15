@@ -2,43 +2,80 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
+import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 
-it.effect.each(["t3code", "T3 Code (Alpha)"])(
-  "preserves Windows credential keys from %s without copying browser databases",
-  (sourceName) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-profile-" });
-      const source = path.join(directory, sourceName);
-      const destination = path.join(directory, "t3code-v2");
-      const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
-      yield* fs.makeDirectory(path.join(directory, "T3 Code (Alpha)"), { recursive: true });
-      yield* fs.makeDirectory(path.join(source, "IndexedDB"), { recursive: true });
-      yield* fs.writeFileString(path.join(source, "Local State"), state);
-      yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
-      yield* resolveUserDataPath({
-        appDataDirectory: directory,
-        isDevelopment: false,
-        platform: "win32",
-      });
-      assert.equal(yield* fs.readFileString(path.join(destination, "Local State")), state);
-      assert.equal(yield* fs.readFileString(path.join(source, "Local State")), state);
-      assert.isFalse(yield* fs.exists(path.join(destination, "IndexedDB")));
-      yield* fs.writeFileString(path.join(destination, "Local State"), "existing V2 state");
-      yield* resolveUserDataPath({
-        appDataDirectory: directory,
-        isDevelopment: false,
-        platform: "win32",
-      });
-      assert.equal(
-        yield* fs.readFileString(path.join(destination, "Local State")),
-        "existing V2 state",
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+it.effect("uses only the Factory profile and never imports legacy Windows credential state", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({
+      prefix: "infinitearch-factory-profile-",
+    });
+    const destination = path.join(directory, "infinitearch-factory");
+    const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
+    const historicalNames = ["t3code", "t3code-v2", "T3 Code (Dev)", "t3code-dev"];
+    for (const legacyName of historicalNames) {
+      const legacy = path.join(directory, legacyName);
+      yield* fs.makeDirectory(legacy, { recursive: true });
+      yield* fs.writeFileString(path.join(legacy, "Local State"), state);
+    }
+    const resolved = yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      isDevelopment: false,
+      platform: "win32",
+    });
+    assert.equal(resolved, destination);
+    assert.isFalse(historicalNames.includes(path.basename(resolved)));
+    const development = yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      isDevelopment: true,
+      platform: "win32",
+    });
+    assert.equal(development, path.join(directory, "infinitearch-factory-dev"));
+    assert.isFalse(historicalNames.includes(path.basename(development)));
+    const baseDir = resolveDesktopBaseDir({
+      homeDirectory: "/Users/alice",
+      joinPath: (...segments) => segments.join("/"),
+      t3Home: Option.none(),
+    });
+    assert.equal(baseDir, "/Users/alice/.infinitearch-factory");
+    assert.notEqual(baseDir, "/Users/alice/.t3");
+    assert.equal(
+      resolveDesktopStateDir({
+        baseDir,
+        isDevelopment: true,
+        joinPath: (...segments) => segments.join("/"),
+        t3Home: Option.none(),
+      }),
+      "/Users/alice/.infinitearch-factory/dev",
+    );
+    assert.notEqual(
+      resolveDesktopStateDir({
+        baseDir,
+        isDevelopment: true,
+        joinPath: (...segments) => segments.join("/"),
+        t3Home: Option.none(),
+      }),
+      "/Users/alice/.t3/dev",
+    );
+    const source = yield* fs.readFileString(
+      path.join(process.cwd(), "apps/desktop/src/app/DesktopUserData.ts"),
+    );
+    for (const legacyName of historicalNames) {
+      assert.notInclude(source, legacyName);
+    }
+    assert.isFalse(yield* fs.exists(path.join(destination, "Local State")));
+    yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      isDevelopment: false,
+      platform: "win32",
+    });
+    assert.isFalse(yield* fs.exists(path.join(destination, "Local State")));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const gpuCacheDirectories = [

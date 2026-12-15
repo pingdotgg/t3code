@@ -18,6 +18,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { vi } from "vite-plus/test";
 
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 
@@ -196,7 +197,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("sends nothing while DO_NOT_TRACK is set", () =>
+  it.effect("explicit opt-in still sends nothing while DO_NOT_TRACK is set", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };
       const batches = yield* sendFor(
@@ -381,6 +382,66 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       );
       assert.equal(JSON.stringify(batchRequests).includes("Acme-Client-Secret-Ubuntu"), false);
     }),
+  );
+
+  it.effect("telemetry is off when no enablement setting is provided", () =>
+    Effect.gen(function* () {
+      const ciNames = [
+        "CI",
+        "GITHUB_ACTIONS",
+        "GITLAB_CI",
+        "CIRCLECI",
+        "TRAVIS",
+        "BUILDKITE",
+        "JENKINS_URL",
+        "TEAMCITY_VERSION",
+        "TF_BUILD",
+        "BITBUCKET_BUILD_NUMBER",
+        "CODEBUILD_BUILD_ID",
+        "DRONE",
+        "APPVEYOR",
+      ] as const;
+      for (const name of ["DO_NOT_TRACK", ...ciNames]) {
+        vi.stubEnv(name, "");
+      }
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      assert.isFalse(yield* analytics.record("test.default-off", { index: 1 }));
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(
+        AnalyticsService.layer.pipe(
+          Layer.provideMerge(
+            ServerConfig.ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-telemetry-default-off-",
+            }),
+          ),
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown({
+                T3CODE_TELEMETRY_KEY: "phc_test_key",
+                T3CODE_TELEMETRY_HOST: "http://localhost",
+              }),
+            ),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+                  ),
+                ),
+              ),
+              ManagedPolicy.layerTest(),
+            ),
+          ),
+        ),
+      ),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    ),
   );
 
   it.effect("does not send batch requests when telemetry is disabled", () =>
