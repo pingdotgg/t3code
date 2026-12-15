@@ -191,11 +191,22 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   return false;
 }
 
-function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
-  if (!trimmed.startsWith("[")) return null;
+const MEDIA_ATTRIBUTES_PATTERN =
+  /^\s*\{\s*(?:width|height)\s*=\s*[\w.%-]+(?:\s+(?:width|height)\s*=\s*[\w.%-]+)*\s*\}$/iu;
+
+function standaloneMarkdownLink(
+  trimmed: string,
+): { label: string; url: string; isImage: boolean } | null {
+  const isImage = trimmed.startsWith("![");
+  if (!isImage && !trimmed.startsWith("[")) return null;
+  const openBracket = isImage ? 1 : 0;
   // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
   let closeBracket = -1;
-  for (let index = 1, depth = 0; index < trimmed.length && closeBracket < 0; index += 1) {
+  for (
+    let index = openBracket + 1, depth = 0;
+    index < trimmed.length && closeBracket < 0;
+    index += 1
+  ) {
     const character = trimmed[index];
     if (character === "\\") index += 1;
     else if (character === "`") index = codeSpanEnd(trimmed, index) - 1;
@@ -204,7 +215,11 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
   }
   if (closeBracket < 0 || trimmed[closeBracket + 1] !== "(") return null;
   const destination = markdownLinkDestinationScanner(trimmed)(closeBracket + 1);
-  if (destination === null || destination.end !== trimmed.length) return null;
+  if (destination === null) return null;
+  if (destination.end !== trimmed.length) {
+    const trailing = trimmed.slice(destination.end);
+    if (!isImage || !MEDIA_ATTRIBUTES_PATTERN.test(trailing)) return null;
+  }
   let hasCharacterReference = false;
   const url = trimmed
     .slice(destination.hrefStart, destination.hrefEnd)
@@ -213,7 +228,9 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
       hasCharacterReference = true;
       return token;
     });
-  return url && !hasCharacterReference ? { label: trimmed.slice(1, closeBracket), url } : null;
+  return url && !hasCharacterReference
+    ? { label: trimmed.slice(openBracket + 1, closeBracket), url, isImage }
+    : null;
 }
 
 function attachmentFromLine(
@@ -232,6 +249,8 @@ function attachmentFromLine(
       ? "image"
       : sourceControlClients.mediaUrl(url)?.kind;
   if (media === undefined) return null;
+  // Regular Markdown images stay Markdown so inline image renderers, galleries, and copy stay intact.
+  if (link?.isImage && media !== "video") return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
 }
@@ -336,6 +355,158 @@ function mediaTableAt(
   // Lifting attachment links out of a table's cells would tear the table apart.
   const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset);
   const hasMedia = rows?.some((cells) =>
+    cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
+  );
+  return { end, rows: hasMedia ? rows : null };
+}
+
+const GFM_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/u;
+const GFM_TABLE_STOP_PATTERN =
+  /^[ \t]{0,3}(?:>|#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|<!--|<pre\b|(?:[-+*]|\d{1,9}[.)])[ \t])/iu;
+const GFM_PIPELESS_HTML_STOP_PATTERN = /^[ \t]{0,3}<\/?[a-zA-Z]/u;
+
+function splitGfmTableRow(
+  line: string,
+  options?: { readonly requirePipe?: boolean },
+): ReadonlyArray<{ readonly text: string; readonly offset: number }> | null {
+  const requirePipe = options?.requirePipe ?? true;
+  if (INDENTED_CODE_PATTERN.test(line)) return null;
+  if (requirePipe && !line.includes("|")) return null;
+  let start = 0;
+  let end = line.length;
+  while (start < end && (line[start] === " " || line[start] === "\t")) start += 1;
+  while (
+    end > start &&
+    (line[end - 1] === " " || line[end - 1] === "\t" || line[end - 1] === "\r")
+  ) {
+    end -= 1;
+  }
+  if (start >= end) return null;
+
+  const pipes: number[] = [];
+  // GFM splits table cells on every unescaped `|`, even inside code spans; only `\|` escapes it.
+  for (let index = start; index < end; index += 1) {
+    const ch = line[index];
+    if (ch === "\\") {
+      index += 1;
+    } else if (ch === "|") {
+      pipes.push(index);
+    }
+  }
+  if (pipes.length === 0) {
+    if (requirePipe || GFM_PIPELESS_HTML_STOP_PATTERN.test(line)) return null;
+    return [{ text: line.slice(start, end), offset: start }];
+  }
+
+  let contentStart = start;
+  let contentEnd = end;
+  let firstPipe = 0;
+  let lastPipe = pipes.length;
+  if (pipes[0] === contentStart) {
+    contentStart += 1;
+    firstPipe = 1;
+  }
+  if (lastPipe > firstPipe && pipes[lastPipe - 1] === contentEnd - 1) {
+    contentEnd -= 1;
+    lastPipe -= 1;
+  }
+
+  const cells: Array<{ readonly text: string; readonly offset: number }> = [];
+  let cellStart = contentStart;
+  for (let i = firstPipe; i < lastPipe; i += 1) {
+    const pipeIndex = pipes[i]!;
+    cells.push({ text: line.slice(cellStart, pipeIndex), offset: cellStart });
+    cellStart = pipeIndex + 1;
+  }
+  cells.push({ text: line.slice(cellStart, contentEnd), offset: cellStart });
+  return cells;
+}
+
+/**
+ * Lifts a GFM pipe table into a `table` segment only when at least one cell contains a lifted
+ * media attachment, matching HTML `<table>` behavior.
+ */
+function gfmMediaTableAt(
+  lines: ReadonlyArray<string>,
+  start: number,
+  startOffset: number,
+): { end: number; rows: TableRows | null } {
+  if (start + 1 >= lines.length) return { end: start, rows: null };
+  const headerLine = lines[start]!;
+  const delimiterLine = lines[start + 1]!;
+  if (GFM_TABLE_STOP_PATTERN.test(headerLine) || GFM_TABLE_STOP_PATTERN.test(delimiterLine)) {
+    return { end: start, rows: null };
+  }
+  const headerCells = splitGfmTableRow(headerLine);
+  const delimiterCells = splitGfmTableRow(delimiterLine);
+  if (
+    headerCells === null ||
+    delimiterCells === null ||
+    delimiterCells.length !== headerCells.length ||
+    !delimiterCells.every((cell) => GFM_DELIMITER_CELL_PATTERN.test(cell.text))
+  ) {
+    return { end: start, rows: null };
+  }
+
+  const rawRows: Array<{
+    readonly cells: ReadonlyArray<{ readonly text: string; readonly offset: number }>;
+    readonly rowOffset: number;
+    readonly header: boolean;
+  }> = [{ cells: headerCells, rowOffset: startOffset, header: true }];
+
+  const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
+  let end = start + 1;
+  let rowOffset = startOffset + headerLine.length + 1 + delimiterLine.length + 1;
+  for (let index = start + 2; index <= lastCandidate; index += 1) {
+    const line = lines[index]!;
+    if (BLANK_LINE_PATTERN.test(line) || GFM_TABLE_STOP_PATTERN.test(line)) break;
+    const bodyCells = splitGfmTableRow(line, { requirePipe: false });
+    if (bodyCells === null) break;
+    rawRows.push({ cells: bodyCells, rowOffset, header: false });
+    end = index;
+    rowOffset += line.length + 1;
+  }
+
+  // Do not split a table that runs past `TABLE_MAX_LINES` into lifted + raw pipe rows.
+  if (end === lastCandidate && lastCandidate + 1 < lines.length) {
+    const nextLine = lines[lastCandidate + 1]!;
+    if (
+      !BLANK_LINE_PATTERN.test(nextLine) &&
+      !GFM_TABLE_STOP_PATTERN.test(nextLine) &&
+      splitGfmTableRow(nextLine, { requirePipe: false }) !== null
+    ) {
+      return { end, rows: null };
+    }
+  }
+
+  const mayContainMedia = rawRows.some(({ cells }) =>
+    cells.some((cell) => cell.text.includes("://")),
+  );
+  if (!mayContainMedia) return { end, rows: null };
+
+  const columnCount = headerCells.length;
+  const rows: PullRequestBodyTableCell[][] = rawRows.map(
+    ({ cells: rawCells, rowOffset: offset, header }) => {
+      const cells: PullRequestBodyTableCell[] = [];
+      for (let col = 0; col < columnCount; col += 1) {
+        const raw = rawCells[col];
+        if (raw === undefined) {
+          cells.push({ header, segments: [] });
+          continue;
+        }
+        const trimmedStart = raw.text.replace(/^[ \t]+/u, "");
+        const leading = raw.text.length - trimmedStart.length;
+        const content = trimmedStart.replace(/[ \t]+$/u, "").replace(/\\\|/gu, "|");
+        cells.push({
+          header,
+          segments: content.length === 0 ? [] : splitBodyAt(content, offset + raw.offset + leading),
+        });
+      }
+      return cells;
+    },
+  );
+
+  const hasMedia = rows.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
   return { end, rows: hasMedia ? rows : null };
@@ -558,6 +729,26 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
       const table = mediaTableAt(lines, index, lineStart);
       tableScannedThrough = table.end;
+      if (table.rows !== null) {
+        flushMarkdown();
+        segments.push({ id: `table:${segments.length}`, kind: "table", rows: table.rows });
+        for (; index < table.end; index += 1) lineStart += lines[index]!.length + 1;
+        continue;
+      }
+    }
+
+    if (
+      index > tableScannedThrough &&
+      line.includes("|") &&
+      index + 1 < lines.length &&
+      lines[index + 1]!.includes("-") &&
+      !(
+        mayStartInCodeSpan(lines, index - markdown.length, index) &&
+        (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+      )
+    ) {
+      const table = gfmMediaTableAt(lines, index, lineStart);
+      if (table.end > index) tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
         segments.push({ id: `table:${segments.length}`, kind: "table", rows: table.rows });

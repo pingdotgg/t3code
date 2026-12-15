@@ -401,6 +401,113 @@ describe("media tables", () => {
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
   });
+
+  it("lifts GFM pipe tables containing bare or Markdown video embeds", () => {
+    const ios = "https://example.com/demos/ios-demo.mp4";
+    const android = "https://example.com/demos/android-demo.mp4";
+    const segments = split(
+      `Intro\n\n| iOS Demo | Android Demo |\n| :---: | :---: |\n| ![ios-demo](${ios}){width=250} | ${android} |\n\nOutro`,
+    );
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "table", "markdown"]);
+    const table = segments[1]!;
+    if (table.kind !== "table") throw new Error("expected a table segment");
+    expect(table.rows).toEqual([
+      [
+        {
+          header: true,
+          segments: [{ id: "markdown:0", kind: "markdown", text: "iOS Demo", sourceOffset: 9 }],
+        },
+        {
+          header: true,
+          segments: [
+            { id: "markdown:0", kind: "markdown", text: "Android Demo", sourceOffset: 20 },
+          ],
+        },
+      ],
+      [
+        {
+          header: false,
+          segments: [
+            { id: "attachment:0", kind: "attachment", url: ios, media: "video", label: "ios-demo" },
+          ],
+        },
+        {
+          header: false,
+          segments: [{ id: "attachment:0", kind: "attachment", url: android, media: "video" }],
+        },
+      ],
+    ]);
+  });
+
+  it("lifts standalone Markdown video embeds with size attributes while keeping images as markdown", () => {
+    const video = "https://example.com/demo.mp4";
+    const image = "https://example.com/shot.png";
+    expect(split(`![demo](${video}){width=250 height=400}`)).toEqual([
+      { id: "attachment:0", kind: "attachment", url: video, media: "video", label: "demo" },
+    ]);
+    expect(split(`![shot](${image}){width=250}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: `![shot](${image}){width=250}`, sourceOffset: 0 },
+    ]);
+
+    // Adversarial malformed attribute list must fail linearly without regex backtracking.
+    const adversarial = `![a](${video}){${"width=1   ".repeat(200)}x`;
+    expect(split(adversarial)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: adversarial, sourceOffset: 0 },
+    ]);
+  });
+
+  it("matches GFM table boundaries for plain tables, code-span pipes, pipe-less rows, and oversized tables", () => {
+    const textTable = "| Column A | Column B |\n| --- | --- |\n| one | two |";
+    expect(split(textTable)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: textTable, sourceOffset: 0 },
+    ]);
+
+    // Unescaped pipes inside backticks split cells in GFM, so 3 header cells != 2 delimiter cells.
+    const codeSpanPipeHeader =
+      "| `a|b` | Demo |\n| --- | --- |\n| note | https://example.com/demo.mp4 |";
+    expect(split(codeSpanPipeHeader)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: codeSpanPipeHeader, sourceOffset: 0 },
+    ]);
+
+    // Escaped pipes unescape inside cells, and a following non-blank pipe-less line stays a row.
+    const pipelessRow =
+      "| Label | Demo |\n| --- | --- |\n| `x\\|y` | https://example.com/demo.mp4 |\nmore";
+    const lifted = split(pipelessRow);
+    expect(lifted).toHaveLength(1);
+    const table = lifted[0]!;
+    if (table.kind !== "table") throw new Error("expected a table segment");
+    expect(table.rows[1]![0]!.segments).toEqual([
+      {
+        id: "markdown:0",
+        kind: "markdown",
+        text: "`x|y`",
+        sourceOffset: pipelessRow.indexOf("`x\\|y`"),
+      },
+    ]);
+    expect(table.rows[2]).toEqual([
+      {
+        header: false,
+        segments: [
+          {
+            id: "markdown:0",
+            kind: "markdown",
+            text: "more",
+            sourceOffset: pipelessRow.indexOf("more"),
+          },
+        ],
+      },
+      { header: false, segments: [] },
+    ]);
+
+    const bodyRows = Array.from(
+      { length: 65 },
+      (_, i) => `| row ${i} | https://example.com/demo-${i}.mp4 |`,
+    ).join("\n");
+    const longTable = `| Label | Video |\n| --- | --- |\n${bodyRows}`;
+    expect(split(longTable)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: longTable, sourceOffset: 0 },
+    ]);
+  });
 });
 
 describe("change request reference autolinks", () => {
