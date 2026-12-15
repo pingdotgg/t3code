@@ -12,6 +12,7 @@ import {
   getChangedBrowserSettingLabels,
   getChangedUnifiedSettingLabels,
   hasChangedBackgroundActivitySettings,
+  resolveManualAppUpdateAction,
   syncAutoSettleDaysField,
   textGenerationResetOnProviderDisable,
 } from "./SettingsPanels.logic";
@@ -229,6 +230,98 @@ describe("getChangedUnifiedSettingLabels", () => {
         disabledInstanceId: claude,
       }),
     ).toEqual(DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection);
+  });
+});
+
+describe("resolveManualAppUpdateAction", () => {
+  const repositoryUrl = "https://github.com/uiliugang/t3code/releases";
+
+  it("offers a stable DMG to a stable build when a newer stable release exists", () => {
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.7",
+        channel: "latest",
+        releaseVersion: "0.2.8",
+        macArm64: true,
+        repositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: true,
+      downloadUrl: `${repositoryUrl}/download/v0.2.8/T3-Code-0.2.8-arm64.dmg`,
+    });
+  });
+
+  it("offers the nightly DMG when a stable build switches to the nightly channel", () => {
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.7",
+        channel: "nightly",
+        releaseVersion: "0.2.8-nightly.20261215.12",
+        macArm64: true,
+        repositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: true,
+      downloadUrl: `${repositoryUrl}/download/v0.2.8-nightly.20261215.12/T3-Code-0.2.8-nightly.20261215.12-arm64.dmg`,
+    });
+  });
+
+  it("offers the stable DMG to a nightly build that switches back even when stable is older", () => {
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.8-nightly.20261215.12",
+        channel: "latest",
+        releaseVersion: "0.2.7",
+        macArm64: true,
+        repositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: true,
+      downloadUrl: `${repositoryUrl}/download/v0.2.7/T3-Code-0.2.7-arm64.dmg`,
+    });
+  });
+
+  it("builds non-DMG links strictly from the provided repository URL", () => {
+    const customRepositoryUrl = "https://github.com/custom-org/t3code/releases";
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.7",
+        channel: "nightly",
+        releaseVersion: "0.2.8-nightly.20261215.12",
+        macArm64: false,
+        repositoryUrl: customRepositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: true,
+      downloadUrl: `${customRepositoryUrl}/tag/v0.2.8-nightly.20261215.12`,
+    });
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.8-nightly.20261215.12",
+        channel: "nightly",
+        releaseVersion: "0.2.8-nightly.20261215.12",
+        macArm64: true,
+        repositoryUrl: customRepositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: false,
+      downloadUrl: `${customRepositoryUrl}/tag/v0.2.8-nightly.20261215.12`,
+    });
+  });
+
+  it("falls back to the nightly releases page when no nightly has been published yet", () => {
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.7",
+        channel: "nightly",
+        releaseVersion: undefined,
+        macArm64: true,
+        repositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: false,
+      downloadUrl: repositoryUrl,
+    });
   });
 });
 

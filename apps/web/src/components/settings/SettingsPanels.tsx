@@ -56,7 +56,6 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateReleaseHistoryUrl,
-  getDesktopUpdateReleaseUrl,
   getDesktopUpdateInstallConfirmationMessage,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
@@ -122,6 +121,7 @@ import {
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
+  resolveManualAppUpdateAction,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 import {
@@ -150,25 +150,28 @@ import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 import { githubReleaseAtom, refreshGitHubRelease } from "~/state/npmRelease";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentQuery } from "~/state/query";
-import { compareSemverVersions } from "@t3tools/shared/semver";
 
 function ManualAppUpdate({
   macArm64,
   description,
+  channel,
 }: {
   readonly macArm64: boolean;
   readonly description: string;
+  readonly channel: DesktopUpdateChannel;
 }) {
   const t = useUiTranslation();
   const setting = useSearchableSetting();
-  const release = useEnvironmentQuery(githubReleaseAtom("latest"));
+  const release = useEnvironmentQuery(githubReleaseAtom(channel));
   const version = release.data?.version;
-  const newer = version !== undefined && compareSemverVersions(version, APP_VERSION) > 0;
   const repositoryUrl = getDesktopUpdateReleaseHistoryUrl();
-  const downloadUrl =
-    version && newer && macArm64
-      ? `${repositoryUrl}/download/v${version}/T3-Code-${version}-arm64.dmg`
-      : (getDesktopUpdateReleaseUrl(version ?? null) ?? `${repositoryUrl}/latest`);
+  const { offerDownload, downloadUrl } = resolveManualAppUpdateAction({
+    appVersion: APP_VERSION,
+    channel,
+    releaseVersion: version,
+    macArm64,
+    repositoryUrl,
+  });
   return (
     <SettingsRow
       id={setting("app-version").id}
@@ -189,7 +192,7 @@ function ManualAppUpdate({
             size="sm"
             variant="outline"
             disabled={release.isPending}
-            onClick={() => refreshGitHubRelease(appAtomRegistry, "latest")}
+            onClick={() => refreshGitHubRelease(appAtomRegistry, channel)}
           >
             {t(release.isPending ? "Checking…" : "Check for Updates")}
           </Button>
@@ -198,7 +201,7 @@ function ManualAppUpdate({
             variant="outline"
             render={<a href={downloadUrl} target="_blank" rel="noreferrer" />}
           >
-            {t(newer ? "Download latest release" : "View latest release")}
+            {t(offerDownload ? "Download latest release" : "View latest release")}
           </Button>
         </div>
       }
@@ -424,6 +427,7 @@ function AboutVersionSection() {
       {manualDownload ? (
         <ManualAppUpdate
           description={description}
+          channel={selectedUpdateChannel}
           macArm64={
             hasDesktopBridge &&
             updateState?.hostArch === "arm64" &&

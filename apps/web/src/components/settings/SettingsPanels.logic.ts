@@ -1,6 +1,7 @@
 import type {
   BackgroundActivityProfile,
   BackgroundActivitySettings,
+  DesktopUpdateChannel,
   ProviderInstanceConfig,
   PreviewViewportSetting,
   ProviderInstanceId,
@@ -19,6 +20,8 @@ import {
   normalizeServerBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { virtualModelReference } from "@t3tools/shared/virtualModels";
 import * as Duration from "effect/Duration";
@@ -613,4 +616,35 @@ export function failAutoSettleDaysField(
 ): AutoSettleDaysField {
   if (field.revision !== revision) return field;
   return { ...field, pending: null, draft: field.dirty ? field.draft : String(field.saved) };
+}
+
+export interface ManualAppUpdateAction {
+  readonly offerDownload: boolean;
+  readonly downloadUrl: string;
+}
+
+export function resolveManualAppUpdateAction(input: {
+  readonly appVersion: string;
+  readonly channel: DesktopUpdateChannel;
+  readonly releaseVersion: string | undefined;
+  readonly macArm64: boolean;
+  readonly repositoryUrl: string;
+}): ManualAppUpdateAction {
+  const { appVersion, channel, releaseVersion, macArm64, repositoryUrl } = input;
+  const normalizedVersion = releaseVersion?.trim() || undefined;
+  const differentTrack =
+    normalizedVersion !== undefined && desktopUpdateChannelOf(appVersion) !== channel;
+  const newer =
+    normalizedVersion !== undefined && compareSemverVersions(normalizedVersion, appVersion) > 0;
+  const offerDownload = normalizedVersion !== undefined && (newer || differentTrack);
+  const fallbackUrl = channel === "nightly" ? repositoryUrl : `${repositoryUrl}/latest`;
+  let downloadUrl = fallbackUrl;
+  if (normalizedVersion !== undefined) {
+    const encodedVersion = encodeURIComponent(normalizedVersion);
+    downloadUrl =
+      offerDownload && macArm64
+        ? `${repositoryUrl}/download/v${encodedVersion}/T3-Code-${encodedVersion}-arm64.dmg`
+        : `${repositoryUrl}/tag/v${encodedVersion}`;
+  }
+  return { offerDownload, downloadUrl };
 }
