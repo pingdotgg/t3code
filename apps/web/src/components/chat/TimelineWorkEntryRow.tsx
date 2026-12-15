@@ -202,16 +202,17 @@ export function ThreadReadLabel({
     linked && label.checkLinkedRoute ? label.sourceEnvironmentId : null,
     linked && label.checkLinkedRoute ? label.environmentId : undefined,
   );
+  const dir = textDirection(label.title);
   const linkProps = {
     className:
       "min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
     onClick: stopRowToggle,
     onKeyDown: stopRowToggle,
-    dir: textDirection(label.title),
+    dir,
     children: label.title,
   };
   const title = !linked ? (
-    <span className="min-w-0 truncate" dir={textDirection(label.title)}>
+    <span className="min-w-0 truncate" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
