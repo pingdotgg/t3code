@@ -1968,6 +1968,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ref={minimapRef}
               items={minimapItems}
               gutter={minimapGutter}
+              hoverOnly={!!botConversation}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {

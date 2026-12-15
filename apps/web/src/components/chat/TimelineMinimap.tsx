@@ -87,8 +87,11 @@ export function TimelineMinimap({
   stripMap,
   onWheel,
   onSelect,
+  hoverOnly = false,
 }: {
   gutter: number;
+  /** Never pin the rail open, whatever the gutter (bot conversations). */
+  hoverOnly?: boolean;
   ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
@@ -125,7 +128,7 @@ export function TimelineMinimap({
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
-  const hasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(gutter);
+  const hasPersistentGutter = !hoverOnly && resolveTimelineMinimapHasPersistentGutter(gutter);
   // The arrows fit at 46px, even when the rail still needs hover to appear.
   const hasNavigationRoom = gutter >= 46;
   const navigationInteractive = hasNavigationRoom && !passThrough;
