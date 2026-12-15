@@ -1,9 +1,6 @@
 import {
-  CommandId,
   isMeituanServiceEnabled,
-  DeliveryScope,
   WorkItem,
-  WorkItemCommandInput,
   WorkItemError,
   WorkItemDelivery,
   WorkItemId,
@@ -33,7 +30,11 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as WorkItems from "./WorkItemService.ts";
 import * as Mcm from "./McmReleaseService.ts";
-import { decideDelivery, resolveDeliveryWorkItemStatus } from "./deliveryDecision.ts";
+import {
+  decideDelivery,
+  isReleaseSkipped,
+  resolveDeliveryWorkItemStatus,
+} from "./deliveryDecision.ts";
 import * as Settings from "../serverSettings.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -45,9 +46,6 @@ export class DeliverySyncReactor extends Context.Service<
   }
 >()("t3/work-items/DeliverySyncReactor") {}
 
-const encodeCommand = Schema.encodeSync(Schema.fromJsonString(WorkItemCommandInput));
-const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkItemCommandInput));
-const encodeScope = Schema.encodeEffect(Schema.fromJsonString(DeliveryScope));
 const isWorkItemError = Schema.is(WorkItemError);
 const sameDelivery = Schema.toEquivalence(WorkItemDelivery);
 const isIssueError = Schema.is(RequirementIssueError);
@@ -195,6 +193,13 @@ export const layer = Layer.effect(
       const scope = delivery.scope;
       if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest)
         return { kind: "skipped" } as const;
+      const releaseSkipped = isReleaseSkipped(delivery);
+      const bypassIssueCache =
+        forceRefresh ||
+        delivery.reopenRequest !== undefined ||
+        delivery.syncedRevision !== undefined ||
+        delivery.externalStateCategory === "done" ||
+        (releaseSkipped && delivery.syncedRevision === undefined);
       const target = {
         projectId: item.projectId,
         provider: delivery.issue.provider,
@@ -204,12 +209,7 @@ export const layer = Layer.effect(
       let detail = yield* issues.read({
         ...target,
         includeTransitions: false,
-        ...(forceRefresh ||
-        delivery.reopenRequest !== undefined ||
-        delivery.syncedRevision !== undefined ||
-        delivery.externalStateCategory === "done"
-          ? { forceRefresh: true }
-          : {}),
+        ...(bypassIssueCache ? { forceRefresh: true } : {}),
       });
       if (delivery.reopenRequest) {
         if (delivery.reopenRequest.scopeRevision !== scope.revision)
@@ -231,6 +231,7 @@ export const layer = Layer.effect(
         item = yield* items.recordDelivery(item.id, item.version, {
           ...delivery,
           reopenRequest: undefined,
+          releaseSkippedRevision: undefined,
           syncedRevision: undefined,
           externalState: verified.state,
           externalStateCategory: verified.stateCategory,
@@ -245,40 +246,44 @@ export const layer = Layer.effect(
       const sourceThreads = yield* Effect.forEach(item.sources, (source) =>
         threads.getThreadShell(source.threadId),
       );
-      const planResults = yield* Effect.forEach(
-        delivery.evidence.planIds,
-        (planId) =>
-          mcm.read(planId, scope.changedServices, { forceRefresh }).pipe(
-            Effect.map((releases) => ({
-              releases,
-              missing: null as {
-                readonly planId: string;
-                readonly error: Mcm.McmReleaseError;
-              } | null,
-            })),
-            Effect.catchIf(
-              (cause) => isMcmError(cause) && cause.reason === "not-found",
-              (cause) =>
-                Effect.logWarning("delivery.mcm-plan-not-found", {
-                  id: item.id,
-                  planId,
-                  cause,
-                }).pipe(
-                  Effect.as({
-                    releases: delivery.evidence.releases.filter(
-                      (release) => release.planId === planId,
+      const planResults = releaseSkipped
+        ? []
+        : yield* Effect.forEach(
+            delivery.evidence.planIds,
+            (planId) =>
+              mcm.read(planId, scope.changedServices, { forceRefresh }).pipe(
+                Effect.map((releases) => ({
+                  releases,
+                  missing: null as {
+                    readonly planId: string;
+                    readonly error: Mcm.McmReleaseError;
+                  } | null,
+                })),
+                Effect.catchIf(
+                  (cause) => isMcmError(cause) && cause.reason === "not-found",
+                  (cause) =>
+                    Effect.logWarning("delivery.mcm-plan-not-found", {
+                      id: item.id,
+                      planId,
+                      cause,
+                    }).pipe(
+                      Effect.as({
+                        releases: delivery.evidence.releases.filter(
+                          (release) => release.planId === planId,
+                        ),
+                        missing: { planId, error: cause },
+                      }),
                     ),
-                    missing: { planId, error: cause },
-                  }),
                 ),
-            ),
-          ),
-        { concurrency: 2 },
-      );
-      const releases = planResults.flatMap((entry) => entry.releases);
-      const missingPlans = planResults.flatMap((entry) =>
-        entry.missing === null ? [] : [entry.missing],
-      );
+              ),
+            { concurrency: 2 },
+          );
+      const releases = releaseSkipped
+        ? delivery.evidence.releases
+        : planResults.flatMap((entry) => entry.releases);
+      const missingPlans = releaseSkipped
+        ? []
+        : planResults.flatMap((entry) => (entry.missing === null ? [] : [entry.missing]));
       const hadCompleteRelease = delivery.evidence.releases.length > 0;
       const evidence = {
         ...delivery.evidence,
@@ -308,6 +313,7 @@ export const layer = Layer.effect(
             scope,
             delivery.evidence,
             delivery.externalStateCategory,
+            { releaseSkipped },
           ).progress === "delivery_complete");
       if (wasExternallyCompleted && detail.stateCategory !== "done")
         evidence.anomaly =
@@ -317,6 +323,7 @@ export const layer = Layer.effect(
         scope,
         evidence,
         detail.stateCategory,
+        { releaseSkipped },
       );
       // ONES needs the full transition list only when it is about to close the issue, so that the
       // completed-state choice and the write can be derived from the current workflow.
@@ -325,7 +332,11 @@ export const layer = Layer.effect(
         decision.nextAction === "complete_external" &&
         detail.stateCategory !== "done"
       )
-        detail = yield* issues.read({ ...target, includeTransitions: true, forceRefresh });
+        detail = yield* issues.read({
+          ...target,
+          includeTransitions: true,
+          ...(bypassIssueCache ? { forceRefresh: true } : {}),
+        });
       const completedTransitions = detail.transitions.filter(
         (transition) => transition.category === "DONE",
       );
@@ -370,55 +381,6 @@ export const layer = Layer.effect(
       }
       if (missingPlans.length > 0 && decision.progress !== "delivery_complete")
         return { kind: "partial_missing_plans", error: missingPlans[0]!.error } as const;
-      if (decision.nextAction === "create_mcm" && detail.stateCategory !== "done") {
-        const source = sourceThreads.find((thread) => thread !== null);
-        if (source === undefined)
-          return yield* new WorkItemError({
-            code: "invalid_state",
-            message: "A source conversation is required to create the MCM plan.",
-          });
-        const rows = yield* sql<{
-          payload_json: string;
-        }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND scope_revision = ${scope.revision} AND kind = 'create_mcm'`;
-        if (rows[0] === undefined) {
-          const scopeJson = yield* encodeScope(scope);
-          const input: WorkItemCommandInput = {
-            type: "start",
-            commandId: CommandId.make(`delivery:mcm:${item.id}:${scope.revision}`),
-            id: item.id,
-            specRevision: item.specRevision,
-            deliveryRevision: scope.revision,
-            participants: [
-              {
-                modelSelection: source.modelSelection,
-                runtimeMode: source.runtimeMode,
-                interactionMode: "default",
-                workspaceStrategy: { type: "root" },
-                assignment: `Use the mcm-cli skill to find or create draft MCM plans for ${delivery.issue.url}. Delivery scope: ${scopeJson}. All necessary PRs have merged. Only create plans; do not submit, approve or execute them. First check existing plans covering these exact PRs and services. Reuse matching plans. If a creation result is uncertain, investigate before retrying. Ask the user for missing information. Report plan IDs using work_item_report_release for work item ${item.id}, reading its latest version first. Do not edit code or expand the delivery scope.`,
-              },
-            ],
-          };
-          yield* sql`INSERT OR IGNORE INTO work_item_delivery_actions (work_item_id, scope_revision, kind, payload_json) VALUES (${item.id}, ${scope.revision}, 'create_mcm', ${encodeCommand(input)})`;
-        }
-        const saved = yield* sql<{
-          payload_json: string;
-        }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND scope_revision = ${scope.revision} AND kind = 'create_mcm'`;
-        if (saved[0]) {
-          yield* items.mutate(yield* decodeCommand(saved[0].payload_json));
-          const current = yield* items.get(item.id);
-          item = current;
-          if (item.delivery) delivery = item.delivery;
-          onWritten?.(item);
-          if (current.delivery?.scope.revision === scope.revision && current.delivery.syncError) {
-            item = yield* items.recordDelivery(item.id, current.version, {
-              ...current.delivery,
-              syncError: null,
-            });
-            if (item.delivery) delivery = item.delivery;
-            onWritten?.(item);
-          }
-        }
-      }
       if (decision.nextAction === "complete_external" && delivery.syncedRevision === undefined) {
         if (detail.stateCategory === "done") {
           item = yield* items.recordDelivery(item.id, item.version, {

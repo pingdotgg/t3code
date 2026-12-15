@@ -78,6 +78,15 @@ export function BotInboxCard({
     item.kind !== "delivery_attention" &&
     targetThreadId !== null;
   const showOpenLane = item.kind !== "delivery_attention" && laneExists;
+  const awaitingPlanBody =
+    delivery?.reason === "awaiting_plan"
+      ? delivery.activeMcmThreadId !== undefined
+        ? gt`An MCM plan session is running for #${{ issueId: delivery.issueId }}; open the session or skip release to finish.`
+        : delivery.changedServices === 1
+          ? gt`All required pull requests for #${{ issueId: delivery.issueId }} are merged; create an MCM plan for 1 changed service or skip release to finish.`
+          : gt`All required pull requests for #${{ issueId: delivery.issueId }} are merged; create an MCM plan for ${{ count: delivery.changedServices }} changed services or skip release to finish.`
+      : null;
+  const summaryBody = awaitingPlanBody ?? item.summary;
   const dismiss =
     inbox.permissions.canDismiss &&
     item.kind !== "delivery_attention" &&
@@ -152,9 +161,9 @@ export function BotInboxCard({
             </View>
           )}
         </View>
-      ) : item.summary.trim() === "" ? null : (
+      ) : summaryBody.trim() === "" ? null : (
         <Text className="text-xs text-foreground-muted" data-privacy="title">
-          {item.summary}
+          {summaryBody}
         </Text>
       )}
 
@@ -223,6 +232,19 @@ export function BotInboxCard({
             loading={primary.busy}
             disabled={primary.disabled}
             onPress={primary.run}
+          />
+        ) : null}
+        {delivery !== undefined &&
+        delivery.canSkipRelease === true &&
+        inbox.permissions.canSkipRelease &&
+        inbox.permissions.canRefreshDelivery ? (
+          <Button
+            label={gt`Skip release & finish`}
+            size="compact"
+            tone="secondary"
+            loading={activeAction === "skip_release"}
+            disabled={anyBusy}
+            onPress={() => void inbox.skipRelease(item)}
           />
         ) : null}
         {triage !== undefined && inbox.permissions.canActOnTriage ? (

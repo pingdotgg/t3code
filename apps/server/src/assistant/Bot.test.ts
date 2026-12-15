@@ -13186,8 +13186,29 @@ describe("Bot delivery blockers and zero-form Todos", () => {
         botEnabled: true,
         botThreadId,
         botGlobalSupervision: true,
+        meituanIntegrationEnabled: true,
+        meituanRequirementsEnabled: false,
       };
-      let items: ReadonlyArray<WorkItem> = [makeDeliveryWorkItem({ threadId: targetThreadId })];
+      const meituanBase = makeDeliveryWorkItem({
+        threadId: targetThreadId,
+        confirmed: true,
+        merged: true,
+        provider: "meituan",
+      });
+      const meituanBlockerItem: WorkItem = {
+        ...meituanBase,
+        delivery: {
+          ...meituanBase.delivery!,
+          scope: {
+            ...meituanBase.delivery!.scope,
+            changedServices: [{ appkey: "acme.api", target: "prod", revision: DELIVERY_PR_URL }],
+          },
+        },
+      };
+      let items: ReadonlyArray<WorkItem> = [
+        makeDeliveryWorkItem({ threadId: targetThreadId }),
+        meituanBlockerItem,
+      ];
       const fixture = makeSupervisionLaneTestLayer({ baseDir, settings, shells });
       const layer = fixture.layer.pipe(
         Layer.provide(
@@ -13201,11 +13222,16 @@ describe("Bot delivery blockers and zero-form Todos", () => {
         const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
         const first = yield* lane.getRouterOverview();
         const firstBlockers = first.inboxItems.filter((item) => item.kind === "delivery_attention");
-        assert.equal(firstBlockers.length, 1);
-        assert.equal(firstBlockers[0]?.delivery?.reason, "needs_confirmation");
-        assert.equal(firstBlockers[0]?.targetThreadId, targetThreadId);
-        assert.equal(firstBlockers[0]?.delivery?.changedServices, 0);
-        assert.equal(firstBlockers[0]?.laneThreadId, botLaneThreadIdFor(targetThreadId));
+        assert.equal(firstBlockers.length, 2);
+        const githubBlocker = firstBlockers.find((item) => item.delivery?.provider === "github");
+        const meituanBlocker = firstBlockers.find((item) => item.delivery?.provider === "meituan");
+        assert.equal(githubBlocker?.delivery?.reason, "needs_confirmation");
+        assert.equal(githubBlocker?.targetThreadId, targetThreadId);
+        assert.equal(githubBlocker?.delivery?.changedServices, 0);
+        assert.equal(githubBlocker?.laneThreadId, botLaneThreadIdFor(targetThreadId));
+        assert.equal(meituanBlocker?.delivery?.reason, "awaiting_plan");
+        assert.equal(meituanBlocker?.delivery?.canCreateMcm, false);
+        assert.equal(meituanBlocker?.delivery?.canSkipRelease, false);
 
         items = [
           makeDeliveryWorkItem({

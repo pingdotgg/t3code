@@ -2152,7 +2152,7 @@ export function createServerEnvironmentAtoms<R, E>(
           : result.items
               .map(
                 (item) =>
-                  `${item.id}:${item.version}:${item.updatedAt}:${item.issue?.url ?? ""}:${item.deliverySummary?.progress ?? ""}:${item.deliverySummary?.error ?? ""}`,
+                  `${item.id}:${item.version}:${item.updatedAt}:${item.issue?.url ?? ""}:${item.deliverySummary?.progress ?? ""}:${item.deliverySummary?.error ?? ""}:${item.deliverySummary?.releaseSkipped ?? ""}:${item.deliverySummary?.activeMcmThreadId ?? ""}`,
               )
               .join("|");
       return `${version}:${fingerprint}`;
@@ -2977,6 +2977,11 @@ export function createServerEnvironmentAtoms<R, E>(
     refreshWorkItemDelivery: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:work-items:refresh-delivery",
       tag: WS_METHODS.workItemsRefreshDelivery,
+      onSuccess: ({ environmentId }, registry) => bumpBotRouterRefresh(registry, environmentId),
+    }),
+    createWorkItemMcmPlan: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:work-items:create-mcm-plan",
+      tag: WS_METHODS.workItemsCreateMcmPlan,
       onSuccess: ({ environmentId }, registry) => bumpBotRouterRefresh(registry, environmentId),
     }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {

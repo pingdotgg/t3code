@@ -13,6 +13,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  type BotInboxActionKind,
   BOT_ROUTER_INBOX_KIND_LABELS,
   BOT_SUPERVISION_LANE_ERROR_LABEL,
   BOT_SUPERVISION_VIEWS,
@@ -150,7 +151,12 @@ const matchedTriageItem = () =>
     },
   }) as unknown as BotRouterInboxItem;
 
-const deliveryItem = (overrides: { canConfirmScope: boolean; canRefreshDelivery: boolean }) =>
+const deliveryItem = (overrides: {
+  canConfirmScope: boolean;
+  canRefreshDelivery: boolean;
+  canCreateMcm?: boolean;
+  activeMcmThreadId?: ThreadId;
+}) =>
   ({
     ...item("delivery", "delivery_attention"),
     targetTitle: "Ship it",
@@ -159,6 +165,10 @@ const deliveryItem = (overrides: { canConfirmScope: boolean; canRefreshDelivery:
       issueId: "42",
       canConfirmScope: overrides.canConfirmScope,
       canRefreshDelivery: overrides.canRefreshDelivery,
+      ...(overrides.canCreateMcm === undefined ? {} : { canCreateMcm: overrides.canCreateMcm }),
+      ...(overrides.activeMcmThreadId === undefined
+        ? {}
+        : { activeMcmThreadId: overrides.activeMcmThreadId }),
     },
   }) as unknown as BotRouterInboxItem;
 
@@ -217,10 +227,66 @@ describe("bot inbox primary action", () => {
         allPermissions,
       ),
     ).toBe("refresh_delivery");
+    expect(
+      resolveBotInboxPrimaryKind(
+        deliveryItem({ canConfirmScope: false, canRefreshDelivery: true, canCreateMcm: true }),
+        allPermissions,
+      ),
+    ).toBe("create_mcm");
+    expect(
+      resolveBotInboxPrimaryKind(
+        deliveryItem({ canConfirmScope: false, canRefreshDelivery: true, canCreateMcm: true }),
+        { ...allPermissions, canCreateMcm: false },
+      ),
+    ).toBe("refresh_delivery");
+    expect(
+      resolveBotInboxPrimaryKind(
+        deliveryItem({ canConfirmScope: false, canRefreshDelivery: false, canCreateMcm: true }),
+        {
+          ...allPermissions,
+          canMutateWorkItem: false,
+          canRefreshDelivery: false,
+          canCreateMcm: true,
+        },
+      ),
+    ).toBe("create_mcm");
     expect(resolveBotInboxPrimaryKind(item("create", "issue_create_confirm"), allPermissions)).toBe(
       "confirm_create",
     );
+    const skipRelease: BotInboxActionKind = "skip_release";
+    expect(skipRelease).toBe("skip_release");
     expect(resolveBotInboxPrimaryKind(item("approval", "approval"), allPermissions)).toBeNull();
+  });
+
+  it("opens a running MCM session without write permission", () => {
+    const activeMcmThreadId = ThreadId.make("thread:mcm");
+    expect(
+      resolveBotInboxPrimaryKind(
+        deliveryItem({
+          canConfirmScope: false,
+          canRefreshDelivery: true,
+          canCreateMcm: false,
+          activeMcmThreadId,
+        }),
+        allPermissions,
+      ),
+    ).toBe("create_mcm");
+    expect(
+      resolveBotInboxPrimaryKind(
+        deliveryItem({
+          canConfirmScope: false,
+          canRefreshDelivery: false,
+          canCreateMcm: false,
+          activeMcmThreadId,
+        }),
+        {
+          ...allPermissions,
+          canMutateWorkItem: false,
+          canRefreshDelivery: false,
+          canCreateMcm: false,
+        },
+      ),
+    ).toBe("create_mcm");
   });
 
   it("falls back to no primary action when the reader lacks permission", () => {

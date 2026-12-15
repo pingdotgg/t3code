@@ -116,6 +116,30 @@ describe("partitionBotLedgerItems", () => {
     expect(result.activeDeliveries.map((entry) => entry.item.id)).toEqual(["unsynced"]);
   });
 
+  it("closes a skipped-release delivery once synchronized and keeps an unsynced one active", () => {
+    const skippedSummary = (synced: boolean) => ({
+      ...delivery("delivery_complete", synced),
+      releaseSkipped: true,
+    });
+    const result = partitionBotLedgerItems(
+      [
+        item({
+          id: "skipped-synced",
+          issue: issue("meituan"),
+          deliverySummary: skippedSummary(true),
+        }),
+        item({
+          id: "skipped-unsynced",
+          issue: issue("meituan"),
+          deliverySummary: skippedSummary(false),
+        }),
+      ],
+      { nowMs: NOW, includeHistory: false },
+    );
+    expect(result.closedItems.map((entry) => entry.id)).toEqual(["skipped-synced"]);
+    expect(result.activeDeliveries.map((entry) => entry.item.id)).toEqual(["skipped-unsynced"]);
+  });
+
   it("folds rows older than the 30-day window and counts them", () => {
     expect(BOT_LEDGER_STALE_DAYS).toBe(30);
     // 2026-11-12 is 29 days before NOW; 2026-11-10 is 31 days before.

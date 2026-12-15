@@ -150,6 +150,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workItemsCreateIssue]: "workItems",
   [WS_METHODS.workItemsAssociateIssue]: "workItems",
   [WS_METHODS.workItemsRefreshDelivery]: "workItems",
+  [WS_METHODS.workItemsCreateMcmPlan]: "workItems",
   [WS_METHODS.workflowsSubscribe]: "workflows",
   [WS_METHODS.workflowsCounts]: "workflows",
   [WS_METHODS.workflowsGet]: "workflows",

@@ -1,4 +1,4 @@
-import type { WorkItem, WorkItemDelivery } from "@t3tools/contracts";
+import { ThreadId, type WorkItem, type WorkItemDelivery } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveDeliveryAttention } from "./botDeliveryDerivation.ts";
@@ -94,6 +94,11 @@ describe("deriveDeliveryAttention", () => {
     const attention = deriveDeliveryAttention(workItem(base));
     expect(attention?.reason).toBe("awaiting_plan");
     expect(attention?.canRefreshDelivery).toBe(true);
+    expect(attention?.canCreateMcm).toBe(true);
+    expect(attention?.canSkipRelease).toBe(true);
+    expect(attention?.activeMcmThreadId).toBeUndefined();
+    expect(attention?.summary).toMatch(/create an MCM plan/iu);
+    expect(attention?.summary).toMatch(/skip release/iu);
 
     const github = deriveDeliveryAttention(
       workItem({
@@ -102,6 +107,91 @@ describe("deriveDeliveryAttention", () => {
       }),
     );
     expect(github).toBeNull();
+  });
+
+  it("hides MCM and skip actions once a task is manually completed", () => {
+    const base = delivery({
+      issue: { provider: "meituan", id: "123", url: "https://mep.example/123", repository: "123" },
+      scope: {
+        revision: 1,
+        confirmedRevision: 1,
+        requiredPullRequests: [PR],
+        changedServices: [{ appkey: "app", target: "prod", revision: PR }],
+      },
+      evidence: {
+        pullRequests: [{ url: PR, merged: true }],
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+    });
+    const item = { ...workItem(base), status: "done" } as WorkItem;
+    const attention = deriveDeliveryAttention(item);
+    expect(attention?.reason).toBe("awaiting_plan");
+    expect(attention?.canCreateMcm).toBe(false);
+    expect(attention?.canSkipRelease).toBe(false);
+  });
+
+  it("points to an active MCM session and hides a skipped release", () => {
+    const base = delivery({
+      issue: { provider: "meituan", id: "123", url: "https://mep.example/123", repository: "123" },
+      scope: {
+        revision: 2,
+        confirmedRevision: 2,
+        requiredPullRequests: [PR],
+        changedServices: [{ appkey: "app", target: "prod", revision: PR }],
+      },
+      evidence: {
+        pullRequests: [{ url: PR, merged: true }],
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+    });
+    const threadId = ThreadId.make("mcm-run");
+    const item = workItem(base);
+    const active = deriveDeliveryAttention({
+      ...item,
+      executions: [
+        {
+          deliveryRevision: 2,
+          status: "running",
+          threadId,
+        },
+      ] as unknown as WorkItem["executions"],
+    });
+    expect(active?.reason).toBe("awaiting_plan");
+    expect(active?.canCreateMcm).toBe(true);
+    expect(active?.canSkipRelease).toBe(true);
+    expect(active?.activeMcmThreadId).toBe(threadId);
+    expect(active?.summary).toMatch(/open the session/iu);
+    expect(active?.summary).toMatch(/skip release/iu);
+
+    const stale = deriveDeliveryAttention({
+      ...item,
+      executions: [
+        {
+          deliveryRevision: 1,
+          status: "running",
+          threadId,
+        },
+      ] as unknown as WorkItem["executions"],
+    });
+    expect(stale?.activeMcmThreadId).toBeUndefined();
+
+    const stopped = deriveDeliveryAttention({
+      ...item,
+      executions: [
+        {
+          deliveryRevision: 2,
+          status: "completed",
+          threadId,
+        },
+      ] as unknown as WorkItem["executions"],
+    });
+    expect(stopped?.activeMcmThreadId).toBeUndefined();
+
+    expect(deriveDeliveryAttention(workItem({ ...base, releaseSkippedRevision: 2 }))).toBeNull();
   });
 
   it("names a missing completion state only for ONES", () => {

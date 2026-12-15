@@ -4,6 +4,7 @@ import {
   decideDelivery,
   isDeliveryCompleteAndSynced,
   isDeliverySynced,
+  isReleaseSkipped,
   resolveDeliveryWorkItemStatus,
 } from "./deliveryDecision.ts";
 
@@ -41,17 +42,18 @@ describe("decideDelivery", () => {
     expect(decideDelivery("github", scope, evidence).nextAction).toBe("complete_external");
   });
 
-  it("creates MCM plans only after all necessary PRs merge", () => {
+  it("waits for a human release decision after all necessary PRs merge", () => {
     expect(decideDelivery("meituan", scope, { ...evidence, pullRequests: [] }).progress).toBe(
       "awaiting_merge",
     );
     expect(decideDelivery("meituan", scope, evidence)).toEqual({
       progress: "awaiting_plan",
-      nextAction: "create_mcm",
+      nextAction: "none",
     });
-    expect(decideDelivery("meituan", scope, { ...evidence, planIds: ["123"] }).progress).toBe(
-      "awaiting_release",
-    );
+    expect(decideDelivery("meituan", scope, { ...evidence, planIds: ["123"] })).toEqual({
+      progress: "awaiting_release",
+      nextAction: "none",
+    });
   });
 
   it("requires this version of every deployment target, not a historical plan", () => {
@@ -68,8 +70,8 @@ describe("decideDelivery", () => {
       decideDelivery("meituan", scope, {
         ...evidence,
         releases: releases.map((entry) => ({ ...entry, revision: "old" })),
-      }).nextAction,
-    ).toBe("create_mcm");
+      }),
+    ).toEqual({ progress: "awaiting_release", nextAction: "none" });
     expect(decideDelivery("meituan", scope, { ...evidence, releases }).nextAction).toBe(
       "complete_external",
     );
@@ -80,8 +82,8 @@ describe("decideDelivery", () => {
       decideDelivery("meituan", scope, {
         ...evidence,
         releases: releases.map((entry) => ({ ...entry, completed: false })),
-      }).nextAction,
-    ).toBe("create_mcm");
+      }),
+    ).toEqual({ progress: "awaiting_release", nextAction: "none" });
   });
 
   it("blocks completion for an anomaly and never automatically reopens", () => {
@@ -126,12 +128,50 @@ describe("decideDelivery", () => {
     });
   });
 
-  it("keeps creating MCM plans while the ONES issue is todo or doing", () => {
+  it("keeps waiting for a human action while the ONES issue is todo or doing", () => {
     for (const stateCategory of ["todo", "doing"] as const)
       expect(decideDelivery("meituan", scope, evidence, stateCategory)).toEqual({
         progress: "awaiting_plan",
-        nextAction: "create_mcm",
+        nextAction: "none",
       });
+  });
+
+  it("completes an explicitly skipped release after merge and confirmation", () => {
+    for (const planIds of [[], ["123"]] as const)
+      expect(
+        decideDelivery("meituan", scope, { ...evidence, planIds: [...planIds] }, "todo", {
+          releaseSkipped: true,
+        }),
+      ).toEqual({ progress: "delivery_complete", nextAction: "complete_external" });
+    const releases = scope.changedServices.map((service) => ({
+      ...service,
+      planId: "123",
+      completed: true,
+    }));
+    expect(
+      decideDelivery(
+        "meituan",
+        scope,
+        { ...evidence, releases: [releases[0]!], planIds: ["123"] },
+        "todo",
+        { releaseSkipped: true },
+      ),
+    ).toEqual({ progress: "delivery_complete", nextAction: "complete_external" });
+    expect(
+      decideDelivery("meituan", scope, { ...evidence, pullRequests: [] }, "todo", {
+        releaseSkipped: true,
+      }),
+    ).toEqual({ progress: "awaiting_merge", nextAction: "none" });
+    expect(
+      decideDelivery("meituan", { ...scope, confirmedRevision: null }, evidence, "todo", {
+        releaseSkipped: true,
+      }),
+    ).toEqual({ progress: "needs_confirmation", nextAction: "none" });
+    expect(
+      decideDelivery("meituan", scope, { ...evidence, anomaly: "Deployment rolled back" }, "todo", {
+        releaseSkipped: true,
+      }),
+    ).toEqual({ progress: "delivery_exception", nextAction: "none" });
   });
 
   it("judges sync from syncedRevision or an externally done issue without a reopen request", () => {
@@ -153,6 +193,14 @@ describe("decideDelivery", () => {
     );
     expect(isDeliverySynced({ scope, externalStateCategory: "done" }, "awaiting_plan")).toBe(false);
     expect(isDeliverySynced({ scope, syncedRevision: scope.revision }, "awaiting_plan")).toBe(true);
+  });
+});
+
+describe("isReleaseSkipped", () => {
+  it("matches only the current scope revision", () => {
+    expect(isReleaseSkipped({ scope, releaseSkippedRevision: 1 })).toBe(true);
+    expect(isReleaseSkipped({ scope, releaseSkippedRevision: 2 })).toBe(false);
+    expect(isReleaseSkipped({ scope })).toBe(false);
   });
 });
 
@@ -184,6 +232,22 @@ describe("isDeliveryCompleteAndSynced", () => {
         delivery({ syncedRevision: undefined, externalStateCategory: "todo" }),
       ),
     ).toBe(false);
+  });
+
+  it("counts a skipped release as complete once synced", () => {
+    const skipped = delivery({
+      issue: {
+        provider: "meituan",
+        repository: "123",
+        id: "1",
+        url: "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/1",
+      },
+      syncedRevision: scope.revision,
+      externalStateCategory: "todo",
+      releaseSkippedRevision: scope.revision,
+    });
+    expect(isDeliveryCompleteAndSynced(skipped)).toBe(true);
+    expect(isDeliveryCompleteAndSynced({ ...skipped, syncedRevision: undefined })).toBe(false);
   });
 });
 

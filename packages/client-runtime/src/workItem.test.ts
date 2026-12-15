@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import {
   buildWorkItemContinuePrompt,
+  canManageMeituanRelease,
   defaultMeituanDevEndDate,
   formatWorkItemDraftBody,
   mergeWorkItemPages,
@@ -68,6 +69,38 @@ it("keeps testing unverified after merge and only completes after a successful p
     "complete",
   ]);
   expect(requirementGroup("done", meituanDone)).toBe("done");
+});
+
+it("skips the release stage when release was skipped and gates ONES release actions", () => {
+  const summary = {
+    revision: 1,
+    progress: "delivery_complete" as const,
+    mergedPullRequests: 1,
+    requiredPullRequests: 1,
+    releasedServices: 0,
+    changedServices: 1,
+    synced: true,
+    error: null,
+    releaseSkipped: true,
+  };
+  expect(deliveryStages("meituan", summary).map((stage) => stage.state)).toEqual([
+    "complete",
+    "unknown",
+    "complete",
+    "skipped",
+    "complete",
+  ]);
+  expect(canManageMeituanRelease("meituan", { progress: "awaiting_plan" })).toBe(true);
+  expect(canManageMeituanRelease("meituan", { progress: "awaiting_release" })).toBe(true);
+  expect(canManageMeituanRelease("meituan", { progress: "partially_released" })).toBe(true);
+  expect(
+    canManageMeituanRelease("meituan", { progress: "awaiting_plan", releaseSkipped: true }),
+  ).toBe(false);
+  expect(canManageMeituanRelease("meituan", { progress: "needs_confirmation" })).toBe(false);
+  expect(canManageMeituanRelease("meituan", { progress: "awaiting_merge" })).toBe(false);
+  expect(canManageMeituanRelease("meituan", { progress: "delivery_complete" })).toBe(false);
+  expect(canManageMeituanRelease("github", { progress: "awaiting_plan" })).toBe(false);
+  expect(canManageMeituanRelease("meituan", undefined)).toBe(false);
 });
 
 const task = (patch: Partial<WorkItem> = {}): WorkItem => ({

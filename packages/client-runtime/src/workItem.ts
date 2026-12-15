@@ -52,7 +52,7 @@ export function deliveryStages(
       key: "release",
       label: t("Release"),
       state:
-        provider === "github"
+        provider === "github" || summary?.releaseSkipped === true
           ? "skipped"
           : released
             ? "complete"
@@ -64,6 +64,20 @@ export function deliveryStages(
     },
     { key: "complete", label: t("Complete"), state: complete ? "complete" : "pending" },
   ] as const;
+}
+
+export function canManageMeituanRelease(
+  provider: IssueProvider,
+  summary?: Pick<DeliverySummary, "progress" | "releaseSkipped">,
+): boolean {
+  return (
+    provider === "meituan" &&
+    summary !== undefined &&
+    summary.releaseSkipped !== true &&
+    (summary.progress === "awaiting_plan" ||
+      summary.progress === "awaiting_release" ||
+      summary.progress === "partially_released")
+  );
 }
 
 export function requirementGroups(t: UiTranslator) {

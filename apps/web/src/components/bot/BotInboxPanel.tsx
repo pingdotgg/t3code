@@ -140,6 +140,15 @@ function CompactDecisionCard({
     item.kind !== "delivery_attention" &&
     targetThreadId !== null;
   const showOpenLane = item.kind !== "delivery_attention" && laneExists;
+  const awaitingPlanBody =
+    delivery?.reason === "awaiting_plan"
+      ? delivery.activeMcmThreadId !== undefined
+        ? gt`An MCM plan session is running for #${{ issueId: delivery.issueId }}; open the session or skip release to finish.`
+        : delivery.changedServices === 1
+          ? gt`All required pull requests for #${{ issueId: delivery.issueId }} are merged; create an MCM plan for 1 changed service or skip release to finish.`
+          : gt`All required pull requests for #${{ issueId: delivery.issueId }} are merged; create an MCM plan for ${{ count: delivery.changedServices }} changed services or skip release to finish.`
+      : null;
+  const summaryBody = awaitingPlanBody ?? item.summary;
   const canDismissItem =
     inbox.permissions.canDismiss &&
     item.kind !== "delivery_attention" &&
@@ -330,12 +339,12 @@ function CompactDecisionCard({
             {triage.problemSummary}
           </p>
         )
-      ) : item.summary.trim() === "" ? null : (
+      ) : summaryBody.trim() === "" ? null : (
         <p
           data-privacy="title"
           className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground"
         >
-          {item.summary}
+          {summaryBody}
         </p>
       )}
 
@@ -368,6 +377,20 @@ function CompactDecisionCard({
           <Button size="xs" variant="default" disabled={primary.disabled} onClick={primary.run}>
             {primary.busy ? <Spinner size="xs" /> : null}
             {primary.label}
+          </Button>
+        ) : null}
+        {delivery !== undefined &&
+        delivery.canSkipRelease === true &&
+        inbox.permissions.canSkipRelease &&
+        inbox.permissions.canRefreshDelivery ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={anyBusy}
+            onClick={() => void inbox.skipRelease(item)}
+          >
+            {activeAction === "skip_release" ? <Spinner size="xs" /> : null}
+            {gt`Skip release & finish`}
           </Button>
         ) : null}
         {triage !== undefined ? (

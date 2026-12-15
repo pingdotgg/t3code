@@ -37,6 +37,7 @@ import {
   botLaneTargetThreadId,
   botLaneThreadIdFor,
   isBotLaneThreadId,
+  isMeituanServiceEnabled,
   parseBranchIssueUrl,
 } from "@t3tools/contracts";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
@@ -1860,6 +1861,9 @@ const make = Effect.gen(function* () {
         if (deliveryItems.length >= MAX_DELIVERY_BLOCKERS) break;
         const attention = deriveDeliveryAttention(item);
         if (attention === null) continue;
+        const meituanRequirementsEnabled =
+          item.delivery!.issue.provider !== "meituan" ||
+          isMeituanServiceEnabled(settings, "requirements");
         const targetThreadId = item.sources.at(-1)?.threadId ?? null;
         deliveryItems.push({
           id: `delivery:${item.id}:v${item.version}:${attention.reason}`,
@@ -1889,6 +1893,11 @@ const make = Effect.gen(function* () {
             releasedServices: NonNegativeInt.make(attention.releasedServices),
             canConfirmScope: attention.canConfirmScope,
             canRefreshDelivery: attention.canRefreshDelivery,
+            canCreateMcm: meituanRequirementsEnabled && attention.canCreateMcm,
+            canSkipRelease: meituanRequirementsEnabled && attention.canSkipRelease,
+            ...(attention.activeMcmThreadId === undefined
+              ? {}
+              : { activeMcmThreadId: attention.activeMcmThreadId }),
           } satisfies BotRouterInboxDeliveryPayload,
         } satisfies BotRouterInboxItem);
       }

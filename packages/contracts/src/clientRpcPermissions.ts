@@ -139,6 +139,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workItemsCreateIssue]: AuthSourceControlWriteScope,
   [WS_METHODS.workItemsAssociateIssue]: AuthOrchestrationOperateScope,
   [WS_METHODS.workItemsRefreshDelivery]: AuthSourceControlWriteScope,
+  [WS_METHODS.workItemsCreateMcmPlan]: AuthSourceControlWriteScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
@@ -184,7 +185,11 @@ export function clientRpcRequiredScopes(
       AuthOrchestrationReadScope,
       AuthPreviewOperateScope,
     ];
-  if (method === WS_METHODS.workItemsCreateIssue || method === WS_METHODS.workItemsRefreshDelivery)
+  if (
+    method === WS_METHODS.workItemsCreateIssue ||
+    method === WS_METHODS.workItemsRefreshDelivery ||
+    method === WS_METHODS.workItemsCreateMcmPlan
+  )
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.botRouterConfirmIssueCreate)
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
@@ -193,7 +198,9 @@ export function clientRpcRequiredScopes(
     typeof input === "object" &&
     input !== null &&
     "type" in input &&
-    ["confirm_scope", "completion_state", "reopen_delivery"].includes(String(input.type))
+    ["confirm_scope", "completion_state", "reopen_delivery", "skip_release"].includes(
+      String(input.type),
+    )
   )
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.wechatMutate)
