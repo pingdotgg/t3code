@@ -168,6 +168,9 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     context: Schema.Array(CitedContextRecord),
   },
   PressedLoadEarlier: {},
+  /** The composer's Home key: the conversation's start, loading the history above it first. */
+  PressedScrollToStart: { loadHistory: Schema.Boolean },
+  LoadedThroughStart: {},
   PressedLoadGap: { seamItemId: Schema.String },
   OpenedDeferredFold: { anchorIds: Schema.Array(TurnItemId) },
   SelectedMinimapTurn: { rowId: Schema.String },

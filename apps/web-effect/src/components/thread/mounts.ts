@@ -1127,7 +1127,8 @@ export const TrackTimelineNavigation = Mount.makeStream(
   "TrackTimelineNavigation",
   { args: { scrollContainer: Schema.NullOr(Schema.String) } },
   (node: HTMLElement, initial) =>
-    Stream.callback<void>((queue) =>
+    // "home": the composer's Home key, which goes to the conversation's start, history included.
+    Stream.callback<"navigated" | "home">((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const scroller =
@@ -1135,9 +1136,9 @@ export const TrackTimelineNavigation = Mount.makeStream(
               ? null
               : scrollerOf(node, initial.scrollContainer);
           if (scroller === null) return () => {};
+          const overflows = () => scroller.scrollHeight > scroller.clientHeight + 1;
           const navigated = () => {
-            if (scroller.scrollHeight > scroller.clientHeight + 1)
-              Queue.offerUnsafe(queue, undefined);
+            if (overflows()) Queue.offerUnsafe(queue, "navigated");
           };
           const wheel = (event: WheelEvent) => {
             if (!event.ctrlKey && event.deltaY < 0) navigated();
@@ -1235,6 +1236,35 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const target = composerTarget(event.target);
             if (target === null) return;
             if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) pages.releaseActiveKey();
+            // apps/web: Home and End in the composer go to the conversation's start or end.
+            if (
+              (event.key === "Home" || event.key === "End") &&
+              !event.defaultPrevented &&
+              !event.isComposing &&
+              event.keyCode !== 229 &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey
+            ) {
+              pages.releaseActiveKey();
+              if (event.key === "Home") {
+                event.preventDefault();
+                if (!event.repeat) Queue.offerUnsafe(queue, "home");
+                return;
+              }
+              if (!overflows()) return;
+              event.preventDefault();
+              if (event.repeat) return;
+              const reduced =
+                scroller.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)")
+                  .matches === true;
+              scroller.scrollTo({
+                top: scroller.scrollHeight,
+                behavior: reduced ? "instant" : "smooth",
+              });
+              return;
+            }
             if (event.key !== "PageUp" && event.key !== "PageDown") return;
             const prompt = promptScroller(target);
             const pageKey = getTimelinePageScrollKey({

@@ -210,6 +210,8 @@ export interface EarlierHistoryRange {
   readonly gapSeamItemId?: string;
   /** With `throughEntryId`: the target's run, whose deferred turn opens instead of every one. */
   readonly runId?: RunId | null;
+  /** Every turn back to the thread's start. */
+  readonly throughStart?: boolean;
 }
 
 /**

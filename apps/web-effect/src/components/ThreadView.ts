@@ -1680,22 +1680,26 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
     gapSeamItemId: Schema.optional(Schema.String),
     /** The `throughEntryId` target's run, whose deferred turn opens. */
     runId: Schema.optional(Schema.NullOr(RunId)),
+    /** Loads every turn back to the thread's start, which the composer's Home key goes to. */
+    throughStart: Schema.optional(Schema.Boolean),
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, throughEntryId, gapSeamItemId, runId }) =>
+      return ({ threadId, throughEntryId, gapSeamItemId, runId, throughStart }) =>
         api
           .loadEarlier(threadId, {
             ...(throughEntryId === undefined ? {} : { throughEntryId }),
             ...(gapSeamItemId === undefined ? {} : { gapSeamItemId }),
             ...(runId == null ? {} : { runId }),
+            ...(throughStart === true ? { throughStart } : {}),
           })
           .pipe(
             Effect.match({
-              onSuccess: () => Component.noop,
+              onSuccess: () =>
+                throughStart === true ? ThreadViewMessage.LoadedThroughStart() : Component.noop,
               onFailure: (error) => ThreadViewMessage.FailedAction({ message: error.message }),
             }),
           );
@@ -2016,6 +2020,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
       return ThreadViewMessage.PickedThreadAction({ value: event.action });
     case "RequestedLoadEarlier":
       return ThreadViewMessage.PressedLoadEarlier();
+    case "RequestedScrollToStart":
+      return ThreadViewMessage.PressedScrollToStart({ loadHistory: event.loadHistory });
     case "RequestedLoadGap":
       return ThreadViewMessage.PressedLoadGap({ seamItemId: event.seamItemId });
     case "RequestedFoldWork":
@@ -3069,6 +3075,11 @@ const ThreadViewBase = Html.component({
           : step.run(rewindCommand($.props.threadId, rewind, true));
       },
       PressedLoadEarlier: ($) => $.run(LoadEarlier.make({ threadId: $.props.threadId })),
+      PressedScrollToStart: ($, { loadHistory }) =>
+        loadHistory
+          ? $.run(LoadEarlier.make({ threadId: $.props.threadId, throughStart: true }))
+          : scrollToFirstRow($, snapshotOf($.queries.thread)?.rows ?? []),
+      LoadedThroughStart: ($) => scrollToFirstRow($, snapshotOf($.queries.thread)?.rows ?? []),
       PressedLoadGap: ($, { seamItemId }) =>
         $.run(LoadEarlier.make({ threadId: $.props.threadId, gapSeamItemId: seamItemId })),
       OpenedDeferredFold: ($, { anchorIds }) =>
@@ -5479,6 +5490,19 @@ function askSideChat<R, L>(
   return props.inPopout === true
     ? step.emit(ThreadViewEvents.RequestedOpenThread({ threadId }))
     : askPanel(step, PanelAsk.OpenSideChat({ threadId }), props.diffPanelOpen);
+}
+
+/** apps/web's scrollToStart: the conversation's first row, once its history has loaded. */
+function scrollToFirstRow<R, L>(
+  step: ThreadViewStep<R, L>,
+  rows: ReadonlyArray<{ readonly id: string }>,
+) {
+  const first = rows[0]?.id;
+  return first === undefined
+    ? step
+    : step.evolve({
+        scrollRequest: ({ nonce }) => ({ rowId: first, nonce: nonce + 1, align: "start" as const }),
+      });
 }
 
 function askPanel<R, L>(

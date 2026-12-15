@@ -109,6 +109,8 @@ export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
 export const ThreadTimelineEvents = UiSchema.TaggedEnum({
   ...timelineRowEventFields,
   RequestedLoadEarlier: {},
+  /** apps/web's composer Home: to the first row, after loading the history above it. */
+  RequestedScrollToStart: { loadHistory: Schema.Boolean },
   /** The turns skipped before the gap's seam row. */
   RequestedLoadGap: { seamItemId: Schema.String },
   /** A fold opened, or was pressed again after failing, over work the server deferred. */
@@ -128,6 +130,8 @@ export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   PressedLoadGap: { seamItemId: Schema.String },
   ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
   NavigatedUp: {},
+  /** The composer's Home key: the conversation's start, with any history not loaded yet. */
+  PressedHome: {},
   /** The reader neared unloaded history: the page above the top when null, else the gap's. */
   NearedUnloadedHistory: { seamItemId: Schema.NullOr(Schema.String) },
   /** Read aloud's Jump to current asked for a reply virtualization dropped. */
@@ -758,6 +762,11 @@ export const ThreadTimeline = Html.component({
           ? $
           : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway()),
       PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
+      PressedHome: ($) =>
+        ($.model.released
+          ? $
+          : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway())
+        ).emit(ThreadTimelineEvents.RequestedScrollToStart({ loadHistory: $.props.hasEarlier })),
       PressedLoadGap: ($, { seamItemId }) =>
         $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
       RequestedReadAloudReveal: ($, { messageId }) => {
@@ -848,7 +857,11 @@ export const ThreadTimeline = Html.component({
         )
         .onMount(
           TrackTimelineNavigation({ scrollContainer }).pipe(
-            Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
+            Mount.map((navigation) =>
+              navigation === "home"
+                ? ThreadTimelineMessage.PressedHome()
+                : ThreadTimelineMessage.NavigatedUp(),
+            ),
           ),
         );
       const firstRow = props.rows[0];

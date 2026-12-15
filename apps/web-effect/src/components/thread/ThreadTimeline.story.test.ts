@@ -233,6 +233,19 @@ describe("ThreadTimeline", () => {
     }),
   );
 
+  it.effect(
+    "the composer's Home key lets go of the end and asks for the conversation's start, as apps/web (#55127)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadTimeline, { ...props, hasEarlier: true });
+        s.send(ThreadTimelineMessage.PressedHome()).emitted(
+          ThreadTimelineEvents.NavigatedAway(),
+          ThreadTimelineEvents.RequestedScrollToStart({ loadHistory: true }),
+        );
+        assert.isTrue(s.model.released);
+      }),
+  );
+
   it.effect("scrolls a reply read aloud back in when Jump to current asks for it", () =>
     Effect.gen(function* () {
       const reply = ThreadRow.AssistantMessage({
