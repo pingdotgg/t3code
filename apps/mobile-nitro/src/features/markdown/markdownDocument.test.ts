@@ -253,6 +253,16 @@ describe("markdownLinksJson", () => {
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
+  it("turns root files with a position into pills, as on web", () => {
+    const entries = JSON.parse(
+      markdownLinksJson("See `Makefile:12`, `Makefile:3:7` and [call](tel:5551234).", "#0096af"),
+    );
+    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+      "Makefile · L12",
+      "Makefile · L3:C7",
+    ]);
+  });
+
   it("uses the default file icon for filenames matching Object.prototype keys", () => {
     const entries = JSON.parse(
       markdownLinksJson(
