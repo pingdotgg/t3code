@@ -958,10 +958,10 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const legacyLogPath = path.join(baseDir, "userdata", "logs", "boot-service.log");
       yield* fs.writeFileString(plan.unitPath, plist.replaceAll(logPath, legacyLogPath));
 
-      expect((yield* service.status).current).toBe(false);
+      expect(yield* service.status).toMatchObject({ current: false, logPath: legacyLogPath });
       yield* service.install();
       expect(yield* fs.readFileString(plan.unitPath)).toBe(plist);
-      expect((yield* service.status).current).toBe(true);
+      expect(yield* service.status).toMatchObject({ current: true, logPath });
     }),
   );
 
