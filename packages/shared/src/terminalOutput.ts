@@ -782,11 +782,13 @@ class Terminal {
         );
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
-          // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
-            this.control(control.charCodeAt(0));
-            return "";
-          });
+          if (/[\0-\x1f]/u.test(rest)) {
+            // Apply controls now and leave them out of the CSI, including any pending fragment.
+            sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
+              this.control(control.charCodeAt(0));
+              return "";
+            });
+          }
         } else if (!STRING_SEQUENCE_INTRODUCERS.has(sequence[1] ?? "")) {
           // Drop NUL padding before the pending limit so split padding cannot expose the final byte.
           sequence = sequence.replaceAll("\0", "");
