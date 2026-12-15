@@ -438,7 +438,11 @@ function sameListItem<Key extends keyof Rows & string>(
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
-const labelCollator = new Intl.Collator();
+let labelCollator: Intl.Collator | undefined;
+// Built on first compare: Hermes asks the platform's ICU, and one environment never sorts.
+function compareLabels(left: string, right: string): number {
+  return (labelCollator ??= new Intl.Collator()).compare(left, right);
+}
 
 /**
  * apps/mobile's useThreadListSearchMatches: the server's message matches by thread key, ranked as
@@ -651,9 +655,7 @@ function ChatsContent() {
     () =>
       environments
         .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
+        .toSorted((left, right) => compareLabels(left.environmentLabel, right.environmentLabel)),
     [environments],
   );
   const savedFilters = preferences.threadListFilters;
@@ -731,7 +733,10 @@ function ChatsContent() {
         (value) => saveFilters({ projectKey: value === "all" ? null : value }),
       ),
     ];
-    return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
+    // Android lists these in the header's menu, so no chips row is keyed by them.
+    const chipsKey =
+      Platform.OS === "android" ? "" : JSON.stringify(chipGroups.map((group) => group.items));
+    return { chipGroups, chipsKey };
   }, [
     environmentFilter,
     filterEnvironments,
@@ -977,7 +982,7 @@ function ChatsContent() {
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = searchQuery.toLocaleLowerCase();
+    const foldedQuery = searchQuery === "" ? "" : searchQuery.toLocaleLowerCase();
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&

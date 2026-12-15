@@ -284,7 +284,9 @@ function TabsScreen() {
   // Saved tabs arrive after the first render and remount the navigator. Only a change after that,
   // which the user makes in Settings, keeps them on Settings.
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
-  const [launchTabsKey, setLaunchTabsKey] = useState<string>();
+  const [launchTabsKey, setLaunchTabsKey] = useState(() =>
+    preferencesLoaded ? visibleTabsKey : undefined,
+  );
   const [tabsEdited, setTabsEdited] = useState(false);
   if (preferencesLoaded && launchTabsKey === undefined) setLaunchTabsKey(visibleTabsKey);
   else if (launchTabsKey !== undefined && launchTabsKey !== visibleTabsKey && !tabsEdited)
