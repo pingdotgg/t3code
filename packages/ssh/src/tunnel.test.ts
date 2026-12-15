@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -203,6 +204,41 @@ describe("ssh tunnel scripts", () => {
       }
     },
   );
+
+  it("retries when a readiness reply is cut off mid-body", async () => {
+    const launch = SshTunnel.buildRemoteLaunchScript({ nodeScriptPath: "/fake/server.ts" });
+    const waitReady = /node - "\$REMOTE_PORT"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE\n/.exec(launch)?.[1];
+    assert.isDefined(waitReady);
+    let requests = 0;
+    const server = NodeHttp.createServer((_request, response) => {
+      requests += 1;
+      if (requests === 1) {
+        response.writeHead(200);
+        response.write("partial", () => response.socket?.destroy());
+        return;
+      }
+      response.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const exitCode = await new Promise<number | null>((resolve, reject) => {
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          ["-", String(port), "5000", "500", "127.0.0.1"],
+          { stdio: ["pipe", "ignore", "ignore"] },
+        );
+        child.once("error", reject);
+        child.once("exit", resolve);
+        child.stdin.end(waitReady);
+      });
+      // Ready only after a second probe gets a complete reply.
+      assert.strictEqual(exitCode, 0);
+      assert.strictEqual(requests, 2);
+    } finally {
+      server.close();
+    }
+  });
 
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
@@ -1494,6 +1530,20 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
+  it.effect("probes a managed server its runtime record names only once on reconnect", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        recordedKind: "managed",
+        initialPort: 5999,
+      });
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.lengthOf(
+        result.events.filter((event) => event.startsWith("probe ")),
+        1,
+      );
+    }),
+  );
+
   it.effect(
     "starts a server instead of adopting a recorded external port nothing vouches for",
     () =>
@@ -1563,6 +1613,30 @@ describe("SSH launch during desktop update", () => {
       });
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "external" });
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
+  it.effect("does not contend for the launch lock while the SSH script is incomplete", () =>
+    Effect.gen(function* () {
+      const script = yield* captureLauncher;
+      // Stop inside the last conditional so even an incremental shell reports a syntax error.
+      const end = script.lastIndexOf("\nfi\n");
+      assert.isAbove(end, 0);
+      const result = runLauncher(script.slice(0, end), {
+        launchLocks: { lock: `${process.pid}\n`, releaseAt: 1_000 },
+        allowFailure: true,
+      });
+      assert.equal(result.now, 0);
+      assert.notEqual(result.status, 0);
+    }),
+  );
+
+  it.effect("exits after reporting readiness without reading another command from SSH", () =>
+    Effect.gen(function* () {
+      // A sentinel after the script makes an extra read fail without a wall-clock timeout.
+      const result = runLauncher(`${yield* captureLauncher}\nexit 86\n`, { allowFailure: true });
+      assert.equal(result.status, 0);
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
     }),
   );
 

@@ -43,6 +43,7 @@ const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
 // Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
 const RECHECK_INTERVAL = Duration.minutes(5);
+const NETWORK_RECHECK_DELAY = Duration.seconds(15);
 // cloudflared can keep reporting ready connections the edge already dropped, so its
 // own readiness watch never restarts it. A 530 can also be brief, so restart only once it
 // lasts, and wait longer after each restart that did not help.
@@ -56,7 +57,7 @@ export type EndpointProbe =
       /** Whether public DNS has the name; absent when it could not be asked. */
       readonly existsPublicly?: boolean;
     }
-  | { readonly kind: "timeout" | "network_error" };
+  | { readonly kind: "timeout" | "network_error" | "network_unreachable" };
 
 /** Everything one check learned. `null` means that step did not run. */
 export interface ReachabilityFacts {
@@ -112,6 +113,13 @@ export function classifyReachability(
       readyConnections: connector.readyConnections,
       protocol: connector.protocol,
     };
+  }
+  if (endpoint?.kind === "network_unreachable") {
+    return fail(
+      "timeout",
+      "The network is unreachable from this machine.",
+      "Wait for this machine to reconnect to the network.",
+    );
   }
   // The edge test is TCP only. With QUIC connections up, a 502 from a working tunnel, or
   // DNS already failing, a failed TCP test would hide the real cause.
@@ -224,6 +232,19 @@ function dnsLookupErrorCode(error: unknown): string | null {
     current = "cause" in current ? current.cause : undefined;
   }
   return null;
+}
+
+function networkUnreachable(error: unknown, depth = 0): boolean {
+  if (depth >= 6 || typeof error !== "object" || error === null) return false;
+  // A dual-stack connect fails with every address it tried, under the first one's code.
+  if (error instanceof AggregateError) {
+    return (
+      error.errors.length > 0 &&
+      error.errors.every((attempt) => networkUnreachable(attempt, depth + 1))
+    );
+  }
+  if ("code" in error && error.code === "ENETUNREACH") return true;
+  return "cause" in error && networkUnreachable(error.cause, depth + 1);
 }
 
 const DNS_ERROR_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME"]);
@@ -370,6 +391,8 @@ const make = Effect.gen(function* () {
     (effect, hostname) =>
       effect.pipe(
         Effect.catch((error) => {
+          if (networkUnreachable(error))
+            return Effect.succeed<EndpointProbe>({ kind: "network_unreachable" });
           const code = dnsLookupErrorCode(error);
           if (code === null) return Effect.succeed<EndpointProbe>({ kind: "network_error" });
           if (!NOT_FOUND_CODES.has(code))
@@ -401,7 +424,11 @@ const make = Effect.gen(function* () {
       edgeReachable: null,
       exitNode: null,
     };
-    if (connector === null || (endpoint?.kind === "status" && endpoint.status === 200)) {
+    if (
+      connector === null ||
+      endpoint?.kind === "network_unreachable" ||
+      (endpoint?.kind === "status" && endpoint.status === 200)
+    ) {
       return facts;
     }
     // Run only the probes classifyReachability can use for this endpoint result.
@@ -491,7 +518,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const check: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
+  const runCheck = Effect.fn("ConnectReachability.check")(function* (
+    retryNetwork: boolean,
+  ): Effect.fn.Return<EnvironmentConnectReachability> {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
     const facts = yield* gatherFacts;
     const tunnel: CheckedTunnel = {
@@ -523,6 +552,14 @@ const make = Effect.gen(function* () {
       );
       yield* Effect.sleep(started.after).pipe(Effect.andThen(confirm), Effect.forkIn(scope));
     }
+    // On wake the route can return without cloudflared ever changing readiness.
+    if (retryNetwork && facts.endpoint?.kind === "network_unreachable") {
+      yield* Effect.sleep(NETWORK_RECHECK_DELAY).pipe(
+        Effect.andThen(Ref.get(checkCounter)),
+        Effect.flatMap((latest) => (latest === order ? runCheck(false) : Effect.void)),
+        Effect.forkIn(scope),
+      );
+    }
     const changed = Option.match(previous, {
       onNone: () => true,
       onSome: ({ result: last }) =>
@@ -547,7 +584,8 @@ const make = Effect.gen(function* () {
       );
     }
     return result;
-  }).pipe(Effect.withSpan("ConnectReachability.check"));
+  });
+  const check = runCheck(true);
 
   yield* runtime.readinessChanged.pipe(
     Stream.debounce(READINESS_CHANGE_DEBOUNCE),

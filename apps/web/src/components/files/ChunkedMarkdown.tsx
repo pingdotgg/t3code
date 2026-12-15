@@ -6,8 +6,11 @@ import type { Nodes } from "hast";
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
+  decodeMarkdownFragmentId,
   githubHeadingSlug,
-  normalizeMarkdownFragmentId,
+  legacyMarkdownFragmentId,
+  renderedMarkdownFragmentId,
+  SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
@@ -32,6 +35,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
@@ -64,6 +68,7 @@ interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
   readonly homeDirectory?: string | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -80,7 +85,16 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir, base.homeDirectory);
+    const meta = resolveInlineCodeFileLinkMeta(
+      plainText(node),
+      base.cwd,
+      base.dir,
+      base.homeDirectory,
+    );
+    // ChatMarkdown keeps inline `C:\x` as code on a host that cannot open drive paths.
+    return base.windowsDrivePaths === false && meta && isWindowsDrivePath(meta.filePath)
+      ? null
+      : meta;
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
@@ -199,11 +213,14 @@ interface PieceFragment {
 
 const HEADING_TAG = /^h[1-6]$/;
 
-function collectFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFragment[] {
+export function collectChunkFragments(
+  node: Nodes,
+  fragments: PieceFragment[] = [],
+): PieceFragment[] {
   if (node.type !== "element" && node.type !== "root") return fragments;
   const rawId = node.type === "element" ? node.properties.id : undefined;
   if (typeof rawId === "string") {
-    const id = normalizeMarkdownFragmentId(rawId);
+    const id = renderedMarkdownFragmentId(rawId);
     const slug =
       node.type === "element" && HEADING_TAG.test(node.tagName)
         ? githubHeadingSlug(hastPlainTextDeep(node))
@@ -213,7 +230,7 @@ function collectFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFr
       (id === slug || (id.startsWith(`${slug}-`) && /^\d+$/.test(id.slice(slug.length + 1))));
     fragments.push({ id, slug: derived ? slug : null });
   }
-  for (const child of node.children) collectFragments(child, fragments);
+  for (const child of node.children) collectChunkFragments(child, fragments);
   return fragments;
 }
 
@@ -240,9 +257,87 @@ function findScopedFragmentTarget(
   normalizedId: string,
 ): HTMLElement | null {
   for (const element of container.querySelectorAll<HTMLElement>("[id]")) {
-    if (normalizeMarkdownFragmentId(element.id) === normalizedId) return element;
+    if (renderedMarkdownFragmentId(element.id) === normalizedId) return element;
   }
   return null;
+}
+
+/**
+ * Numbers repeated heading slugs across the whole file, as a single render would, and
+ * returns the piece holding the target with the id that piece rendered for it.
+ */
+export function findDocumentFragment(
+  pieces: readonly { readonly index: number; readonly fragments: readonly PieceFragment[] }[],
+  exactId: string,
+  fallbackId: string,
+) {
+  const taken = new Set<string>();
+  for (const { fragments } of pieces) {
+    for (const fragment of fragments) {
+      if (fragment.slug === null) taken.add(fragment.id);
+    }
+  }
+  // Accept older fragment forms only if no heading or explicit id matches exactly.
+  let fallback = null;
+  const nextSuffix = new Map<string, number>();
+  for (const { index, fragments } of pieces) {
+    for (const fragment of fragments) {
+      let id = fragment.id;
+      if (fragment.slug !== null) {
+        let count = nextSuffix.get(fragment.slug) ?? 0;
+        id = fragment.slug;
+        while (taken.has(id)) {
+          count += 1;
+          id = `${fragment.slug}-${count}`;
+        }
+        nextSuffix.set(fragment.slug, count);
+        taken.add(id);
+      }
+      if (id === exactId) return { index, id: fragment.id };
+      if (!fallback && fallbackId !== "" && legacyMarkdownFragmentId(id) === fallbackId) {
+        fallback = { index, id: fragment.id };
+      }
+    }
+  }
+  return fallback;
+}
+
+export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: boolean) {
+  const decodedId = decodeMarkdownFragmentId(href);
+  const fallbackId = legacyMarkdownFragmentId(decodedId);
+  const isFootnoteTarget = hasDocumentFootnotes && FOOTNOTE_TARGET_ID.test(fallbackId);
+  const refMatch =
+    hasDocumentFootnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(fallbackId) : null;
+  // wordsHast adds the first prefix to footnote links and IDs; sanitization prefixes the IDs again.
+  const id = isFootnoteTarget || refMatch ? SANITIZED_FRAGMENT_PREFIX + fallbackId : decodedId;
+  return { decodedId, id, fallbackId, isFootnoteTarget, refMatch };
+}
+
+/**
+ * Picks the piece and rendered id a link scrolls to. Footnote routes are claimed only when
+ * the note or reference exists; otherwise the link may name an authored id that looks like one.
+ */
+export function findFragmentDestination(
+  ids: ReturnType<typeof chunkedMarkdownFragmentIds>,
+  footnotes: MarkdownFootnotes | undefined,
+  footnotesItemIndex: number | null,
+  getPieces: () => Parameters<typeof findDocumentFragment>[0],
+): { readonly index: number; readonly id: string } | null {
+  if (footnotes) {
+    if (
+      ids.isFootnoteTarget &&
+      footnotesItemIndex !== null &&
+      findFootnoteRefChunkIndex(footnotes, Number(ids.fallbackId.slice("fn-".length)), 1) !== null
+    ) {
+      return { index: footnotesItemIndex, id: ids.id };
+    }
+    if (ids.refMatch) {
+      const occurrence = ids.refMatch[2] ? Number(ids.refMatch[2]) : 1;
+      const index = findFootnoteRefChunkIndex(footnotes, Number(ids.refMatch[1]), occurrence);
+      if (index !== null) return { index, id: ids.id };
+    }
+  }
+  return findDocumentFragment(getPieces(), ids.decodedId, ids.fallbackId);
 }
 
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
@@ -279,9 +374,7 @@ export function ChunkedMarkdown(props: {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const homeDirectory = useAtomValue(
-    serverEnvironment.configValueAtom(props.threadRef.environmentId),
-  )?.homeDirectory;
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -302,7 +395,8 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory,
+    homeDirectory: config?.homeDirectory,
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
   };
   const findText = (row: number) => {
     const item = items[row];
@@ -341,7 +435,7 @@ export function ChunkedMarkdown(props: {
       props.definitions,
       props.footnotes,
     );
-    fragments = collectFragments(
+    fragments = collectChunkFragments(
       wordsHast(maskMarkdownFrontmatter(text), {
         math,
         breaks: false,
@@ -352,40 +446,6 @@ export function ChunkedMarkdown(props: {
     );
     fragmentsByPiece.set(item.chunk, fragments);
     return fragments;
-  };
-
-  // Numbers repeated heading slugs across the whole file, as a single render would, and
-  // returns the piece holding the target with the id that piece rendered for it.
-  const findDocumentFragment = (normalizedId: string) => {
-    const taken = new Set<string>();
-    const pieces = items.flatMap((item) =>
-      item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
-        ? []
-        : [{ index: item.index, fragments: pieceFragments(item) }],
-    );
-    for (const { fragments } of pieces) {
-      for (const fragment of fragments) {
-        if (fragment.slug === null) taken.add(fragment.id);
-      }
-    }
-    const nextSuffix = new Map<string, number>();
-    for (const { index, fragments } of pieces) {
-      for (const fragment of fragments) {
-        let id = fragment.id;
-        if (fragment.slug !== null) {
-          let count = nextSuffix.get(fragment.slug) ?? 0;
-          id = fragment.slug;
-          while (taken.has(id)) {
-            count += 1;
-            id = `${fragment.slug}-${count}`;
-          }
-          nextSuffix.set(fragment.slug, count);
-          taken.add(id);
-        }
-        if (id === normalizedId) return { index, id: fragment.id };
-      }
-    }
-    return null;
   };
 
   const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -408,18 +468,16 @@ export function ChunkedMarkdown(props: {
     const container = containerRef.current;
     if (!container) return;
 
-    const normalizedId = normalizeMarkdownFragmentId(href);
-    if (!normalizedId) return;
-    const isFootnoteTarget = Boolean(props.footnotes) && FOOTNOTE_TARGET_ID.test(normalizedId);
-    const refMatch =
-      props.footnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(normalizedId) : null;
+    const ids = chunkedMarkdownFragmentIds(href, Boolean(props.footnotes));
+    if (!ids.id) return;
 
     // The clicked piece first: without shared footnotes each piece keeps its own section.
     // Heading ids restart per piece, so a heading found here may not be the one the link names.
     const piece = anchor.closest<HTMLElement>(".chat-markdown");
+    // Mounted ids match the link as written, so an authored `id="fn-2"` wins over footnote routing.
     const local =
-      (piece && findScopedFragmentTarget(piece, normalizedId)) ??
-      findScopedFragmentTarget(container, normalizedId);
+      (piece && findScopedFragmentTarget(piece, ids.decodedId)) ??
+      findScopedFragmentTarget(container, ids.decodedId);
     if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
       event.preventDefault();
       event.stopPropagation();
@@ -427,18 +485,13 @@ export function ChunkedMarkdown(props: {
       return;
     }
 
-    let destination: { readonly index: number; readonly id: string } | null = null;
-    if (isFootnoteTarget) {
-      if (footnotesItemIndex !== null)
-        destination = { index: footnotesItemIndex, id: normalizedId };
-    } else if (props.footnotes && refMatch) {
-      const fnNumber = Number(refMatch[1]);
-      const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
-      const index = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
-      if (index !== null) destination = { index, id: normalizedId };
-    } else {
-      destination = findDocumentFragment(normalizedId);
-    }
+    const destination = findFragmentDestination(ids, props.footnotes, footnotesItemIndex, () =>
+      items.flatMap((item) =>
+        item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+          ? []
+          : [{ index: item.index, fragments: pieceFragments(item) }],
+      ),
+    );
     if (destination === null) {
       if (!local) return;
       event.preventDefault();
@@ -476,9 +529,7 @@ export function ChunkedMarkdown(props: {
   const list = (
     <div
       ref={containerRef}
-      // Clicking the text focuses the preview, so Select All stays inside it.
-      tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
+      className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
       onCopy={(event) => {
@@ -527,7 +578,12 @@ export function ChunkedMarkdown(props: {
         estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
         drawDistance={800}
         recycleItems={false}
-        className="h-full scrollbar-gutter-both"
+        // Keyboard scrolling only moves the focused element, and clicks keep Select All inside
+        // the preview; F6 and opening the file (from the tree too) land here.
+        tabIndex={-1}
+        data-workspace-focus-default
+        data-file-content-focus
+        className="h-full scrollbar-gutter-both outline-none"
         contentContainerClassName="py-5"
         ListFooterComponent={props.loading ? spinner : null}
         renderItem={({ item }) => {
