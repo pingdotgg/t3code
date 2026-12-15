@@ -40,6 +40,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       ref: ${{ steps.tag.outputs.ref }}
+      nitro: ${{ steps.tag.outputs.nitro }}
       source_sha: ${{ steps.changes.outputs.source_sha }}
     steps:
       - name: Checkout
@@ -363,6 +364,12 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=8192
     steps:
+      - name: Check the Nitro rebrand
+        if: needs.prepare.outputs.nitro == 'failed'
+        run: |
+          echo "::error::fork/rebrand.ts could not rebrand Nitro (see the Prepare job), so this release has no J4 Code Nitro."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -407,7 +414,8 @@ jobs:
   # Nitro's Hermes compilers run on Apple Silicon only, so the Intel runner the J4 Code iOS job uses
   # can't build it. Upstream builds it with Xcode 27.1 on a macOS 27 runner. The org never gets an
   # arm64 hosted runner, so the job runs only once the repository variable J4_NITRO_IOS_RUNNER names
-  # one (`macos-26`, or a self-hosted Mac); otherwise every release would spend its retries on it.
+  # one (`macos-26`; not a self-hosted Mac, since pull requests on a public repo can reach those);
+  # otherwise every release would spend its retries on it.
   mobile_nitro_ios:
     name: Nitro iOS ipa
     needs: [prepare]
@@ -415,6 +423,12 @@ jobs:
     runs-on: ${{ vars.J4_NITRO_IOS_RUNNER }}
     timeout-minutes: 150
     steps:
+      - name: Check the Nitro rebrand
+        if: needs.prepare.outputs.nitro == 'failed'
+        run: |
+          echo "::error::fork/rebrand.ts could not rebrand Nitro (see the Prepare job), so this release has no J4 Code Nitro."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

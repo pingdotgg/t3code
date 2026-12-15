@@ -3,6 +3,7 @@
 //   source: before building (icons, product name, bundle id, wordmark, DMG art)
 //   dist:   after `build:desktop:bundle`; translation keys are hashes, so built text can change
 
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -112,7 +113,15 @@ function rebrandSource() {
     );
   }
   rebrandMobile();
-  rebrandNitro();
+  try {
+    rebrandNitro();
+  } catch (error) {
+    // Nitro is a second, non-blocking app: a moved pattern fails its jobs, not the release.
+    NodeChildProcess.execFileSync("git", ["checkout", "--", NITRO], { cwd: root });
+    console.error(`::error::rebrand: J4 Code Nitro left out of this release. ${String(error)}`);
+    if (process.env.GITHUB_OUTPUT)
+      NodeFS.appendFileSync(process.env.GITHUB_OUTPUT, "nitro=failed\n");
+  }
   rebrandCli();
 }
 

@@ -34,7 +34,6 @@ sed -E -i "s/^(\s*)versionCode = [0-9]+/\1versionCode = $version_code/; s/^(\s*)
 (cd android && ./gradlew :app:assembleRelease -PnitroUIAbis=arm64-v8a --no-daemon)
 
 echo "Signing the APK"
-set -x
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/j4-nitro-android.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 printf '%s' "$J4_ANDROID_KEYSTORE" | base64 --decode > "$work/release.keystore"

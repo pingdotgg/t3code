@@ -32,7 +32,7 @@ J4 Code Nitro is upstream's Nitro UI client (`apps/mobile-nitro`), released as a
 
 `rebrand.ts source` does all of it, so upstream's Nitro sources stay untouched on `main`: it renames the app and swaps the marks, blanks T3 Connect's Clerk key and relay URL, stops Clerk from starting and the account sheet from opening, and hides the sign-in, account and notification entry points. It also adds [`nitro-rebrand-bundler.ts`](nitro-rebrand-bundler.ts) to the app's bundler, which renames the product in the JavaScript and fails the build if the T3 mark, the Clerk key or the relay URL would ship.
 
-Nitro's Hermes compilers run on Apple Silicon only, so its iOS job can't use the Intel runner. It needs Xcode 26 or later and takes the newest Xcode 27 it finds (upstream builds with Xcode 27.1). The org's free plan never gets an arm64 hosted runner, so the job is skipped until the repository variable `J4_NITRO_IOS_RUNNER` names one: `macos-26` to try GitHub's, or a self-hosted Mac's label. Until then a release has the Nitro APK but no Nitro `.ipa`, and SideStore lists only J4 Code.
+Nitro's Hermes compilers run on Apple Silicon only, so its iOS job can't use the Intel runner. It needs Xcode 26 or later and takes the newest Xcode 27 it finds (upstream builds with Xcode 27.1). The org's free plan never gets an arm64 hosted runner, so the job is skipped until the repository variable `J4_NITRO_IOS_RUNNER` names one: `macos-26` to try GitHub's. The repository is public, so don't point it at a self-hosted Mac: any pull request can run code on such a runner. Until then a release has the Nitro APK but no Nitro `.ipa`, and SideStore lists only J4 Code.
 
 **Every fork feature that lands in `apps/mobile` must land 1:1 in `apps/mobile-nitro`, in the same pull request, and ships in releases.**
 
@@ -57,4 +57,4 @@ macOS and Android only install an update signed by the same certificate or key a
 
 ## When upstream changes break the rebrand
 
-`rebrand.ts` fails the release, instead of shipping T3 branding, if something it replaces disappears or moves (the T3 mark in `T3Wordmark.tsx` or the DMG backgrounds, `DESKTOP_APP_ID`, `productName`, Nitro's bundle ids, scheme, marks and T3 Connect entry points), or if a T3 mark is left in the built app. Update the matching pattern in `rebrand.ts`. To change the icons, edit the SVGs in `branding/` and run `branding/generate.sh`.
+`rebrand.ts` fails the release, instead of shipping T3 branding, if something it replaces disappears or moves (the T3 mark in `T3Wordmark.tsx` or the DMG backgrounds, `DESKTOP_APP_ID`, `productName`), or if a T3 mark is left in the built app. When a Nitro pattern goes missing (its bundle ids, scheme, marks or T3 Connect entry points), only the Nitro jobs fail and the release ships without J4 Code Nitro. Update the matching pattern in `rebrand.ts`. To change the icons, edit the SVGs in `branding/` and run `branding/generate.sh`.
