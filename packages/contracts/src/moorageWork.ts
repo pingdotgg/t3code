@@ -3,8 +3,10 @@ import * as Rpc from "effect/rpc/Rpc";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import {
+  EnvironmentId,
   NonNegativeInt,
   PositiveInt,
+  ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
@@ -25,6 +27,8 @@ export const MOORAGE_WORK_WS_METHODS = {
   moorageWorkSaveMilestone: "moorage.work.saveMilestone",
   moorageWorkPut: "moorage.work.put",
   moorageWorkRemove: "moorage.work.remove",
+  moorageWorkTie: "moorage.work.tie",
+  moorageWorkUntie: "moorage.work.untie",
 } as const;
 
 /**
@@ -98,8 +102,11 @@ export const MoorageWorkTouch = Schema.Struct({
 export const MoorageWorkDecision = Schema.Struct({
   sequence: PositiveInt,
   status: Schema.Literals(["accepted", "rejected"]),
-  /** The owner's words, or the owner's correction rule for a fix of an accepted item. */
-  way: Schema.Literals(["owner_words", "correction_rule"]),
+  /**
+   * The owner's words, the owner's correction rule for a fix of an accepted item, or the owner's
+   * Work on it, which accepts a Proposed Story or Bug as it opens a thread for it.
+   */
+  way: Schema.Literals(["owner_words", "correction_rule", "work_on_it"]),
   words: Schema.NullOr(Text),
   correctsNumber: Schema.NullOr(MoorageWorkNumber),
   correctsLine: Schema.NullOr(PositiveInt),
@@ -414,6 +421,20 @@ export const MoorageWorkWord = Schema.Struct({
 });
 export type MoorageWorkWord = typeof MoorageWorkWord.Type;
 
+/** How a thread holds an item: it was filed there, is worked on there, or was handed to another thread. */
+export const MoorageWorkThreadHow = Schema.Literals(["filed", "worked_on", "handed"]);
+export type MoorageWorkThreadHow = typeof MoorageWorkThreadHow.Type;
+
+/** An item tied to a thread, on whichever server the thread is. */
+export const MoorageWorkThreadTie = Schema.Struct({
+  number: MoorageWorkNumber,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  how: MoorageWorkThreadHow,
+  at: Time,
+});
+export type MoorageWorkThreadTie = typeof MoorageWorkThreadTie.Type;
+
 export const MoorageWorkListInput = Schema.Struct({});
 
 export const MoorageWorkList = Schema.Struct({
@@ -422,6 +443,8 @@ export const MoorageWorkList = Schema.Struct({
   goals: Schema.Array(MoorageWorkGoal),
   kinds: Schema.Array(MoorageWorkTaxonomyKind),
   words: Schema.Array(MoorageWorkWord),
+  /** Oldest first. Left out by a server from before items were tied to threads. */
+  threads: Schema.optionalKey(Schema.Array(MoorageWorkThreadTie)),
   revision: NonNegativeInt,
 });
 export type MoorageWorkList = typeof MoorageWorkList.Type;
@@ -491,8 +514,9 @@ export const MoorageWorkDecideInput = Schema.Struct({
   number: MoorageWorkNumber,
   expectedRevision: PositiveInt,
   decision: Schema.Literals(["accept", "reject"]),
-  /** The person's words. An accept needs them. */
+  /** The person's words. An accept needs them, except one made by Work on it. */
   words: Schema.optionalKey(Words),
+  way: Schema.optionalKey(Schema.Literal("work_on_it")),
 });
 export type MoorageWorkDecideInput = typeof MoorageWorkDecideInput.Type;
 
@@ -572,6 +596,22 @@ export const MoorageWorkRemoveInput = Schema.Struct({
   numbers: Schema.Array(MoorageWorkNumber).check(Schema.isMaxLength(5000)),
 });
 export type MoorageWorkRemoveInput = typeof MoorageWorkRemoveInput.Type;
+
+/** Ties an item to a thread; an item already tied to it stays as it was. */
+export const MoorageWorkTieInput = Schema.Struct({
+  number: MoorageWorkNumber,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  how: MoorageWorkThreadHow,
+});
+export type MoorageWorkTieInput = typeof MoorageWorkTieInput.Type;
+
+export const MoorageWorkUntieInput = Schema.Struct({
+  number: MoorageWorkNumber,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+export type MoorageWorkUntieInput = typeof MoorageWorkUntieInput.Type;
 
 export class MoorageWorkNotFoundError extends Schema.TaggedError<MoorageWorkNotFoundError>()(
   "MoorageWorkNotFoundError",
@@ -744,4 +784,6 @@ export const MoorageWorkRpcs = [
   ),
   change(MOORAGE_WORK_WS_METHODS.moorageWorkPut, MoorageWorkPutInput, Schema.Void),
   change(MOORAGE_WORK_WS_METHODS.moorageWorkRemove, MoorageWorkRemoveInput, Schema.Void),
+  change(MOORAGE_WORK_WS_METHODS.moorageWorkTie, MoorageWorkTieInput, MoorageWorkThreadTie),
+  change(MOORAGE_WORK_WS_METHODS.moorageWorkUntie, MoorageWorkUntieInput, Schema.Void),
 ] as const;

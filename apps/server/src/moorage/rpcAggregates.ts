@@ -34,4 +34,6 @@ export const MOORAGE_RPC_AGGREGATES = {
   [WS_METHODS.moorageWorkSaveMilestone]: "moorage",
   [WS_METHODS.moorageWorkPut]: "moorage",
   [WS_METHODS.moorageWorkRemove]: "moorage",
+  [WS_METHODS.moorageWorkTie]: "moorage",
+  [WS_METHODS.moorageWorkUntie]: "moorage",
 } as const;

@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   type MoorageWorkActor,
   type MoorageWorkAddNoteInput,
   MoorageWorkChangedError,
@@ -27,9 +28,13 @@ import {
   type MoorageWorkState,
   type MoorageWorkSummary,
   MoorageWorkTaxonomyKind,
+  type MoorageWorkThreadTie,
+  type MoorageWorkTieInput,
   MoorageWorkUnavailableError,
+  type MoorageWorkUntieInput,
   type MoorageWorkUpdateInput,
   type MoorageWorkWord,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -87,6 +92,9 @@ export class WorkStore extends Context.Service<
     /** Keeps whole records as they were kept elsewhere, numbers and history included. */
     readonly put: (input: MoorageWorkPutInput) => Change<void>;
     readonly remove: (input: MoorageWorkRemoveInput) => Change<void>;
+    /** Ties an item to a thread on any server; an item already tied to it stays as it was. */
+    readonly tie: (input: MoorageWorkTieInput, by: Actor) => Change<MoorageWorkThreadTie>;
+    readonly untie: (input: MoorageWorkUntieInput) => Change<void>;
   }
 >()("t3/moorage/work/WorkStore") {}
 
@@ -219,6 +227,22 @@ const summaryOf = (row: ItemRow): MoorageWorkSummary => ({
   touched: row.touched,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+});
+
+interface TieRow {
+  readonly number: number;
+  readonly environment_id: string;
+  readonly thread_id: string;
+  readonly how: MoorageWorkThreadTie["how"];
+  readonly at: number;
+}
+
+const tieOf = (row: TieRow): MoorageWorkThreadTie => ({
+  number: row.number,
+  environmentId: EnvironmentId.make(row.environment_id),
+  threadId: ThreadId.make(row.thread_id),
+  how: row.how,
+  at: row.at,
 });
 
 /** The newest landing of each line that still stands. */
@@ -740,12 +764,18 @@ const make = Effect.gen(function* () {
         const words = yield* sql<MoorageWorkWord>`
           SELECT product, list, name, meaning FROM work_words ORDER BY product, list, rowid
         `;
+        const threads = yield* sql<TieRow>`
+          SELECT i.number, t.environment_id, t.thread_id, t.how, t.at
+          FROM work_threads t JOIN work_items i ON i.id = t.item_id
+          ORDER BY t.at, t.rowid
+        `;
         return {
           items: items.map(summaryOf),
           milestones,
           goals: goals.map(goalOf),
           kinds: yield* taxonomy,
           words,
+          threads: threads.map(tieOf),
           revision,
         } satisfies MoorageWorkList;
       }),
@@ -976,7 +1006,12 @@ const make = Effect.gen(function* () {
         const to = input.decision === "accept" ? "accepted" : "rejected";
         yield* moveAllowed(kinds, row, to);
         const words = input.words ?? null;
-        if (to === "accepted" && words === null) return yield* rejected("words-required");
+        const way = input.way ?? "owner_words";
+        // Work on it is the person's yes by itself.
+        if (way === "work_on_it" && to !== "accepted")
+          return yield* rejected("move-not-allowed", to);
+        if (to === "accepted" && words === null && way === "owner_words")
+          return yield* rejected("words-required");
         const now = yield* Clock.currentTimeMillis;
         const sequence = yield* nextSequence("work_decisions", row.id);
         yield* sql`
@@ -984,7 +1019,7 @@ const make = Effect.gen(function* () {
             item_id: row.id,
             sequence,
             status: to,
-            way: "owner_words",
+            way,
             words,
             corrects_number: null,
             corrects_line: null,
@@ -1519,11 +1554,60 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (input.numbers.length === 0) return;
         const numbers = sql.in([...input.numbers]);
+        yield* sql`
+          DELETE FROM work_threads
+          WHERE item_id IN (SELECT id FROM work_items WHERE number IN ${numbers})
+        `;
         yield* sql`DELETE FROM work_milestone_members WHERE item_number IN ${numbers}`;
         yield* sql`DELETE FROM work_items WHERE number IN ${numbers}`;
         yield* sql`DELETE FROM work_milestones WHERE number IN ${numbers}`;
         yield* sql`DELETE FROM work_goals WHERE number IN ${numbers}`;
         yield* sql`DELETE FROM work_numbers WHERE number IN ${numbers}`;
+      }),
+    ),
+  );
+
+  const tieRow = (itemId: string, environmentId: string, threadId: string) =>
+    sql<{ readonly how: MoorageWorkThreadTie["how"]; readonly at: number }>`
+      SELECT how, at FROM work_threads
+      WHERE item_id = ${itemId} AND environment_id = ${environmentId} AND thread_id = ${threadId}
+    `.pipe(Effect.map(([row]) => row));
+
+  const tie = Effect.fn("WorkStore.tie")((input: MoorageWorkTieInput, by: Actor) =>
+    committing(
+      Effect.gen(function* () {
+        const row = yield* existingItem(input.number);
+        const { environmentId, threadId } = input;
+        const known = yield* tieRow(row.id, environmentId, threadId);
+        if (known !== undefined) return { number: row.number, environmentId, threadId, ...known };
+        const now = yield* Clock.currentTimeMillis;
+        yield* sql`
+          INSERT INTO work_threads ${sql.insert({
+            item_id: row.id,
+            environment_id: input.environmentId,
+            thread_id: input.threadId,
+            how: input.how,
+            by_json: ActorJson.write(by),
+            at: now,
+          })}
+        `;
+        yield* touch(row.id, now);
+        return { number: row.number, environmentId, threadId, how: input.how, at: now };
+      }),
+    ),
+  );
+
+  const untie = Effect.fn("WorkStore.untie")((input: MoorageWorkUntieInput) =>
+    committing(
+      Effect.gen(function* () {
+        const row = yield* existingItem(input.number);
+        if ((yield* tieRow(row.id, input.environmentId, input.threadId)) === undefined) return;
+        yield* sql`
+          DELETE FROM work_threads
+          WHERE item_id = ${row.id} AND environment_id = ${input.environmentId}
+            AND thread_id = ${input.threadId}
+        `;
+        yield* touch(row.id, yield* Clock.currentTimeMillis);
       }),
     ),
   );
@@ -1543,6 +1627,8 @@ const make = Effect.gen(function* () {
     saveMilestone,
     put,
     remove,
+    tie,
+    untie,
   });
 });
 
