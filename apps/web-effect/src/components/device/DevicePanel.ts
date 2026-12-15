@@ -76,7 +76,12 @@ export const DevicePanelMessage = UiSchema.TaggedEnum({
   FailedOpenDevice: { threadId: ThreadId, key: Schema.String, message: Schema.String },
   PressedStopDevice: { key: Schema.String },
   PressedStopAll: {},
-  CompletedStopDevices: { keys: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) },
+  CompletedStopDevices: {
+    keys: Schema.Array(Schema.String),
+    /** The devices that powered off, whose tabs close. */
+    stopped: Schema.Array(Schema.String),
+    error: Schema.NullOr(Schema.String),
+  },
   PressedRefresh: {},
   PressedRetryWarning: { hostId: DeviceHostId },
   PressedRetryHost: { hostId: DeviceHostId },
@@ -157,10 +162,12 @@ class StopDevices extends Command.Service<StopDevices>()("t3/device/StopDevices"
         }).pipe(
           Effect.map((failures) => {
             const failure = failures.find((result) => result._tag === "Some");
+            const keys = devices.map((device) =>
+              deviceKey({ hostId: device.hostId, id: device.deviceId }),
+            );
             return DevicePanelMessage.CompletedStopDevices({
-              keys: devices.map((device) =>
-                deviceKey({ hostId: device.hostId, id: device.deviceId }),
-              ),
+              keys,
+              stopped: keys.filter((_, index) => failures[index]?._tag === "None"),
               error: failure === undefined ? null : DeviceApi.deviceErrorText(failure.value),
             });
           }),
@@ -358,11 +365,20 @@ export const DevicePanel = Html.component({
           stopError: null,
         }).run(StopDevices.make({ devices: devices.map(stopTarget) }));
       },
-      CompletedStopDevices: ($, { keys, error }) =>
-        $.evolve({
+      // apps/web closeStoppedDevice: a powered-off device's tab closes; an agent can open it again.
+      CompletedStopDevices: ($, { keys, stopped, error }) => {
+        const threadId = $.props.threadId;
+        const shown = threadId === null ? undefined : $.model.targets[threadId];
+        const next = $.evolve({
           stopping: (current) => current.filter((key) => !keys.includes(key)),
           stopError: error,
-        }),
+          targets: (targets) =>
+            Object.fromEntries(Object.entries(targets).filter(([, key]) => !stopped.includes(key))),
+        });
+        return shown !== undefined && stopped.includes(shown)
+          ? next.emit(DevicePanelEvents.RequestedClose())
+          : next;
+      },
       PressedRefresh: ($) =>
         $.model.listing ? $.model : $.evolve({ listing: true }).run(ListDevices.make({})),
       PressedRetryWarning: ($, { hostId }) =>

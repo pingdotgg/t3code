@@ -1,12 +1,13 @@
 import { ThreadId } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as DeviceApiFixtures from "../../services/DeviceApi.test-fixtures.ts";
-import { DevicePanel, DevicePanelMessage } from "./DevicePanel.ts";
+import { DevicePanel, DevicePanelEvents, DevicePanelMessage } from "./DevicePanel.ts";
+import { deviceKey } from "./deviceLogic.ts";
 
 const props = { threadId: ThreadId.make("thread-1"), theme: "dark" } as const;
 
@@ -57,3 +58,27 @@ it.effect("names a group with a physical device as devices and tags the device",
       .toExist();
   }),
 );
+
+it("stopping the device a thread's tab shows closes the tab, as apps/web (#56086)", () => {
+  {
+    const [iphone, pixel] = DeviceApiFixtures.MEMORY_DEVICE_STATE.devices;
+    const key = deviceKey(iphone!);
+    const s = Story.start(DevicePanel, props)
+      .send(
+        DevicePanelMessage.ReceivedDeviceState({ state: DeviceApiFixtures.MEMORY_DEVICE_STATE }),
+      )
+      .send(DevicePanelMessage.SucceededOpenDevice({ threadId: props.threadId, key }));
+    s.send(
+      DevicePanelMessage.CompletedStopDevices({
+        keys: [deviceKey(pixel!)],
+        stopped: [deviceKey(pixel!)],
+        error: null,
+      }),
+    );
+    assert.strictEqual(s.model.targets[props.threadId], key);
+    s.send(
+      DevicePanelMessage.CompletedStopDevices({ keys: [key], stopped: [key], error: null }),
+    ).emitted(DevicePanelEvents.RequestedClose());
+    assert.isUndefined(s.model.targets[props.threadId]);
+  }
+});
