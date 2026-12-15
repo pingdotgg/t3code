@@ -47,6 +47,7 @@ import {
   type TeamRelayTruSphereSignInComplete,
   type TeamRelayTruSphereSignInCompleted,
   type TeamRelayTruSphereSignInStart,
+  type TruSphereBindingFailure,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -124,12 +125,15 @@ export class TeamRelay extends Context.Service<
     readonly cancelTruSphereSignIn: (
       input: TeamRelayTruSphereSignInCancel,
     ) => Effect.Effect<void, TeamRelayError>;
-    /** Binds with what TruSphere posted back for a started sign-in, or fails with why not. */
+    /**
+     * Binds with what TruSphere posted back for a started sign-in, or fails with why not. Says
+     * whether it signed in to the relay or only connected to TruSphere.
+     */
     readonly finishTruSphereSignIn: (form: {
       readonly state: string;
       readonly idToken?: string | undefined;
       readonly error?: string | undefined;
-    }) => Effect.Effect<void, TeamRelayError>;
+    }) => Effect.Effect<"relay" | "trusphere", TeamRelayError>;
     readonly org: Effect.Effect<TeamRelayOrg, TeamRelayError>;
     readonly holds: (
       clientSessionId: string,
@@ -446,7 +450,10 @@ const make = Effect.gen(function* () {
     string,
     {
       readonly pubkey: string;
-      readonly relayUrl: string;
+      /** Null only for a TruSphere-only sign-in started without a relay. */
+      readonly relayUrl: string | null;
+      /** Renews the TruSphere binding only and leaves the relay sign-in alone. */
+      readonly truSphereOnly: boolean;
       readonly expiresAt: number;
       /** `https_code`: TruSphere hands a code to the client instead of posting back here. */
       readonly remote: boolean;
@@ -671,7 +678,18 @@ const make = Effect.gen(function* () {
         });
       }),
     );
-  }).pipe(Effect.withSpan("TeamRelay.status"));
+  }).pipe(
+    Effect.flatMap((relayStatus) =>
+      Option.match(kevBinding, {
+        onNone: () => Effect.succeed(relayStatus),
+        onSome: (binding) =>
+          binding.status.pipe(
+            Effect.map((truSphereBinding) => ({ ...relayStatus, truSphereBinding })),
+          ),
+      }),
+    ),
+    Effect.withSpan("TeamRelay.status"),
+  );
 
   const requireUrl = relayUrl.pipe(
     Effect.filterOrFail(
@@ -707,6 +725,31 @@ const make = Effect.gen(function* () {
     if (Option.isSome(kevBinding)) yield* kevBinding.value.bind(idToken);
   });
 
+  /** Binds for TruSphere alone, failing with the reason when TruSphere didn't bind. */
+  const connectTruSphere = Effect.fn("TeamRelay.connectTruSphere")(function* (idToken: string) {
+    if (Option.isNone(kevBinding))
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "This server can't connect to TruSphere.",
+      });
+    const outcome = yield* kevBinding.value.bind(idToken);
+    if (outcome._tag === "bound") return;
+    const { failure } = outcome;
+    return yield* new TeamRelayError({
+      reason: failure.reason === "unreachable" ? "unreachable" : "refused",
+      detail: truSphereBindingFailureDetail(failure),
+      ...(failure.status === undefined ? {} : { status: failure.status }),
+    });
+  });
+
+  const signedIn = (
+    entry: { readonly relayUrl: string | null; readonly truSphereOnly: boolean },
+    idToken: string,
+  ) =>
+    entry.truSphereOnly || entry.relayUrl === null
+      ? connectTruSphere(idToken)
+      : bindGoogle(entry.relayUrl, idToken);
+
   /** TruSphere's base URL from settings, or why there is none. */
   const truSphereBaseUrl = Effect.gen(function* () {
     const setting = (yield* settings.getSettings.pipe(
@@ -729,7 +772,13 @@ const make = Effect.gen(function* () {
   const startTruSphereSignIn = Effect.fn("TeamRelay.startTruSphereSignIn")(function* (
     input: TeamRelayTruSphereSignInStart,
   ) {
-    const url = yield* requireUrl;
+    const truSphereOnly = input.truSphereOnly === true;
+    if (truSphereOnly && Option.isNone(kevBinding))
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "This server can't connect to TruSphere.",
+      });
+    const url = truSphereOnly ? yield* relayUrl : yield* requireUrl;
     const base = yield* truSphereBaseUrl;
     const remote = input.transport === "https_code";
     if (remote && input.clientSessionId === undefined)
@@ -772,6 +821,7 @@ const make = Effect.gen(function* () {
     truSphereSignIns.set(state, {
       pubkey,
       relayUrl: url,
+      truSphereOnly,
       expiresAt: now + TRUSPHERE_SIGN_IN_MILLIS,
       remote,
       clientSessionId: input.clientSessionId ?? null,
@@ -876,7 +926,7 @@ const make = Effect.gen(function* () {
         reason: "refused",
         detail: "This server's key changed after the sign-in started. Start it again.",
       });
-    yield* bindGoogle(entry.relayUrl, result.idToken);
+    yield* signedIn(entry, result.idToken);
     return { claims: result.claims };
   });
 
@@ -923,7 +973,8 @@ const make = Effect.gen(function* () {
         reason: "refused",
         detail: "This server's key changed after the sign-in started. Start it again in T3 Code.",
       });
-    yield* bindGoogle(entry.relayUrl, form.idToken);
+    yield* signedIn(entry, form.idToken);
+    return entry.truSphereOnly ? "trusphere" : "relay";
   });
 
   const admin = Effect.fn("TeamRelay.admin")(function* (
@@ -1259,3 +1310,19 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TeamRelay, make);
+
+/** A bind failure in words a person can act on; codes are TruSphere's fixed tokens. */
+const truSphereBindingFailureDetail = (failure: TruSphereBindingFailure) => {
+  switch (failure.reason) {
+    case "refused":
+      return `TruSphere refused the connection (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
+    case "unreachable":
+      return "TruSphere couldn't be reached. Try again.";
+    case "no-trusphere-url":
+      return "Set the TruSphere URL first.";
+    case "no-relay-key":
+      return "This server has no Messaging key yet. Set the relay URL first.";
+    case "failed":
+      return "Connecting to TruSphere failed. Try again.";
+  }
+};

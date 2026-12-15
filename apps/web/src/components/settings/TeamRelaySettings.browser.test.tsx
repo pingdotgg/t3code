@@ -294,6 +294,53 @@ describe("MessagingSettingsPanel", () => {
     expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
   });
 
+  it("connects a signed-in server to TruSphere, and says why the last try failed", async () => {
+    setup(
+      {
+        ...connectedAs("member"),
+        truSphereBinding: {
+          state: "not-bound",
+          expiresAt: null,
+          lastFailure: { reason: "refused", status: 403, code: "KEV_ID_TOKEN_INVALID" },
+        },
+      },
+      { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+    );
+    const start = "https://trusphere.test/api/v1/auth/relay/start?nonce=n&state=s&return=r";
+    state.run.mockImplementation(async () => ({ _tag: "Success", value: { url: start } }));
+    await using _ = await render(<MessagingSettingsPanel />);
+    const row = page.getByTestId("trusphere-connection");
+    await expect.element(row.getByText("Not connected")).toBeVisible();
+    await expect.element(row.getByText("KEV_ID_TOKEN_INVALID", { exact: false })).toBeVisible();
+    await userEvent.click(row.getByRole("button", { name: "Connect to TruSphere" }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        transport: expect.any(String),
+        clientSessionId: expect.any(String),
+        truSphereOnly: true,
+      },
+    });
+  });
+
+  it("shows a TruSphere connection that works, with when it expires", async () => {
+    setup(
+      {
+        ...connectedAs("member"),
+        truSphereBinding: {
+          state: "bound",
+          expiresAt: Date.UTC(2030, 0, 15),
+          lastFailure: null,
+        },
+      },
+      { truSphereUrl: "https://trusphere.test" },
+    );
+    await using _ = await render(<MessagingSettingsPanel />);
+    const row = page.getByTestId("trusphere-connection");
+    await expect.element(row.getByText("Connected")).toBeVisible();
+    await expect.element(row.getByText("2030", { exact: false })).toBeVisible();
+  });
+
   it("links a connected person to Messaging for people and org admin", async () => {
     setup(connectedAs("admin"));
     await using _ = await render(<MessagingSettingsPanel />);

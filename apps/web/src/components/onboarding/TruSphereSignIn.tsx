@@ -33,6 +33,7 @@ export function TruSphereSignIn({
   onReturn,
   onSignedIn,
   size = "sm",
+  truSphereOnly = false,
 }: {
   readonly environmentId: EnvironmentId;
   /** `default` where the sign-in is a page's one call to action. */
@@ -40,6 +41,8 @@ export function TruSphereSignIn({
   /** The browser closed and this window has focus again: the status may have changed. */
   readonly onReturn: () => void;
   readonly onSignedIn?: (claims: TruSphereProfileClaims | null) => void;
+  /** Connects this server to TruSphere only, leaving the relay sign-in as it is. */
+  readonly truSphereOnly?: boolean;
 }) {
   const gt = useGT();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -103,7 +106,10 @@ export function TruSphereSignIn({
       isPrimaryEnvironment: environmentId === primaryEnvironmentId,
       pageHostname: window.location.hostname,
     });
-    const result = await start({ environmentId, input: { transport, clientSessionId } });
+    const result = await start({
+      environmentId,
+      input: { transport, clientSessionId, ...(truSphereOnly ? { truSphereOnly } : {}) },
+    });
     setBusy(false);
     if (result._tag !== "Success") {
       fail(result);
@@ -151,7 +157,7 @@ export function TruSphereSignIn({
       <div className="flex flex-col gap-2">
         <div>
           <Button size={size} disabled={!canStart || busy} onClick={signIn}>
-            <T>Sign in with TruSphere</T>
+            {truSphereOnly ? <T>Connect to TruSphere</T> : <T>Sign in with TruSphere</T>}
           </Button>
         </div>
         {failure ? (

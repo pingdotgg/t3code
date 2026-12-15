@@ -13,6 +13,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { DEFAULT_SERVER_SETTINGS, EnvironmentId, type ServerSettings } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as TeamRelay from "./TeamRelay.ts";
@@ -110,6 +111,7 @@ const layerFor = (
     | Layer.Layer<never>
     | Layer.Layer<HttpServer.HttpServer>
     | Layer.Layer<ServerEnvironment.ServerEnvironment> = Layer.empty,
+  binding: Layer.Layer<never> | Layer.Layer<KevBinding.KevBinding> = Layer.empty,
 ) => {
   const secrets = new Map<string, Uint8Array>();
   let counter = 0;
@@ -120,6 +122,7 @@ const layerFor = (
         Layer.mergeAll(
           relay,
           server,
+          binding,
           Layer.mock(ServerSettingsService)({
             getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, ...settings }),
           }),
@@ -1096,6 +1099,76 @@ describe("TeamRelay", () => {
         ).toMatchObject({ reason: "refused" });
         expect(seen).toEqual([]);
       }).pipe(Effect.provide(layer));
+    });
+
+    describe("connecting to TruSphere while signed in", () => {
+      const fakeBinding = (outcome: KevBinding.KevBindOutcome, tokens: Array<string>) =>
+        Layer.mock(KevBinding.KevBinding)({
+          bind: (idToken) => Effect.sync(() => (tokens.push(idToken), outcome)),
+          status: Effect.succeed({
+            state: outcome._tag === "bound" ? "bound" : "not-bound",
+            expiresAt: outcome._tag === "bound" ? outcome.expiresAt : null,
+            lastFailure: outcome._tag === "failed" ? outcome.failure : null,
+          }),
+        });
+
+      it.effect("binds TruSphere only, without signing in to the relay again", () => {
+        const seen: Seen[] = [];
+        const tokens: Array<string> = [];
+        const { layer } = layerFor(
+          { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+          relayAnswering(seen),
+          loopback,
+          fakeBinding({ _tag: "bound", expiresAt: 1_000 }, tokens),
+        );
+        return Effect.gen(function* () {
+          const relay = yield* TeamRelay.TeamRelay;
+          const { url } = yield* relay.startTruSphereSignIn({ truSphereOnly: true });
+          yield* relay.finishTruSphereSignIn({ state: startedState(url), idToken: "id-token-k" });
+          expect(tokens).toEqual(["id-token-k"]);
+          expect(seen.filter((s) => s.url === GOOGLE)).toEqual([]);
+          expect((yield* relay.status).truSphereBinding).toEqual({
+            state: "bound",
+            expiresAt: 1_000,
+            lastFailure: null,
+          });
+        }).pipe(Effect.provide(layer));
+      });
+
+      it.effect("says why TruSphere didn't connect; a relay sign-in still succeeds", () => {
+        const seen: Seen[] = [];
+        const tokens: Array<string> = [];
+        const { layer } = layerFor(
+          { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+          relayAnswering(seen),
+          loopback,
+          fakeBinding(
+            {
+              _tag: "failed",
+              failure: { reason: "refused", status: 403, code: "KEV_ID_TOKEN_INVALID" },
+            },
+            tokens,
+          ),
+        );
+        return Effect.gen(function* () {
+          const relay = yield* TeamRelay.TeamRelay;
+          const only = yield* relay.startTruSphereSignIn({ truSphereOnly: true });
+          const error = yield* Effect.flip(
+            relay.finishTruSphereSignIn({ state: startedState(only.url), idToken: "id-token-k" }),
+          );
+          expect(error).toMatchObject({ reason: "refused" });
+          expect(error.detail).toContain("KEV_ID_TOKEN_INVALID");
+
+          const both = yield* relay.startTruSphereSignIn({});
+          yield* relay.finishTruSphereSignIn({ state: startedState(both.url), idToken: "id-2" });
+          expect(seen.filter((s) => s.url === GOOGLE)).toHaveLength(1);
+          expect(tokens).toEqual(["id-token-k", "id-2"]);
+          expect((yield* relay.status).truSphereBinding?.lastFailure).toMatchObject({
+            reason: "refused",
+            code: "KEV_ID_TOKEN_INVALID",
+          });
+        }).pipe(Effect.provide(layer));
+      });
     });
 
     describe("from another computer (https_code)", () => {

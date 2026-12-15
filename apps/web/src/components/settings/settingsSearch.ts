@@ -1717,6 +1717,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("team relay nostr url key org sign in trusphere status google client id")],
   },
   {
+    id: "trusphere-connection",
+    title: msg("TruSphere connection"),
+    to: "/settings/messaging",
+    searchTerms: [msg("trusphere connect binding kev work sign in not connected expired")],
+  },
+  {
     id: "messaging-presence",
     title: msg("Messaging presence and read receipts"),
     to: "/settings/messaging",

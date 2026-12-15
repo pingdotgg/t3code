@@ -7,8 +7,16 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http";
+
+import type { TruSphereBindingFailure, TruSphereBindingStatus } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -29,8 +37,13 @@ import {
 export class KevBinding extends Context.Service<
   KevBinding,
   {
-    /** Binds this server's relay key with a relay sign-in's Google ID token. Never fails. */
-    readonly bind: (idToken: string) => Effect.Effect<void>;
+    /**
+     * Binds this server's relay key with a relay sign-in's Google ID token. Never fails: a
+     * failure is the outcome, kept for `status` until a bind works.
+     */
+    readonly bind: (idToken: string) => Effect.Effect<KevBindOutcome>;
+    /** Whether this server holds a usable binding, and why the last bind failed. */
+    readonly status: Effect.Effect<TruSphereBindingStatus>;
     /**
      * The headers for one POST of exactly `body` to `endpoint`, renewing the binding first when it
      * is close to expiry. None while this server holds no usable binding.
@@ -51,6 +64,10 @@ export class KevBinding extends Context.Service<
     readonly forget: Effect.Effect<void>;
   }
 >()("t3/bots/KevBinding") {}
+
+export type KevBindOutcome =
+  | { readonly _tag: "bound"; readonly expiresAt: number }
+  | { readonly _tag: "failed"; readonly failure: TruSphereBindingFailure };
 
 const BINDING_SECRET = "kev-trusphere-binding";
 const BIND_PATH = "/api/v1/kev/bind";
@@ -123,6 +140,15 @@ const kevBotLabel = (botId: string) =>
 
 const encoder = new TextEncoder();
 
+type PostBindResult =
+  | { readonly _tag: "bound"; readonly binding: typeof StoredBinding.Type }
+  | Extract<KevBindOutcome, { readonly _tag: "failed" }>;
+
+const failed = (reason: TruSphereBindingFailure["reason"]): KevBindOutcome => ({
+  _tag: "failed",
+  failure: { reason },
+});
+
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -139,7 +165,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((json) => secrets.set(BINDING_SECRET, encoder.encode(json))),
     );
 
-  /** POSTs `body` to TruSphere's bind route; Some(binding) on success. Logs codes only. */
+  /** POSTs `body` to TruSphere's bind route. Logs statuses and codes only. */
   const postBind = Effect.fnUntraced(function* (input: {
     readonly base: string;
     readonly key: Uint8Array;
@@ -162,7 +188,23 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
+        Effect.option,
       );
+    if (Option.isNone(response)) {
+      yield* Effect.logWarning("binding this server for Kev through TruSphere failed", {
+        renewing: input.renewing !== undefined,
+        reason: "unreachable",
+      });
+      return failed("unreachable") as PostBindResult;
+    }
+    return yield* answer(response.value, now, input);
+  });
+
+  const answer = Effect.fnUntraced(function* (
+    response: HttpClientResponse.HttpClientResponse,
+    now: number,
+    input: { readonly base: string; readonly key: Uint8Array; readonly renewing?: string },
+  ) {
     const json = yield* response.json.pipe(Effect.orElseSucceed(() => null));
     const reply = yield* decodeBindReply(json).pipe(Effect.option);
     if (response.status !== 200 || Option.isNone(reply)) {
@@ -182,26 +224,34 @@ const make = Effect.gen(function* () {
         yield* secrets.remove(BINDING_SECRET);
       }
       return {
-        bound: Option.none<typeof StoredBinding.Type>(),
-        code: Option.isSome(envelope) ? envelope.value.code : undefined,
-      };
+        _tag: "failed",
+        failure: {
+          reason: "refused",
+          status: response.status,
+          ...(Option.isSome(envelope) ? { code: envelope.value.code } : {}),
+        },
+      } as PostBindResult;
     }
-    return {
-      bound: Option.some({
+    const bound: PostBindResult = {
+      _tag: "bound",
+      binding: {
         token: reply.value.data.bindingToken,
         expiresAt: now + reply.value.data.expiresIn * 1000,
         pubkey: bytesToHex(schnorr.getPublicKey(input.key)),
         base: input.base,
-      }),
-      code: undefined,
+      },
     };
+    return bound;
   });
+
+  const lastFailure = yield* Ref.make<TruSphereBindingFailure | null>(null);
 
   const bind: KevBinding["Service"]["bind"] = Effect.fn("KevBinding.bind")(
     function* (idToken) {
       const base = yield* currentBase;
+      if (base === null) return failed("no-trusphere-url");
       const key = yield* relayKey;
-      if (base === null || Option.isNone(key)) return;
+      if (Option.isNone(key)) return failed("no-relay-key");
       const attempt = (labelled: boolean) =>
         encodeBindBody({
           idToken,
@@ -211,15 +261,61 @@ const make = Effect.gen(function* () {
         );
       let result = yield* attempt(true);
       // A TruSphere that predates device labels refuses the unknown key; bind without it.
-      if (result.code === "KEV_INVALID_REQUEST" && device !== undefined) {
+      if (
+        result._tag === "failed" &&
+        result.failure.code === "KEV_INVALID_REQUEST" &&
+        device !== undefined
+      ) {
         result = yield* attempt(false);
       }
-      if (Option.isSome(result.bound)) yield* store(result.bound.value);
+      if (result._tag === "failed") return result;
+      yield* store(result.binding);
+      return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
     },
-    // A sign-in that bound at the relay stays a success whatever happens here.
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause(() => Effect.succeed(failed("failed"))),
+        Effect.tap((outcome) =>
+          outcome._tag === "bound"
+            ? Ref.set(lastFailure, null)
+            : Ref.set(lastFailure, outcome.failure).pipe(
+                Effect.andThen(
+                  Effect.logWarning("binding this server for TruSphere failed", outcome.failure),
+                ),
+              ),
+        ),
+      ),
+  );
+
+  const status: KevBinding["Service"]["status"] = Effect.gen(function* () {
+    const failure = yield* Ref.get(lastFailure);
+    const none = { state: "not-bound", expiresAt: null, lastFailure: failure } as const;
+    const base = yield* currentBase;
+    const key = yield* relayKey;
+    const saved = yield* secrets.get(BINDING_SECRET);
+    if (Option.isNone(saved)) return none;
+    const binding = yield* decodeStored(new TextDecoder().decode(saved.value));
+    const now = yield* Clock.currentTimeMillis;
+    const state =
+      binding.base !== base
+        ? "trusphere-changed"
+        : Option.isNone(key) || binding.pubkey !== bytesToHex(schnorr.getPublicKey(key.value))
+          ? "key-changed"
+          : binding.expiresAt <= now
+            ? "expired"
+            : "bound";
+    return { state, expiresAt: binding.expiresAt, lastFailure: failure } as const;
+  }).pipe(
     Effect.catchCause(() =>
-      Effect.logWarning("binding this server for Kev through TruSphere failed"),
+      Ref.get(lastFailure).pipe(
+        Effect.map((failure): TruSphereBindingStatus => ({
+          state: "not-bound",
+          expiresAt: null,
+          lastFailure: failure,
+        })),
+      ),
     ),
+    Effect.withSpan("KevBinding.status"),
   );
 
   const authorizeRequest: KevBinding["Service"]["authorizeRequest"] = Effect.fn(
@@ -243,7 +339,9 @@ const make = Effect.gen(function* () {
           body: encoder.encode("{}"),
           renewing: binding.token,
         }).pipe(
-          Effect.map((result) => result.bound),
+          Effect.map((result) =>
+            result._tag === "bound" ? Option.some(result.binding) : Option.none(),
+          ),
           Effect.catchCause(() => Effect.succeedNone),
         );
         if (Option.isSome(renewed)) {
@@ -275,7 +373,7 @@ const make = Effect.gen(function* () {
     Effect.withSpan("KevBinding.forget"),
   );
 
-  return KevBinding.of({ bind, authorize, authorizeRequest, forget });
+  return KevBinding.of({ bind, status, authorize, authorizeRequest, forget });
 });
 
 export const layer = Layer.effect(KevBinding, make);
@@ -303,6 +401,8 @@ export const layerSignedHttpCredential = Layer.effect(
         });
       }),
       isDeadCredentialCode: (code) => DEAD_BINDING_CODES.has(code),
+      missingCredentialMessage:
+        "TruCode isn't connected to TruSphere. Connect it in Settings → Messaging.",
       forget: binding.forget,
     });
   }),

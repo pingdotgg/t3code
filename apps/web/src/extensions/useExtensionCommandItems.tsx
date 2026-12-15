@@ -5,7 +5,7 @@ import { PuzzleIcon } from "lucide-react";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/CommandPalette.logic";
 import { openTargetBeside } from "../components/split/openInSplit";
 import { hrefToPaneTarget } from "../components/split/paneTargets";
-import { useExtensionAvailable } from "./ExtensionHostProvider";
+import { SIGN_IN_PATH, useExtensionAvailable } from "./ExtensionHostProvider";
 import { translateExtensionMessage, WEB_EXTENSION } from "./webExtension";
 
 const NO_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
@@ -26,7 +26,7 @@ export function useExtensionCommandItems(): ReadonlyArray<CommandPaletteActionIt
       const target = hrefToPaneTarget(path);
       if (target === null || !openTargetBeside(target)) navigate(path);
     },
-    openSignIn: () => navigate("/settings/messaging"),
+    openSignIn: () => navigate(SIGN_IN_PATH),
   };
   return WEB_EXTENSION.commands.map((command) => {
     const title = translateExtensionMessage(catalogs, locale, command.label);

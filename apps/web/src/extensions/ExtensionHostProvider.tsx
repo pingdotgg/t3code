@@ -11,8 +11,8 @@ import { environmentPresentations } from "../state/presentation";
 import { createExtensionHost } from "./extensionHost";
 import { WEB_EXTENSION } from "./webExtension";
 
-/** Where the app's own account sign-in lives, which binds the server's signed client. */
-const SIGN_IN_PATH = "/settings/messaging";
+/** The control that connects this server to the remote its signed client calls. */
+export const SIGN_IN_PATH = "/settings/messaging#trusphere-connection";
 
 const hosts = new Map<string, ExtensionHost>();
 

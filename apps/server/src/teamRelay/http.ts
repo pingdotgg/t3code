@@ -68,7 +68,7 @@ export const layer = HttpApiBuilder.group(
         if (outcome._tag === "Success")
           return page(
             200,
-            "Signed in to Team Relay",
+            outcome.success === "trusphere" ? "Connected to TruSphere" : "Signed in to Team Relay",
             "You can close this tab and return to T3 Code.",
           );
         const refused = ["refused", "disabled", "not-configured"].includes(outcome.failure.reason);

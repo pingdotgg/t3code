@@ -31,6 +31,8 @@ export class SignedHttpCredential extends Context.Service<
     /** Whether a refusal's error code means the credential is dead until the next sign-in. */
     readonly isDeadCredentialCode: (code: string) => boolean;
     readonly forget: Effect.Effect<void>;
+    /** What a caller is told when `authorize` has no credential; says how to get one. */
+    readonly missingCredentialMessage?: string;
   }
 >()("t3/signedHttp/SignedHttpClient/SignedHttpCredential") {}
 
@@ -142,7 +144,10 @@ const make = Effect.gen(function* () {
         label: request.label,
       });
       if (Option.isNone(headers)) {
-        return yield* fail("not-configured", "This server is not signed in to the remote.");
+        return yield* fail(
+          "not-configured",
+          credential.missingCredentialMessage ?? "This server is not signed in to the remote.",
+        );
       }
       const outgoing = HttpClientRequest.make(request.method)(url).pipe(
         HttpClientRequest.acceptJson,
