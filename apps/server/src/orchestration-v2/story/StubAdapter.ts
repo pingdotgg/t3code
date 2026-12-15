@@ -35,6 +35,8 @@ export interface StoryProviderConfig {
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+  /** Reports a provider thread busy while its projected background roster is non-empty. */
+  readonly reportsBackgroundWork?: boolean;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -179,6 +181,12 @@ export const make = (input: {
           lastError: null,
         },
         events: Stream.fromQueue(events),
+        ...(input.config.reportsBackgroundWork
+          ? {
+              hasPendingBackgroundWorkForThread: (providerThread: OrchestrationV2ProviderThread) =>
+                Effect.succeed((providerThread.pendingBackgroundTasks?.length ?? 0) > 0),
+            }
+          : {}),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {

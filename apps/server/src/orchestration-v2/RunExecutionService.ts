@@ -2341,6 +2341,7 @@ export const layer: Layer.Layer<
             : {
                 restartContinuationOfRunId: input.run.restartContinuationOfRunId,
               }),
+          ...(input.run.stopBackgroundWork === true ? { stopBackgroundWork: true as const } : {}),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,

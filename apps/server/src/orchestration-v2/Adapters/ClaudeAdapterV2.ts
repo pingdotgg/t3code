@@ -15467,7 +15467,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           // Replacing this thread's process kills its background work, even with a new native identity.
+          // The sender may choose that; the turn is then told what stopped.
           if (
+            turnInput.stopBackgroundWork !== true &&
             existing !== null &&
             (yield* Ref.get(queryContext)) === existing &&
             (existing.nativeThreadId === nativeThreadId ||

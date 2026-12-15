@@ -38,6 +38,7 @@ import { botProviderAccess } from "./botGuardrails.logic";
 import { BOT_CHARACTERS } from "./botAvatar.logic";
 import { buildBotRouteParams } from "./botPresentation";
 import { BotAvatarPicker } from "./BotAvatarPicker";
+import { BotFallbackModels } from "./BotFallbackModels";
 import { toastManager } from "../ui/toast";
 import {
   botToolState,
@@ -378,6 +379,17 @@ export function BotEditorForm({
               <T>Choose an available model to continue.</T>
             </p>
           ) : null}
+          <BotFallbackModels
+            environmentId={environmentId}
+            disabled={saving || !canOperate}
+            fallbacks={draft.fallbackModelSelections}
+            primaryInstanceId={selection?.instanceId ?? null}
+            instanceEntries={instanceEntries}
+            modelOptionsByInstance={modelOptionsByInstance}
+            isUsable={(instanceId) => botProviders.some((entry) => entry.instanceId === instanceId)}
+            unusableReason={unsupported}
+            onChange={(fallbackModelSelections) => set({ fallbackModelSelections })}
+          />
         </div>
       </div>
       {creating ? null : (

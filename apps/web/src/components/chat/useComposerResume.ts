@@ -30,6 +30,8 @@ interface ComposerResumeInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly resumableRunId: RunId | null;
+  /** A failed run the provider refused because replacing its session would stop background work. */
+  readonly stopAndSwitchRunId: RunId | null;
   readonly hasHeldQueuedRuns: boolean;
   readonly canResume: boolean;
   readonly isSendBusy: boolean;
@@ -62,6 +64,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
+    stopAndSwitchRunId,
     hasHeldQueuedRuns,
     canResume,
     isSendBusy,
@@ -88,10 +91,11 @@ export function useComposerResume(input: ComposerResumeInput) {
   const isResuming = resumingThreadKeys.has(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
-  const onResume = async () => {
+  const resumeOrSwitch = async (stopBackgroundWork: boolean) => {
+    const continuationRunId = stopBackgroundWork ? stopAndSwitchRunId : resumableRunId;
     if (
       !activeThread ||
-      !canResume ||
+      (stopBackgroundWork ? continuationRunId === null : !canResume) ||
       isSendBusy ||
       isResuming ||
       isRevertingCheckpoint ||
@@ -107,7 +111,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     setThreadError(threadId, null);
     // Commands settle into a result, so this always runs.
     const resume = async () => {
-      if (resumableRunId === null) {
+      if (continuationRunId === null) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
@@ -128,8 +132,9 @@ export function useComposerResume(input: ComposerResumeInput) {
         environmentId,
         input: {
           threadId,
-          manualContinuationOfRunId: resumableRunId,
+          manualContinuationOfRunId: continuationRunId,
           ...(modelSelection ? { modelSelection } : {}),
+          ...(stopBackgroundWork ? { stopBackgroundWork: true } : {}),
           message: {
             messageId: newMessageId(),
             role: "user",
@@ -166,5 +171,8 @@ export function useComposerResume(input: ComposerResumeInput) {
     });
   };
 
-  return { onResume, isResuming };
+  const onResume = () => resumeOrSwitch(false);
+  const onStopAndSwitch = () => resumeOrSwitch(true);
+
+  return { onResume, onStopAndSwitch, isResuming };
 }

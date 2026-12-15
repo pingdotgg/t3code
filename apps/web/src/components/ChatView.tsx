@@ -118,6 +118,7 @@ import {
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
   deriveResumableRunId,
+  deriveStopAndSwitchRunId,
   formatModelSelectionEffort,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
@@ -1070,6 +1071,10 @@ export default function ChatView(props: ChatViewProps) {
     !isServerThread || serverProjection === null
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
+  const stopAndSwitchRunId =
+    !isServerThread || serverProjection === null
+      ? null
+      : deriveStopAndSwitchRunId(serverProjection);
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
@@ -3448,12 +3453,13 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
-  const { onResume, isResuming } = useComposerResume({
+  const { onResume, onStopAndSwitch, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
+    stopAndSwitchRunId,
     hasHeldQueuedRuns,
     canResume: canResume && missingWorkspace === null,
     isSendBusy,
@@ -3512,6 +3518,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    pendingBackgroundTasks,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -3567,6 +3574,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
+  const onStopAndSwitchStable = useStableCallback(onStopAndSwitch);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
@@ -4094,6 +4102,9 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
+              onStopAndSwitch={
+                stopAndSwitchRunId !== null && !isResuming ? onStopAndSwitchStable : null
+              }
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />

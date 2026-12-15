@@ -654,6 +654,8 @@ export interface ProviderAdapterV2TurnInput {
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
   readonly resume?: true;
+  /** The sender chose to stop the session's background work rather than keep it running. */
+  readonly stopBackgroundWork?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;

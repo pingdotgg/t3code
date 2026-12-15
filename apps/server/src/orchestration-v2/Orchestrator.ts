@@ -180,6 +180,12 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
+  ACTIVE_WORK_ITEM_STATUSES,
+  BACKGROUND_WORK_BLOCKS_SWITCH_CODE,
+  BACKGROUND_WORK_ITEM_TYPES,
+  stoppedBackgroundWork,
+} from "./providerSwitchStoppedWork.ts";
+import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -3079,12 +3085,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
       const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
+      // As for a direct send: another instance, a limited provider or the sender's choice stops it.
+      const stopsBackgroundWork =
+        !freshContext &&
+        (queuedRun.stopBackgroundWork === true ||
+          switchPlan?.instanceChanged === true ||
+          usageLimitBlockedRun(projection.runs, projection.turnItems, null) !== null);
       const busySessionIds = new Set<ProviderSessionId>();
+      const stoppedSessionIds = new Set<ProviderSessionId>();
       for (const session of endsBusySessions ? [] : releasableSessions) {
         if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
-          busySessionIds.add(session.id);
+          (stopsBackgroundWork ? stoppedSessionIds : busySessionIds).add(session.id);
         }
       }
+      const stoppedProviderThreads = projection.providerThreads.filter(
+        (providerThread) =>
+          (providerThread.providerSessionId !== null &&
+            stoppedSessionIds.has(providerThread.providerSessionId)) ||
+          (queuedRun.stopBackgroundWork === true &&
+            switchPlan?.instanceChanged !== true &&
+            providerThread.id === activeProviderThread?.id),
+      );
+      const providerSwitchStoppedWork =
+        stoppedProviderThreads.length === 0
+          ? []
+          : stoppedBackgroundWork({
+              providerThreads: stoppedProviderThreads,
+              runs: projection.runs,
+              turnItems: (yield* projectionStore
+                .getThreadRecords(threadId, ["turnItems"], {
+                  turnItemTypes: BACKGROUND_WORK_ITEM_TYPES,
+                  turnItemStatuses: ACTIVE_WORK_ITEM_STATUSES,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestratorDispatchError({
+                        commandId,
+                        commandType: "message.dispatch",
+                        cause,
+                      }),
+                  ),
+                )).turnItems,
+              now,
+            });
       // Nobody waits on a queued start to refuse it. A handoff runs in its own session, so a
       // busy one stays up; a restart resumes the busy session's native thread, so wait instead.
       // A fresh run resumes nothing, so it never waits.
@@ -3364,6 +3408,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
+        ...(providerSwitchStoppedWork.length === 0 ? {} : { providerSwitchStoppedWork }),
         ...wakeWorkStartedAt(
           projection,
           {
@@ -5337,12 +5382,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
-    const liveSessions = (providerContext?.providerSessions ?? []).filter(
+    let liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
         detachSessionIds.has(session.id) &&
         session.status !== "stopped" &&
         session.status !== "error",
     );
+    // A picker change that may stop work leaves a busy session up: the next send stops it and
+    // tells its turn what was stopped.
+    const selectionDefersBusySessions =
+      (command.type === "thread.model-selection.set" || command.type === "provider.switch") &&
+      (providerSwitchPlan?.instanceChanged === true ||
+        (command.type === "thread.model-selection.set" && command.stopBackgroundWork === true));
     if (
       command.type !== "thread.archive" &&
       command.type !== "thread.settle" &&
@@ -5371,8 +5422,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
         })
         .pipe(mapDispatchError(command));
+      const busySessionIds = new Set<ProviderSessionId>();
       for (const session of liveSessions) {
         if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+          if (selectionDefersBusySessions) {
+            busySessionIds.add(session.id);
+            continue;
+          }
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -5381,6 +5437,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
+      liveSessions = liveSessions.filter((session) => !busySessionIds.has(session.id));
     }
 
     const now = yield* DateTime.now;
@@ -8172,7 +8229,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          !(source.status === "failed" && limited?.class === "usage_limit")) ||
+          !(source.status === "failed" && limited?.class === "usage_limit") &&
+          !(
+            source.status === "failed" &&
+            command.stopBackgroundWork === true &&
+            limited?.code === BACKGROUND_WORK_BLOCKS_SWITCH_CODE
+          )) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -9161,6 +9223,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.stopBackgroundWork === true ? { stopBackgroundWork: true as const } : {}),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
@@ -9438,11 +9501,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
+    // A switch to another provider instance ends the old session anyway, and a limited provider
+    // cannot run the work it holds, so neither waits on background work; nor does a sender who
+    // chose to stop it.
+    const stopsBackgroundWork =
+      !freshContext &&
+      (command.stopBackgroundWork === true ||
+        isProviderSwitch ||
+        usageLimitBlockedRun(projection.runs, projection.turnItems, null) !== null);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
+    const busyStoppedSessionIds = new Set<ProviderSessionId>();
     for (const detaching of releasableSessions) {
       if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
+        if (stopsBackgroundWork) {
+          busyStoppedSessionIds.add(detaching.id);
+          sessionsToDetach.push(detaching);
+          continue;
+        }
         // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
         if (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume") {
           continue;
@@ -9457,6 +9534,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       sessionsToDetach.push(detaching);
     }
+    // A same-instance change replaces the live process at turn start; its work stops there.
+    const stoppedProviderThreads = projection.providerThreads.filter(
+      (providerThread) =>
+        providerThread.providerSessionId !== null &&
+        (busyStoppedSessionIds.has(providerThread.providerSessionId) ||
+          (command.stopBackgroundWork === true &&
+            !isProviderSwitch &&
+            providerThread.id === activeProviderThread?.id)),
+    );
+    const providerSwitchStoppedWork =
+      stoppedProviderThreads.length === 0
+        ? []
+        : stoppedBackgroundWork({
+            providerThreads: stoppedProviderThreads,
+            runs: projection.runs,
+            turnItems: (yield* projectionStore
+              .getThreadRecords(command.threadId, ["turnItems"], {
+                turnItemTypes: BACKGROUND_WORK_ITEM_TYPES,
+                turnItemStatuses: ACTIVE_WORK_ITEM_STATUSES,
+              })
+              .pipe(mapDispatchError(command))).turnItems,
+            now: yield* DateTime.now,
+          });
 
     if (
       pendingForkTransfer === undefined &&
@@ -9589,6 +9689,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.stopBackgroundWork === true ? { stopBackgroundWork: true as const } : {}),
+        ...(providerSwitchStoppedWork.length === 0 ? {} : { providerSwitchStoppedWork }),
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -10444,6 +10546,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+      ...(command.stopBackgroundWork === true ? { stopBackgroundWork: true as const } : {}),
+      ...(providerSwitchStoppedWork.length === 0 ? {} : { providerSwitchStoppedWork }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
       ...output,

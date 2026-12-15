@@ -70,6 +70,8 @@ export interface BotDraft {
   readonly avatarCharacter: BotAvatarCharacter | null;
   readonly instructions: string;
   readonly modelSelection: ModelSelection | null;
+  /** Tried in order when the model hits a limit; empty uses the other signed-in providers. */
+  readonly fallbackModelSelections: ReadonlyArray<ModelSelection>;
   readonly runtimeMode: RuntimeMode;
   readonly workspaceMode: BotWorkspaceMode;
   readonly brainPath: string | null;
@@ -167,6 +169,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   avatarCharacter: null,
   instructions: "",
   modelSelection: null,
+  fallbackModelSelections: [],
   runtimeMode: "full-access",
   workspaceMode: "brain",
   brainPath: null,
@@ -213,6 +216,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   avatarCharacter: bot.avatarCharacter ?? null,
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
+  fallbackModelSelections: bot.fallbackModelSelections ?? [],
   runtimeMode: bot.runtimeMode,
   workspaceMode: bot.brainPath !== undefined ? "brain" : "project",
   brainPath: bot.brainPath ?? null,
@@ -249,6 +253,8 @@ export function botUpsertInput(
       : {}),
     instructions: draft.instructions,
     modelSelection: selection,
+    fallbackModelSelections:
+      draft.fallbackModelSelections.length > 0 ? draft.fallbackModelSelections : null,
     runtimeMode: draft.runtimeMode,
     ...(selectedProjectId !== undefined
       ? {
@@ -285,6 +291,26 @@ export function botUpsertInput(
         ? { gateway: null }
         : {}),
   };
+}
+
+/** Adds a fallback at the end, replacing an earlier entry for the same provider instance. */
+export function addFallback(
+  fallbacks: ReadonlyArray<ModelSelection>,
+  selection: ModelSelection,
+): ReadonlyArray<ModelSelection> {
+  return [...fallbacks.filter((entry) => entry.instanceId !== selection.instanceId), selection];
+}
+
+export function moveFallback(
+  fallbacks: ReadonlyArray<ModelSelection>,
+  index: number,
+  offset: -1 | 1,
+): ReadonlyArray<ModelSelection> {
+  const target = index + offset;
+  if (target < 0 || target >= fallbacks.length) return fallbacks;
+  const next = [...fallbacks];
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  return next;
 }
 
 export function botToolState(draft: BotDraft) {

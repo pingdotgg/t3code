@@ -21,6 +21,7 @@ import Fork016 from "./Migrations/fork/016_BotAvatarColor.ts";
 import Fork017 from "./Migrations/fork/017_BotAvatarCharacter.ts";
 import Fork018 from "./Migrations/fork/018_BotRoutineProposals.ts";
 import Fork019 from "./Migrations/fork/019_BotAccess.ts";
+import Fork020 from "./Migrations/fork/020_BotFallbackModels.ts";
 
 // Fork-only schema keeps its own ledger: upstream numbers its migrations sequentially and the
 // migrator skips every id up to the highest recorded, so sharing ids would drop upstream schema.
@@ -46,6 +47,7 @@ const forkMigrationEntries = [
   [17, "BotAvatarCharacter", Fork017],
   [18, "BotRoutineProposals", Fork018],
   [19, "BotAccess", Fork019],
+  [20, "BotFallbackModels", Fork020],
 ] as const;
 
 const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));

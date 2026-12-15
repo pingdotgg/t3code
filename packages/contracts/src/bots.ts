@@ -305,6 +305,12 @@ export const BotEndWriteGrantInput = Schema.Struct({
 });
 export type BotEndWriteGrantInput = typeof BotEndWriteGrantInput.Type;
 
+export const BOT_FALLBACK_MODEL_SELECTIONS_MAX = 8;
+export const BotFallbackModelSelections = Schema.Array(ModelSelection).check(
+  Schema.isMaxLength(BOT_FALLBACK_MODEL_SELECTIONS_MAX),
+);
+export type BotFallbackModelSelections = typeof BotFallbackModelSelections.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
@@ -318,6 +324,11 @@ export const Bot = Schema.Struct({
   /** Bumped whenever the instructions or tool policy change. */
   rulesRev: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   modelSelection: ModelSelection,
+  /**
+   * Ordered providers to fail over to when the current one hits a limit. Left out means every
+   * other enabled provider instance, in settings order, on its default model.
+   */
+  fallbackModelSelections: Schema.optionalKey(BotFallbackModelSelections),
   runtimeMode: RuntimeMode,
   projectId: ProjectId,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -366,6 +377,8 @@ export const BotUpsertInput = Schema.Struct({
   avatarCharacter: Schema.optionalKey(Schema.NullOr(BotAvatarCharacter)),
   instructions: Bot.fields.instructions,
   modelSelection: ModelSelection,
+  /** Null restores the automatic fallback order. Omission preserves the stored list. */
+  fallbackModelSelections: Schema.optionalKey(Schema.NullOr(BotFallbackModelSelections)),
   /** The mode bot turns run in, still capped by the managed policy and the provider's supported modes. */
   runtimeMode: RuntimeMode,
   /** Omit to automatically provision this bot's dedicated brain folder under T3's managed bots root. */

@@ -52,6 +52,9 @@ import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
 import * as BotWriteWindows from "./BotWriteWindows.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { allBlockedNotice, formatResetTime } from "./BotProviderFailover.ts";
 
 const projectId = ProjectId.make("project-1");
 const botsProjectId = ProjectId.make("project-bots");
@@ -100,6 +103,16 @@ interface World {
   readonly messages: Ref.Ref<Array<Record<string, unknown>>>;
   /** The approval card's item and the tool call it belongs to, once projected. */
   readonly approvalItems: Ref.Ref<Array<Record<string, unknown>>>;
+  /** A bot thread's runs, error items and user messages, as provider failover reads them. */
+  readonly failoverRecords: Ref.Ref<FailoverRecords | null>;
+  /** System notices written into threads. */
+  readonly notices: Ref.Ref<Array<string>>;
+}
+
+interface FailoverRecords {
+  readonly runs: ReadonlyArray<Record<string, unknown>>;
+  readonly turnItems: ReadonlyArray<Record<string, unknown>>;
+  readonly messages: ReadonlyArray<Record<string, unknown>>;
 }
 
 const makeWorld = Effect.gen(function* () {
@@ -120,6 +133,8 @@ const makeWorld = Effect.gen(function* () {
     told: yield* Ref.make<Array<string>>([]),
     messages: yield* Ref.make<Array<Record<string, unknown>>>([]),
     approvalItems: yield* Ref.make<Array<Record<string, unknown>>>([]),
+    failoverRecords: yield* Ref.make<FailoverRecords | null>(null),
+    notices: yield* Ref.make<Array<string>>([]),
   } satisfies World;
 });
 
@@ -150,6 +165,15 @@ const projectionLayer = (world: World) =>
       Effect.gen(function* () {
         if ((yield* Ref.get(world.failProjectionRead)) === "thread-records") {
           return yield* Effect.fail(new Error("Projection getThreadRecords unavailable.") as never);
+        }
+        const failover = yield* Ref.get(world.failoverRecords);
+        if (failover !== null && fields.includes("runs") && fields.includes("turnItems")) {
+          return {
+            runs: failover.runs,
+            turnItems: failover.turnItems,
+            messages: fields.includes("messages") ? failover.messages : [],
+            runtimeRequests: [],
+          };
         }
         const active = (yield* Ref.get(world.activeRuns)).has(threadId);
         const messageId = yield* Ref.get(world.runMessage);
@@ -406,6 +430,24 @@ const serviceLayer = (
                   toolPolicy: { enforcement: instanceId === claude ? "native" : "none" },
                 } as never),
             } as never),
+        }),
+        Layer.mock(EventSink.EventSinkV2)({
+          write: (input) =>
+            Ref.update(world.notices, (all) => [
+              ...all,
+              ...input.events.flatMap((event) =>
+                event.type === "turn-item.updated" && event.payload.type === "system_notice"
+                  ? [event.payload.message]
+                  : [],
+              ),
+            ]).pipe(Effect.as({ committed: true } as never)),
+        }),
+        Layer.mock(IdAllocator.IdAllocatorV2)({
+          allocate: { event: () => Effect.succeed("event-1" as never) } as never,
+          derive: {
+            runSignalTurnItem: ({ runId, signal }: { runId: string; signal: string }) =>
+              `turn-item:${runId}:${signal}`,
+          } as never,
         }),
         NodeCrypto.layer,
       ),
@@ -2733,6 +2775,237 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         );
       }),
   );
+
+  describe("provider failover", () => {
+    const codexModel = { instanceId: codex, model: "gpt-5.4" };
+    const claudeModel = { instanceId: claude, model: "claude-haiku-4-5" };
+    const at = (iso: string) => DateTime.makeUnsafe(iso);
+    const failedRun = (
+      id: string,
+      ordinal: number,
+      modelSelection: { readonly instanceId: ProviderInstanceId; readonly model: string },
+      completedAt: string,
+      status = "failed",
+    ) => ({
+      id,
+      ordinal,
+      status,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      rootNodeId: `node-${id}`,
+      userMessageId: `message-${id}`,
+      requestedAt: at(completedAt),
+      completedAt: at(completedAt),
+    });
+    const limitItem = (runId: string, resetAt: string | null, completedAt: string) => ({
+      id: `error-${runId}`,
+      type: "error",
+      status: "failed",
+      runId,
+      nodeId: `node-${runId}`,
+      ordinal: 1,
+      updatedAt: at(completedAt),
+      failure: {
+        class: "usage_limit",
+        message: "Claude usage limit reached.",
+        code: null,
+        retryable: null,
+        resetAt,
+      },
+    });
+    const userMessage = (runId: string, text: string) => ({
+      id: `message-${runId}`,
+      role: "user",
+      text,
+      runId,
+    });
+
+    it.effect("fails a limited bot over to its next provider and resends the turn", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert(botInput({ fallbackModelSelections: [codexModel] }));
+            assert.deepStrictEqual(bot.fallbackModelSelections, [codexModel]);
+            const { threadId } = yield* bots.wake({
+              botId: bot.id,
+              channel: "team-relay",
+              conversationKey: "root-1",
+              asker: relayAsker,
+              text: "Run web then mobile tests",
+              wakeId: "event-1",
+            });
+            yield* Ref.set(world.commands, []);
+            const resetAt = "2099-01-01T17:30:00.000Z";
+            yield* Ref.set(world.failoverRecords, {
+              runs: [failedRun("run-1", 1, claudeModel, "2026-12-15T12:00:00.000Z")],
+              turnItems: [limitItem("run-1", resetAt, "2026-12-15T12:00:00.000Z")],
+              messages: [userMessage("run-1", "Run web then mobile tests")],
+            });
+            const failed = {
+              type: "run.updated",
+              threadId,
+              payload: { id: "run-1", threadId, status: "failed" },
+            } as never;
+            yield* bots.handle(failed);
+            yield* bots.handle(failed);
+
+            const dispatches = (yield* Ref.get(world.commands)).filter(
+              (command) => command.type === "message.dispatch",
+            );
+            assert.lengthOf(dispatches, 2);
+            const [first, second] = dispatches;
+            assert.strictEqual(first!.commandId, second!.commandId);
+            if (first?.type !== "message.dispatch") return assert.fail("no failover dispatch");
+            assert.deepStrictEqual(first.modelSelection, codexModel);
+            assert.isTrue(first.stopBackgroundWork);
+            assert.include(first.text, "Run web then mobile tests");
+            assert.strictEqual(
+              first.notification?.summary,
+              `Switched from ${claude} to ${codex}: usage limit until ${formatResetTime(Date.parse(resetAt))}.`,
+            );
+            const audit = yield* auditRows(bot.id);
+            assert.deepStrictEqual(
+              audit.filter((row) => row.subject === "provider-failover").map((row) => row.outcome),
+              [`${claude}->${codex}`],
+            );
+          }),
+        );
+      }),
+    );
+
+    it.effect("switches a bot back to its primary at the next turn once the limit resets", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert(botInput({ fallbackModelSelections: [codexModel] }));
+            const wake = (wakeId: string) =>
+              bots.wake({
+                botId: bot.id,
+                channel: "team-relay",
+                conversationKey: "root-1",
+                asker: relayAsker,
+                text: "next question",
+                wakeId,
+              });
+            yield* TestClock.setTime(Date.parse("2026-06-01T00:00:00.000Z"));
+            yield* wake("event-1");
+            yield* Ref.set(world.commands, []);
+            // Claude's limit reset in the past; the failover turn finished on Codex.
+            yield* Ref.set(world.failoverRecords, {
+              runs: [
+                failedRun("run-1", 1, claudeModel, "2026-01-01T12:00:00.000Z"),
+                failedRun("run-2", 2, codexModel, "2026-01-01T12:05:00.000Z", "completed"),
+              ],
+              turnItems: [
+                limitItem("run-1", "2026-01-01T13:00:00.000Z", "2026-01-01T12:00:00.000Z"),
+              ],
+              messages: [],
+            });
+            yield* wake("event-2");
+            const [sent] = (yield* Ref.get(world.commands)).filter(
+              (command) => command.type === "message.dispatch",
+            );
+            if (sent?.type !== "message.dispatch") return assert.fail("no wake dispatch");
+            assert.deepStrictEqual(sent.modelSelection, claudeModel);
+            assert.isTrue(sent.stopBackgroundWork);
+            assert.include(
+              yield* Ref.get(world.notices),
+              `Switched back from ${codex} to ${claude}: its limit has reset.`,
+            );
+
+            // While the limit still holds, the wake stays on the fallback.
+            yield* Ref.set(world.commands, []);
+            yield* Ref.set(world.failoverRecords, {
+              runs: [
+                failedRun("run-1", 1, claudeModel, "2026-01-01T12:00:00.000Z"),
+                failedRun("run-2", 2, codexModel, "2026-01-01T12:05:00.000Z", "completed"),
+              ],
+              turnItems: [
+                limitItem("run-1", "2099-01-01T13:00:00.000Z", "2026-01-01T12:00:00.000Z"),
+              ],
+              messages: [],
+            });
+            yield* wake("event-3");
+            const [stayed] = (yield* Ref.get(world.commands)).filter(
+              (command) => command.type === "message.dispatch",
+            );
+            if (stayed?.type !== "message.dispatch") return assert.fail("no wake dispatch");
+            assert.isUndefined(stayed.modelSelection);
+          }),
+        );
+      }),
+    );
+
+    it.effect(
+      "stops with one message naming the earliest reset when every provider is limited",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* run(
+            world,
+            Effect.gen(function* () {
+              const bots = yield* BotService.BotService;
+              const { bot } = yield* bots.upsert(
+                botInput({ fallbackModelSelections: [codexModel] }),
+              );
+              const { threadId } = yield* bots.wake({
+                botId: bot.id,
+                channel: "team-relay",
+                conversationKey: "root-1",
+                asker: relayAsker,
+                text: "question",
+                wakeId: "event-1",
+              });
+              yield* Ref.set(world.commands, []);
+              const claudeReset = "2099-01-01T17:30:00.000Z";
+              const codexReset = "2099-01-01T16:00:00.000Z";
+              yield* Ref.set(world.failoverRecords, {
+                runs: [
+                  failedRun("run-1", 1, claudeModel, "2026-12-15T12:00:00.000Z"),
+                  failedRun("run-2", 2, codexModel, "2026-12-15T12:01:00.000Z"),
+                ],
+                turnItems: [
+                  limitItem("run-1", claudeReset, "2026-12-15T12:00:00.000Z"),
+                  limitItem("run-2", codexReset, "2026-12-15T12:01:00.000Z"),
+                ],
+                messages: [userMessage("run-2", "question")],
+              });
+              const failed = {
+                type: "run.updated",
+                threadId,
+                payload: { id: "run-2", threadId, status: "failed" },
+              } as never;
+              yield* bots.handle(failed);
+              yield* bots.handle(failed);
+              assert.lengthOf(
+                (yield* Ref.get(world.commands)).filter(
+                  (command) => command.type === "message.dispatch",
+                ),
+                0,
+              );
+              const notice = allBlockedNotice(Date.parse(codexReset));
+              assert.deepStrictEqual(
+                (yield* Ref.get(world.notices)).filter((text) => text === notice).length >= 1,
+                true,
+              );
+              const audit = yield* auditRows(bot.id);
+              assert.deepStrictEqual(
+                audit
+                  .filter((row) => row.subject === "provider-failover")
+                  .map((row) => row.outcome),
+                ["all-blocked"],
+              );
+            }),
+          );
+        }),
+    );
+  });
 
   it.effect("keeps the gateway's client secret in the secret store, never in the bot", () =>
     Effect.gen(function* () {

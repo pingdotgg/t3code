@@ -5,6 +5,9 @@ import { m } from "~/i18n/messages";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
+import { backgroundWorkStoppedBySwitch, switchStopsWorkQuestion } from "./switchStopsWork";
+import { requestConfirmDialog } from "../../confirmDialog";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
 import {
   mergeDirectPreviewAnnotation,
   resolveBackgroundDraftWorkspaceOptions,
@@ -274,6 +277,8 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** Background work the thread's current session runs; a model or provider change stops it. */
+  readonly pendingBackgroundTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -373,6 +378,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    pendingBackgroundTasks,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -1101,6 +1107,39 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    // A model or provider change ends the session's background work; a person decides first.
+    const stoppedBySwitch = isServerThread
+      ? backgroundWorkStoppedBySwitch({
+          tasks: pendingBackgroundTasks,
+          thread: activeThread,
+          selection: ctxSelectedModelSelection,
+        })
+      : [];
+    if (stoppedBySwitch.length > 0) {
+      const draftBeforeConfirm = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      const question = switchStopsWorkQuestion(stoppedBySwitch);
+      sendInFlightRef.current = true;
+      const confirmed = await (
+        requestConfirmDialog(question) ?? Promise.resolve(window.confirm(question))
+      ).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (!confirmed) return;
+      if (
+        composerDraftContentChanged(
+          draftBeforeConfirm,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+    }
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
@@ -1677,6 +1716,7 @@ export function useComposerSend(input: ComposerSendInput) {
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
+          ...(stoppedBySwitch.length > 0 ? { stopBackgroundWork: true } : {}),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
         },

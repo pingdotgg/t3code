@@ -9600,6 +9600,14 @@
   "b0c45efc3b87ba2e": "保存するにはこれらのサーバーを削除するか、ボットを個人用にしてください。",
   "355a6fe114d7ab99": "ゲートウェイ",
   "50d909f34636e33f": "ボット自身として接続し、依頼した人の代理として動作する MCP サーバーです。ターンごとに、ボットのクライアント認証情報をその人の名義の短命なトークンに交換します。ツールには引き続き許可ツールへの登録が必要です。",
+  "3788f9f6ee1662b7": "This is the bot's main model.",
+  "d01cbbcbbb3545c6": "Move up",
+  "020d18c320e5dd3f": "Move down",
+  "51241d6cb3fef6d3": "Remove fallback",
+  "25f9f734de1769a7": "Add fallback model",
+  "6ba4f6b5741e9bdd": "Fallback models",
+  "4b685aeb50c39a05": "When the model hits a usage or rate limit, the bot switches to your other signed-in providers and continues. Add models to choose the order.",
+  "fee701d19f0b94dc": "When the model hits a limit, the bot tries these in order, then switches back once the limit resets.",
   "8a9c32a64299fc95": "フルアクセスの提案",
   "daa57f9c34fdf671": "このボットにフルアクセスを与えますか？",
   "53a8b70aff5e23e6": "このボットは、ボットがデフォルトでフルアクセスを持つようになる前に作成されたため、独自のツールリストを使い続けています。フルアクセスにすると、あなたが始めた会話とあなたのルーティンで、シェル、T3 Code のツール、あなたの MCP ゲートウェイを含め、通常のスレッドにあるすべてのツールを使えるようになります。ほかの人には引き続き制限されたツールだけが使えます。設定からいつでも再び制限できます。",
@@ -11493,6 +11501,7 @@
   "eb14f029220a1981": "エラーを閉じる",
   "e2dd1df33d37f171": "ChatGPT の使用量の上限に達しました",
   "847d9f569fae7112": "管理者向けのリクエストをコピー",
+  "6dd17c94bc219819": "Stop and switch",
   "de15a761c845d969": "前の一致",
   "0a64b8e3c2f85eed": "次の一致",
   "a5c773ea160bd33a": "検索を閉じる",
@@ -12080,6 +12089,19 @@
     " により、スレッドは「",
     ["mode"],
     "」に制限されています。"
+  ],
+  "682ebad678d9bf14": [["named"], " and ", ["more"], " more"],
+  "d25b33ab0a8dd3b5": [
+    "Switching stops 1 running background task: ",
+    ["work"],
+    ". The new model is told what stopped so it can rerun it. Switch anyway?"
+  ],
+  "8d0beff6e9e54b29": [
+    "Switching stops ",
+    ["count"],
+    " running background tasks: ",
+    ["work"],
+    ". The new model is told what stopped so it can rerun it. Switch anyway?"
   ],
   "cbe29abb29b7b6e7": "環境とワークツリー",
   "4a5b2fa42b4f00e5": "ブランチとプルリクエスト",
@@ -23084,7 +23106,6 @@
     " をインストールしてください。"
   ],
   "9e415f0ae5ad30e1": "プロバイダーの更新が中断されました",
-  "4963c6955bddfb92": "スレッドを読み込んでいます…",
   "3f9d618a8088eec0": "開いている分割ペイン",
   "806961b2fc6fa16f": "最大 4 ペイン: 中央にドロップして置換",
   "926800dca991a2b7": "1 列あたり縦積みは最大 2 ペイン",
@@ -24103,6 +24124,7 @@
   ],
   "5b89593fcd070edf": "停止している可能性あり",
   "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
+  "4963c6955bddfb92": "スレッドを読み込んでいます…",
   "11dd359b78813cb2": "ワークフローのパンくずリスト",
   "6dee991a67aeabcf": "環境",
   "1cc2901cea59419c": "ワークフローの表示方法",

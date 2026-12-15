@@ -1,6 +1,7 @@
 import {
   latestExecutedRun,
   latestRootProviderFailure,
+  BACKGROUND_WORK_BLOCKS_SWITCH_CODE,
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
@@ -466,6 +467,17 @@ export function deriveResumableRunId(
     return null;
   }
   return run.id;
+}
+
+/** The latest run, when the provider refused it because replacing its session would stop background work. */
+export function deriveStopAndSwitchRunId(
+  projection: Pick<ThreadStructure, "runs" | "turnItems">,
+): RunId | null {
+  const run = latestExecutedRun(projection.runs);
+  return latestRootProviderFailure(run ?? null, projection.turnItems)?.code ===
+    BACKGROUND_WORK_BLOCKS_SWITCH_CODE
+    ? (run?.id ?? null)
+    : null;
 }
 
 function runProviderSession(
