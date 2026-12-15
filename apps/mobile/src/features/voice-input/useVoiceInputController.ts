@@ -21,6 +21,7 @@ export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
+  readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
   readonly readResetGeneration?: () => number;
   readonly selection: ComposerEditorSelection;
   readonly readSelection?: () => ComposerEditorSelection;
@@ -81,6 +82,7 @@ export function useVoiceInputController(input: {
           (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
       ),
       readResetGeneration: captured.readResetGeneration,
+      waitForDraft: captured.waitForDraft,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
       open: () => {

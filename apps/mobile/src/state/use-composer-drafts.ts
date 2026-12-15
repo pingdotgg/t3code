@@ -96,6 +96,22 @@ export function setComposerContextImporting(draftKey: string, importing: boolean
   appAtomRegistry.set(composerContextImportsAtom, next);
 }
 
+// An imported reference replaces its captured selection only while the source text still matches.
+export function waitForComposerContextImport(draftKey: string, signal: AbortSignal) {
+  if (signal.aborted || !appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return;
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      unsubscribe();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const unsubscribe = appAtomRegistry.subscribe(composerContextImportsAtom, (imports) => {
+      if (!imports[draftKey]) finish();
+    });
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 interface ComposerDraftSelection {
   readonly text: string;
   readonly start: number;

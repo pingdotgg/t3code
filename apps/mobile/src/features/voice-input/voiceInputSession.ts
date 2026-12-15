@@ -22,6 +22,7 @@ export type VoiceInputTarget = {
   /** Brings the draft being dictated into back on screen. */
   readonly open?: () => void;
   readonly readDraft: () => VoiceDraftSnapshot | null;
+  readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
@@ -49,6 +50,7 @@ export type VoiceRecordingSample = {
 export type VoiceInputSessionDependencies = Omit<
   VoiceInputControllerDependencies,
   | "readDraft"
+  | "waitForDraft"
   | "commitDraft"
   | "onDraftCommitted"
   | "onStateChange"
@@ -128,6 +130,7 @@ export class VoiceInputSession {
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),
+      waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
         const draft = this.target?.readDraft() ?? null;
         const revision = this.target?.readResetGeneration?.() ?? draft?.text;

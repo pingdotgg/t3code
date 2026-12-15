@@ -65,6 +65,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
@@ -507,6 +508,15 @@ const citationInserters = new Map<string, (citation: AssistantCitation) => void>
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
+function hasQueuedDictationSend(key: string) {
+  return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
+}
+
+export function useComposerQuoteLocked(ref: ScopedThreadRef) {
+  const key = draftKeyOf(ref);
+  return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(key));
+}
+
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
   const key = draftKeyOf(ref);
@@ -529,12 +539,13 @@ export function queueComposerDraft(
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): void {
-  const inserter = citationInserters.get(draftKeyOf(ref));
+  const key = draftKeyOf(ref);
+  if (hasQueuedDictationSend(key)) return;
+  const inserter = citationInserters.get(key);
   if (inserter) {
     inserter(citation);
     return;
   }
-  const key = draftKeyOf(ref);
   const current = readComposerDraft(key).text;
   const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
@@ -1200,6 +1211,7 @@ export function Composer(props: {
   };
 
   const insertCitation = (citation: AssistantCitation) => {
+    if (!editable) return;
     const current = draftRef.current;
     const range = selection.current ?? { start: current.length, end: current.length };
     const prefix = range.start > 0 && !/\s/.test(current[range.start - 1]!) ? " " : "";
@@ -1229,32 +1241,49 @@ export function Composer(props: {
     const cited = collectAssistantCitations(source)[0];
     if (cited !== undefined) {
       const citation = cited.citation;
+      const original = draftRef.current;
+      // A transcript can shift the chip while the sheet is open. Only edit the same marker.
+      const liveRange = () => {
+        if (
+          !editable ||
+          hasQueuedDictationSend(composerKey) ||
+          draftLoaders.get(composerKey)?.selection !== selection
+        )
+          return null;
+        const current = draftRef.current;
+        if (original.slice(start, end) !== source) return null;
+        if (current === original) return { current, start, end };
+        const before = current.startsWith(original.slice(0, end));
+        const after = current.endsWith(original.slice(start));
+        if (before === after) return null;
+        const offset = after ? current.length - original.length : 0;
+        return { current, start: start + offset, end: end + offset };
+      };
+      const withComment = (comment: string) => {
+        const range = liveRange();
+        if (!range) return null;
+        const updated = serializeAssistantCitation(withAssistantCitationComment(citation, comment));
+        const next = range.current.slice(0, range.start) + updated + range.current.slice(range.end);
+        return assistantCitationDraftWithinLimit(next)
+          ? { next, caret: range.start + updated.length }
+          : null;
+      };
       openAssistantCitationSheet({
         citation,
         onRemove: () => {
-          const current = draftRef.current;
-          const after = current[end] === " " ? end + 1 : end;
-          const next = current.slice(0, start) + current.slice(after);
-          replaceDraft(next, start);
+          const range = liveRange();
+          if (!range) return;
+          const after = range.current[range.end] === " " ? range.end + 1 : range.end;
+          replaceDraft(
+            range.current.slice(0, range.start) + range.current.slice(after),
+            range.start,
+          );
         },
         onCommentChange: (comment) => {
-          const current = draftRef.current;
-          const updated = serializeAssistantCitation(
-            withAssistantCitationComment(citation, comment),
-          );
-          const next = current.slice(0, start) + updated + current.slice(end);
-          if (!assistantCitationDraftWithinLimit(next)) return;
-          replaceDraft(next, start + updated.length);
+          const change = withComment(comment);
+          if (change) replaceDraft(change.next, change.caret);
         },
-        canChangeComment: (comment) => {
-          const current = draftRef.current;
-          const updated = serializeAssistantCitation(
-            withAssistantCitationComment(citation, comment),
-          );
-          return assistantCitationDraftWithinLimit(
-            current.slice(0, start) + updated + current.slice(end),
-          );
-        },
+        canChangeComment: (comment) => withComment(comment) !== null,
         onOpenThread: (target) => {
           if (
             target.environmentId === props.threadRef.environmentId &&
