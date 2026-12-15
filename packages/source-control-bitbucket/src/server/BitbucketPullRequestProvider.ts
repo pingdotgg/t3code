@@ -1,5 +1,8 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 
@@ -37,6 +40,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   // Bitbucket PR properties are shared, not per-reader viewed marks.
   viewedFiles: "environment",
 };
+
+const COMMIT_PAIR_READS_CAPACITY = 256;
 
 const UNAVAILABLE_REQUIREMENT = {
   missing:
@@ -171,6 +176,46 @@ export const make = Effect.gen(function* () {
     });
   };
 
+  // Diffstat and conflicts depend only on the head and base commits, so each pair is read once.
+  const commitPairCache = <A>(
+    read: (target: {
+      readonly repository: string;
+      readonly number: number;
+    }) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+  ) =>
+    Cache.makeWith(
+      (key: string) => {
+        const [repository, number] = JSON.parse(key) as [string, number, string, string];
+        return read({ repository, number });
+      },
+      {
+        capacity: COMMIT_PAIR_READS_CAPACITY,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+      },
+    );
+  const diffStats = yield* commitPairCache(api.getDiffStat);
+  const conflicts = yield* commitPairCache(api.getMergeability);
+  const readAtCommits = <A>(
+    cache: Cache.Cache<string, A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+    read: (target: {
+      readonly repository: string;
+      readonly number: number;
+    }) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+    repository: string,
+    pullRequest: BitbucketPullRequest,
+  ) =>
+    pullRequest.headSha === null || pullRequest.baseSha === null
+      ? read({ repository, number: pullRequest.number })
+      : Cache.get(
+          cache,
+          JSON.stringify([
+            repository,
+            pullRequest.number,
+            pullRequest.headSha,
+            pullRequest.baseSha,
+          ]),
+        );
+
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("bitbucket"),
     capabilities: CAPABILITIES,
@@ -222,6 +267,57 @@ export const make = Effect.gen(function* () {
           createdAt: pullRequest.createdAt,
         })),
       ),
+
+    // Sync reads need no permission, body or reviewers, and reuse diffstat and conflicts per commit pair.
+    getChangeRequestSummary: (input) => {
+      const target = { repository: input.repository, number: input.number };
+      return Effect.all(
+        [
+          api
+            .getPullRequest(target)
+            .pipe(
+              Effect.flatMap((pullRequest) =>
+                Effect.all(
+                  [
+                    Effect.succeed(pullRequest),
+                    recoverRead(
+                      readAtCommits(diffStats, api.getDiffStat, input.repository, pullRequest),
+                      null,
+                    ),
+                    recoverRead(
+                      readAtCommits(conflicts, api.getMergeability, input.repository, pullRequest),
+                      "unknown" as const,
+                    ),
+                  ],
+                  { concurrency: 2 },
+                ),
+              ),
+            ),
+          recoverRead(api.listChecks(target), null),
+        ],
+        { concurrency: 2 },
+      ).pipe(
+        Effect.mapError(fail("getChangeRequestSummary")),
+        Effect.map(
+          ([[pullRequest, diffStat, mergeability], checks]): ProviderChangeRequestSummary => ({
+            ...toActionSummary(pullRequest),
+            mergeability,
+            ...(diffStat === null
+              ? {}
+              : {
+                  additions: diffStat.additions,
+                  deletions: diffStat.deletions,
+                  changedFiles: diffStat.changedFiles,
+                }),
+            mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
+            closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
+            ...(checks === null
+              ? {}
+              : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
+          }),
+        ),
+      );
+    },
 
     getChangeRequest: (input) => {
       const target = { repository: input.repository, number: input.number };
