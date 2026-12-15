@@ -15,6 +15,7 @@ import {
   ALL_ENVIRONMENTS_VALUE,
   projectScopeMenuGroups,
   selectEnvironmentAxis,
+  settingsScopeEnvironmentLabel,
 } from "./settingsScopeAxis";
 import { textDirection } from "~/textDirection";
 
@@ -91,24 +92,33 @@ export function ProjectsSettings() {
 /** Environment-wide, so it follows each page state's own content. */
 function ImportProjectsSection() {
   const gt = useGT();
-  const { environment } = useSettingsScope();
-  if (!environment) return null;
+  const { environments, connectedEnvironments } = useSettingsScope();
+  if (connectedEnvironments.length === 0) return null;
   const title = gt`Import projects and their threads`;
+  const several = connectedEnvironments.length > 1;
   return (
-    <SettingsSection title={title} hideTitle>
-      <SettingsRow
-        title={title}
-        description={<span dir={textDirection(environment.label)}>{environment.label}</span>}
-        control={
-          <Button
-            size="sm"
-            variant="outline"
-            render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
-          >
-            <T context="verb, opens a page">Open</T>
-          </Button>
-        }
-      />
+    <SettingsSection title={title} hideTitle={!several}>
+      {connectedEnvironments.map((environment) => {
+        const label = settingsScopeEnvironmentLabel(environment, environments);
+        const name = <span dir={textDirection(label)}>{label}</span>;
+        return (
+          <SettingsRow
+            key={environment.environmentId}
+            title={several ? name : title}
+            description={several ? undefined : name}
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
+              >
+                <T context="verb, opens a page">Open</T>
+                {several ? <span className="sr-only"> {label}</span> : null}
+              </Button>
+            }
+          />
+        );
+      })}
     </SettingsSection>
   );
 }
