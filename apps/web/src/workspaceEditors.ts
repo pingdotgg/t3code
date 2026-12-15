@@ -10,13 +10,15 @@ import {
 import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   fileBasename,
+  isSameOrInsideProjectPath,
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
 
 import { filesystemEnvironment } from "./state/filesystem";
-import { useEnvironmentQueryData } from "./state/query";
+import { useEnvironmentQueryData, useEnvironmentQueryRefresh } from "./state/query";
 import { useEnvironmentScope } from "./state/session";
+import { useAtomQueryRunner } from "./state/use-atom-query-runner";
 
 export const workspaceMarkerPaths = (workspaceRoot: string): ReadonlyArray<string> =>
   WORKSPACE_EDITORS.map(({ marker }) =>
@@ -35,10 +37,10 @@ export const editorsForWorkspace = (
   return availableEditors.filter((id) => !isWorkspaceEditor(id) || marked.has(id));
 };
 
-// Workspace editors open their workspace root or a supported file, never a subfolder.
+// Workspace editors open their workspace root or a supported file inside it, nothing else.
 type WorkspaceEditorTarget =
   | { readonly kind: "workspace" }
-  | { readonly kind: "directory" }
+  | { readonly kind: "other" }
   | { readonly kind: "file"; readonly path: string };
 
 export const workspaceEditorTarget = (input: {
@@ -46,12 +48,16 @@ export const workspaceEditorTarget = (input: {
   readonly workspaceRoot: string | null | undefined;
   readonly isFile: boolean;
 }): WorkspaceEditorTarget => {
-  if (input.isFile) return { kind: "file", path: input.path };
+  if (!input.workspaceRoot) return { kind: "other" };
+  if (input.isFile) {
+    return isSameOrInsideProjectPath(input.workspaceRoot, input.path)
+      ? { kind: "file", path: input.path }
+      : { kind: "other" };
+  }
   const isRoot =
-    !!input.workspaceRoot &&
     normalizeProjectPathForComparison(input.path) ===
-      normalizeProjectPathForComparison(input.workspaceRoot);
-  return isRoot ? { kind: "workspace" } : { kind: "directory" };
+    normalizeProjectPathForComparison(input.workspaceRoot);
+  return isRoot ? { kind: "workspace" } : { kind: "other" };
 };
 
 const fileExtension = (path: string): string => {
@@ -64,7 +70,7 @@ const opensTarget = (editor: WorkspaceEditor, target: WorkspaceEditorTarget): bo
   switch (target.kind) {
     case "workspace":
       return true;
-    case "directory":
+    case "other":
       return false;
     case "file":
       return editor.fileExtensions?.includes(fileExtension(target.path)) ?? true;
@@ -82,19 +88,57 @@ export const editorsForTarget = (
 
 const NO_MARKERS: FilesystemGetMetadataResult["entries"] = [];
 
+const markerQuery = (input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly availableEditors: ReadonlyArray<EditorId>;
+  readonly workspaceRoot: string | null | undefined;
+  readonly canRead: boolean;
+}) =>
+  input.environmentId !== null &&
+  input.workspaceRoot &&
+  input.canRead &&
+  input.availableEditors.some(isWorkspaceEditor)
+    ? {
+        environmentId: input.environmentId,
+        input: { paths: workspaceMarkerPaths(input.workspaceRoot) },
+      }
+    : null;
+
 export function useEditorsForWorkspace(
   environmentId: EnvironmentId | null,
   availableEditors: ReadonlyArray<EditorId>,
   workspaceRoot: string | null | undefined,
-): ReadonlyArray<EditorId> {
+): { readonly editors: ReadonlyArray<EditorId>; readonly refresh: () => void } {
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const markers = useEnvironmentQueryData(
-    environmentId !== null && workspaceRoot && canRead && availableEditors.some(isWorkspaceEditor)
-      ? filesystemEnvironment.getMetadata({
-          environmentId,
-          input: { paths: workspaceMarkerPaths(workspaceRoot) },
-        })
-      : null,
-  );
-  return editorsForWorkspace(availableEditors, markers?.entries ?? NO_MARKERS);
+  const query = markerQuery({ environmentId, availableEditors, workspaceRoot, canRead });
+  const atom = query === null ? null : filesystemEnvironment.getMetadata(query);
+  const markers = useEnvironmentQueryData(atom);
+  const { refresh } = useEnvironmentQueryRefresh(atom);
+  return {
+    editors: editorsForWorkspace(availableEditors, markers?.entries ?? NO_MARKERS),
+    refresh,
+  };
+}
+
+// Reads the markers on every call, since a vault folder can appear or go while a menu stays mounted.
+export function useWorkspaceEditorsLookup(
+  environmentId: EnvironmentId | null,
+): (
+  availableEditors: ReadonlyArray<EditorId>,
+  workspaceRoot: string | undefined,
+) => Promise<ReadonlyArray<EditorId>> {
+  const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const getMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
+    reportFailure: false,
+    refresh: true,
+  });
+  return async (availableEditors, workspaceRoot) => {
+    const query = markerQuery({ environmentId, availableEditors, workspaceRoot, canRead });
+    if (query === null) return editorsForWorkspace(availableEditors, NO_MARKERS);
+    const result = await getMetadata(query);
+    return editorsForWorkspace(
+      availableEditors,
+      result._tag === "Success" ? result.value.entries : NO_MARKERS,
+    );
+  };
 }

@@ -25,7 +25,7 @@ describe("workspace editors", () => {
     expect(editorsForWorkspace(installed, [])).toEqual(["vscode", "file-manager"]);
     expect(editorsForWorkspace(["vscode"], [{ kind: "directory" }])).toEqual(["vscode"]);
   });
-  it("opens Obsidian on the vault root and native files but not on subfolders", () => {
+  it("opens Obsidian on the vault root and native files inside it, nothing else", () => {
     const editors = ["vscode", "obsidian"] as const;
     const target = (path: string, isFile: boolean) =>
       editorsForTarget(editors, workspaceEditorTarget({ path, workspaceRoot: "/notes", isFile }));
@@ -37,5 +37,7 @@ describe("workspace editors", () => {
     expect(target("/notes/script.py", true)).toEqual(["vscode"]);
     expect(target("/notes/.gitignore", true)).toEqual(["vscode"]);
     expect(target("/notes/md", true)).toEqual(["vscode"]);
+    expect(target("/tmp/report.md", true)).toEqual(["vscode"]);
+    expect(target("/notes-archive/Daily.md", true)).toEqual(["vscode"]);
   });
 });

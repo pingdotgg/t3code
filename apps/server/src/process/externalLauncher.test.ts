@@ -575,6 +575,7 @@ it.effect.skipIf(windowsHost)(
           yield* Effect.gen(function* () {
             const launcher = yield* ExternalLauncher.ExternalLauncher;
             yield* launcher.launchEditor({ editor: "vscodium", cwd: "/workspace" });
+            yield* launcher.launchEditor({ editor: "obsidian", cwd: "/workspace/note.md" });
             yield* launcher.launchBrowser("https://example.com");
           }).pipe(
             Effect.provide(
@@ -588,11 +589,14 @@ it.effect.skipIf(windowsHost)(
             ),
             Effect.provideService(HostProcess.Environment, { PATH: binDir }),
           );
+          const xdgOpenEnv = (target: string) =>
+            spawned.find((command) => command.command === "xdg-open" && command.args[0] === target)
+              ?.options.env;
           // Only editors borrow the session display; a browser must not open on that screen.
-          assert.deepEqual(spawned.find((command) => command.command === "xdg-open")?.options.env, {
-            PATH: binDir,
-          });
-          return spawned.find((command) => command.command === "codium")?.options.env;
+          assert.deepEqual(xdgOpenEnv("https://example.com"), { PATH: binDir });
+          const editorEnv = spawned.find((command) => command.command === "codium")?.options.env;
+          assert.deepEqual(xdgOpenEnv("obsidian://open?path=%2Fworkspace%2Fnote.md"), editorEnv);
+          return editorEnv;
         });
 
       assert.deepEqual(

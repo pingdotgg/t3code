@@ -976,7 +976,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
   const openUrl = editorOpenUrl(input.editor, cwd);
-  if (openUrl !== undefined) return yield* launchBrowser(openUrl);
+  if (openUrl !== undefined) return yield* launchUrlEditor(input.editor, openUrl);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
@@ -1139,6 +1139,25 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
     if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
   }
   return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
+});
+
+// URL editors open on the desktop session like other editors, unlike ordinary browser launches.
+const launchUrlEditor = Effect.fn("externalLauncher.launchUrlEditor")(function* (
+  editor: EditorId,
+  url: string,
+): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
+  const { launch } = yield* resolveBrowserLaunch(url);
+  yield* launchProcess(
+    { ...launch, options: { ...launch.options, env: yield* readGraphicalSessionEnv() } },
+    (cause) =>
+      new ExternalLauncherEditorSpawnError({
+        editor,
+        target: url,
+        command: launch.command,
+        args: launch.args,
+        cause,
+      }),
+  );
 });
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (

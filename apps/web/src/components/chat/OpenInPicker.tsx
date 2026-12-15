@@ -126,7 +126,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     remote.mode === "local-exec" ? workspaceRoot : null,
   );
   const menuEditors = editorsForTarget(
-    workspaceEditors,
+    workspaceEditors.editors,
     workspaceEditorTarget({ path: openInCwd ?? "", workspaceRoot, isFile: openInCwdIsFile }),
   );
   const isEditorUnavailable = (editor: EditorId | null) =>
@@ -336,7 +336,13 @@ export const OpenInPicker = memo(function OpenInPicker({
       ) : (
         <GroupSeparator {...(!compact ? { className: "hidden @3xl/header-actions:block" } : {})} />
       )}
-      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+      <Menu
+        open={menuOpen}
+        onOpenChange={(open) => {
+          if (open) workspaceEditors.refresh();
+          setMenuOpen(open);
+        }}
+      >
         <SharedTooltipTrigger
           render={
             <MenuTrigger

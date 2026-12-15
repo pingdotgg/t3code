@@ -28,7 +28,7 @@ import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
 import {
   editorsForTarget,
-  useEditorsForWorkspace,
+  useWorkspaceEditorsLookup,
   workspaceEditorTarget,
 } from "./workspaceEditors";
 import { useAtomValue } from "@effect/atom-react";
@@ -115,7 +115,7 @@ function buildFileContextMenuItems(input: {
   return items;
 }
 
-export function useFileContextMenu(environmentId: EnvironmentId | null, workspaceRoot?: string) {
+export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const resolve = useMessages();
@@ -129,13 +129,9 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
-  const hostEditors = useEditorsForWorkspace(
-    environmentId,
-    isLocalExec ? (localEditors ?? []) : [],
-    workspaceRoot,
-  );
+  const lookupWorkspaceEditors = useWorkspaceEditorsLookup(environmentId);
   const availableEditors = isLocalExec
-    ? hostEditors
+    ? (localEditors ?? [])
     : mode === "remote-links"
       ? remoteCapableEditors
       : [];
@@ -155,16 +151,17 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
     editorIds: availableEditors,
   };
   const editorIcons = useEditorMenuIcons(availableEditors);
-  const capabilitiesFor = (
+  // Each open reads the target's own workspace markers, which can change while the menu is mounted.
+  const capabilitiesFor = async (
     target: FileContextMenuTarget,
     absolutePath: string,
-  ): FileContextMenuCapabilities => ({
+  ): Promise<FileContextMenuCapabilities> => ({
     ...capabilities,
     editorIds: editorsForTarget(
-      capabilities.editorIds,
+      await lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
       workspaceEditorTarget({
         path: absolutePath,
-        workspaceRoot,
+        workspaceRoot: target.workspaceRoot,
         isFile: target.isDirectory !== true,
       }),
     ),
@@ -190,7 +187,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
     if (
       action !== "open" &&
       !reveal &&
-      !capabilitiesFor(target, absolutePath).editorIds.includes(editor)
+      !(await capabilitiesFor(target, absolutePath)).editorIds.includes(editor)
     )
       return;
 
@@ -227,11 +224,12 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
     });
   };
 
-  const buildItems = (target: FileContextMenuTarget) => {
+  const buildItems = async (target: FileContextMenuTarget) => {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     return buildFileContextMenuItems({
       hasAbsolutePath: absolutePath !== null,
-      capabilities: absolutePath === null ? capabilities : capabilitiesFor(target, absolutePath),
+      capabilities:
+        absolutePath === null ? capabilities : await capabilitiesFor(target, absolutePath),
       editorIcons,
       resolve,
     });
@@ -243,7 +241,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildItems(target);
+    const items = await buildItems(target);
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
     if (clicked === null) return;
@@ -258,11 +256,8 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
   };
 }
 
-export function useFileContextMenuHandler(
-  environmentId: EnvironmentId | null,
-  workspaceRoot?: string,
-) {
-  const contextMenu = useFileContextMenu(environmentId, workspaceRoot);
+export function useFileContextMenuHandler(environmentId: EnvironmentId | null) {
+  const contextMenu = useFileContextMenu(environmentId);
   return (
     target: FileContextMenuTarget,
     event?: Pick<MouseEvent, "type" | "button" | "detail" | "clientX" | "clientY">,
