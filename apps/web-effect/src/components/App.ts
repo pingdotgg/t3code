@@ -2284,11 +2284,14 @@ export const AppNoDeps = Html.component({
                           },
                         ];
                   }
-                  // apps/web's raw audio hint opens Voice settings.
+                  // apps/web's raw audio hint opens Voice settings at its Raw audio row.
                   if (toast.id === RAW_AUDIO_HINT_TOAST_ID) {
                     return {
                       label: messagesFor(model.locale)(msg("Voice settings")),
-                      onPress: AppMessage.RequestedSettingsSection({ section: "voice" }),
+                      onPress: AppMessage.RequestedSettingsSection({
+                        section: "voice",
+                        targetId: "voice-raw-audio",
+                      }),
                     };
                   }
                   // apps/web's linkedPrompt toast offers to replace the thread's draft.
