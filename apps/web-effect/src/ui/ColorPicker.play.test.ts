@@ -5,6 +5,7 @@ import { TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { ColorPicker } from "./ColorPicker.ts";
@@ -40,12 +41,32 @@ const Harness = Html.component({
     ),
 });
 
-// TestHost has no layout: the plane and the hue track are 100px boxes at the origin.
-const box = { x: 0, y: 0, left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 };
-const testLayer = Layer.mergeAll(
-  TestGlobalEvents.layer,
-  TestHtmlHost.layer({ measure: () => box }),
-).pipe(Layer.provideMerge(TestHost.layer()));
+// TestHost has no layout: the plane and the hue track are 100px boxes at the origin, and the
+// thumbs sit off them unless a test places one.
+const rect = (left: number, top: number, width: number, height: number) => ({
+  x: left,
+  y: top,
+  left,
+  top,
+  width,
+  height,
+  right: left + width,
+  bottom: top + height,
+});
+const box = rect(0, 0, 100, 100);
+// TestHost's elements keep what the renderer set in `attrs`.
+const slotOf = (element: unknown) =>
+  Predicate.hasProperty(element, "attrs") && Predicate.isObject(element.attrs)
+    ? Reflect.get(element.attrs, "data-slot")
+    : undefined;
+const layerWith = (thumb: ReturnType<typeof rect>) =>
+  Layer.mergeAll(
+    TestGlobalEvents.layer,
+    TestHtmlHost.layer({
+      measure: (element) => (String(slotOf(element)).endsWith("thumb") ? thumb : box),
+    }),
+  ).pipe(Layer.provideMerge(TestHost.layer()));
+const testLayer = layerWith(rect(-100, -100, 12, 12));
 
 const pointer = (x: number, y: number) => ({
   button: 0,
@@ -102,4 +123,19 @@ it.effect("the hue slider steps with arrows, by ten with Shift, and wraps", () =
     yield* play.keydown(hue, "ArrowRight", { shift: true });
     assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#ff2600" }));
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "grabbing the plane's thumb keeps the colour and drags it from where it was held, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Harness, {});
+      // Red's thumb sits in the top-right corner; it is grabbed 2px from its left edge.
+      yield* play.fire(plane, "pointerdown", pointer(90, 4));
+      assert.deepStrictEqual(play.root.emitted, []);
+      // Its travel is the plane less the thumb: 44px down is half of the 88px it can move.
+      yield* play.fire(plane, "pointermove", pointer(90, 48));
+      yield* play.fire(plane, "pointerup", pointer(90, 48));
+      assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#800000" }));
+    }).pipe(Effect.provide(layerWith(rect(88, 0, 12, 12)))),
 );

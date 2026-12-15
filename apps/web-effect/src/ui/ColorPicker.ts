@@ -43,6 +43,7 @@ export type ColorPickerProps = typeof ColorPickerProps.Type;
 export const ColorPickerMessage = UiSchema.TaggedEnum({
   PressedSurface: { surface: Surface, point: Point },
   MeasuredSurface: { surface: Surface, rect: Schema.NullOr(Box) },
+  MeasuredThumb: { surface: Surface, rect: Schema.NullOr(Box) },
   MovedPointer: { point: Point },
   ReleasedPointer: {},
   PressedPlaneKey: { axis: Axis, key: Schema.String, shift: Schema.Boolean },
@@ -67,6 +68,10 @@ const Model = Schema.Struct({
       surface: Surface,
       /** Measured as the press lands; until then the latest point waits here. */
       rect: Schema.NullOr(Box),
+      /** The thumb as the press landed; a press on it grabs it where it was pressed. */
+      thumb: Schema.NullOr(Box),
+      thumbMeasured: Schema.Boolean,
+      origin: Point,
       point: Point,
     }),
   ),
@@ -74,6 +79,8 @@ const Model = Schema.Struct({
 type Model = typeof Model.Type;
 
 const PlaneRef = Html.ref("ColorPickerPlane", "div");
+const PlaneThumbRef = Html.ref("ColorPickerPlaneThumb", "span");
+const HueThumbRef = Html.ref("ColorPickerHueThumb", "span");
 const SaturationRef = Html.ref("ColorPickerSaturation", "input");
 const HueRef = Html.ref("ColorPickerHue", "div");
 
@@ -83,16 +90,46 @@ export const shownHsv = (model: Pick<Model, "hsv">, value: string): HsvColor =>
     ? model.hsv
     : hexToHsv(value);
 
-const at = (surface: Surface, hsv: HsvColor, rect: Box, point: typeof Point.Type): HsvColor => {
-  if (surface === "hue") {
-    return rect.width ? { ...hsv, h: clamp((point.x - rect.left) / rect.width) * 360 } : hsv;
-  }
-  if (!rect.width || !rect.height) return hsv;
-  return {
-    ...hsv,
-    s: clamp((point.x - rect.left) / rect.width),
-    v: 1 - clamp((point.y - rect.top) / rect.height),
-  };
+type Drag = NonNullable<Model["drag"]>;
+
+const NO_GRIP = { x: 0, y: 0, width: 0, height: 0 };
+
+/** Grabbing the thumb keeps the grab point and uses its travel, not the full gradient. */
+const gripOf = (drag: Drag) => {
+  const { thumb, origin } = drag;
+  return thumb !== null &&
+    origin.x >= thumb.left &&
+    origin.x <= thumb.left + thumb.width &&
+    origin.y >= thumb.top &&
+    origin.y <= thumb.top + thumb.height
+    ? {
+        x: origin.x - thumb.left,
+        y: origin.y - thumb.top,
+        width: thumb.width,
+        height: thumb.height,
+      }
+    : NO_GRIP;
+};
+
+const at = (drag: Drag, hsv: HsvColor, rect: Box, point: typeof Point.Type): HsvColor => {
+  const grip = gripOf(drag);
+  const width = rect.width - grip.width;
+  const height = rect.height - grip.height;
+  const x = clamp((point.x - rect.left - grip.x) / width);
+  if (drag.surface === "hue") return width > 0 ? { ...hsv, h: x * 360 } : hsv;
+  if (width <= 0 || height <= 0) return hsv;
+  return { ...hsv, s: x, v: 1 - clamp((point.y - rect.top - grip.y) / height) };
+};
+
+/** The drag once both the surface and its thumb are measured. A press on the thumb keeps the colour. */
+const startDrag = (
+  $: { readonly model: Model; readonly props: ColorPickerProps },
+  drag: Drag,
+): { readonly hsv: HsvColor; readonly drag: Drag } | { readonly drag: Drag } => {
+  if (drag.rect === null || !drag.thumbMeasured) return { drag };
+  const still = drag.point.x === drag.origin.x && drag.point.y === drag.origin.y;
+  if (still && gripOf(drag) !== NO_GRIP) return { drag };
+  return { drag, hsv: at(drag, shownHsv($.model, $.props.value), drag.rect, drag.point) };
 };
 
 const planeStep = (current: number, key: string, shift: boolean): number | null => {
@@ -141,9 +178,20 @@ export const ColorPicker = Html.component({
     // Keeps the press from moving focus or selecting text, then gives the plane's saturation input
     // (or the hue slider) focus, so arrow keys continue from the press.
     PressedSurface: ($, { surface, point }) =>
-      $.evolve({ drag: { surface, rect: null, point } }).run(
+      $.evolve({
+        drag: { surface, rect: null, thumb: null, thumbMeasured: false, origin: point, point },
+      }).run(
         HtmlCommand.measure(surface === "plane" ? PlaneRef : HueRef, (rect) =>
           ColorPickerMessage.MeasuredSurface({
+            surface,
+            rect: Option.match(rect, {
+              onNone: () => null,
+              onSome: ({ left, top, width, height }) => ({ left, top, width, height }),
+            }),
+          }),
+        ),
+        HtmlCommand.measure(surface === "plane" ? PlaneThumbRef : HueThumbRef, (rect) =>
+          ColorPickerMessage.MeasuredThumb({
             surface,
             rect: Option.match(rect, {
               onNone: () => null,
@@ -162,16 +210,24 @@ export const ColorPicker = Html.component({
     MeasuredSurface: ($, { surface, rect }) => {
       const drag = $.model.drag;
       if (drag === null || drag.surface !== surface || rect === null) return $;
-      const next = at(surface, shownHsv($.model, $.props.value), rect, drag.point);
-      return $.evolve({ hsv: next, drag: { ...drag, rect } }).emit(
-        ColorPickerEvents.MovedColor({ color: hex(next) }),
-      );
+      const started = startDrag($, { ...drag, rect });
+      return "hsv" in started
+        ? $.evolve(started).emit(ColorPickerEvents.MovedColor({ color: hex(started.hsv) }))
+        : $.evolve(started);
+    },
+    MeasuredThumb: ($, { surface, rect }) => {
+      const drag = $.model.drag;
+      if (drag === null || drag.surface !== surface) return $;
+      const started = startDrag($, { ...drag, thumb: rect, thumbMeasured: true });
+      return "hsv" in started
+        ? $.evolve(started).emit(ColorPickerEvents.MovedColor({ color: hex(started.hsv) }))
+        : $.evolve(started);
     },
     MovedPointer: ($, { point }) => {
       const drag = $.model.drag;
       if (drag === null) return $;
-      if (drag.rect === null) return $.evolve({ drag: { ...drag, point } });
-      const next = at(drag.surface, shownHsv($.model, $.props.value), drag.rect, point);
+      if (drag.rect === null || !drag.thumbMeasured) return $.evolve({ drag: { ...drag, point } });
+      const next = at(drag, shownHsv($.model, $.props.value), drag.rect, point);
       return $.evolve({ hsv: next, drag: { ...drag, point } }).emit(
         ColorPickerEvents.MovedColor({ color: hex(next) }),
       );
@@ -303,9 +359,10 @@ export const ColorPicker = Html.component({
           ),
       ),
       h.span
+        .ref(PlaneThumbRef)
         .attr("data-slot", "color-plane-thumb")
         .class(
-          "pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]",
+          "absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]",
         )
         .style({
           left: `calc(${hsv.s} * (100% - 0.75rem) + 0.375rem)`,
@@ -343,8 +400,10 @@ export const ColorPicker = Html.component({
           "h-2.5 w-full rounded-full bg-[linear-gradient(to_right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)] shadow-[inset_0_0_0_1px_rgb(0_0_0_/_12%)]",
         ),
       h.span
+        .ref(HueThumbRef)
+        .attr("data-slot", "color-hue-thumb")
         .class(
-          "pointer-events-none absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]",
+          "absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]",
         )
         .style({
           left: `calc(${hsv.h / 360} * (100% - 1rem) + 0.5rem)`,
