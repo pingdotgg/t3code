@@ -248,6 +248,8 @@ export interface HostEndpointBehavior {
   httpSilent: boolean;
   /** Artificial HTTP latency applied to every request to this origin. */
   httpDelay: Duration.Input | null;
+  /** Reject HTTP requests with a network/DNS error (`TypeError: Failed to fetch`). */
+  httpNetworkError: boolean;
   /** Artificial HTTP error status (e.g. 503) for `/.well-known/t3/environment`. */
   descriptorStatus: number | null;
   /** Override descriptor returned by this origin (e.g. wrong machine on a LAN IP). */
@@ -269,6 +271,7 @@ export interface HostEndpointBehavior {
 const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   httpSilent: false,
   httpDelay: null,
+  httpNetworkError: false,
   descriptorStatus: null,
   descriptorOverride: null,
   failSocketOpen: false,
@@ -299,6 +302,14 @@ export interface FakeHostOptions {
   >;
   readonly defaultScopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly dpopEnabled?: boolean;
+}
+
+export interface FakeSessionOverride {
+  readonly authenticated: boolean;
+  readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
+  readonly permissions?: ReadonlyArray<string> | undefined;
+  readonly role?: string;
+  readonly sessionMethod?: string;
 }
 
 export interface FakeHost {
@@ -364,6 +375,8 @@ export interface FakeHost {
   setAcceptedBearerTokens: (tokens: ReadonlyArray<string> | null) => void;
   /** Configure granted scopes for issued access tokens & `/api/auth/session`. */
   setGrantedScopes: (scopes: ReadonlyArray<AuthEnvironmentScope>) => void;
+  /** Override `/api/auth/session` payload (pass null to restore default authenticated session). */
+  setSessionOverride: (override: FakeSessionOverride | null) => void;
   /** Push a live `ServerConfigStreamEvent` to all open `subscribeServerConfig` streams on this host. */
   pushServerConfig: (event: ServerConfigStreamEventType) => void;
   /** Drop all currently open sockets (or only sockets on `origin`). */
@@ -557,6 +570,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     options.acceptedBearerTokens === undefined ? null : new Set(options.acceptedBearerTokens);
   let grantedScopes: ReadonlyArray<AuthEnvironmentScope> =
     options.defaultScopes ?? AuthStandardClientScopes;
+  let sessionOverride: FakeSessionOverride | null = null;
   let tokenCounter = 0;
   let ticketCounter = 0;
   let pairingLinkCounter = 0;
@@ -614,6 +628,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       }
       if (behavior.httpDelay !== null) {
         yield* Effect.sleep(behavior.httpDelay);
+      }
+      if (behavior.httpNetworkError) {
+        return yield* new FakeHostNetworkError({ message: "Failed to fetch" });
       }
 
       const custom = customHttpHandlers.get(url.pathname);
@@ -728,6 +745,20 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       if (url.pathname === "/api/auth/session") {
         const presented = parseBearerOrDpopToken(headers);
         const issued = presented === null ? undefined : issuedAccessTokens.get(presented);
+        if (sessionOverride !== null) {
+          return Response.json({
+            authenticated: sessionOverride.authenticated,
+            auth: serverConfig.auth,
+            sessionMethod:
+              sessionOverride.sessionMethod ??
+              (issued?.tokenType === "DPoP" ? "dpop-access-token" : "bearer-access-token"),
+            role: sessionOverride.role ?? "owner",
+            ...(sessionOverride.scopes === undefined ? {} : { scopes: sessionOverride.scopes }),
+            ...(sessionOverride.permissions === undefined
+              ? {}
+              : { permissions: sessionOverride.permissions }),
+          });
+        }
         const scopes = issued?.scopes ?? grantedScopes;
         return Response.json({
           authenticated: true,
@@ -1035,6 +1066,12 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     },
     setGrantedScopes: (scopes) => {
       grantedScopes = scopes;
+      for (const [token, entry] of issuedAccessTokens) {
+        issuedAccessTokens.set(token, { ...entry, scopes });
+      }
+    },
+    setSessionOverride: (override) => {
+      sessionOverride = override;
     },
     pushServerConfig: (event) => {
       const encoded = encodeServerConfigStreamEvent(event);

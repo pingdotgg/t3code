@@ -1,5 +1,6 @@
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,6 +33,7 @@ import type {
   SupervisorConnectionState,
 } from "../../src/connection/model.ts";
 import * as ConnectionOnboarding from "../../src/connection/onboarding.ts";
+import * as ConnectionProfileStore from "../../src/connection/profileStore.ts";
 import { PullRequestRoutingPermissions } from "../../src/connection/pullRequestRoutingPermissions.ts";
 import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as ConnectionResolver from "../../src/connection/resolver.ts";
@@ -42,6 +44,7 @@ import * as RelayEnvironmentDiscovery from "../../src/relay/discovery.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import * as RpcHttp from "../../src/rpc/http.ts";
 import * as BoundedThreadSnapshotHttp from "../../src/state/boundedThreadSnapshotHttp.ts";
+import * as PullRequestDiffLoader from "../../src/state/pullRequestDiffHttp.ts";
 import { EnvironmentQueryStore } from "../../src/state/queryPersistence.ts";
 import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
@@ -94,12 +97,15 @@ export type StoryRuntimeServices =
   | ManagedRelay.ManagedRelayDpopSigner
   | HttpClient.HttpClient
   | Persistence.EnvironmentCacheStore
+  | ConnectionProfileStore.ConnectionProfileStore
   | EnvironmentQueryStore
   | ConnectionWakeups.ConnectionWakeups
   | ShellSnapshotLoader.ShellSnapshotLoader
   | ThreadSnapshotLoader.ThreadSnapshotLoader
   | ThreadHistoryController.ThreadHistoryController
-  | PullRequestRoutingPermissions;
+  | PullRequestDiffLoader.PullRequestDiffLoader
+  | PullRequestRoutingPermissions
+  | SecureRandom.SecureRandom;
 
 export interface ClientStoryState {
   readonly hosts: Map<EnvironmentId, FakeHost>;
@@ -311,6 +317,8 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       ShellSnapshotLoader.layer,
       BoundedThreadSnapshotHttp.layer,
       ThreadHistoryController.layer,
+      PullRequestDiffLoader.layer,
+      SecureRandom.layerWebCrypto,
     ).pipe(
       Layer.provideMerge(
         ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),

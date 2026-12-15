@@ -73,8 +73,12 @@ export interface InMemoryStorage {
     threadLoads: number;
     threadSaves: number;
     threadRemoves: number;
+    vcsRefsClears: number;
   };
   prRoutingPermissions: ReadonlyArray<StoredPullRequestRoutingPermission>;
+  beforeProfileGet?:
+    | ((connectionId: string) => Effect.Effect<void, ConnectionAttemptError>)
+    | undefined;
   beforeLoadThread?:
     | ((environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>)
     | undefined;
@@ -143,6 +147,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     threadLoads: 0,
     threadSaves: 0,
     threadRemoves: 0,
+    vcsRefsClears: 0,
   };
 
   const storage: InMemoryStorage = {
@@ -283,8 +288,12 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
       const profileStore = Layer.succeed(
         ConnectionProfileStore.ConnectionProfileStore,
         ConnectionProfileStore.make({
-          get: (connectionId) =>
-            Effect.sync(() => Option.fromNullishOr(profiles.get(connectionId))),
+          get: Effect.fn("InMemoryProfileStore.get")(function* (connectionId) {
+            if (storage.beforeProfileGet !== undefined) {
+              yield* storage.beforeProfileGet(connectionId);
+            }
+            return Option.fromNullishOr(profiles.get(connectionId));
+          }),
           put: (profile) =>
             Effect.sync(() => {
               profiles.set(profile.connectionId, profile);
@@ -385,6 +394,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           clearVcsRefs: (environmentId) =>
             Effect.sync(() => {
+              counters.vcsRefsClears += 1;
               const prefix = `${environmentId}::`;
               for (const key of Array.from(vcsRefsCache.keys())) {
                 if (key.startsWith(prefix)) vcsRefsCache.delete(key);
