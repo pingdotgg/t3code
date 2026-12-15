@@ -875,6 +875,140 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         expect(yield* f.git(["show-ref", "--heads"])).toBe(original);
       }).pipe(Effect.scoped),
   );
+  it.effect.each(["equivalent", "changed", "interleaved"] as const)(
+    "recovers an inherited boundary rewritten by an external whole-branch rebase: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        yield* f.git(["checkout", "c"]);
+        yield* f.adopt;
+        const oldBoundary = yield* f.git(["rev-parse", "b"]);
+        yield* f.git(["checkout", "main"]);
+        yield* f.commit("main-next.txt", "new base\n");
+        yield* f.git(["push", "origin", "main"]);
+        yield* f.git(["checkout", "c"]);
+        yield* f.git(["rebase", "main"]);
+        if (mode === "changed") {
+          const rewritten = yield* f.git(["rev-parse", "c~1"]);
+          yield* f.git(["checkout", "--detach", rewritten]);
+          yield* f.fs.writeFileString(f.path.join(f.cwd, "b.txt"), "changed inherited patch\n");
+          yield* f.git(["add", "b.txt"]);
+          yield* f.git(["commit", "--amend", "--no-edit"]);
+          const amended = yield* f.git(["rev-parse", "HEAD"]);
+          yield* f.git(["rebase", "--onto", amended, rewritten, "c"]);
+        }
+        if (mode === "interleaved") {
+          const base = yield* f.git(["rev-parse", "main"]);
+          yield* f.git(["checkout", "-b", "extra", base]);
+          yield* f.commit("extra.txt", "child only\n");
+          yield* f.git(["checkout", "c"]);
+          yield* f.git(["rebase", "extra"]);
+        }
+        const before = yield* f.git(["show-ref", "--heads"]);
+        if (mode !== "equivalent") {
+          yield* f.stacks.manage({ cwd: f.cwd, action: "update" }).pipe(Effect.flip);
+          expect(yield* f.git(["show-ref", "--heads"])).toBe(before);
+          expect((yield* f.stacks.inspect(f.cwd)).operation).toBeNull();
+          return;
+        }
+        const result = yield* f.stacks.manage({ cwd: f.cwd, action: "update" });
+        expect(result.layers.slice(1).every((layer) => !layer.needsRestack)).toBe(true);
+        expect(yield* f.git(["log", "--format=%s", "b..c"])).toBe("Change c.txt");
+        expect(yield* f.git(["rev-parse", "b"])).toBe(oldBoundary);
+        expect(yield* f.git(["branch", "--show-current"])).toBe("c");
+        expect(yield* f.fs.readFileString(f.path.join(f.cwd, "c.txt"))).toBe("c\n");
+      }).pipe(Effect.scoped),
+  );
+  it.effect.each(["success", "continue", "abort", "dirty", "worktree", "descendant"] as const)(
+    "inserts a bottom branch and keeps stack recovery usable: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        yield* f.adopt;
+        const saved = yield* f.fs.readFileString(f.path.join(f.cwd, ".git/t3-branch-stacks.json"));
+        const original = Object.fromEntries(
+          yield* Effect.forEach(["a", "b", "c"], (branch) =>
+            f.git(["rev-parse", branch]).pipe(Effect.map((sha) => [branch, sha])),
+          ),
+        );
+        yield* f.git(["checkout", "-b", "bottom", mode === "descendant" ? "a" : "main"]);
+        const conflicts = mode === "continue" || mode === "abort";
+        const bottom = yield* f.commit(conflicts ? "a.txt" : "bottom.txt", "bottom\n");
+        yield* f.git(["checkout", "b"]);
+        if (mode === "dirty")
+          yield* f.fs.writeFileString(f.path.join(f.cwd, "dirty.txt"), "keep\n");
+        if (mode === "worktree")
+          yield* f.git(["worktree", "add", f.path.join(f.root, "other"), "c"]);
+        const edit = f.stacks.manage({
+          cwd: f.cwd,
+          action: "edit",
+          base: "main",
+          branches: ["bottom", "a", "b", "c"],
+        });
+        if (mode === "success") {
+          yield* edit;
+        } else {
+          const error = yield* edit.pipe(Effect.flip);
+          expect(error.message).toContain(
+            conflicts
+              ? "conflicts"
+              : mode === "worktree"
+                ? "checked out"
+                : mode === "dirty"
+                  ? "Commit or stash"
+                  : "descendant",
+          );
+          expect(yield* f.fs.readFileString(f.path.join(f.cwd, ".git/t3-branch-stacks.json"))).toBe(
+            saved,
+          );
+          if (!conflicts) {
+            for (const [branch, sha] of Object.entries(original))
+              expect(yield* f.git(["rev-parse", branch])).toBe(sha);
+            expect((yield* f.stacks.inspect(f.cwd)).operation).toBeNull();
+            return;
+          }
+          const paused = yield* f.stacks.inspect(f.cwd);
+          expect(paused.operation).toMatchObject({ branch: "a", hasConflicts: true });
+          expect(paused.layers.map((layer) => layer.branch)).toEqual(["bottom", "a", "b", "c"]);
+          if (mode === "continue") {
+            yield* f.fs.writeFileString(f.path.join(f.cwd, "a.txt"), "resolved\n");
+            yield* f.git(["add", "a.txt"]);
+          }
+          const restarted = yield* make;
+          yield* restarted.manage({ cwd: f.cwd, action: mode });
+          if (mode === "abort") {
+            expect(
+              yield* f.fs.readFileString(f.path.join(f.cwd, ".git/t3-branch-stacks.json")),
+            ).toBe(saved);
+            for (const [branch, sha] of Object.entries(original))
+              expect(yield* f.git(["rev-parse", branch])).toBe(sha);
+          }
+        }
+        expect(yield* f.git(["branch", "--show-current"])).toBe("b");
+        expect(yield* f.git(["rev-parse", "bottom"])).toBe(bottom);
+        for (const [branch, sha] of Object.entries(original))
+          expect(yield* f.remoteHead("fork", branch)).toBe(sha);
+        const result = yield* f.stacks.inspect(f.cwd);
+        expect(result.operation).toBeNull();
+        if (mode === "abort") {
+          expect(result.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
+          return;
+        }
+        expect(result.layers.map((layer) => [layer.branch, layer.parent])).toEqual([
+          ["bottom", "main"],
+          ["a", "bottom"],
+          ["b", "a"],
+          ["c", "b"],
+        ]);
+        for (const branch of ["a", "b", "c"]) {
+          const parent = result.layers.find((layer) => layer.branch === branch)!.parent;
+          expect(yield* f.git(["log", "--format=%s", `${parent}..${branch}`])).toBe(
+            `Change ${branch}.txt`,
+          );
+        }
+        expect(result.layers.every((layer) => !layer.needsRestack)).toBe(true);
+      }).pipe(Effect.scoped),
+  );
   it.effect(
     "restacks a descendant with multiple commits, publishes only to the configured fork, and returns to the edited layer",
     () =>

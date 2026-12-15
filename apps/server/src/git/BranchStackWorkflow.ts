@@ -329,6 +329,87 @@ export const make = Effect.gen(function* () {
   ) {
     return (yield* git(cwd, ["merge-base", "--is-ancestor", a, b], true)).exitCode === 0;
   });
+  const rewrittenParentHead = Effect.fn("BranchStack.rewrittenParentHead")(
+    function* (cwd: string, branch: string, previous: string, current: string, shared: string) {
+      const files = yield* paths(cwd);
+      const saved = ((yield* read(cwd, files.state, SavedState)) ?? []).find((stack) =>
+        stack.layers.some((layer) => layer.branch === branch),
+      );
+      if (!saved) return;
+      const log = yield* git(
+        cwd,
+        ["reflog", "show", "--format=%H%x09%gs", "--max-count=100", `refs/heads/${branch}`],
+        true,
+      );
+      if (log.exitCode !== 0) return;
+      for (const line of log.stdout.trim().split("\n")) {
+        const match = /^([0-9a-f]{40,64})\trebase \(finish\): .* onto ([0-9a-f]{40,64})$/.exec(
+          line,
+        );
+        if (!match || !(yield* isAncestor(cwd, match[1]!, current))) continue;
+        const onto = match[2]!;
+        if (
+          !(yield* isAncestor(cwd, shared, onto)) ||
+          !(yield* isAncestor(cwd, onto, saved.baseRef))
+        )
+          return;
+        const oldRange = `${shared}..${previous}`;
+        const commits = (yield* text(cwd, ["rev-list", "--reverse", "--first-parent", oldRange]))
+          .split("\n")
+          .filter(Boolean);
+        const rewritten = (yield* text(cwd, [
+          "rev-list",
+          "--reverse",
+          "--first-parent",
+          `${onto}..${match[1]}`,
+        ]))
+          .split("\n")
+          .filter(Boolean);
+        const boundary = rewritten[commits.length - 1];
+        if (!boundary || !(yield* isAncestor(cwd, onto, boundary))) return;
+        const newRange = `${onto}..${boundary}`;
+        if (
+          (yield* text(cwd, ["rev-list", "--count", "--min-parents=2", oldRange, newRange])) !== "0"
+        )
+          return;
+        // Only a complete, unchanged prefix can be excluded from this layer's replay.
+        const comparison = (yield* text(cwd, [
+          "range-diff",
+          "--no-color",
+          "--no-dual-color",
+          "--no-patch",
+          "--no-ext-diff",
+          "--abbrev=64",
+          oldRange,
+          newRange,
+        ])).split("\n");
+        if (comparison.length !== commits.length) return;
+        if (
+          comparison.every((row, index) => {
+            const entry =
+              /^\s*(\d+):\s+([0-9a-f]{40,64})\s+=\s+(\d+):\s+([0-9a-f]{40,64})(?:\s|$)/.exec(row);
+            return (
+              entry !== null &&
+              Number(entry[1]) === index + 1 &&
+              Number(entry[3]) === index + 1 &&
+              entry[2] === commits[index] &&
+              entry[4] === rewritten[index]
+            );
+          })
+        )
+          return boundary;
+        return;
+      }
+    },
+    (effect, cwd: string) =>
+      effect.pipe(
+        Effect.mapError((cause) =>
+          isManagerError(cause)
+            ? cause
+            : failure(cwd, "Stack metadata could not be accessed.", cause),
+        ),
+      ),
+  );
   const refreshParentHead = Effect.fn("BranchStack.refreshParentHead")(function* (
     cwd: string,
     branch: string,
@@ -346,6 +427,8 @@ export const make = Effect.gen(function* () {
     // A rewritten parent may share only the stack base; its old tip still delimits this layer.
     if (yield* isAncestor(cwd, previous, current)) return previous;
     if (shared === parent) return parent;
+    const rewritten = yield* rewrittenParentHead(cwd, branch, previous, current, shared);
+    if (rewritten) return rewritten;
     return yield* failure(
       cwd,
       `The saved parent boundary for ${branch} no longer matches its history. Check its parent in Edit layers before retrying.`,

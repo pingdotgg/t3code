@@ -340,6 +340,7 @@ a base update is a no-op. Updating does not push, run post-push hooks, or create
 Deleting a local layer branch removes it from tracking on the next update or push. Commits already
 included in surviving descendants are retained and can be split into new layers through **Edit layers**.
 Use the publishing actions when you are ready to update remote branches and reviews.
+T3 can recover saved layer boundaries after an external rebase when Git records the rebase and the inherited commits remain an unchanged prefix on the stack’s base history. Changed or ambiguous boundaries still require correcting the hierarchy.
 Temporary Git lock failures and clean rebase stops are retried automatically. If a persistent error
 stops the update, T3 shows Git’s diagnostic and keeps **Continue** and **Abort** available. For file
 conflicts, resolve and stage the files in the indicated checkout, then choose **Continue**; **Abort**
