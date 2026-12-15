@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import type { ContextMenuItem } from "@t3tools/contracts";
+
+import {
+  buildSidebarThreadMenuItems,
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -13,6 +18,7 @@ const baseState: ThreadActionMenuState = {
   canSnoozeNow: true,
   isRegeneratingTitle: false,
   isRunning: false,
+  hasCompletedRun: true,
   supports: {
     settlement: true,
     autoSettleOptOut: true,
@@ -65,18 +71,62 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive and turning into a project while the thread is running", () => {
+  it("disables archive, moving and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
       canTurnIntoProject: true,
+      canContinueElsewhere: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+});
+
+describe("buildSidebarThreadMenuItems", () => {
+  it("keeps project and machine destinations actionable in the sidebar", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: true,
+      moveTargets: [{ id: "docs", title: "Docs" }],
+      machineMoveTargets: [{ label: "Laptop", projects: [{ title: "Tools" }] }],
+    });
+    expect(items.find((item) => item.id === "move-to-project")?.children).toEqual([
+      { id: "move-to-project:docs", label: "Docs" },
+    ]);
+    expect(items.find((item) => item.id === "move-to-machine")?.children?.[0]?.children).toEqual([
+      { id: "move-to-machine:0:0", label: "Tools" },
+    ]);
   });
 
-  it("disables only rename where no inline title editor exists", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
-    expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
+    ]);
   });
 });

@@ -78,6 +78,13 @@ const RawLabelEventSchema = Schema.Struct({
   label: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.String) }))),
 });
 
+const RawStateEventSchema = Schema.Struct({
+  id: Schema.Int,
+  state: Schema.String,
+  created_at: Schema.String,
+  user: Schema.optional(Schema.NullOr(RawUserSchema)),
+});
+
 const RawLinkedMergeRequestSchema = Schema.Struct({
   iid: Schema.Int,
   title: Schema.String,
@@ -111,6 +118,7 @@ const decodeIssueList = decodeJsonResult(Schema.Array(RawIssueSchema));
 const decodeIssueEntry = Schema.decodeUnknownExit(RawIssueSchema);
 const decodeNoteEntry = Schema.decodeUnknownExit(RawNoteSchema);
 const decodeLabelEventEntry = Schema.decodeUnknownExit(RawLabelEventSchema);
+const decodeStateEventEntry = Schema.decodeUnknownExit(RawStateEventSchema);
 const decodeLinkedMergeRequestEntry = Schema.decodeUnknownExit(RawLinkedMergeRequestSchema);
 const decodeProjectLabelEntry = Schema.decodeUnknownExit(RawProjectLabelSchema);
 const decodeUserEntry = Schema.decodeUnknownExit(RawUserSchema);
@@ -218,6 +226,8 @@ export function decodeCreatedIssueJson(
   return Result.map(decodeIssue(raw), (issue) => ({ number: issue.iid, url: issue.web_url }));
 }
 
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+
 /**
  * The events GitLab records as notes of its own. A label note names its labels by id ("added ~7
  * label"), which is why labellings come from `/resource_label_events` instead and are dropped here.
@@ -243,11 +253,46 @@ function toSystemEvent(
   if (text.startsWith("mentioned in ")) {
     return { kind: "referenced", detail: trimmed(text.slice("mentioned in ".length)) };
   }
+  // GitLab 17.11+ uses HTML <code class="idiff"> diffs; older notes used **…** with {-…-}/{+…+}.
+  if (/^<(?:p|div)>changed title\b/.test(text)) {
+    const html = / to <code class="idiff">(.*?)<\/code><\/(?:p|div)>$/s.exec(text)?.[1];
+    const detail = html
+      ?.replace(/<[^<>]*>/g, "")
+      .replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => ENTITY[m.slice(1, -1)] ?? m);
+    return { kind: "renamed", detail: trimmed(detail) };
+  }
   if (text.startsWith("changed title")) {
-    // GitLab marks the new title with its own inline-diff braces.
-    return { kind: "renamed", detail: trimmed(/\{\+(.+)\+\}/.exec(text)?.[1]) };
+    const raw = legacyNewTitle(text);
+    return { kind: "renamed", detail: trimmed(raw?.replace(/\{\+(.*?)\+\}/g, "$1")) };
   }
   return null;
+}
+
+/**
+ * The new side of "changed title from **old** to **new**". Whole {-…-} runs in the old title are
+ * skipped so a deleted "** to **" is not the boundary; GitLab does not escape markers, so only the
+ * old side's runs are deletions. A single forward scan, so a malformed note cannot backtrack.
+ */
+function legacyNewTitle(text: string): string | null {
+  const prefix = "changed title from **";
+  const boundary = "** to **";
+  if (!text.startsWith(prefix) || !text.endsWith("**")) return null;
+  let index = prefix.length;
+  let deletionsClose = true;
+  while (index < text.length && !text.startsWith(boundary, index)) {
+    if (deletionsClose && text.startsWith("{-", index)) {
+      const end = text.indexOf("-}", index + 2);
+      if (end !== -1) {
+        index = end + 2;
+        continue;
+      }
+      // No later "{-" can close either; stop searching so the scan stays linear.
+      deletionsClose = false;
+    }
+    index += 1;
+  }
+  const start = index + boundary.length;
+  return start <= text.length - 2 ? text.slice(start, -2) : null;
 }
 
 // The path class excludes the sigil, so matching is linear on any input.
@@ -326,11 +371,9 @@ export function decodeIssueNotesJson(raw: string): Result.Result<GitLabIssueNote
   });
 }
 
-export function decodeLabelEventsJson(
-  raw: string,
-): Result.Result<ReadonlyArray<IssueEvent>, DecodeFailure> {
-  return Result.map(decodeUnknownList(raw), (rows) =>
-    rows.flatMap((entry) => {
+export function decodeLabelEventsJson(raw: string) {
+  return Result.map(decodeUnknownList(raw), (rows) => ({
+    events: rows.flatMap((entry): ReadonlyArray<IssueEvent> => {
       const event = decodeLabelEventEntry(entry);
       if (Exit.isFailure(event)) return [];
       const action = event.value.action.trim().toLowerCase();
@@ -338,14 +381,29 @@ export function decodeLabelEventsJson(
       return [
         {
           id: `label-${event.value.id}`,
-          kind: action === "add" ? ("labeled" as const) : ("unlabeled" as const),
+          kind: action === "add" ? "labeled" : "unlabeled",
           actor: toActor(event.value.user),
           createdAt: event.value.created_at,
           detail: trimmed(event.value.label?.name),
         },
       ];
     }),
-  );
+    rawCount: rows.length,
+  }));
+}
+
+/** Closes and reopens. Only GitLab before 13.2 recorded these as system notes. */
+export function decodeStateEventsJson(raw: string) {
+  return Result.map(decodeUnknownList(raw), (rows) => ({
+    events: rows.flatMap((entry): ReadonlyArray<IssueEvent> => {
+      const event = decodeStateEventEntry(entry);
+      if (Exit.isFailure(event)) return [];
+      const { id, state, user, created_at: createdAt } = event.value;
+      if (state !== "closed" && state !== "reopened") return [];
+      return [{ id: `state-${id}`, kind: state, actor: toActor(user), createdAt, detail: null }];
+    }),
+    rawCount: rows.length,
+  }));
 }
 
 function toPullRequestState(value: string | null | undefined): PullRequestState {

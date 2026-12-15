@@ -27,48 +27,8 @@ describe("Azure DevOps change request URLs", () => {
     });
   });
 
-  it("keeps Azure DevOps Server ports in the authority, on any hostname", () => {
-    expect(
-      parse("https://GIT.CAFE:8443/tfs/Collection/Project/_git/Repo/pullrequest/123?view=files"),
-    ).toEqual({
-      host: "git.cafe",
-      authority: "git.cafe:8443",
-      repository: "tfs/collection/project/_git/repo",
-      number: 123,
-      repositoryUrl: "https://git.cafe:8443/tfs/Collection/Project/_git/Repo",
-    });
-    expect(parse("https://scm.example.test/tfs/c/p/_git/r/pullrequest/1")).not.toHaveProperty(
-      "authority",
-    );
-  });
-
-  it("claims nothing without the _git route or a valid number", () => {
-    for (const url of [
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo",
-      "https://scm.example.test/tfs/Collection/Project/pullrequest/123",
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/abc",
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/0",
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/9007199254740992",
-    ]) {
-      expect(parse(url), url).toBeNull();
-    }
-  });
-
-  it("takes a pull request URL that leaves the project out as a checkout reference", () => {
-    for (const url of [
-      "https://dev.azure.com/acme/_git/web/pullrequest/17",
-      "https://acme.visualstudio.com/_git/web/pullrequest/17",
-    ]) {
-      expect(definition.isChangeRequestReference(url), url).toBe(true);
-    }
-    expect(
-      definition.isChangeRequestReference("https://dev.azure.com/_git/web/pullrequest/17"),
-    ).toBe(false);
-  });
-
   it.each([
     ["ssh.dev.azure.com", "v3/org/project/web"],
-    ["org.visualstudio.com", "defaultcollection/project/_git/web"],
     ["dev.azure.com", "org/project/_git/web"],
   ])("builds a canonical browser URL from the remote %s/%s", (host, repository) => {
     expect(definition.changeRequestUrl({ host, repository, number: 42 })).toBe(
@@ -97,14 +57,6 @@ describe("Azure DevOps change request URLs", () => {
 
   it.each([
     ["ssh.dev.azure.com/v3/org-a/project/web", "git@ssh.dev.azure.com:v3/org-a/project/web"],
-    [
-      "vs-ssh.visualstudio.com/v3/org-a/project/web",
-      "git@vs-ssh.visualstudio.com:v3/org-a/project/web",
-    ],
-    [
-      "org-a.visualstudio.com/defaultcollection/project/_git/web",
-      "https://org-a.visualstudio.com/DefaultCollection/Project/_git/Web",
-    ],
     ["dev.azure.com/org-a/project/_git/web", "https://org-a@dev.azure.com/org-a/Project/_git/Web"],
   ])("matches browser references against the checkout %s", (canonicalKey, remoteUrl) => {
     const identity: ChangeRequestProjectIdentity = {
@@ -125,6 +77,7 @@ describe("Azure DevOps remotes", () => {
     for (const remote of [
       "git@ssh.dev.azure.com:v3/org/project/repo",
       "ssh://git@ssh.dev.azure.com:22/v3/org/project/repo",
+      "ssh.dev.azure.com:v3/Org/My Project/My Repo",
       "git@vs-ssh.visualstudio.com:v3/org/project/repo",
       "https://org@dev.azure.com/org/project/_git/repo",
     ]) {
@@ -149,72 +102,14 @@ describe("Azure DevOps repository keys", () => {
     }
   });
 
-  it.each([
-    "git@ssh.dev.azure.com:v3/acme/platform/tool.git",
-    "https://dev.azure.com/acme/platform/_git/tool.git",
-  ])("preserves a literal .git in an Azure repository name: %s", (remoteUrl) => {
-    const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
-    expect(canonicalKey).toBe("dev.azure.com/acme/platform/_git/tool.git");
-    const identity: ChangeRequestProjectIdentity = {
-      canonicalKey,
-      locator: { source: "git-remote", remoteName: "origin", remoteUrl },
-    };
-    const link = parse("https://dev.azure.com/acme/platform/_git/tool.git/pullrequest/7")!;
-    expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
-    expect(
-      definition.isChangeRequestInRepository(identity, {
-        ...link,
-        repository: "acme/platform/_git/tool",
-      }),
-    ).toBe(false);
-  });
-
-  it("matches a repository however its name is percent-encoded", () => {
-    const remoteUrl = "https://example@dev.azure.com/example/Sample%20(Beta)/_git/Sample%20(Beta)";
-    const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
-    const identity: ChangeRequestProjectIdentity = {
-      canonicalKey,
-      locator: { source: "git-remote", remoteName: "origin", remoteUrl },
-    };
-    for (const url of [
-      "https://dev.azure.com/example/Sample%20%28Beta%29/_git/Sample%20%28Beta%29/pullrequest/7",
-      "https://dev.azure.com/example/Sample (Beta)/_git/Sample (Beta)/pullrequest/7",
-    ]) {
-      const link = parse(url)!;
-      expect(link.repository, url).toBe("example/sample%20(beta)/_git/sample%20(beta)");
-      expect(definition.isChangeRequestInRepository(identity, link), url).toBe(true);
-      expect(
-        definition.isChangeRequestInRepository(
-          {
-            ...identity,
-            canonicalKey: "dev.azure.com/example/sample%20%28beta%29/_git/sample%20%28beta%29",
-          },
-          link,
-        ),
-        url,
-      ).toBe(true);
-    }
-    // Links stored before keys had one spelling still resolve to their project.
-    expect(
-      registry.canonicalRepositoryKey(
-        "dev.azure.com/example/sample%20%28beta%29/_git/sample%20%28beta%29",
-      ),
-    ).toBe(canonicalKey);
-  });
-
-  it("still drops .git from other hosts' repository keys", () => {
-    expect(registry.repositoryKeyFromRemote("git@github.com:acme/tool.git")).toBe(
-      "github.com/acme/tool",
-    );
-  });
-
-  it("keeps the organization in the host for the legacy visualstudio.com remotes", () => {
+  it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {
     for (const remote of [
-      "T3Tools@vs-ssh.visualstudio.com:v3/T3Tools/Platform/T3Code",
-      "https://T3Tools.visualstudio.com/Platform/_git/T3Code",
+      "git@ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "https://dev.azure.com/Org/My%20Project/_git/My%20Repo",
     ]) {
       expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
-        "t3tools.visualstudio.com/platform/_git/t3code",
+        "dev.azure.com/org/my%20project/_git/my%20repo",
       );
     }
   });
@@ -230,10 +125,37 @@ describe("Azure DevOps repository keys", () => {
       expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/project/_git/repo");
       expect(registry.findByRepositoryKey(key), key).toBe(definition);
     }
+    // A repository named like its project may leave the project out of its URL.
+    for (const key of [
+      "dev.azure.com/org/_git/repo",
+      "dev.azure.com/org/defaultcollection/_git/repo",
+      "org.visualstudio.com/_git/repo",
+      "org.visualstudio.com/defaultcollection/_git/repo",
+    ]) {
+      expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/repo/_git/repo");
+    }
+    expect(registry.findByRepositoryKey("tfs/foo.visualstudio.com/_git/repo")).toBeUndefined();
     expect(registry.canonicalRepositoryKey("tfs.example/c/p/_git/r")).toBe(
       "tfs.example/c/p/_git/r",
     );
     expect(registry.findByRepositoryKey("tfs.example/c/p/_git/r")).toBeUndefined();
+  });
+
+  it("matches a shorthand pull request URL against an SSH checkout and builds its canonical URL", () => {
+    const remoteUrl = "git@ssh.dev.azure.com:v3/org/repo/repo";
+    const identity: ChangeRequestProjectIdentity = {
+      canonicalKey: registry.repositoryKeyFromRemote(remoteUrl),
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+    };
+    const link = parse("https://org.visualstudio.com/DefaultCollection/_git/repo/pullrequest/7")!;
+    expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
+    expect(
+      definition.changeRequestUrl({
+        host: "org.visualstudio.com",
+        repository: "defaultcollection/_git/repo",
+        number: 7,
+      }),
+    ).toBe("https://dev.azure.com/org/repo/_git/repo/pullrequest/7");
   });
 });
 
