@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
+import { MOORAGE_WORK_INSTRUCTIONS_WITH_PI_TOOL_SEARCH } from "@t3tools/provider-core/server/moorageWorkInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -108,13 +109,13 @@ describe("Pi orchestration prompt section", () => {
       assert.include(result!.systemPrompt, "orchestrator_capabilities");
       assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
       assert.include(result!.systemPrompt, "## T3 Code browser");
-      const withoutBrowser = await loadMcpBridge();
-      assert.notInclude(
-        (await withoutBrowser.handlers.get("before_agent_start")!(event, {
-          ui: { notify: assert.fail },
-        }))!.systemPrompt,
-        "## T3 Code browser",
-      );
+      assert.notInclude(result!.systemPrompt, "## Work Items");
+      const workOnly = await loadMcpBridge({ workToolsAvailable: true });
+      const workPrompt = (await workOnly.handlers.get("before_agent_start")!(event, {
+        ui: { notify: assert.fail },
+      }))!.systemPrompt;
+      assert.notInclude(workPrompt, "## T3 Code browser");
+      assert.include(workPrompt, MOORAGE_WORK_INSTRUCTIONS_WITH_PI_TOOL_SEARCH);
       const sections = {};
       await hook(
         { systemPrompt: "base", systemPromptOptions: { sections } },

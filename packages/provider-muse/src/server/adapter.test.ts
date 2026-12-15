@@ -129,7 +129,7 @@ describe("MuseAdapter", () => {
         const browser = nativeId === undefined;
         yield* sessions.set({
           ...baseConfig,
-          capabilities: new Set(browser ? ["preview", "work"] : []),
+          capabilities: new Set([browser ? "preview" : "work"]),
         });
         const fake = yield* makeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
@@ -165,7 +165,7 @@ describe("MuseAdapter", () => {
         const turnInputJson = JSON.stringify((yield* fake.takeCall("turn/start")).params.input);
         assert.match(turnInputJson, /t3_feedback/);
         assert.equal(turnInputJson.includes("## T3 Code browser"), browser);
-        assert.equal(turnInputJson.includes("## Work Items"), browser);
+        assert.equal(turnInputJson.includes("## Work Items"), !browser);
       }
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
