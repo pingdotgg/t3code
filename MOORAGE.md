@@ -70,6 +70,9 @@ fork's file.
   - Packaging: app ID, schemes, program name, `.deb` package name and paths in
     `scripts/build-desktop-artifact.ts`, and
     `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
+  - The start-up recovery screen's releases link uses `RELEASE_REPOSITORY` from the same file:
+    `RELEASES_URL` in `DesktopStartupRecovery.ts`. No check guards it, so on a conflict keep our
+    line, and after a sync search `apps/desktop` for `pingdotgg/t3code`.
 - The server's release source, background service and data folder:
   `scripts/lib/moorage-next-identity.ts` puts the names from `productName.ts` in when the server is
   built, so upstream's files and the tests that name T3 Code's merge unchanged. A build stops when
