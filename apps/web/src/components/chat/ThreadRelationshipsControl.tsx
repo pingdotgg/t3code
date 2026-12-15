@@ -347,8 +347,9 @@ function RemoteSubagentRow(props: {
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
+  // A disconnected environment's shell may be stale; its details fall back to the recorded task.
   const childProviderInstanceId = useQuietThreadShellSelector(
-    connected ? childRef : null,
+    connected && props.agent.origin === "app_owned" ? childRef : null,
     selectShellProviderInstanceId,
   );
   const provider = props.providers?.find(
