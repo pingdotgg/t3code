@@ -1042,7 +1042,8 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
     description: "Card title, such as 'GitHub webhook secret'.",
   }),
   reason: TrimmedNonEmptyString.annotate({
-    description: "What it is for and where to get it. A link goes in `url`.",
+    description:
+      "What it is for and where to get it. A link goes in `url`. A card needs at least one value; a user with none declines it.",
   }),
   url: Schema.optional(
     TrimmedNonEmptyString.check(
