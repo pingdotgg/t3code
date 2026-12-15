@@ -2600,6 +2600,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         type: "runtime-request.respond",
         commandId: CommandId.make("runtime-async-question-files-answer"),
         modelSelection: selection,
+        createdBy: "agent",
+        creationSource: "mcp",
         threadId,
         requestId,
         answers: { color: "", sizes: ["Small"], note: "" },
@@ -2607,6 +2609,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       const answered = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(answered.runs[0]?.modelSelection, selection);
+      assert.deepEqual(answered.runtimeRequests[0]?.responseProvenance, {
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.equal(answered.messages[0]?.createdBy, "agent");
+      assert.equal(answered.messages[0]?.creationSource, "mcp");
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\n\nWhich sizes?\nSmall");
       assert.deepEqual(answered.messages[0]?.attachments, [screenshot]);
