@@ -65,6 +65,13 @@ only commits. `main` stays as it was.
   chokepoint. If upstream adds a new outbound telemetry sink or Connect build key, switch it off the
   same way and say so in the report. Keep the tests asserting that nothing is exported.
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
+- **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it
+  at release time only, with patterns that fail when upstream moves what they match. After the
+  merge, run `node fork/rebrand.ts source` in a throwaway worktree (never in the checkout you
+  commit) and update every pattern that fails. If upstream adds a new T3 Connect entry point
+  (sign-in, account, relay, notifications through the relay) or a new place that names the
+  `t3nitro` scheme, `com.t3tools.nitrotrial` or the app group, strip or rename it there and say so in
+  the report. A fork feature added to `apps/mobile` must also exist in `apps/mobile-nitro`.
 - **HTML full screen.** A chat link to an `.html` file opens in the HTML render's full screen dialog,
   and the render's "Open full screen" button stays visible on long pages. Web and mobile.
 
