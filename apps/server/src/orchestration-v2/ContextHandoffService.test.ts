@@ -561,6 +561,104 @@ it.effect("portable fork history keeps history past a restarted scheduled fresh 
   }),
 );
 
+it.effect(
+  "preserves inherited parent history for side chats and forks promoted from side chats even after parent rewind",
+  () =>
+    Effect.gen(function* () {
+      const parentId = ThreadId.make("thread:side-chat-parent-history");
+      const sideId = ThreadId.make("thread:side-chat-child-history");
+      const promotedId = ThreadId.make("thread:side-chat-promoted-history");
+      const parentRun1 = RunId.make("run:parent-1");
+      const parentRun2 = RunId.make("run:parent-2-rewound");
+      const sideRun1 = RunId.make("run:side-1");
+
+      const parentThread = clearThread(parentId, null);
+      const sideThread: OrchestrationV2AppThread = {
+        ...clearThread(sideId, {
+          type: "run",
+          threadId: parentId,
+          runId: parentRun2,
+        }),
+        lineage: {
+          parentThreadId: parentId,
+          relationshipToParent: "fork",
+          rootThreadId: parentId,
+          sideChat: true,
+        },
+      };
+      const promotedThread = clearThread(promotedId, {
+        type: "run",
+        threadId: sideId,
+        runId: sideRun1,
+      });
+
+      const parentRuns = [
+        clearRun(parentRun1, parentId, 1),
+        {
+          ...clearRun(parentRun2, parentId, 2),
+          status: "rolled_back" as const,
+        },
+      ];
+      const sideRuns = [clearRun(sideRun1, sideId, 1)];
+      const store = {
+        getForkSourceRunIds: (threadId: ThreadId) =>
+          Effect.succeed(
+            threadId === sideId
+              ? [parentRun1, parentRun2]
+              : threadId === promotedId
+                ? [sideRun1]
+                : [],
+          ),
+        getHandoffItems: (threadId: ThreadId) =>
+          Effect.succeed(
+            threadId === parentId
+              ? [
+                  clearUserItem("p1", parentId, parentRun1, "PARENT_DECISION_ALPHA", 1),
+                  clearUserItem("p2", parentId, parentRun2, "PARENT_TURN_TWO", 2),
+                ]
+              : threadId === sideId
+                ? [clearUserItem("s1", sideId, sideRun1, "SIDE_ANSWER_BETA", 1)]
+                : [],
+          ),
+        getThreadRecords: (threadId: ThreadId) =>
+          Effect.succeed(
+            (threadId === parentId
+              ? { thread: parentThread, runs: parentRuns, attempts: [] }
+              : { thread: sideThread, runs: sideRuns, attempts: [] }) as never,
+          ),
+      };
+
+      const sideInherited = yield* ContextHandoffService.readInheritedHandoffItems(
+        store as never,
+        sideThread,
+      );
+      assert.deepEqual(
+        sideInherited.map((item) => (item.type === "user_message" ? item.text : "")),
+        ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO"],
+      );
+
+      const promotedInherited = yield* ContextHandoffService.readInheritedHandoffItems(
+        store as never,
+        promotedThread,
+      );
+      assert.deepEqual(
+        promotedInherited.map((item) => (item.type === "user_message" ? item.text : "")),
+        ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO", "SIDE_ANSWER_BETA"],
+      );
+
+      const promotedForkItems = yield* ContextHandoffService.readForkHistoryItems(
+        store as never,
+        { thread: sideThread, runs: sideRuns, attempts: [] } as never,
+        sideRuns[0]!,
+        promotedThread,
+      );
+      assert.deepEqual(
+        promotedForkItems.map((item) => (item.type === "user_message" ? item.text : "")),
+        ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO", "SIDE_ANSWER_BETA"],
+      );
+    }),
+);
+
 it.layer(layerTest)("ContextHandoffService command output truncation", (it) => {
   it.effect(
     "caps oversized command output with [truncated] and strips split leading surrogates",
