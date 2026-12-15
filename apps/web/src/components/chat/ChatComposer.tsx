@@ -1178,14 +1178,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptInjectionState: getComposerPromptInjectionState(prompt),
     threadStarted: threadHasStarted(activeThread),
     candidateInstanceIds: [
-      // The old runtime can linger after the thread has accepted a handoff.
       activeThreadModelSelection?.instanceId,
       activeThread?.runtime?.providerInstanceId,
       activeProjectDefaultModelSelection?.instanceId,
     ],
     lockedProvider,
     lockedInstanceId:
-      activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,
+      activeThreadModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,
   });
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;

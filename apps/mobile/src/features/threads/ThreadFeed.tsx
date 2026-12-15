@@ -1862,6 +1862,19 @@ function OpenSenderThreadButton(props: {
   );
 }
 
+function ThreadHomeWidgetUnsupported() {
+  return (
+    <View className="mb-3 gap-1 rounded-[20px] border border-border bg-card-alt p-4">
+      <Text className="font-t3-medium text-sm text-foreground">
+        <T>Home Screen widget</T>
+      </Text>
+      <Text className="text-xs text-foreground-secondary">
+        <T>Home Screen widgets aren't supported in this app.</T>
+      </Text>
+    </View>
+  );
+}
+
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
@@ -2316,6 +2329,8 @@ function renderFeedEntry(
       />
     );
   }
+
+  if (entry.type === "home-widget") return <ThreadHomeWidgetUnsupported />;
 
   if (entry.type === "sent-message") {
     return (
@@ -5199,7 +5214,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             keyboardOffset={props.keyboardOffset}
             {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
             freeze={props.freeze}
-            maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
+            // A send with the keyboard open scrolls to the end once the keyboard has closed; following
+            // the new row while it closes jumps the feed against the keyboard.
+            maintainScrollAtEnd={
+              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+            }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
             data={groupedFeed}

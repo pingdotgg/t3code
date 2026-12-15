@@ -259,7 +259,9 @@ export function useQueuedRunEdit(input: {
   const answeringQuestion =
     storedEdit !== null &&
     serverProjection !== null &&
-    derivePendingThreadRequests(serverProjection).userInputs.length > 0;
+    derivePendingThreadRequests(serverProjection).userInputs.some(
+      (request) => request.responseCapability === "live",
+    );
   const editing = activeThreadId === null || answeringQuestion ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
   const draftTarget =

@@ -729,8 +729,10 @@ function csvCellText(cell: Element): string {
 }
 
 function csvCell(value: string): string {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
+  // Edge spaces from inline code are quoted so a CSV reader keeps them.
+  return /[",\n\u2028\u2029]/.test(value) || value !== value.trim()
+    ? `"${value.replaceAll('"', '""')}"`
+    : value;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -798,7 +800,11 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
+        const text = csvCellText(cell)
+          .replace(COLLAPSIBLE_WHITESPACE, " ")
+          .replace(/^ +| +$/g, "")
+          .replaceAll("\u00a0", " ");
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -940,6 +946,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       collectHtmlCellText(element, code, true);
       // A code block's closing newline ends the block, not a blank line.
       parts.push(CELL_BLOCK_EDGE, code.join("").replace(/\u0002$/, ""), CELL_BLOCK_EDGE);
+      continue;
+    }
+    if (element.tagName === "CODE") {
+      // Inline code is verbatim too: repeated spaces can be the value being copied.
+      collectHtmlCellText(element, parts, true);
       continue;
     }
     // Cells of a nested table stay apart on their row's line.
@@ -1141,7 +1152,7 @@ function enclosingQuotes(from: Element | null): Element[] {
   return quotes;
 }
 
-function enclosingWrappers(node: Node): Element[] {
+function enclosingWrappers(node: Node, range: Range): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
   if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
@@ -1149,6 +1160,10 @@ function enclosingWrappers(node: Node): Element[] {
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
+  if (node instanceof HTMLLIElement && [...range.cloneContents().children].some(startsLine)) {
+    const quotes = enclosingQuotes(node.parentElement);
+    if (quotes.length > 0) return [node, ...quotes];
+  }
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
@@ -1224,13 +1239,15 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (end) range.setEndBefore(end);
   }
   const ancestor = range.commonAncestorContainer;
-  const wrappers = enclosingWrappers(ancestor);
+  const wrappers = enclosingWrappers(ancestor, range);
   container.appendChild(range.cloneContents());
+  let item: Element | null = null;
   // Items or table rows copied within one container clone without their enclosing wrapper tags.
   for (const wrapper of wrappers) {
     const copy = wrapper.cloneNode(false) as Element;
     copy.append(...container.childNodes);
     container.replaceChildren(copy);
+    if (wrapper.tagName === "LI") item = copy;
   }
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
   const top = wrappers[0]?.parentNode ?? ancestor;
@@ -1267,6 +1284,11 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (shown && cloned && shown.number !== cloned.number) {
       clone.setAttribute("start", String(shown.number));
     }
+  }
+  // The item copied into its own sub-list loses its marker; left in, it pastes as an orphan item.
+  if (item) {
+    item.querySelector(LIST_ITEM_CHECKBOX)?.remove();
+    item.replaceWith(...item.childNodes);
   }
   for (const [row, firstCell] of rowPadding) {
     const table = row.closest("table");

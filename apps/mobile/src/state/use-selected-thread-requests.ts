@@ -37,6 +37,7 @@ import {
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
+  questionAnswerModel,
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
   userInputDraftKey,
@@ -441,12 +442,7 @@ export function useSelectedThreadRequests() {
       );
     }
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const draftPick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
-    // A pick on another instance waits in the draft; the answer carries it as the switch.
-    const pick =
-      draftPick && draftPick.instanceId !== selectedThreadShell.modelSelection.instanceId
-        ? draftPick
-        : undefined;
+    const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await respondToUserInput({
@@ -455,7 +451,7 @@ export function useSelectedThreadRequests() {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
         answers: activePendingUserInputAnswers,
-        ...(pick ? { modelSelection: pick } : {}),
+        ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
           : {}),

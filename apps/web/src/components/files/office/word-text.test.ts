@@ -30,6 +30,15 @@ it("joins a text box paragraph's runs and wrapped lines, and breaks after the pa
       run("ipsum ", "p1", 0, 48, 1),
       run("dolor", "p1", 1, 0, 2),
       run("Next", "p2", 0, 0, 4),
+      // The engine starts each run, break and tab a million on and counts code points within a run.
+      run("sit ", "p3", 0, 0, 8_000_000),
+      run("amet", "p3", 1, 0, 9_000_000),
+      run("consectetur ", "p4", 0, 0, 0),
+      run("adipiscing", "p4", 1, 0, 12),
+      run("Before", "p5", 0, 0, 0),
+      run("after", "p5", 1, 0, 2_000_000),
+      run("One", "p6", 0, 0, 0),
+      run("Tabbed", "p7", 0, 0, 1_000_000),
     ],
   };
 
@@ -37,5 +46,13 @@ it("joins a text box paragraph's runs and wrapped lines, and breaks after the pa
     ["Lorem ipsum ", undefined],
     ["dolor", "br"],
     ["Next", "br"],
+    ["sit ", undefined],
+    ["amet", "br"],
+    ["consectetur ", undefined],
+    ["adipiscing", "br"],
+    ["Before", "br"],
+    ["after", "br"],
+    ["One", "br"],
+    ["Tabbed", "br"],
   ]);
 });

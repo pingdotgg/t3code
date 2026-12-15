@@ -13092,13 +13092,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
           : ("completed" as const);
-      const useMessage =
-        runtimeRequest.responseCapability.type === "message" ||
-        (runtimeRequest.kind === "user_input" &&
-          resolvedNodeStatus === "completed" &&
-          answers !== undefined &&
-          command.modelSelection !== undefined &&
-          command.modelSelection.instanceId !== providerSession?.providerInstanceId);
+      const liveHandoff =
+        runtimeRequest.responseCapability.type === "live" &&
+        runtimeRequest.kind === "user_input" &&
+        resolvedNodeStatus === "completed" &&
+        answers !== undefined &&
+        command.modelSelection !== undefined &&
+        command.modelSelection.instanceId !== providerSession?.providerInstanceId;
+      const useMessage = runtimeRequest.responseCapability.type === "message" || liveHandoff;
+      let answerModel: ModelSelection | undefined;
       const replies: string[] = [];
       if (useMessage && resolvedNodeStatus !== "cancelled") {
         if (approvalTurnItem?.type !== "user_input_request") {
@@ -13108,16 +13110,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "The question for this request was not found.",
           });
         }
-        const thread = yield* projectionStore
-          .getThread(command.threadId)
+        const { thread, runs } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], {
+            runStatuses:
+              command.modelSelection && !liveHandoff
+                ? ["preparing", "starting", "running", "waiting", "queued"]
+                : [],
+          })
           .pipe(mapDispatchError(command));
         yield* refuseMovedThread(command, thread.handoff);
+        if (liveHandoff || runs.length === 0) answerModel = command.modelSelection;
         const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
         if (
           !resolveProjectProviderInstanceEnabled(
             settings,
             thread.projectId,
-            command.modelSelection?.instanceId ?? thread.providerInstanceId,
+            answerModel?.instanceId ?? thread.providerInstanceId,
           )
         ) {
           return yield* new OrchestratorDispatchError({
@@ -13370,12 +13378,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } = yield* projectionStore
           .getRunningTurnContext(command.threadId)
           .pipe(mapDispatchError(command));
-        if (
-          activeRun &&
-          activeProviderTurn &&
-          command.modelSelection &&
-          command.modelSelection.instanceId !== activeRun.providerInstanceId
-        ) {
+        if (liveHandoff && activeRun && activeProviderTurn) {
           // A recovered question can outlive the turn that asked it.
           if (activeRun.id === approvalTurnItem?.runId) {
             dispatchMode = { type: "restart_active", targetRunId: activeRun.id };
@@ -13409,12 +13412,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
-          ...(command.modelSelection === undefined
-            ? {}
-            : { modelSelection: command.modelSelection }),
+          ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
-        const cancellation = yield* dispatchMessage(answer, events, effects, command.requestId);
+        const cancellation = yield* dispatchMessage(
+          answer,
+          events,
+          effects,
+          liveHandoff ? command.requestId : undefined,
+        );
         yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
         return cancellation;
       }

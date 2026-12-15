@@ -150,28 +150,6 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
-  it.effect("queues an older question's handoff behind unrelated work", () => {
-    const t1 = Thread.ref("older-question");
-    return story(
-      Story.runningTurn(t1, "Update the theme"),
-      Story.emit(Provider.userInputRequest(t1, { id: "theme", responseMode: "message" })),
-      Story.emit(
-        Provider.turnItem(t1, { ...themeQuestion, id: "item:theme", responseMode: "message" }),
-      ),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.when(Thread.send(t1, "Fix navigation")),
-      Story.turnStarts(t1, "Fix navigation"),
-      Story.when(
-        Thread.respond(t1, "theme", { answers: { color: "Blue" }, modelSelection: claudeModel }),
-      ),
-      Story.runs(t1, ["completed", "running", "queued"]),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, /Which color\?\nBlue/, { provider: claude }),
-    );
-  });
-
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
