@@ -101,6 +101,7 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
 }
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
+  useMountThreadFamily(threadRef, "badge");
   const subagentsSource = useAtomValue(
     threadRef === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM
@@ -223,6 +224,7 @@ type AgentTreeContext = {
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly providerLookup: SubagentProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
+  readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
   readonly canStopWorkflow: boolean;
   readonly canInterrupt: boolean;
@@ -381,7 +383,7 @@ function AgentRowBody(props: {
             subagent={displaySubagent}
             hoisted={{
               providerLookup: tree.providerLookup,
-              parentShell: tree.parentShell,
+              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
               childShell: row.childShell,
               projectsById: tree.projectsById,
             }}
@@ -429,8 +431,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const [showEarlier, setShowEarlier] = useState(false);
   const [earlierLimit, setEarlierLimit] = useState(EARLIER_AGENTS_PAGE_SIZE);
 
-  // Only fetch omitted idle family shells once the user expands earlier history.
-  useMountThreadFamily(showEarlier ? threadRef : null, "sheet");
+  useMountThreadFamily(threadRef, "sheet");
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
@@ -453,6 +454,14 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     }
     return map;
   }, [allProjects, threadRef.environmentId]);
+  const shellsById = useMemo(() => {
+    const map = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    if (parentShell !== null) map.set(parentShell.id, parentShell);
+    for (const shell of descendantShells) {
+      map.set(shell.id, shell);
+    }
+    return map;
+  }, [descendantShells, parentShell]);
 
   const overview = useMemo(
     () =>
@@ -546,6 +555,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     reach,
     providerLookup,
     parentShell,
+    shellsById,
     projectsById,
     canStopWorkflow,
     canInterrupt,

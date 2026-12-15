@@ -565,24 +565,23 @@ function resolveFocusSubagentRunId(
   eligible: ReadonlyArray<Subagent>,
 ): RunId | null {
   if (projection == null || eligible.length === 0) return null;
+  const eligibleRunIds = new Set<RunId>();
+  for (const subagent of eligible) {
+    if (subagent.runId !== null) eligibleRunIds.add(subagent.runId);
+  }
+  const activeRun = resolveActiveThreadRun(projection);
+  if (activeRun !== null && eligibleRunIds.has(activeRun.id)) {
+    return activeRun.id;
+  }
   let latestStartedRun: Projection["runs"][number] | null = null;
   for (const run of projection.runs) {
-    if (run.status === "rolled_back") continue;
-    if (
-      run.startedAt !== null &&
-      (latestStartedRun === null || run.ordinal > latestStartedRun.ordinal)
-    ) {
+    if (run.status === "rolled_back" || run.startedAt === null) continue;
+    if (!eligibleRunIds.has(run.id)) continue;
+    if (latestStartedRun === null || run.ordinal > latestStartedRun.ordinal) {
       latestStartedRun = run;
     }
   }
-  const activeRun = resolveActiveThreadRun(projection);
-  if (activeRun !== null && eligible.some((subagent) => subagent.runId === activeRun.id)) {
-    return activeRun.id;
-  }
-  if (
-    latestStartedRun !== null &&
-    eligible.some((subagent) => subagent.runId === latestStartedRun.id)
-  ) {
+  if (latestStartedRun !== null) {
     return latestStartedRun.id;
   }
   let latestUpdated = eligible[0]!;
@@ -1172,13 +1171,17 @@ export function deriveThreadSubagentsOverview(input: {
   }
 
   let unmaterializedEarlierCount = 0;
-  const countUnmaterializedShellDescendants = (parentId: ThreadId, seenThreads: Set<ThreadId>) => {
+  const countUnmaterializedShellDescendants = (
+    parentId: ThreadId,
+    seenThreads: Set<ThreadId>,
+    countAsEarlierRow: boolean,
+  ) => {
     for (const child of childSubagentsByParentId.get(parentId) ?? []) {
       if (seenThreads.has(child.id)) continue;
       seenThreads.add(child.id);
-      unmaterializedEarlierCount += 1;
+      if (countAsEarlierRow) unmaterializedEarlierCount += 1;
       countStatus(shellSubagentStatus(child));
-      countUnmaterializedShellDescendants(child.id, seenThreads);
+      countUnmaterializedShellDescendants(child.id, seenThreads, countAsEarlierRow);
     }
   };
   const countUnmaterializedLocal = (
@@ -1192,21 +1195,40 @@ export function deriveThreadSubagentsOverview(input: {
     if (entry.childThreadId !== null) seenThreads.add(entry.childThreadId);
     const childShell =
       entry.childThreadId === null ? null : (shellsById.get(entry.childThreadId) ?? null);
-    const status =
-      entry.projected !== null
-        ? normalizeSubagentStatus(entry.projected.status)
+    const workflowGroup =
+      entry.projected === null ? null : (workflowGroupsById.get(entry.projected.id) ?? null);
+    const reconciled =
+      entry.projected === null
+        ? null
+        : reconcileProjectedSubagentWithShell(entry.projected, childShell);
+    const rawStatus = workflowGroup
+      ? normalizeSubagentStatus(workflowGroup.workflow.status)
+      : reconciled !== null
+        ? normalizeSubagentStatus(reconciled.status)
         : childShell !== null
           ? shellSubagentStatus(childShell)
           : "idle";
+    const effectiveStatus =
+      workflowGroup !== null && !isOrchestrationV2WorkActive(rawStatus)
+        ? (activeWorkflowMemberStatus(workflowGroup) ?? rawStatus)
+        : rawStatus;
     unmaterializedEarlierCount += 1;
-    countStatus(status);
+    countStatus(effectiveStatus);
     if (entry.launcherId !== null) {
       for (const nested of nestedByLauncherId.get(entry.launcherId) ?? []) {
         countUnmaterializedLocal(nested, seenEntries, seenThreads);
       }
     }
     if (entry.childThreadId !== null) {
-      countUnmaterializedShellDescendants(entry.childThreadId, seenThreads);
+      countUnmaterializedShellDescendants(entry.childThreadId, seenThreads, true);
+    }
+    if (workflowGroup !== null) {
+      for (const member of workflowMembers(workflowGroup)) {
+        if (member.childThreadId !== null) {
+          seenThreads.add(member.childThreadId as ThreadId);
+          countUnmaterializedShellDescendants(member.childThreadId as ThreadId, seenThreads, false);
+        }
+      }
     }
   };
   if (skippedEarlierSlice.length > 0) {

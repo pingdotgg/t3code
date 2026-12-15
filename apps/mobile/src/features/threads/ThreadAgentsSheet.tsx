@@ -29,7 +29,7 @@ import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
-import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -41,7 +41,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
-import { MOBILE_SHAPE } from "../../lib/designTokens";
+import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -69,7 +69,7 @@ import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const EARLIER_AGENTS_PAGE_SIZE = 30;
-const CARD_RADIUS = Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
+const CARD_RADIUS = LIST_SECTION_RADIUS;
 
 type AgentNode = {
   readonly row: ThreadSubagentOverviewRow;
@@ -268,6 +268,7 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
 }
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
+  useMountThreadFamily(target, "badge");
   const subagentsSource = useAtomValue(
     target === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM
@@ -308,8 +309,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const [showEarlier, setShowEarlier] = useState(false);
   const [earlierLimit, setEarlierLimit] = useState(EARLIER_AGENTS_PAGE_SIZE);
 
-  // Only fetch omitted idle family shells once the user expands earlier history.
-  useMountThreadFamily(showEarlier ? target : null, "sheet");
+  useMountThreadFamily(target, "sheet");
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
@@ -327,6 +327,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     if (project.environmentId === target.environmentId) {
       projectsById.set(project.id, project);
     }
+  }
+  const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  if (parentShell !== null) shellsById.set(parentShell.id, parentShell);
+  for (const shell of descendantShells) {
+    shellsById.set(shell.id, shell);
   }
 
   const overview = deriveThreadSubagentsOverview({
@@ -403,6 +408,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     tickSeconds: hasLiveAgent,
     providerLookup,
     parentShell,
+    shellsById,
     projectsById,
     canStopWorkflow,
     canInterrupt,
@@ -458,6 +464,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
             return (
               <View style={item.gapBefore ? { marginTop: 16 } : undefined}>
                 <ThreadWorkflowGroup
+                  key={item.key}
                   environmentId={target.environmentId}
                   subagent={item.subagent}
                   group={item.group}
@@ -593,6 +600,7 @@ type AgentTreeContext = {
   readonly tickSeconds: boolean;
   readonly providerLookup: SubagentProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
+  readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
   readonly canStopWorkflow: boolean;
   readonly canInterrupt: boolean;
@@ -659,7 +667,7 @@ function AgentRow(props: {
   readonly tree: AgentTreeContext;
 }) {
   if (props.row.stopTarget !== null) {
-    return <StoppableAgentRow {...props} />;
+    return <StoppableAgentRow key={props.row.key} {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
 }
@@ -762,7 +770,7 @@ function AgentRowBody(props: {
             subagent={displaySubagent}
             hoisted={{
               providerLookup: tree.providerLookup,
-              parentShell: tree.parentShell,
+              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
               childShell: row.childShell,
               projectsById: tree.projectsById,
             }}

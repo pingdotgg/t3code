@@ -827,7 +827,12 @@ function SubagentRowItem(props: {
 export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) return null;
-  return <EnabledThreadSubagentsPanel threadRef={threadRef} />;
+  return (
+    <EnabledThreadSubagentsPanel
+      key={`${threadRef.environmentId}:${threadRef.threadId}`}
+      threadRef={threadRef}
+    />
+  );
 }
 
 function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -836,6 +841,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
 
+  useOpenThreadFamily(threadRef, true);
+  const familyReadState = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
+  );
   const [showEarlier, setShowEarlier] = useState(false);
   const [earlierLimit, setEarlierLimit] = useState(EARLIER_SUBAGENTS_PAGE_SIZE);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
@@ -867,14 +876,6 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     earlierLimit,
     resolve: m,
   });
-
-  // Only load omitted idle family shells when the user expands earlier history (or when the panel
-  // has no projected rows yet and needs family shells to hydrate).
-  const needsFamilyRead = showEarlier || overview.totalCount === 0;
-  useOpenThreadFamily(threadRef, needsFamilyRead);
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
-  );
 
   const projectsById = new Map<string, ReturnType<typeof useProjects>[number]>();
   for (const project of allProjects) {
@@ -1041,28 +1042,29 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                         ))}
                       </ul>
                       {overview.remainingEarlierCount > 0 ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          className="mt-1 w-full"
-                          onClick={() =>
-                            setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
-                          }
-                        >
-                          {gt`${plural(
-                            { count: nextEarlierBatch },
-                            {
-                              one: part`Show ${{ count: nextEarlierBatch }} more`,
-                              other: part`Show ${{ count: nextEarlierBatch }} more`,
-                            },
-                          )}`}
-                        </Button>
+                        <div className="mt-1 grid">
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() =>
+                              setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
+                            }
+                          >
+                            {gt`${plural(
+                              { count: nextEarlierBatch },
+                              {
+                                one: part`Show ${{ count: nextEarlierBatch }} more`,
+                                other: part`Show ${{ count: nextEarlierBatch }} more`,
+                              },
+                            )}`}
+                          </Button>
+                        </div>
                       ) : null}
                     </>
                   ) : null}
                 </div>
               ) : null}
-              {needsFamilyRead && familyReadState === "failed" ? (
+              {familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     <T>Could not load subagents</T>
