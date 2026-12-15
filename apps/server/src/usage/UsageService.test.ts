@@ -2429,6 +2429,10 @@ describe("UsageService", () => {
             await NodeFSP.mkdir(`${cachePath}.stale`);
             await NodeFSP.utimes(`${cachePath}.stale`, 0, 0);
             await NodeFSP.mkdir(`${cachePath}.active`);
+            const abandonedWrite = NodePath.join(stateDir, "t3-write-abandoned");
+            await NodeFSP.mkdir(abandonedWrite);
+            await NodeFSP.writeFile(NodePath.join(abandonedWrite, "contents.tmp"), "partial");
+            await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
           const upgraded = yield* UsageService.make;
@@ -2444,6 +2448,12 @@ describe("UsageService", () => {
               .filter((name) => name.startsWith("usage-scan-cache"))
               .toSorted(),
             [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
+          );
+          assert.deepStrictEqual(
+            (yield* Effect.promise(() => NodeFSP.readdir(stateDir))).filter((name) =>
+              name.startsWith("t3-write-"),
+            ),
+            [],
           );
         }).pipe(
           Effect.provide(
