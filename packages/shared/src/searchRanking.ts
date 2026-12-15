@@ -119,7 +119,11 @@ export function scoreQueryMatch(input: {
     return input.prefixBase + penalty;
   }
 
-  if (input.boundaryBase !== undefined) {
+  const includesIndex =
+    input.boundaryBase !== undefined || input.includesBase !== undefined
+      ? value.indexOf(query)
+      : -1;
+  if (input.boundaryBase !== undefined && includesIndex !== -1) {
     const boundaryIndex = findBoundaryMatchIndex(
       value,
       query,
@@ -130,11 +134,8 @@ export function scoreQueryMatch(input: {
     }
   }
 
-  if (input.includesBase !== undefined) {
-    const includesIndex = value.indexOf(query);
-    if (includesIndex !== -1) {
-      return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
-    }
+  if (input.includesBase !== undefined && includesIndex !== -1) {
+    return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
   }
 
   if (input.fuzzyBase !== undefined) {
