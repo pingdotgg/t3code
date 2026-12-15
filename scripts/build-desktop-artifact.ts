@@ -3765,29 +3765,85 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
-export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
-  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const asarPaths: string[] = [];
-    for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
-      if (!entry.startsWith("mac")) continue;
-      const outputDir = path.join(input.stageDistDir, entry);
-      const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
-      for (const app of apps) {
-        if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
-        }
+class MacPackagedSignatureError extends Schema.TaggedError<MacPackagedSignatureError>()(
+  "MacPackagedSignatureError",
+  { appPath: Schema.String, detail: Schema.String },
+) {
+  override get message(): string {
+    return `Signed macOS build produced an invalid or non-Developer-ID app signature at ${this.appPath}: ${this.detail}`;
+  }
+}
+
+const findMacPackagedApps = Effect.fn("desktopArtifact.findMacPackagedApps")(function* (
+  stageDistDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const appPaths: string[] = [];
+  for (const entry of yield* fs.readDirectory(stageDistDir)) {
+    if (!entry.startsWith("mac")) continue;
+    const outputDir = path.join(stageDistDir, entry);
+    const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
+    for (const app of apps) {
+      if (app.endsWith(".app")) {
+        appPaths.push(path.join(outputDir, app));
       }
     }
-    if (asarPaths.length === 0) {
-      return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
-    }
-    for (const asarPath of asarPaths) {
-      yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+  }
+  if (appPaths.length === 0) {
+    return yield* new MacPackagedAppMissingError({ stageDistDir });
+  }
+  return appPaths;
+});
+
+const verifyMacPackagedSignatures = Effect.fn("desktopArtifact.verifyMacPackagedSignatures")(
+  function* (input: { readonly stageDistDir: string }) {
+    const appPaths = yield* findMacPackagedApps(input.stageDistDir);
+    for (const appPath of appPaths) {
+      const verify = yield* spawnAndCollectOutput(
+        ChildProcess.make("codesign", ["--verify", "--deep", "--strict", appPath]),
+      );
+      if (verify.exitCode !== 0) {
+        return yield* new MacPackagedSignatureError({
+          appPath,
+          detail:
+            (verify.stderr || verify.stdout).trim() ||
+            `codesign --verify exited ${verify.exitCode}`,
+        });
+      }
+      const inspect = yield* spawnAndCollectOutput(
+        ChildProcess.make("codesign", ["-dv", "--verbose=4", appPath]),
+      );
+      const output = `${inspect.stdout}\n${inspect.stderr}`.trim();
+      if (
+        inspect.exitCode !== 0 ||
+        output.includes("Signature=adhoc") ||
+        !output.includes("Authority=Developer ID Application:")
+      ) {
+        return yield* new MacPackagedSignatureError({
+          appPath,
+          detail: output || `codesign -dv exited ${inspect.exitCode}`,
+        });
+      }
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Verified macOS Developer ID signature (${String(appPaths.length)} app bundle(s)).`,
+    );
+  },
+);
+
+export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
+  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+    const path = yield* Path.Path;
+    const appPaths = yield* findMacPackagedApps(input.stageDistDir);
+    for (const appPath of appPaths) {
+      yield* verifyPackagedBundleIsSelfContained({
+        asarPath: path.join(appPath, "Contents/Resources/app.asar"),
+        verbose: input.verbose ?? false,
+      });
+    }
+    yield* Effect.log(
+      `[desktop-artifact] Validated macOS payload (${String(appPaths.length)} app bundle(s)).`,
     );
   },
 );
@@ -4451,6 +4507,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+  }
+  // electron-builder 26 skips forceCodeSigning's missing-identity error when a custom mac.sign hook is set.
+  if (options.platform === "mac" && options.signed && hostPlatform === "darwin") {
+    yield* verifyMacPackagedSignatures({ stageDistDir });
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
