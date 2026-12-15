@@ -1,0 +1,210 @@
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
+
+import { m } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { startNewChat } from "../../state/newChat.ts";
+import { waitForProject } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
+import { buildIntentCatalog, type IntentCatalogSource } from "./intentCatalog.ts";
+
+const CATALOG_PUBLISH_DELAY_MS = 1_000;
+
+type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+
+const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
+  const labels = new Map<EnvironmentId, string>();
+  const scheduledTasks: Array<IntentCatalogSource["scheduledTasks"][number]> = [];
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    labels.set(environmentId, presentation.entry.target.label);
+    if (presentation.connection.phase !== "connected") continue;
+    const tasks = get(serverEnvironment.scheduledTasksLive({ environmentId, input: {} }));
+    if (!AsyncResult.isSuccess(tasks)) continue;
+    for (const task of tasks.value.tasks) {
+      scheduledTasks.push({ environmentId, id: task.id, title: task.title });
+    }
+  }
+  return {
+    labels,
+    threads: get(environmentThreadShells.threadShellsAtom),
+    projects: get(environmentProjects.projectsAtom),
+    scheduledTasks,
+  };
+}).pipe(Atom.withLabel("nitro:intent-catalog-source"));
+
+const IntentRequest = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("openThread"),
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("sendMessage"),
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("newChat"),
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("runScheduledTask"),
+    environmentId: EnvironmentId,
+    taskId: ScheduledTaskId,
+  }),
+]);
+type IntentRequest = typeof IntentRequest.Type;
+const decodeEnvelope = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.String, request: IntentRequest })),
+);
+
+interface Reply {
+  readonly ok: boolean;
+  readonly message?: string;
+}
+
+/** Resolves the thread's detail once it loads; a cold launch has none until it subscribes. */
+function waitForThread(ref: ThreadRef, timeoutMs = 15_000): Promise<boolean> {
+  const atom = environmentThreadDetails.threadAtom(ref);
+  if (appAtomRegistry.get(atom) !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      unsubscribe();
+      resolve(false);
+    }, timeoutMs);
+    const unsubscribe = appAtomRegistry.subscribe(atom, (thread) => {
+      if (thread === null) return;
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve(true);
+    });
+  });
+}
+
+const threadTitle = (ref: ThreadRef) =>
+  appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
+
+async function perform(request: IntentRequest): Promise<Reply> {
+  switch (request.action) {
+    case "openThread": {
+      openAppLink({ kind: "thread", ...request });
+      return { ok: true };
+    }
+    case "sendMessage": {
+      const ref = { environmentId: request.environmentId, threadId: request.threadId };
+      openAppLink({ kind: "thread", ...ref });
+      if (!(await waitForThread(ref))) {
+        return {
+          ok: false,
+          message: m(msg("That thread didn't load. Check that its environment is connected.")),
+        };
+      }
+      const outcome = await sendMessage({ ...ref, text: request.text });
+      if (outcome?._tag === "Failure") {
+        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+      }
+      return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
+    }
+    case "newChat": {
+      const project = await waitForProject(request);
+      if (project === null) {
+        return {
+          ok: false,
+          message: m(msg("That project didn't load. Check that its environment is connected.")),
+        };
+      }
+      const threadId = ThreadId.make(randomUUID());
+      const started = await startNewChat({
+        draft: {
+          threadId,
+          environmentId: request.environmentId,
+          projectId: request.projectId,
+          workspaceMode: null,
+          baseBranch: null,
+          startFromOrigin: null,
+          repositories: null,
+        },
+        text: request.text,
+        attachments: [],
+        currentBranch: null,
+        isGitRepo: null,
+        tracksGitRepositories: false,
+      });
+      if (started.failure !== null) return { ok: false, message: started.failure };
+      openAppLink({ kind: "thread", environmentId: request.environmentId, threadId });
+      return {
+        ok: true,
+        message: started.queued
+          ? m(
+              msg`Saved a chat in ${{ project: project.title }}. It starts when the environment connects.`,
+            )
+          : m(msg`Started a chat in ${{ project: project.title }}.`),
+      };
+    }
+    case "runScheduledTask": {
+      const outcome = await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
+        environmentId: request.environmentId,
+        input: { id: request.taskId },
+      });
+      if (outcome._tag === "Failure") {
+        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+      }
+      return { ok: true, message: m(msg`Started ${{ title: outcome.value.task.title }}.`) };
+    }
+  }
+}
+
+/** Publishes the intent pickers' catalog and answers App Intents (iOS only). */
+export function installAppIntents(): () => void {
+  if (Platform.OS !== "ios") return () => undefined;
+  const platform = t3Platform();
+  platform.setIntentListener((envelopeJson) => {
+    const envelope = decodeEnvelope(envelopeJson);
+    if (envelope._tag === "None") return;
+    const { id, request } = envelope.value;
+    void perform(request)
+      .catch(() => ({ ok: false, message: m(msg("T3 Code couldn't do that.")) }))
+      .then((reply) => platform.resolveIntent(id, JSON.stringify(reply)));
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastJson: string | undefined;
+  const publish = () => {
+    timer = undefined;
+    const { updatedAt: _ignored, ...catalog } = buildIntentCatalog(
+      appAtomRegistry.get(catalogSourceAtom),
+      new Date(),
+    );
+    // Only content changes count; the timestamp alone would republish on every tick.
+    const json = JSON.stringify(catalog);
+    if (json === lastJson) return;
+    lastJson = json;
+    platform.setIntentCatalog(JSON.stringify({ ...catalog, updatedAt: new Date().toISOString() }));
+  };
+  const unsubscribe = appAtomRegistry.subscribe(catalogSourceAtom, () => {
+    timer ??= setTimeout(publish, CATALOG_PUBLISH_DELAY_MS);
+  });
+  timer = setTimeout(publish, CATALOG_PUBLISH_DELAY_MS);
+
+  return () => {
+    unsubscribe();
+    if (timer !== undefined) clearTimeout(timer);
+    platform.setIntentListener(undefined);
+  };
+}

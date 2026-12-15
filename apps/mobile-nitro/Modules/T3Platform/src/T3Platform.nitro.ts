@@ -287,4 +287,13 @@ export declare class T3Platform extends HybridObject {
 
   /** Calls `listener` with the `href` of each invoked quick action / shortcut, including cold start. */
   setAppShortcutListener(listener: ((href: string) => void) | undefined): void;
+
+  /** iOS: threads, projects and tasks App Intent pickers offer, plus agent status. Android: no-op. */
+  setIntentCatalog(json: string): void;
+
+  /** iOS: calls `listener` with `{ id, request }` for each App Intent run, including cold start. */
+  setIntentListener(listener: ((envelopeJson: string) => void) | undefined): void;
+
+  /** Answers an intent from `setIntentListener` with `{ ok, message? }`. */
+  resolveIntent(id: string, replyJson: string): void;
 }

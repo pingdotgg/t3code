@@ -14369,5 +14369,16 @@
       }
     ]
   ],
-  "c2b9464a71145c2c": "Elige un widget"
+  "c2b9464a71145c2c": "Elige un widget",
+  "25bccb6a4e3571f5": "Ese hilo no se cargó. Comprueba que su entorno esté conectado.",
+  "159da61a487ae4d0": ["Enviado a ", ["title"], "."],
+  "200b4b8a0e780bff": "Ese proyecto no se cargó. Comprueba que su entorno esté conectado.",
+  "bde35a67a94a3e42": [
+    "Chat guardado en ",
+    ["project"],
+    ". Empezará cuando el entorno se conecte."
+  ],
+  "6310de4b0aa9e385": ["Chat iniciado en ", ["project"], "."],
+  "af14d98ea14638ce": ["Se inició ", ["title"], "."],
+  "96443cf98fb8d972": "T3 Code no pudo hacerlo."
 }
