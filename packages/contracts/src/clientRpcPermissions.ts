@@ -97,6 +97,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsAnswerOwnerGatewayOffer]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsKillSwitch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsEndWriteGrant]: AuthOrchestrationOperateScope,
   // Saving a credential a bot sends to a host is a settings-level write.
   [WS_METHODS.botsSecretRequestAnswer]: AuthSettingsWriteScope,
   [WS_METHODS.botsSecretRequestCancel]: AuthOrchestrationOperateScope,

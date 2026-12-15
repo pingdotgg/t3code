@@ -31,6 +31,7 @@ import {
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { BOT_NOT_LISTED_REFUSAL, decideBotAccess } from "../bots/BotAccess.ts";
 import { BotChannelError, type BotChannel } from "../bots/BotChannel.ts";
+import type { OpenWriteGrant } from "../bots/BotWriteWindows.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -47,6 +48,7 @@ import {
   threadReplyTags,
   type NostrEvent,
 } from "./nostr.ts";
+import { WRITE_WINDOW_TAG, WRITE_WINDOWS_TAG } from "./chatMessages.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
@@ -59,7 +61,10 @@ import {
 } from "./wakeProof.ts";
 
 /** What the adapter needs from BotService, handed over at start so the layers don't cycle. */
-export type BotWaker = Pick<BotService["Service"], "wake" | "answerApproval" | "list">;
+export type BotWaker = Pick<
+  BotService["Service"],
+  "wake" | "answerApproval" | "endWriteGrant" | "list"
+>;
 
 export class TeamRelayBots extends Context.Service<
   TeamRelayBots,
@@ -617,7 +622,7 @@ const make = Effect.gen(function* () {
       : threadReplyTags({ rootId: row.root_id, alsoToChannel: wakeId === row.root_id })),
   ];
 
-  const channelError = (operation: "reply" | "askApproval") => (cause: unknown) =>
+  const channelError = (operation: "reply" | "askApproval" | "writeWindow") => (cause: unknown) =>
     new BotChannelError({ channel: TEAM_RELAY_BOT_CHANNEL, operation, cause });
 
   /**
@@ -659,6 +664,24 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.mapError(channelError("reply"))),
   );
 
+  /** The relay keys a person has asked from, so the bot's question and notices reach them. */
+  const askerPubkeys = Effect.fnUntraced(function* (personId: string) {
+    const askers = yield* sql<{ readonly pubkeys_json: string }>`
+      SELECT pubkeys_json FROM team_relay_bot_asker WHERE person_id = ${personId}
+    `;
+    const decoded = askers[0] === undefined ? undefined : decodePubkeys(askers[0].pubkeys_json);
+    return decoded?._tag === "Some" ? decoded.value : [];
+  });
+
+  const windowLength = (grant: OpenWriteGrant) =>
+    ({
+      "15m": "for 15 minutes",
+      "1h": "for an hour",
+      "4h": "for 4 hours",
+      "end-of-day": "until the end of the day",
+      once: "this once",
+    })[grant.choice];
+
   const askApproval: BotChannel["askApproval"] = Effect.fn("TeamRelayBots.askApproval")(
     function* (input) {
       const row = yield* conversationOf(input.threadId);
@@ -668,24 +691,56 @@ const make = Effect.gen(function* () {
           detail: "The bot thread is missing.",
         });
       const session = yield* sessionFor(input.botId);
-      const askers = yield* sql<{ readonly pubkeys_json: string }>`
-        SELECT pubkeys_json FROM team_relay_bot_asker WHERE person_id = ${input.asker.id}
-      `;
-      const decoded = askers[0] === undefined ? undefined : decodePubkeys(askers[0].pubkeys_json);
-      const pubkeys = decoded?._tag === "Some" ? decoded.value : [];
+      const pubkeys = yield* askerPubkeys(input.asker.id);
+      const windows = input.writeWindows ?? [];
       yield* publishChat(session, {
         tags: [
           ...conversationTags(row),
           ["approval", row.bot_thread_group_id, input.request.id],
+          ...(windows.length > 0 ? [[WRITE_WINDOWS_TAG, ...windows]] : []),
           ...pubkeys.map((pubkey) => ["p", pubkey]),
         ],
         text: `${input.asker.displayName}, may I go ahead ${
           input.summary === undefined ? `(${input.request.kind})` : `with ${input.summary}`
-        }? Answer Yes or No; no answer in 10 minutes is No.`,
+        }? ${
+          windows.length > 0
+            ? "Answer Yes, Yes for a while (your writes here stop asking until it ends), or No"
+            : "Answer Yes or No"
+        }; no answer in 10 minutes is No.`,
         onBehalfOf: input.asker.displayName,
       });
     },
     (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
+  );
+
+  const writeWindowChanged: NonNullable<BotChannel["writeWindowChanged"]> = Effect.fn(
+    "TeamRelayBots.writeWindowChanged",
+  )(
+    function* (change) {
+      const { grant } = change;
+      const row = yield* conversationOf(grant.threadId);
+      if (row.bot_thread_group_id === null) return;
+      const session = yield* sessionFor(grant.botId);
+      const pubkeys = yield* askerPubkeys(grant.personId);
+      yield* publishChat(session, {
+        tags: [
+          ...conversationTags(row),
+          [
+            WRITE_WINDOW_TAG,
+            row.bot_thread_group_id,
+            grant.id,
+            change._tag === "ended" ? "ended" : String(Math.floor(grant.expiresAtMillis / 1000)),
+          ],
+          ...pubkeys.map((pubkey) => ["p", pubkey]),
+        ],
+        text:
+          change._tag === "opened"
+            ? `${grant.displayName}, I'll make your writes here without asking ${windowLength(grant)}. You can end that any time.`
+            : `${grant.displayName}, your write window has ended. I'll ask before each write again.`,
+        onBehalfOf: grant.displayName,
+      });
+    },
+    (effect) => effect.pipe(Effect.mapError(channelError("writeWindow"))),
   );
 
   const postToGroup = Effect.fn("TeamRelayBots.postToGroup")(
@@ -746,6 +801,37 @@ const make = Effect.gen(function* () {
         ),
         Effect.orElseSucceed(() => undefined),
       ),
+    endWriteWindow: Effect.fn("TeamRelayBots.endWriteWindow")(
+      function* (input) {
+        const row = yield* threadRow(input.threadId);
+        const person = yield* resolveKey(input.sender);
+        if (waker === null || row === undefined || person === undefined)
+          return { outcome: "refused" as const, reason: "only the person it's for can end it" };
+        return yield* waker
+          .endWriteGrant({
+            botId: row.bot_id as BotId,
+            grantId: input.grantId,
+            asker: {
+              channel: TEAM_RELAY_BOT_CHANNEL,
+              id: person.personId,
+              displayName: person.displayName.trim() || "Team Relay user",
+            },
+          })
+          .pipe(
+            Effect.as({ outcome: "done" as const }),
+            Effect.catch((error) =>
+              Effect.succeed({ outcome: "refused" as const, reason: error.message }),
+            ),
+          );
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.orElseSucceed(() => ({
+            outcome: "refused" as const,
+            reason: "the window couldn't be ended",
+          })),
+        ),
+    ),
     answer: Effect.fn("TeamRelayBots.answer")(
       function* (input) {
         const bots_ = waker;
@@ -765,6 +851,7 @@ const make = Effect.gen(function* () {
               displayName: person.displayName.trim() || "Team Relay user",
             },
             decision: input.decision,
+            ...(input.writeWindow === undefined ? {} : { writeWindow: input.writeWindow }),
           })
           .pipe(
             Effect.as({ outcome: "done" as const }),
@@ -800,6 +887,7 @@ const make = Effect.gen(function* () {
       id: TEAM_RELAY_BOT_CHANNEL,
       reply,
       askApproval,
+      writeWindowChanged,
       linkToThread,
       botChanged,
     },

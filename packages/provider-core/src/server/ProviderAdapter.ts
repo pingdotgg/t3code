@@ -113,9 +113,14 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
       askerOperator: Schema.optional(Schema.Boolean),
       /**
        * The turn asks its asker before every call the bot's mode would otherwise run unasked,
-       * brain writes included: an operator's turn while the bot's Unattended writes is off.
+       * brain writes included: anyone's turn on a team bot but its owner's.
        */
       askEveryWrite: Schema.optional(Schema.Boolean),
+      /**
+       * With `askEveryWrite`, for a team bot's operator: whose write window, if open when a call
+       * comes, lets that call run as the bot's mode would. Checked per call, never per turn.
+       */
+      writeWindow: Schema.optional(Schema.Struct({ botId: Schema.String, asker: Schema.String })),
     }),
   ),
 });

@@ -25,6 +25,7 @@ import {
   TeamRelayOrgSettings,
   TeamRelayThreadActivity,
   ThreadId,
+  type BotWriteWindowChoice,
   type OrchestrationV2StoredEvent,
   type TeamRelayThreadShareAction,
   type TeamRelayThreadShareLevel,
@@ -80,7 +81,8 @@ export class TeamRelayHost extends Context.Service<
 
 /**
  * Bot threads, as the bot adapter knows them. A collaborator's `answer_approval` there goes to the
- * adapter, which counts only the turn's asker; `prompt` may answer only while `live`.
+ * adapter, which counts only the turn's asker; `prompt` may answer only while `live`. The same
+ * action with `endWriteWindow` ends the sender's own write window on the bot.
  */
 export interface BotThreadHandler {
   readonly state: (threadId: ThreadId) => Effect.Effect<"live" | "stopped" | undefined>;
@@ -89,8 +91,16 @@ export interface BotThreadHandler {
     readonly sender: string;
     readonly requestId: string;
     readonly decision: "accept" | "decline";
-  }) => Effect.Effect<{ readonly outcome: "done" | "refused"; readonly reason?: string }>;
+    readonly writeWindow?: BotWriteWindowChoice;
+  }) => Effect.Effect<BotThreadActionOutcome>;
+  readonly endWriteWindow: (input: {
+    readonly threadId: ThreadId;
+    readonly sender: string;
+    readonly grantId: string;
+  }) => Effect.Effect<BotThreadActionOutcome>;
 }
+
+type BotThreadActionOutcome = { readonly outcome: "done" | "refused"; readonly reason?: string };
 
 const HOST_KEY_SECRET = "team-relay-host-key";
 const HOST_NAME = "T3 Code";
@@ -262,14 +272,25 @@ const make = Effect.gen(function* () {
         });
         return { outcome: "done" as const };
       case "answer_approval": {
+        const bot =
+          botThreads !== null && (yield* botThreads.state(threadId)) !== undefined
+            ? botThreads
+            : null;
+        if (bot !== null && payload.endWriteWindow)
+          return yield* bot.endWriteWindow({
+            threadId,
+            sender: event.pubkey,
+            grantId: payload.endWriteWindow,
+          });
         if (!payload.requestId || !payload.decision)
           return { outcome: "refused" as const, reason: "name the request and a decision" };
-        if (botThreads !== null && (yield* botThreads.state(threadId)) !== undefined)
-          return yield* botThreads.answer({
+        if (bot !== null)
+          return yield* bot.answer({
             threadId,
             sender: event.pubkey,
             requestId: payload.requestId,
             decision: payload.decision,
+            ...(payload.writeWindow === undefined ? {} : { writeWindow: payload.writeWindow }),
           });
         yield* orchestrator.dispatch({
           type: "runtime-request.respond",

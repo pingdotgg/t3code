@@ -537,6 +537,9 @@ import {
   BotDeleteResult,
   BotKillSwitchInput,
   BotKillSwitchResult,
+  BotEndWriteGrantInput,
+  BotWriteGrantsInput,
+  BotWriteGrantsResult,
   BotError,
   BotListInput,
   BotListResult,
@@ -813,6 +816,8 @@ export const WS_METHODS = {
   botsRunProactiveNow: "bots.runProactiveNow",
   botsAuditList: "bots.auditList",
   botsKillSwitch: "bots.killSwitch",
+  botsWriteGrants: "bots.writeGrants",
+  botsEndWriteGrant: "bots.endWriteGrant",
   botsSecretRequestList: "bots.secretRequestList",
   botsSecretRequestAnswer: "bots.secretRequestAnswer",
   botsSecretRequestCancel: "bots.secretRequestCancel",
@@ -2919,6 +2924,20 @@ const WsBotsKillSwitchRpc = Rpc.make(WS_METHODS.botsKillSwitch, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+/** A team bot's open write windows, for its owner. */
+const WsBotsWriteGrantsRpc = Rpc.make(WS_METHODS.botsWriteGrants, {
+  payload: BotWriteGrantsInput,
+  success: BotWriteGrantsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** The owner ends an operator's write window now; their next write asks again. */
+const WsBotsEndWriteGrantRpc = Rpc.make(WS_METHODS.botsEndWriteGrant, {
+  payload: BotEndWriteGrantInput,
+  success: BotWriteGrantsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsSecretRequestListRpc = Rpc.make(WS_METHODS.botsSecretRequestList, {
   payload: BotSecretRequestListInput,
   success: BotSecretRequestListResult,
@@ -3299,6 +3318,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsAnswerOwnerGatewayOfferRpc,
   WsBotsAuditListRpc,
   WsBotsKillSwitchRpc,
+  WsBotsWriteGrantsRpc,
+  WsBotsEndWriteGrantRpc,
   WsBotsSecretRequestListRpc,
   WsBotsSecretRequestAnswerRpc,
   WsBotsSecretRequestCancelRpc,

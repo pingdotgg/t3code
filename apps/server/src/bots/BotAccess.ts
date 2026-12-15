@@ -60,8 +60,31 @@ export const decideBotAccess = (
     : { _tag: "allowed", asker: withoutOperator(asker) };
 };
 
-/** Whether a turn must ask its asker before every write, whatever the bot's own mode allows. */
-export const asksEveryWrite = (
+/** The owner on any path: T3 Code, their routines and checks, their verified relay DM, or a chain they started. */
+const isOwner = (asker: BotAsker) =>
+  ownersOwn(asker) || (asker.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true);
+
+/**
+ * Whether a turn must ask its asker before every write, whatever the bot's own mode allows:
+ * anyone's turn on a team bot but its owner's. An operator's open write window lifts that per call.
+ */
+export const asksEveryWrite = (asker: BotAsker, bot: { readonly kind: BotKind }) =>
+  bot.kind === "team" && !isOwner(asker);
+
+/**
+ * Whether this asker may open a write window on the bot now: a listed operator, decided from the
+ * bot's current list rather than any mark the turn carried. The owner is never asked, so never.
+ */
+export const mayOpenWriteWindow = (
+  bot: {
+    readonly kind: BotKind;
+    readonly enabled: boolean;
+    readonly access?: BotAccess | undefined;
+  },
   asker: BotAsker,
-  bot: { readonly unattendedWrites?: boolean | undefined },
-) => asker.operator === true && bot.unattendedWrites !== true;
+) => {
+  if (bot.kind !== "team" || !bot.enabled || isOwner(asker)) return false;
+  const { verifiedOwnerDm: _verified, ...unverified } = asker;
+  const decision = decideBotAccess(bot, unverified);
+  return decision._tag === "allowed" && decision.asker.operator === true;
+};

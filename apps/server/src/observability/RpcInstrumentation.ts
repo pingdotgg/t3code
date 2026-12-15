@@ -133,6 +133,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsAnswerOwnerGatewayOffer]: "bots",
   [WS_METHODS.botsAuditList]: "bots",
   [WS_METHODS.botsKillSwitch]: "bots",
+  [WS_METHODS.botsWriteGrants]: "bots",
+  [WS_METHODS.botsEndWriteGrant]: "bots",
   [WS_METHODS.botsSecretRequestList]: "bots",
   [WS_METHODS.botsSecretRequestAnswer]: "bots",
   [WS_METHODS.botsSecretRequestCancel]: "bots",

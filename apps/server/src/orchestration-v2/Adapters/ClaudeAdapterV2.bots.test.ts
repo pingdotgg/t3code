@@ -275,24 +275,47 @@ describe("a team bot operator's turn", () => {
     assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_bot_kill_switch");
   });
 
-  it.effect("asks before every write until the owner turns on Unattended writes", () =>
+  it.effect("asks before every write, even in full access, unless the asker's window is open", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const brainPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-op-" });
-      const unasked = (askEveryWrite: boolean, toolName: string, input = {}) =>
+      const toolPolicy = { mcpServers: ["tracker"], allow: ["*"], deny: [] };
+      const unasked = (
+        toolName: string,
+        input: Record<string, unknown> = {},
+        options: {
+          readonly askEveryWrite?: boolean;
+          readonly window?: boolean;
+          readonly mode?: "full-access" | "approval-required";
+        } = {},
+      ) =>
         ClaudeAdapterV2.claudeBotCallRunsUnasked(
-          { brainPath, ...(askEveryWrite ? { askEveryWrite } : {}) },
-          "full-access",
+          { brainPath, toolPolicy, askEveryWrite: options.askEveryWrite ?? true },
+          options.mode ?? "full-access",
           toolName,
           input,
+          () => Effect.succeed(options.window === true),
         );
+      const merge = { command: "git merge upstream/main" };
       const brainWrite = { file_path: path.join(brainPath, "MEMORY.md") };
-      assert.isFalse(yield* unasked(true, "Bash", { command: "git merge upstream/main" }));
-      assert.isFalse(yield* unasked(true, "Write", brainWrite));
-      assert.isFalse(yield* unasked(true, "mcp__tracker__create_item"));
-      assert.isTrue(yield* unasked(false, "Bash", { command: "git merge upstream/main" }));
-      assert.isTrue(yield* unasked(false, "Write", brainWrite));
+      // A listed user's or operator's turn with no window: asked, whatever the bot's mode.
+      assert.isFalse(yield* unasked("Bash", merge));
+      assert.isFalse(yield* unasked("Write", brainWrite));
+      assert.isFalse(yield* unasked("mcp__tracker__create_item"));
+      // An open window restores what the bot's mode runs unasked, and nothing more.
+      assert.isTrue(yield* unasked("Bash", merge, { window: true }));
+      assert.isTrue(yield* unasked("Write", brainWrite, { window: true }));
+      assert.isFalse(yield* unasked("Bash", merge, { window: true, mode: "approval-required" }));
+      assert.isTrue(
+        yield* unasked("Write", brainWrite, { window: true, mode: "approval-required" }),
+      );
+      assert.isFalse(yield* unasked("AskUserQuestion", {}, { window: true }));
+      // NEVER_FOR_BOTS and the hard nos stay refused inside a window.
+      assert.isFalse(yield* unasked("Agent", {}, { window: true }));
+      assert.isFalse(yield* unasked("mcp__payroll__run_payroll", {}, { window: true }));
+      // The owner's turn runs in the bot's own mode.
+      assert.isTrue(yield* unasked("Bash", merge, { askEveryWrite: false }));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

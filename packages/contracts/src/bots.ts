@@ -204,22 +204,60 @@ export type BotAccessPerson = typeof BotAccessPerson.Type;
 export const BOT_ACCESS_MAX_PEOPLE = 100;
 
 /**
- * Who a team bot serves. `everyone` is any org member; `listed` is only `people`, and the owner,
- * who is always an operator. `unattendedWrites` lets operator turns run in the bot's own mode
- * instead of asking before every write.
+ * How long an operator's answer lets their further writes on a team bot run without asking.
+ * `once` covers only the write asked about; `end-of-day` ends at midnight on the bot's host.
+ */
+export const BOT_WRITE_WINDOW_CHOICES = ["once", "15m", "1h", "4h", "end-of-day"] as const;
+export const BotWriteWindowChoice = Schema.Literals(BOT_WRITE_WINDOW_CHOICES);
+export type BotWriteWindowChoice = typeof BotWriteWindowChoice.Type;
+
+/** The longest window a team bot's owner lets operators open; `once` offers no window at all. */
+export const BotMaxWriteWindow = BotWriteWindowChoice;
+export type BotMaxWriteWindow = typeof BotMaxWriteWindow.Type;
+export const DEFAULT_BOT_MAX_WRITE_WINDOW: BotMaxWriteWindow = "4h";
+
+/**
+ * Who a team bot serves. `everyone` is any org member; `listed` is only `people`, and the owner.
+ * Everyone but the owner is asked before each write; `maxWriteWindow` caps how long an operator's
+ * answer may cover their further writes (left out means `DEFAULT_BOT_MAX_WRITE_WINDOW`).
  */
 export const BotAccess = Schema.Struct({
   mode: Schema.Literals(["everyone", "listed"]),
   people: Schema.Array(BotAccessPerson).check(Schema.isMaxLength(BOT_ACCESS_MAX_PEOPLE)),
-  unattendedWrites: Schema.Boolean,
+  maxWriteWindow: Schema.optionalKey(BotMaxWriteWindow),
 });
 export type BotAccess = typeof BotAccess.Type;
 
 export const DEFAULT_BOT_ACCESS: BotAccess = {
   mode: "everyone",
   people: [],
-  unattendedWrites: false,
 };
+
+/** An open write window: one operator's writes on one bot run without asking until `expiresAt`. */
+export const BotWriteGrant = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: BotId,
+  personId: TrimmedNonEmptyString,
+  displayName: TrimmedNonEmptyString,
+  choice: BotWriteWindowChoice,
+  grantedAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+});
+export type BotWriteGrant = typeof BotWriteGrant.Type;
+
+export const BotWriteGrantsInput = Schema.Struct({ botId: BotId });
+export type BotWriteGrantsInput = typeof BotWriteGrantsInput.Type;
+
+export const BotWriteGrantsResult = Schema.Struct({
+  grants: Schema.Array(BotWriteGrant),
+});
+export type BotWriteGrantsResult = typeof BotWriteGrantsResult.Type;
+
+export const BotEndWriteGrantInput = Schema.Struct({
+  botId: BotId,
+  grantId: TrimmedNonEmptyString,
+});
+export type BotEndWriteGrantInput = typeof BotEndWriteGrantInput.Type;
 
 export const Bot = Schema.Struct({
   id: BotId,

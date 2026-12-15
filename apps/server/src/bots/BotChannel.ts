@@ -4,6 +4,7 @@ import {
   type BotAsker,
   type BotChannelId,
   type BotId,
+  type BotWriteWindowChoice,
   type EnvironmentId,
   type OrchestrationV2RuntimeRequest,
   type ThreadId,
@@ -14,14 +15,15 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type { OpenWriteGrant, WriteWindowEndReason } from "./BotWriteWindows.ts";
 
 export class BotChannelError extends Schema.TaggedError<BotChannelError>()("BotChannelError", {
   channel: Schema.String,
-  operation: Schema.Literals(["reply", "askApproval", "alertOwner"]),
+  operation: Schema.Literals(["reply", "askApproval", "alertOwner", "writeWindow"]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return `Bot channel ${this.channel} failed to ${{ reply: "post a reply", askApproval: "ask for approval", alertOwner: "alert the owner" }[this.operation]}.`;
+    return `Bot channel ${this.channel} failed to ${{ reply: "post a reply", askApproval: "ask for approval", alertOwner: "alert the owner", writeWindow: "tell about a write window" }[this.operation]}.`;
   }
 }
 
@@ -48,7 +50,19 @@ export interface BotChannel {
     readonly request: OrchestrationV2RuntimeRequest;
     /** What is being approved, as T3's approval card says it: one line, cut short, scrubbed. */
     readonly summary: string | undefined;
+    /** For a team bot's operator: the write windows a Yes may open, `once` first. */
+    readonly writeWindows?: ReadonlyArray<BotWriteWindowChoice>;
   }) => Effect.Effect<void, BotChannelError>;
+  /** Tells an operator their write window opened or ended, where they opened it. */
+  readonly writeWindowChanged?: (
+    change:
+      | { readonly _tag: "opened"; readonly grant: OpenWriteGrant }
+      | {
+          readonly _tag: "ended";
+          readonly grant: OpenWriteGrant;
+          readonly reason: WriteWindowEndReason;
+        },
+  ) => Effect.Effect<void, BotChannelError>;
   /** Where the asker opens the bot's thread in T3 Code. */
   readonly linkToThread: (threadId: ThreadId) => string;
   /** Tells a bot's owner about its routines: a spent budget, an unusually costly run, a pause. */

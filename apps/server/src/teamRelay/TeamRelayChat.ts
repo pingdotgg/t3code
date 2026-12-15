@@ -1086,6 +1086,8 @@ const make = Effect.gen(function* () {
           ...(action.text === undefined ? {} : { text: action.text }),
           ...(action.requestId === undefined ? {} : { requestId: action.requestId }),
           ...(action.decision === undefined ? {} : { decision: action.decision }),
+          ...(action.writeWindow === undefined ? {} : { writeWindow: action.writeWindow }),
+          ...(action.endWriteWindow === undefined ? {} : { endWriteWindow: action.endWriteWindow }),
         };
         const event = yield* publishAs(s, {
           kind: KIND.threadAction,

@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { BotAccess, BotAsker } from "@t3tools/contracts";
 
-import { asksEveryWrite, decideBotAccess } from "./BotAccess.ts";
+import { asksEveryWrite, decideBotAccess, mayOpenWriteWindow } from "./BotAccess.ts";
 import { AUTOMATED_OWNER_ASKER, BOT_CHANNEL, T3_OWNER_ASKER } from "./BotThreads.ts";
 
 const relay = (id: string, marks: Partial<BotAsker> = {}): BotAsker => ({
@@ -17,7 +17,6 @@ const listed: BotAccess = {
     { personId: "bryant", displayName: "Bryant", level: "operator" },
     { personId: "pat", displayName: "Pat", level: "user" },
   ],
-  unattendedWrites: false,
 };
 const team = { kind: "team" as const, access: listed };
 
@@ -74,12 +73,35 @@ describe("decideBotAccess", () => {
 });
 
 describe("asksEveryWrite", () => {
-  it("asks before every write in an operator's turn until Unattended writes is on", () => {
-    const operator = relay("bryant", { operator: true });
-    assert.isTrue(asksEveryWrite(operator, {}));
-    assert.isTrue(asksEveryWrite(operator, { unattendedWrites: false }));
-    assert.isFalse(asksEveryWrite(operator, { unattendedWrites: true }));
-    assert.isFalse(asksEveryWrite(relay("pat"), { unattendedWrites: false }));
-    assert.isFalse(asksEveryWrite(T3_OWNER_ASKER, { unattendedWrites: false }));
+  it("asks everyone but the owner before each write on a team bot", () => {
+    const teamBot = { kind: "team" as const };
+    assert.isTrue(asksEveryWrite(relay("bryant", { operator: true }), teamBot));
+    assert.isTrue(asksEveryWrite(relay("pat"), teamBot));
+    assert.isTrue(asksEveryWrite({ channel: "slack", id: "U1", displayName: "Sam" }, teamBot));
+    assert.isTrue(
+      asksEveryWrite({ channel: BOT_CHANNEL, id: "thread:x#hop=1", displayName: "Bot" }, teamBot),
+    );
+    for (const owner of [
+      T3_OWNER_ASKER,
+      AUTOMATED_OWNER_ASKER,
+      relay("me", { verifiedOwnerDm: true, operator: true }),
+    ]) {
+      assert.isFalse(asksEveryWrite(owner, teamBot));
+    }
+    assert.isFalse(asksEveryWrite(relay("pat"), { kind: "personal" }));
+  });
+});
+
+describe("mayOpenWriteWindow", () => {
+  it("lets only a currently listed operator open a window, never on a disabled bot", () => {
+    const bot = { kind: "team" as const, enabled: true, access: listed };
+    assert.isTrue(mayOpenWriteWindow(bot, relay("bryant")));
+    assert.isFalse(mayOpenWriteWindow(bot, relay("pat", { operator: true })));
+    assert.isFalse(mayOpenWriteWindow(bot, relay("stranger", { operator: true })));
+    assert.isFalse(mayOpenWriteWindow({ ...bot, enabled: false }, relay("bryant")));
+    assert.isFalse(
+      mayOpenWriteWindow({ ...bot, access: { ...listed, mode: "everyone" } }, relay("bryant")),
+    );
+    assert.isFalse(mayOpenWriteWindow(bot, T3_OWNER_ASKER));
   });
 });

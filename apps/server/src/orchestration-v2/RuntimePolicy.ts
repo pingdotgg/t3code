@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import * as BotAccess from "../bots/BotAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
+import { writeWindowAskerKey } from "../bots/BotWriteWindows.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
   botToolAllowed,
@@ -332,6 +333,9 @@ export const layerEnforcingBotPolicy: Layer.Layer<
         const turnBot = {
           ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
           ...(BotAccess.asksEveryWrite(asker, bot) ? { askEveryWrite: true } : {}),
+          ...(BotAccess.asksEveryWrite(asker, bot) && asker.operator === true
+            ? { writeWindow: { botId: bot.botId, asker: writeWindowAskerKey(asker) } }
+            : {}),
         };
         const toolPolicy = withOwnerGateway(bot.toolPolicy, {
           kind: bot.kind,

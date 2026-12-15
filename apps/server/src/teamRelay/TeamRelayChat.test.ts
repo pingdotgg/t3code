@@ -1917,7 +1917,12 @@ describe("TeamRelayBots", () => {
   /** BotService's side, as the adapter sees it: wakes, and answers only from `turnAsker`. */
   const makeWaker = Effect.gen(function* () {
     const wakes = yield* Queue.unbounded<BotWakeInput>();
-    const answers: Array<{ readonly askerId: string; readonly decision: string }> = [];
+    const answers: Array<{
+      readonly askerId: string;
+      readonly decision: string;
+      readonly writeWindow?: string;
+    }> = [];
+    const endedWindows: Array<{ readonly askerId: string; readonly grantId: string }> = [];
     const turnAsker = { id: "p-bob" };
     /** The bots BotService has saved, as its `list` returns them. */
     const saved = new Map<string, Bot>();
@@ -1937,7 +1942,12 @@ describe("TeamRelayBots", () => {
       answerApproval: (input) =>
         input.asker.id === turnAsker.id
           ? Effect.sync(
-              () => void answers.push({ askerId: input.asker.id, decision: input.decision }),
+              () =>
+                void answers.push({
+                  askerId: input.asker.id,
+                  decision: input.decision,
+                  ...(input.writeWindow === undefined ? {} : { writeWindow: input.writeWindow }),
+                }),
             )
           : Effect.fail(
               new BotError({
@@ -1945,8 +1955,13 @@ describe("TeamRelayBots", () => {
                 message: "Only the person who asked can answer this request.",
               }),
             ),
+      endWriteGrant: (input) =>
+        Effect.sync(() => {
+          endedWindows.push({ askerId: input.asker?.id ?? "owner", grantId: input.grantId });
+          return { grants: [] };
+        }),
     };
-    return { wakes, answers, turnAsker, waker, saved, listing };
+    return { wakes, answers, endedWindows, turnAsker, waker, saved, listing };
   });
 
   const withBots = <A, E>(
@@ -2191,7 +2206,7 @@ describe("TeamRelayBots", () => {
       Effect.gen(function* () {
         const listed: Bot = {
           ...bot("team"),
-          access: { mode: "listed", people: [], unattendedWrites: false },
+          access: { mode: "listed", people: [] },
         };
         yield* save(bots, waker, listed);
         const helper = botKeyOf(fake, "team");
@@ -2341,6 +2356,7 @@ describe("TeamRelayBots", () => {
     fake: FakeRelay,
     waker: Effect.Success<typeof makeWaker>,
     bots: TeamRelayBots.TeamRelayBots["Service"],
+    writeWindows?: ReadonlyArray<"once" | "15m" | "1h" | "4h">,
   ) =>
     Effect.gen(function* () {
       yield* save(bots, waker, bot("team"));
@@ -2369,6 +2385,7 @@ describe("TeamRelayBots", () => {
         threadId,
         request: { id: "request-1", kind: "command" } as never,
         summary: 'mcp__ops__deploy: {"service":"web"}',
+        ...(writeWindows === undefined ? {} : { writeWindows }),
       });
       const question = yield* fake.next(
         (e) => e.kind === KIND.chat && e.pubkey === helper && tagValue(e, "approval") !== undefined,
@@ -2438,6 +2455,70 @@ describe("TeamRelayBots", () => {
         expect(
           yield* answer(fake, BOB_KEY, botThread, "send_prompt", { text: "rm -rf /" }),
         ).toMatchObject({ outcome: "refused" });
+      }),
+    ),
+  );
+
+  it.effect("offers an operator write windows; their pick and End now reach the bot", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        const { helper, threadId, botThread, question } = yield* askedApproval(fake, waker, bots, [
+          "once",
+          "15m",
+          "1h",
+        ]);
+        expect(question.tags).toContainEqual(["t3_write_windows", "once", "15m", "1h"]);
+        expect(question.content).toContain("Yes for a while");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const conversation = { _tag: "group" as const, groupId: "launch" };
+        const asked = (yield* chat.history({ conversation })).messages.find(
+          (m) => m.id === question.id,
+        );
+        expect(asked?.approval?.writeWindows).toEqual(["once", "15m", "1h"]);
+
+        expect(
+          yield* answer(fake, BOB_KEY, botThread, "answer_approval", {
+            requestId: "request-1",
+            decision: "accept",
+            writeWindow: "1h",
+          }),
+        ).toMatchObject({ outcome: "done" });
+        expect(waker.answers).toEqual([
+          { askerId: "p-bob", decision: "accept", writeWindow: "1h" },
+        ]);
+
+        const grant = {
+          id: "ww_1",
+          botId: BotId.make("bot:helper"),
+          personId: "p-bob",
+          displayName: "Bob",
+          choice: "1h" as const,
+          grantedAt: "2026-12-15T12:00:00.000Z",
+          expiresAt: "2026-12-15T13:00:00.000Z",
+          askerKey: "team-relay:p-bob",
+          asker: { channel: "team-relay", id: "p-bob", displayName: "Bob" },
+          threadId,
+          requestId: "request-1",
+          expiresAtMillis: Date.parse("2026-12-15T13:00:00.000Z"),
+        };
+        yield* bots.channel.writeWindowChanged!({ _tag: "opened", grant });
+        const notice = yield* fake.next(
+          (e) => e.pubkey === helper && tagValue(e, "t3_write_window") !== undefined,
+        );
+        const opened = (yield* chat.history({ conversation })).messages.find(
+          (m) => m.id === notice.id,
+        );
+        expect(opened?.writeWindow).toEqual({
+          groupId: botThread,
+          grantId: "ww_1",
+          holders: [BOB],
+          expiresAt: Date.parse("2026-12-15T13:00:00.000Z") / 1000,
+        });
+
+        expect(
+          yield* answer(fake, BOB_KEY, botThread, "answer_approval", { endWriteWindow: "ww_1" }),
+        ).toMatchObject({ outcome: "done" });
+        expect(waker.endedWindows).toEqual([{ askerId: "p-bob", grantId: "ww_1" }]);
       }),
     ),
   );

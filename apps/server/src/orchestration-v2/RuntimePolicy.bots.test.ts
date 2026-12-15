@@ -385,19 +385,29 @@ it.effect("shares the owner's gateway with someone else's turn when the owner tu
 );
 
 it.effect(
-  "makes a team bot operator's turn ask before every write unless Unattended writes is on",
+  "asks everyone but the owner before each write on a full-access team bot; only operators get windows",
   () =>
     Effect.gen(function* () {
-      const askEveryWrite = (asker: string, unattendedWrites: boolean) =>
+      const turn = (asker: string, kind: "team" | "personal" = "team") =>
         resolve(botThreadId, claude, asker).pipe(
-          Effect.map((policy) => policy.bot?.askEveryWrite === true),
-          Effect.provide(
-            layer(true, false, { kind: "team", runtimeMode: "full-access", unattendedWrites }),
-          ),
+          Effect.map((policy) => ({
+            askEveryWrite: policy.bot?.askEveryWrite === true,
+            writeWindow: policy.bot?.writeWindow,
+          })),
+          Effect.provide(layer(true, false, { kind, runtimeMode: "full-access" })),
         );
-      assert.isTrue(yield* askEveryWrite("operator", false));
-      assert.isFalse(yield* askEveryWrite("operator", true));
-      assert.isFalse(yield* askEveryWrite("other", false));
-      assert.isFalse(yield* askEveryWrite("owner", false));
+      assert.deepStrictEqual(yield* turn("other"), { askEveryWrite: true, writeWindow: undefined });
+      assert.deepStrictEqual(yield* turn("operator"), {
+        askEveryWrite: true,
+        writeWindow: { botId: "bot-1", asker: "team-relay:bryant" },
+      });
+      assert.deepStrictEqual(yield* turn("owner"), {
+        askEveryWrite: false,
+        writeWindow: undefined,
+      });
+      assert.deepStrictEqual(yield* turn("other", "personal"), {
+        askEveryWrite: false,
+        writeWindow: undefined,
+      });
     }),
 );

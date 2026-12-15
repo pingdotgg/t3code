@@ -34,6 +34,10 @@ import {
   LEGACY_BOT_OWNER_GATEWAY,
   type BotUpsertInput,
   type BotWakeResult,
+  type BotEndWriteGrantInput,
+  type BotWriteGrantsInput,
+  type BotWriteGrantsResult,
+  type BotWriteWindowChoice,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type ProviderApprovalDecision,
@@ -74,6 +78,7 @@ import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
 import { pastedSecretNotice, removePastedSecrets } from "./pastedSecrets.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
+import * as BotWriteWindows from "./BotWriteWindows.ts";
 import { BOT_HARD_NO_CODE, supportsBotToolPolicy } from "./toolPolicy.ts";
 
 /** No answer from the asker in this long is No. */
@@ -175,13 +180,28 @@ export class BotService extends Context.Service<
     readonly runProactiveNow: (
       input: BotRunProactiveInput,
     ) => Effect.Effect<BotRunProactiveResult, BotError>;
-    /** An asker's Yes/No from their channel; anyone else's answer is refused. */
+    /**
+     * An asker's Yes/No from their channel; anyone else's answer is refused. A Yes from a team
+     * bot's operator may open a write window (`writeWindow`), up to the owner's cap.
+     */
     readonly answerApproval: (input: {
       readonly threadId: ThreadId;
       readonly requestId: RuntimeRequestId;
       readonly asker: BotAsker;
       readonly decision: ProviderApprovalDecision;
+      readonly writeWindow?: BotWriteWindowChoice;
     }) => Effect.Effect<void, BotError>;
+    /** A team bot's open write windows, for its owner. */
+    readonly writeGrants: (
+      input: BotWriteGrantsInput,
+    ) => Effect.Effect<BotWriteGrantsResult, BotError>;
+    /**
+     * Ends a write window now: the owner (no `asker`), or the operator holding it from their
+     * channel. Their next write asks again.
+     */
+    readonly endWriteGrant: (
+      input: BotEndWriteGrantInput & { readonly asker?: BotAsker },
+    ) => Effect.Effect<BotWriteGrantsResult, BotError>;
     /** The bot's brain files, for its owner to audit; empty when it has no brain folder. */
     readonly brainFiles: (
       input: BotBrainFilesInput,
@@ -276,6 +296,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const random = yield* SecureRandom.SecureRandom;
+  const windows = yield* BotWriteWindows.BotWriteWindows;
   const gateways = yield* BotGateway.BotGateway;
   const scheduledTimeouts = yield* Ref.make(new Set<string>());
 
@@ -307,6 +328,61 @@ const make = Effect.gen(function* () {
         ${row.ref ?? null})
     `;
   });
+
+  // Every write a window lets run is on record, with the window and the person who asked.
+  yield* windows.setAuditor(({ grant, toolName, toolUseId }) =>
+    audit({
+      botId: grant.botId,
+      kind: "approval",
+      subject: `tool:${toolName} window:${grant.id}`,
+      outcome: "granted-by-window",
+      asker: grant.asker,
+      ref: `${grant.id}:${toolUseId}`,
+    }).pipe(Effect.orDie),
+  );
+
+  const tellWindow = (
+    change: Parameters<NonNullable<BotChannel.BotChannel["writeWindowChanged"]>>[0],
+  ) => {
+    const channel = channels.get(change.grant.asker.channel);
+    return channel?.writeWindowChanged === undefined
+      ? Effect.void
+      : channel
+          .writeWindowChanged(change)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("telling an operator about their write window failed", { cause }),
+            ),
+          );
+  };
+
+  /** Ends the bot's windows that `which` picks, records each, and tells each holder. */
+  const endWindows = Effect.fnUntraced(function* (
+    botId: BotId,
+    which: (grant: BotWriteWindows.OpenWriteGrant) => boolean,
+    reason: BotWriteWindows.WriteWindowEndReason,
+  ) {
+    const ended = yield* windows.end(botId, which);
+    yield* Effect.forEach(ended, (grant) =>
+      audit({
+        botId,
+        kind: "approval",
+        subject: `window:${grant.id}`,
+        outcome: `window-ended:${reason}`,
+        asker: grant.asker,
+        ref: `${grant.id}:ended`,
+      }).pipe(Effect.ignore, Effect.andThen(tellWindow({ _tag: "ended", grant, reason }))),
+    );
+    return ended;
+  });
+
+  /** After a save: windows end for anyone the bot's list no longer makes an operator. */
+  const endWindowsNoLongerAllowed = (bot: Bot) =>
+    endWindows(
+      bot.id,
+      (grant) => !BotAccessList.mayOpenWriteWindow(bot, grant.asker),
+      bot.enabled ? "no-longer-operator" : "bot-disabled",
+    );
 
   /** Best effort: a channel that is down must not block saving or the kill switch. */
   const tellChannels = (change: Parameters<NonNullable<BotChannel.BotChannel["botChanged"]>>[0]) =>
@@ -687,6 +763,7 @@ const make = Effect.gen(function* () {
       yield* stopRunningTurns(id).pipe(Effect.mapError(failed("Could not stop the bot.", id)));
     }
     const saved = yield* getBot(id);
+    yield* endWindowsNoLongerAllowed(saved);
     yield* tellChannels({ _tag: "saved", bot: saved });
     if (existing !== undefined || !saved.enabled || saved.brainPath === undefined) {
       return { bot: saved };
@@ -729,6 +806,7 @@ const make = Effect.gen(function* () {
         );
       }
       if (!input.enabled) {
+        yield* endWindows(input.id, () => true, "bot-disabled");
         yield* gateways.forget(input.id);
         yield* stopRunningTurns(input.id).pipe(
           Effect.mapError(failed("Could not stop the bot.", input.id)),
@@ -769,6 +847,7 @@ const make = Effect.gen(function* () {
   const remove: BotService["Service"]["delete"] = Effect.fn("BotService.delete")(function* (input) {
     yield* requireEnabledInSettings;
     yield* getBot(input.id);
+    yield* endWindows(input.id, () => true, "bot-deleted");
     yield* stopRunningTurns(input.id).pipe(
       Effect.mapError(failed("Could not stop the bot.", input.id)),
     );
@@ -1107,10 +1186,83 @@ const make = Effect.gen(function* () {
         policy.botId,
       );
     }
+    const choice = input.decision === "accept" ? input.writeWindow : undefined;
+    if (choice !== undefined && choice !== "once") {
+      // Decided from the bot as it is now, never from a mark the turn or the client carried.
+      const bot = yield* getBot(policy.botId);
+      if (
+        !BotAccessList.mayOpenWriteWindow(bot, input.asker) ||
+        !BotWriteWindows.offeredWriteWindows(bot.access?.maxWriteWindow).includes(choice)
+      ) {
+        return yield* fail(
+          "invalid",
+          "Only an operator can allow writes for a while, and only up to the owner's limit.",
+          policy.botId,
+        );
+      }
+    }
+    const { writeWindow: _writeWindow, ...answer } = input;
     yield* respond({
-      ...input,
+      ...answer,
       commandId: CommandId.make(`bot-answer:${input.threadId}:${input.requestId}`),
     }).pipe(Effect.mapError(failed("Could not answer the request.", policy.botId)));
+    if (choice === undefined || choice === "once") return;
+    const grant = yield* windows.open({
+      botId: policy.botId,
+      asker: turnAsker,
+      choice,
+      threadId: input.threadId,
+      requestId: input.requestId,
+    });
+    if (grant === undefined) return;
+    yield* audit({
+      botId: policy.botId,
+      kind: "approval",
+      subject: `window:${grant.id}:${choice}`,
+      outcome: "window-opened",
+      asker: turnAsker,
+      ref: `${grant.id}:opened`,
+    }).pipe(Effect.mapError(failed("Could not record the write window.", policy.botId)));
+    yield* tellWindow({ _tag: "opened", grant });
+  });
+
+  const publicGrant = ({
+    askerKey: _key,
+    asker: _asker,
+    threadId: _thread,
+    requestId: _request,
+    expiresAtMillis: _expires,
+    ...grant
+  }: BotWriteWindows.OpenWriteGrant) => grant;
+
+  const writeGrants: BotService["Service"]["writeGrants"] = Effect.fn("BotService.writeGrants")(
+    function* (input) {
+      yield* requireEnabledInSettings;
+      yield* getBot(input.botId);
+      return { grants: (yield* windows.list(input.botId)).map(publicGrant) };
+    },
+  );
+
+  const endWriteGrant: BotService["Service"]["endWriteGrant"] = Effect.fn(
+    "BotService.endWriteGrant",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    yield* getBot(input.botId);
+    const asker = input.asker;
+    const open = (yield* windows.list(input.botId)).find((grant) => grant.id === input.grantId);
+    if (
+      open !== undefined &&
+      asker !== undefined &&
+      open.askerKey !== BotWriteWindows.writeWindowAskerKey(asker)
+    ) {
+      return yield* fail("invalid", "Only the person it's for can end this window.", input.botId);
+    }
+    yield* endWindows(
+      input.botId,
+      (grant) => grant.id === input.grantId,
+      asker === undefined ? "revoked-by-owner" : "ended-by-holder",
+    );
+    return { grants: (yield* windows.list(input.botId)).map(publicGrant) };
   });
 
   const timeOutLater = Effect.fnUntraced(function* (
@@ -1368,6 +1520,12 @@ const make = Effect.gen(function* () {
               ? [candidate.toolName]
               : [],
           )[0];
+    // An operator's Yes may also open a write window; anyone else answers Yes or No.
+    const bot = yield* findBot(botId).pipe(Effect.orElseSucceed(() => undefined));
+    const offered =
+      bot !== undefined && BotAccessList.mayOpenWriteWindow(bot, asker)
+        ? BotWriteWindows.offeredWriteWindows(bot.access?.maxWriteWindow)
+        : [];
     yield* channel
       .askApproval({
         botId,
@@ -1375,6 +1533,7 @@ const make = Effect.gen(function* () {
         threadId,
         request,
         summary: approvalSummary(item.prompt, toolName),
+        ...(offered.length > 1 ? { writeWindows: offered } : {}),
       })
       .pipe(
         Effect.catch((cause) =>
@@ -1540,6 +1699,8 @@ const make = Effect.gen(function* () {
     wakeOwnerThread,
     runProactiveNow,
     answerApproval,
+    writeGrants,
+    endWriteGrant,
     brainFiles,
     brainFileRead,
     brainFileWrite,
