@@ -461,6 +461,17 @@ function McpServerRows({
                 <ProjectMcpServerStatus server={server} />
                 {note && <McpServerNoteBadge note={note} />}
               </div>
+              {canManage ? (
+                <div className="flex items-center justify-end">
+                  {note?.kind === "unreachable" ? (
+                    <RecheckMcpServer
+                      name={name}
+                      isRefreshing={query.isPending}
+                      onRecheck={() => query.refresh()}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ))}
           {groups.flatMap(({ group, servers }, groupIndex) => [
@@ -667,6 +678,30 @@ function RemoveMcpServer({
   );
 }
 
+function RecheckMcpServer({
+  name,
+  isRefreshing,
+  onRecheck,
+}: {
+  readonly name: string;
+  readonly isRefreshing: boolean;
+  readonly onRecheck: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={isRefreshing}
+      aria-busy={isRefreshing}
+      aria-label={gt`Check ${{ server: name }} again`}
+      onClick={onRecheck}
+    >
+      {isRefreshing ? <T>Checking…</T> : <T>Check again</T>}
+    </Button>
+  );
+}
+
 function ProjectMcpServerStatus({ server }: { readonly server: ProjectMcpServer }) {
   const gt = useGT();
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
@@ -808,16 +843,7 @@ function McpGatewayServerRow({
         <T>Sign in</T>
       </Button>
     ) : note?.kind === "unreachable" ? (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={isRefreshing}
-        aria-busy={isRefreshing}
-        aria-label={gt`Check ${{ server: server.name }} again`}
-        onClick={onRecheck}
-      >
-        {isRefreshing ? <T>Checking…</T> : <T>Check again</T>}
-      </Button>
+      <RecheckMcpServer name={server.name} isRefreshing={isRefreshing} onRecheck={onRecheck} />
     ) : null;
 
   const actions = !canManage ? null : (
