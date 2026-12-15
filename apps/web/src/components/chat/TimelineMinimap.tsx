@@ -1,7 +1,16 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
-import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type Ref,
+} from "react";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { isElectron } from "~/env";
+import { MinimapAudioSync } from "./MinimapAudioSync";
 import { Button } from "../ui/button";
 import {
   resolveTimelineMinimapHasPersistentGutter,
@@ -301,7 +310,12 @@ export function TimelineMinimap({
                       }
                     };
                   }}
-                  style={{ top }}
+                  style={
+                    {
+                      top,
+                      "--beat": `var(--beat-${5 - Math.abs((index % 10) - 5)}, 0.333)`,
+                    } as CSSProperties
+                  }
                 />
               );
             })}
@@ -339,6 +353,7 @@ export function TimelineMinimap({
               if (nextItem) onSelect(nextItem);
             }}
           />
+          {isElectron && hasPersistentGutter && railHeight > 0 ? <MinimapAudioSync /> : null}
         </div>
       </div>
     </div>

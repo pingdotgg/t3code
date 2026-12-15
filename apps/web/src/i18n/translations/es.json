@@ -10149,6 +10149,10 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
+  "8696157c5637a845": "Detener la sincronización con el audio del sistema",
+  "30d79a385eb499fa": "Sincronizar el minimapa con el audio del sistema…",
+  "81ed0ddad9d5473a": "¿Animar el minimapa con todo el audio del sistema, incluidas las llamadas y las alertas? Para empezar, se necesita acceso a la pantalla. La pista de vídeo se detiene de inmediato. El audio permanece en este dispositivo y nunca se guarda.",
+  "823d3d690f50920d": "No se pudo iniciar la sincronización con el audio del sistema. Comprueba los permisos de acceso a la pantalla y al audio del sistema.",
   "a060187e70ab99ff": "Modelo nuevo",
   "9c02cb24883723b8": "Nuevo",
   "6be60e9733a1cef6": "Quitar de favoritos",

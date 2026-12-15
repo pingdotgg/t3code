@@ -10250,6 +10250,10 @@
     " Tokens"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "8696157c5637a845": "Synchronisierung mit Systemaudio beenden",
+  "30d79a385eb499fa": "Minikarte mit Systemaudio synchronisieren…",
+  "81ed0ddad9d5473a": "Die Minikarte mit allen Systemtönen animieren, einschließlich Anrufen und Benachrichtigungen? Zum Start ist der Zugriff auf den Bildschirm erforderlich. Die Videospur wird sofort gestoppt. Das Audio bleibt auf diesem Gerät und wird nie gespeichert.",
+  "823d3d690f50920d": "Die Synchronisierung mit Systemaudio konnte nicht gestartet werden. Überprüfe die Zugriffsrechte für Bildschirm und Systemaudio.",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",

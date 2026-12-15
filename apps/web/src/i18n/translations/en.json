@@ -9996,6 +9996,10 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cut off by a steer",
+  "8696157c5637a845": "Stop system audio sync",
+  "30d79a385eb499fa": "Sync minimap to system audio…",
+  "81ed0ddad9d5473a": "Animate the minimap using all system audio, including calls and alerts? Screen access is required to start. The video track stops immediately. Audio stays on this device and is never saved.",
+  "823d3d690f50920d": "Could not start system audio sync. Check screen and system audio permissions.",
   "a060187e70ab99ff": "New model",
   "9c02cb24883723b8": "New",
   "6be60e9733a1cef6": "Remove from favorites",

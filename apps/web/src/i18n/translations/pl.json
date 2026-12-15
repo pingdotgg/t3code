@@ -11153,6 +11153,10 @@
     " tokenów"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
+  "8696157c5637a845": "Zatrzymaj synchronizację z dźwiękiem systemowym",
+  "30d79a385eb499fa": "Synchronizuj minimapę z dźwiękiem systemowym…",
+  "81ed0ddad9d5473a": "Animować minimapę w rytm wszystkich dźwięków systemowych, w tym rozmów i alertów? Aby rozpocząć, trzeba zezwolić na dostęp do ekranu. Ścieżka wideo zostanie natychmiast zatrzymana. Dźwięk pozostaje na tym urządzeniu i nigdy nie jest zapisywany.",
+  "823d3d690f50920d": "Nie udało się rozpocząć synchronizacji z dźwiękiem systemowym. Sprawdź uprawnienia dostępu do ekranu i dźwięku systemowego.",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
   "6be60e9733a1cef6": "Usuń z ulubionych",
