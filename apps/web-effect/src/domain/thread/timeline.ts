@@ -614,8 +614,9 @@ export const ThreadRow = UiSchema.TaggedEnum({
     foldId: FoldId,
     title: Schema.String,
     label: Schema.String,
-    before: Schema.NullOr(Schema.String),
-    after: Schema.NullOr(Schema.String),
+    /** Token counts, which the view formats in the app language. */
+    before: Schema.NullOr(Schema.Number),
+    after: Schema.NullOr(Schema.Number),
     failure: Schema.NullOr(Schema.String),
     /** Still compacting: the label shimmers. */
     active: Schema.Boolean,
@@ -3298,8 +3299,8 @@ export function projectThreadSnapshot(
               active && reason
                 ? IDLE_COMPACTING_LABELS[reason]
                 : contextCompactionLabel(item, encode),
-            before: tokens?.before ?? null,
-            after: tokens?.after ?? null,
+            before: tokens === null ? null : (item.beforeTokenCount ?? null),
+            after: tokens === null ? null : (item.afterTokenCount ?? null),
             failure: failed ? item.summary?.trim() || null : null,
             active,
           }),

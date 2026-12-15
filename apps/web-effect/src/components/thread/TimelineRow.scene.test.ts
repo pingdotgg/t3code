@@ -19,6 +19,7 @@ import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
+import { I18n } from "../../i18n/I18n.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import {
@@ -138,6 +139,27 @@ describe("TimelineRow", () => {
         row: ThreadRow.Working({ id: "working-1", startedAt: "", compacting: true }),
       });
       working.expectMount(ObserveVisibleAnimation({}));
+    }),
+  );
+
+  it.effect("reads a compaction's token counts in the app language, as apps/web (#56225)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Compaction({
+          id: "compaction-2",
+          foldId: null,
+          title: "",
+          label: "Context compacted",
+          before: 123_456,
+          after: 12_345,
+          failure: null,
+          active: false,
+        }),
+      });
+      s.shared(I18n, { locale: "de" })
+        .expect(Locator.attr("data-timeline-row", "compaction"))
+        .toHaveAttribute("aria-label", "Context compacted 123K → 12,3K tokens");
     }),
   );
 

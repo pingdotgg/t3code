@@ -5,6 +5,7 @@ import {
   mediaReferenceFileName,
 } from "@t3tools/client-runtime/media-reference";
 import { videoMimeType } from "@t3tools/shared/video";
+import { formatTokens } from "@t3tools/shared/usageFormat";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
@@ -4309,11 +4310,22 @@ function withShimmer<R>(
     );
 }
 
-function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compaction" }>) {
+function renderCompaction(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "Compaction" }>,
+  locale: string | undefined,
+) {
   const failed = row.failure !== null;
   const tokens =
-    row.before !== null && row.after !== null ? { before: row.before, after: row.after } : null;
-  const label = row.title ? m(row.title) : m(row.label);
+    row.before !== null && row.after !== null
+      ? { before: formatTokens(row.before, locale), after: formatTokens(row.after, locale) }
+      : null;
+  const label = row.title
+    ? m(row.title)
+    : tokens !== null
+      ? compactedLabel(m, "", tokens)
+      : m(row.label);
   const rule = () => h.span.class("h-px flex-1", failed ? "bg-destructive/30" : "bg-border/70");
   const content = () =>
     h.span
@@ -4631,7 +4643,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
     case "Notification":
       return renderNotification(h, m, row, props);
     case "Compaction":
-      return renderCompaction(h, m, row);
+      return renderCompaction(h, m, row, locale);
     case "Divider":
       return renderDividerRow(h, m, row, props);
     case "HtmlRender":
