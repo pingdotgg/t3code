@@ -1050,7 +1050,8 @@ function linkScanSource(text: string) {
     if (boundary === "around") boundaries.push(start, start + line.length);
     else if (boundary === "start") boundaries.push(start);
     if (!code) return;
-    blanked += text.slice(copied, start) + line.replace(/[^\r]/g, " ");
+    const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
+    blanked += text.slice(copied, start) + mask;
     copied = start + line.length;
   });
   return { markdown: blanked + text.slice(copied), boundaries };

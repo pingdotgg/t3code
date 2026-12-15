@@ -82,7 +82,7 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
-  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
+  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
       expect(extractTerminalLinks(line)).toEqual([]);
@@ -169,6 +169,42 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['│   on main.tf line 5, in resource "null_resource" "x":', "main.tf", "main.tf:5"],
+    ['  on broken.tf line 1, in resource "null_resource" "y":', "broken.tf", "broken.tf:1"],
+    ["  on vars.tf line 12:", "vars.tf", "vars.tf:12"],
+  ])("opens the root module file of the Terraform error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
+    ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
+    ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
+  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
+    "leaves the makefile in %j unlinked",
+    (line) => {
+      expect(extractTerminalLinks(line)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "│   on my main.tf line 5, in resource",
+    "  on main.tf for details",
+    "  depends on main.tf line 5, in resource",
+  ])("leaves the bare name in %j unlinked", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
+
+  it.each([
     ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
     ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
   ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
@@ -223,6 +259,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["src/lib.rs:/// Returns the sum", { text: "src/lib.rs", end: 10 }],
+    ["src/a.js://TODO: fix", { text: "src/a.js", end: 8 }],
+    ["src/my_lib.rs:/// Returns the sum", { text: "src/my_lib.rs", end: 13 }],
+    [
+      "./src/lib.rs:/// Returns the sum",
+      { text: "./src/lib.rs:///", end: 16, fallback: { text: "./src/lib.rs", end: 12 } },
+    ],
+    [
+      "/repo/src/main.rs://! Crate docs",
+      { text: "/repo/src/main.rs://", end: 20, fallback: { text: "/repo/src/main.rs", end: 17 } },
+    ],
+  ])("links the file of the grep match %s whose comment has no space", (line, link) => {
+    expect(extractTerminalLinks(line)[0]).toEqual({ kind: "path", start: 0, ...link });
+  });
+
+  it.each([
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
     ["[(https://example.com/docs).]", "https://example.com/docs"],
     ["(note: (./src/app.ts).)", "./src/app.ts"],
@@ -257,6 +309,7 @@ describe("extractTerminalLinks", () => {
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["render@", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"],
     [
       "    at main (",
       "file:///c%3A/my%20app/boom.mjs:10:15",
@@ -359,23 +412,80 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"]])(
-    "opens the quoted path at the line that follows it in %s",
-    (line, path) => {
-      const start = line.indexOf(path);
-      expect(extractTerminalLinks(line)).toEqual([
-        { kind: "path", text: `${path}:12`, start, end: start + path.length },
-      ]);
-    },
-  );
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [
+      "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
+      "/home/dev/my play/site.yml",
+    ],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
+    ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
+    ["./app.log: 3: not found in cache", "./app.log"],
+    ["./app.log: 3: started", "./app.log"],
+    ["./build.log: 3: compiler: Illegal option --verbose", "./build.log"],
+    ["./deploy.sh: 2: set: Illegal option -o pipefail", "./deploy.sh:2"],
+    ["./deploy.sh: 4: cd: can't cd to build", "./deploy.sh:4"],
+    ["./deploy.sh: 5: exit: Illegal number: abc", "./deploy.sh:5"],
+    ["./deploy.sh: 6: shift: can't shift that many", "./deploy.sh:6"],
+    ['./deploy.sh: 7: arithmetic expression: expecting primary: "1+"', "./deploy.sh:7"],
+    ["./deploy.sh: 8: local: not in a function", "./deploy.sh:8"],
+    ["./deploy.sh: 9: r: is read only", "./deploy.sh:9"],
+    ["./deploy.sh: 10: read: arg count", "./deploy.sh:10"],
+  ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: line.indexOf(":") },
+    ]);
+  });
 
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
+    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13:10"],
+    ["  _mix.sass 1:19  m()", "_mix.sass", "1:19"],
   ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:${position}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    [
+      "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
+      "App/ContentView.swift",
+      "42",
+    ],
+    ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+  ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
+    ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
+    ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
+    ["ERROR in ./src/index.js 5:0-30 later", "./src/index.js", null],
+  ])("opens the module in the webpack error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
+    ]);
+  });
+
+  it("reads no webpack position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
+      { kind: "path", text: "./src/index.js", start: 9, end: 23 },
     ]);
   });
 
