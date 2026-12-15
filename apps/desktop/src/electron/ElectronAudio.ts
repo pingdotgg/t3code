@@ -3,7 +3,7 @@ import * as NodeProcess from "node:process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { app, type Details, type Event } from "electron";
+import { app, systemPreferences, type Details, type Event } from "electron";
 
 class AudioServiceRestartError extends Schema.TaggedError<AudioServiceRestartError>()(
   "AudioServiceRestartError",
@@ -13,7 +13,11 @@ class AudioServiceRestartError extends Schema.TaggedError<AudioServiceRestartErr
 let pendingRestart: Promise<boolean> | undefined;
 
 export const restart = Effect.fn("ElectronAudio.restart")(function* () {
-  if ((yield* HostProcess.Platform) !== "linux") return false;
+  const platform = yield* HostProcess.Platform;
+  if (platform !== "linux" && platform !== "darwin") return false;
+  // While macOS asks for microphone access, getUserMedia is waiting on the user, not a stuck service.
+  if (platform === "darwin" && systemPreferences.getMediaAccessStatus("microphone") !== "granted")
+    return false;
   return yield* Effect.tryPromise({
     try: () => {
       if (pendingRestart) return pendingRestart;
@@ -24,7 +28,8 @@ export const restart = Effect.fn("ElectronAudio.restart")(function* () {
             metric.type === "Utility" && metric.serviceName === "audio.mojom.AudioService",
         );
       if (!audio) return Promise.resolve(false);
-      // A failed PulseAudio context survives new getUserMedia calls; Chromium reconnects when its utility exits.
+      // A failed PulseAudio context, or a CoreAudio input whose IO thread start keeps timing out,
+      // survives new getUserMedia calls; Chromium reconnects when its utility exits.
       pendingRestart = new Promise<boolean>((resolve, reject) => {
         const cleanup = () => {
           clearTimeout(timer);
