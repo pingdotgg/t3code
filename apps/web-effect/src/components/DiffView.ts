@@ -85,10 +85,13 @@ import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DeviceTabTarget, deviceTabId } from "./device/deviceTarget.ts";
 import {
   ClearAgentDevices,
+  CloseStoppedDevices,
   dismissedDevicesIn,
   pendingAgentDevicesAtom,
   PendingDeviceTab,
+  stoppedDeviceTabsAtom,
   withDismissedDevices,
+  withoutTabs,
 } from "./device/agentOpenedDevices.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import {
@@ -307,6 +310,8 @@ const storedPanel = (props: DiffViewProps) =>
   storedJson(
     rightPanelStorageKey(props.threadId ?? (props.cwd || "default")),
     Schema.Struct({
+      /** The thread's environment, where stopping a device closes its tab (CloseStoppedDevices). */
+      environmentId: Schema.optional(Schema.String),
       surfaces: Schema.Array(Surface),
       activeId: Schema.String,
       closed: Schema.optional(Schema.Array(Surface)),
@@ -473,6 +478,10 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   OpenedDeviceTab: { target: DeviceTabTarget },
   /** Device tabs to open for this thread: the agent's (apps/web's automatic openDevice) or a float's. */
   ReceivedAgentDevices: { targets: Schema.Array(PendingDeviceTab) },
+  /** A device tab stopped these devices (their tab ids), whose tabs close in every thread. */
+  StoppedDevices: { ids: Schema.Array(Schema.String) },
+  /** Stopping devices in this panel's environment closed these tabs. */
+  ReceivedStoppedDevices: { ids: Schema.Array(Schema.String) },
   ChangedTabFavicon: { tabId: Schema.String, favicon: Schema.NullOr(CapturedFavicon) },
   FailedTabFavicon: { src: Schema.String },
   ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
@@ -773,7 +782,11 @@ const persistPanel = (
     props.inPopout === true
       ? (Option.getOrNull(storedPanel(props).read())?.surfaces ?? []).filter(isConversationSurface)
       : [];
-  return storedPanel(props).save({ surfaces: [...surfaces, ...held], activeId: model.activeId });
+  return storedPanel(props).save({
+    environmentId: props.environmentId,
+    surfaces: [...surfaces, ...held],
+    activeId: model.activeId,
+  });
 };
 
 /**
@@ -2251,6 +2264,16 @@ export const DiffViewNoDeps = Html.component({
       const { [id]: _previous, ...rest } = $.model.deviceDetails;
       return $.evolve({ deviceDetails: detail === null ? rest : { ...rest, [id]: detail } });
     },
+    StoppedDevices: ($, { ids }) =>
+      $.run(CloseStoppedDevices.make({ environmentId: $.props.environmentId, ids })),
+    ReceivedStoppedDevices: ($, { ids }) => {
+      const next = withoutTabs($.model.surfaces, $.model.activeId, ids);
+      if (next.surfaces.length === $.model.surfaces.length) return $;
+      return $.evolve(next).run(
+        persistPanel($.props, next),
+        ...focusChanged($.model.activeId, next.activeId),
+      );
+    },
     RequestedCloseDevicePanel: ($, { id }) => {
       const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
       const activeId = activeAfter(surfaces, $.model.activeId);
@@ -2325,6 +2348,17 @@ export const DiffViewNoDeps = Html.component({
             ),
           ),
         ),
+      // Device tabs stopping a device closed in this environment, from now on.
+      Subscription.make("stopped-devices", props.environmentId, (environmentId) =>
+        Stream.unwrap(
+          Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+            AtomRegistry.toStream(registry, stoppedDeviceTabsAtom(environmentId)),
+          ),
+        ).pipe(
+          Stream.drop(1),
+          Stream.map(({ ids }) => DiffViewMessage.ReceivedStoppedDevices({ ids: [...ids] })),
+        ),
+      ),
       // What reopening put back into this panel, now or before it mounted.
       Subscription.make("panel-restores", restoresOwner, (key) =>
         Stream.unwrap(
@@ -3301,6 +3335,8 @@ export const DiffViewNoDeps = Html.component({
                       return DiffViewMessage.OpenedDeviceTab({ target: event.target });
                     case "RequestedClose":
                       return DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id });
+                    case "StoppedDevices":
+                      return DiffViewMessage.StoppedDevices({ ids: event.ids });
                   }
                 },
                 fallback: () =>
@@ -3710,6 +3746,7 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(DeferClosedView.layer),
   Component.provide(ClearPanelRestores.layer),
   Component.provide(ClearAgentDevices.layer),
+  Component.provide(CloseStoppedDevices.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),

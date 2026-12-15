@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../i18n/I18n.ts";
 import * as DeviceApiFixtures from "../../services/DeviceApi.test-fixtures.ts";
 import { DevicePanel, DevicePanelEvents, DevicePanelMessage } from "./DevicePanel.ts";
+import { deviceTabId } from "./deviceTarget.ts";
 import { deviceKey } from "./deviceLogic.ts";
 
 const props = { threadId: ThreadId.make("thread-1"), theme: "dark" } as const;
@@ -59,26 +60,35 @@ it.effect("names a group with a physical device as devices and tags the device",
   }),
 );
 
-it("stopping the device a thread's tab shows closes the tab, as apps/web (#56086)", () => {
+it("stopping a device closes its tab in every thread, as apps/web (#56086)", () => {
   {
     const [iphone, pixel] = DeviceApiFixtures.MEMORY_DEVICE_STATE.devices;
     const key = deviceKey(iphone!);
+    const tab = (device: typeof iphone) =>
+      deviceTabId({ hostId: device!.hostId, deviceId: device!.id });
     const s = Story.start(DevicePanel, props)
       .send(
         DevicePanelMessage.ReceivedDeviceState({ state: DeviceApiFixtures.MEMORY_DEVICE_STATE }),
       )
       .send(DevicePanelMessage.SucceededOpenDevice({ threadId: props.threadId, key }));
+    // Another thread's device closes there too, while this thread keeps showing its own.
     s.send(
       DevicePanelMessage.CompletedStopDevices({
         keys: [deviceKey(pixel!)],
         stopped: [deviceKey(pixel!)],
+        stoppedTabs: [tab(pixel)],
         error: null,
       }),
-    );
+    ).emitted(DevicePanelEvents.StoppedDevices({ ids: [tab(pixel)] }));
     assert.strictEqual(s.model.targets[props.threadId], key);
     s.send(
-      DevicePanelMessage.CompletedStopDevices({ keys: [key], stopped: [key], error: null }),
-    ).emitted(DevicePanelEvents.RequestedClose());
+      DevicePanelMessage.CompletedStopDevices({
+        keys: [key],
+        stopped: [key],
+        stoppedTabs: [tab(iphone)],
+        error: null,
+      }),
+    ).emitted(DevicePanelEvents.StoppedDevices({ ids: [tab(iphone)] }));
     assert.isUndefined(s.model.targets[props.threadId]);
   }
 });

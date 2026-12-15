@@ -16,7 +16,7 @@ import * as DeviceApi from "../../services/DeviceApi.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { readStoredText, storedJson } from "../../lib/storage.ts";
+import { readStoredText, storedJson, storedKeys } from "../../lib/storage.ts";
 import {
   APPS_WEB_RIGHT_PANEL_KEY,
   appsWebPersistedState,
@@ -334,6 +334,73 @@ export class QueueAgentDevice extends Command.Service<QueueAgentDevice>()(
               ...pending,
               { target: opened.target, automatic: true },
             ]);
+          }),
+    ),
+  );
+}
+
+/**
+ * The device tabs stopping a device closed in each environment, for the panels showing now; `seq`
+ * counts the stops, so a panel acts on those after it mounted.
+ */
+export const stoppedDeviceTabsAtom = Atom.family((_environmentId: string) =>
+  Atom.make<{ readonly seq: number; readonly ids: ReadonlyArray<string> }>({
+    seq: 0,
+    ids: [],
+  }).pipe(Atom.keepAlive),
+);
+
+const SavedEnvironmentPanel = Schema.Struct({
+  environmentId: Schema.optional(Schema.String),
+  surfaces: Schema.Array(PanelSurface),
+  activeId: Schema.String,
+  closed: Schema.optional(Schema.Array(PanelSurface)),
+});
+
+/** The panel without the closing tabs; the tab in front gives way to the one before it. */
+export function withoutTabs<P extends { readonly id: string }>(
+  surfaces: ReadonlyArray<P>,
+  activeId: string,
+  closing: ReadonlyArray<string>,
+): { readonly surfaces: ReadonlyArray<P>; readonly activeId: string } {
+  const kept = surfaces.filter((surface) => !closing.includes(surface.id));
+  if (kept.length === surfaces.length || !closing.includes(activeId)) {
+    return { surfaces: kept, activeId };
+  }
+  const index = surfaces.findIndex((surface) => surface.id === activeId);
+  const before = surfaces.slice(0, index).filter((surface) => !closing.includes(surface.id)).length;
+  return { surfaces: kept, activeId: kept[Math.min(before, kept.length - 1)]?.id ?? "" };
+}
+
+/**
+ * apps/web's closeStoppedDevice: a powered-off device's tab closes in every thread of its
+ * environment, saved panels included, and is not remembered as dismissed, so an agent can open it
+ * again.
+ */
+export class CloseStoppedDevices extends Command.Service<CloseStoppedDevices>()(
+  "t3/device/CloseStoppedDevices",
+  { args: { environmentId: EnvironmentId, ids: Schema.Array(Schema.String) } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AtomRegistry.AtomRegistry,
+      (registry) =>
+        ({ environmentId, ids }) =>
+          Effect.sync(() => {
+            const prefix = rightPanelStorageKey("");
+            for (const key of storedKeys()) {
+              if (!key.startsWith(prefix)) continue;
+              const stored = storedJson(key, SavedEnvironmentPanel);
+              const saved = Option.getOrNull(stored.read());
+              if (saved === null || saved.environmentId !== environmentId) continue;
+              const next = withoutTabs(saved.surfaces, saved.activeId, ids);
+              if (next.surfaces.length !== saved.surfaces.length)
+                stored.write({ ...saved, ...next });
+            }
+            registry.update(stoppedDeviceTabsAtom(environmentId), (current) => ({
+              seq: current.seq + 1,
+              ids,
+            }));
           }),
     ),
   );

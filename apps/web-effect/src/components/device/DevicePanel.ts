@@ -29,7 +29,7 @@ import {
 import { DeviceHostUpdates, DeviceSetup } from "./DeviceSetup.ts";
 import { DeviceWorkspace } from "./DeviceWorkspace.ts";
 import { trackingUserDeviceOpen } from "./agentOpenedDevices.ts";
-import { DeviceTabTarget } from "./deviceTarget.ts";
+import { DeviceTabTarget, deviceTabId } from "./deviceTarget.ts";
 
 export const DevicePanelProps = Schema.Struct({
   /** Devices open for a thread; `null` shows why there is nothing to open. */
@@ -80,6 +80,8 @@ export const DevicePanelMessage = UiSchema.TaggedEnum({
     keys: Schema.Array(Schema.String),
     /** The devices that powered off, whose tabs close. */
     stopped: Schema.Array(Schema.String),
+    /** Their tab ids. */
+    stoppedTabs: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String),
   },
   PressedRefresh: {},
@@ -100,6 +102,8 @@ export type DevicePanelMessage = typeof DevicePanelMessage.Type;
 
 export const DevicePanelEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
+  /** These devices powered off; their tabs (by tab id) close in every thread. */
+  StoppedDevices: { ids: Schema.Array(Schema.String) },
   /** The open device's "host · version", for apps/web's device tab tooltip; null with none. */
   ChangedDevice: { detail: Schema.NullOr(Schema.String) },
   /** A device opened from this tab, which becomes that device's tab (apps/web's openDevice). */
@@ -168,6 +172,9 @@ class StopDevices extends Command.Service<StopDevices>()("t3/device/StopDevices"
             return DevicePanelMessage.CompletedStopDevices({
               keys,
               stopped: keys.filter((_, index) => failures[index]?._tag === "None"),
+              stoppedTabs: devices
+                .filter((_, index) => failures[index]?._tag === "None")
+                .map(deviceTabId),
               error: failure === undefined ? null : DeviceApi.deviceErrorText(failure.value),
             });
           }),
@@ -365,18 +372,17 @@ export const DevicePanel = Html.component({
           stopError: null,
         }).run(StopDevices.make({ devices: devices.map(stopTarget) }));
       },
-      // apps/web closeStoppedDevice: a powered-off device's tab closes; an agent can open it again.
-      CompletedStopDevices: ($, { keys, stopped, error }) => {
-        const threadId = $.props.threadId;
-        const shown = threadId === null ? undefined : $.model.targets[threadId];
+      // apps/web closeStoppedDevice: a powered-off device's tab closes in every thread; an agent
+      // can open it again.
+      CompletedStopDevices: ($, { keys, stopped, stoppedTabs, error }) => {
         const next = $.evolve({
           stopping: (current) => current.filter((key) => !keys.includes(key)),
           stopError: error,
           targets: (targets) =>
             Object.fromEntries(Object.entries(targets).filter(([, key]) => !stopped.includes(key))),
         });
-        return shown !== undefined && stopped.includes(shown)
-          ? next.emit(DevicePanelEvents.RequestedClose())
+        return stoppedTabs.length > 0
+          ? next.emit(DevicePanelEvents.StoppedDevices({ ids: stoppedTabs }))
           : next;
       },
       PressedRefresh: ($) =>

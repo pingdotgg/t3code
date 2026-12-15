@@ -19,7 +19,12 @@ import {
   DiffViewNoDeps,
   FocusSurface,
 } from "./DiffView.ts";
-import { dismissedDevicesIn, withDismissedDevices } from "./device/agentOpenedDevices.ts";
+import {
+  ClearAgentDevices,
+  CloseStoppedDevices,
+  dismissedDevicesIn,
+  withDismissedDevices,
+} from "./device/agentOpenedDevices.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -405,6 +410,7 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
       args: {
         key: `t3code.effect.rightPanel.${props.threadId}`,
         value: JSON.stringify({
+          environmentId: props.environmentId,
           surfaces: [
             { id: "diff", kind: "diff", path: "", revealLine: 0 },
             { id: "file:README.md", kind: "file", path: "README.md", revealLine: 0 },
@@ -568,6 +574,31 @@ it("a device the agent opens gets its tab unless the user closed it there, as ap
     .keepPending("diffContext")
     .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }));
   assert.deepStrictEqual(kept.current.model.surfaces, []);
+});
+
+it("stopping a device closes its tab in this thread too, not as dismissed, as apps/web (#56086)", () => {
+  const phone = { hostId: "mac", deviceId: "sim-1", platform: "ios", name: "iPhone 17" } as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }))
+    .resolve(ClearAgentDevices, Component.noop)
+    .resolve(PersistStoredValue, Component.noop);
+  s.send(DiffViewMessage.StoppedDevices({ ids: ["device:mac:sim-1"] })).expectExact(
+    CloseStoppedDevices.make({
+      environmentId: props.environmentId,
+      ids: ["device:mac:sim-1"],
+    }),
+  );
+  s.resolve(CloseStoppedDevices, Component.noop).send(
+    DiffViewMessage.ReceivedStoppedDevices({ ids: ["device:mac:sim-1"] }),
+  );
+  assert.deepStrictEqual(s.current.model.surfaces, []);
+  assert.notInclude(
+    pendingOf(s).map(({ name }) => name),
+    RightPanelStore.set(emptyStore("rightPanel")).name,
+  );
 });
 
 it("a file browsed to replaces the last one's preview tab until that tab is kept", () => {
@@ -845,6 +876,7 @@ it("a pop-out's panel hides other conversations' tabs, keeps them saved, and ope
       args: {
         key: `t3code.effect.rightPanel.${props.threadId}`,
         value: JSON.stringify({
+          environmentId: props.environmentId,
           surfaces: [
             { id: "diff", kind: "diff", path: "", revealLine: 0 },
             { id: "files", kind: "files", path: "", revealLine: 0 },
