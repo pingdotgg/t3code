@@ -181,7 +181,8 @@ fork's file.
   `/products/...` address) show as chips that open them beside the thread, drawn by
   `apps/web/src/moorage/mentions/`. Work chips show only in threads of the server that keeps Work,
   and only once the message is written. T3 Code's files hold a line or two each, in `apps/web/src`:
-  `markdown/wordsHast.ts` (the pass that marks the words, after sanitizing),
+  `markdown/wordsHast.ts` (the pass that marks the words, after sanitizing; `wordsHast.test.ts`
+  tests the words and the addresses),
   `components/ChatMarkdown.tsx` (the link renderer asks for a chip first), and
   `components/chat/TimelineAssistantRows.tsx` and `components/chat/TimelineUserMessageRow.tsx` (the
   messages where chips may show; plan cards, file previews and pull requests show none).
