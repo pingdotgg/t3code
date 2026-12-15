@@ -428,32 +428,6 @@ const layerBase: Layer.Layer<
         publish,
       );
 
-    // Fallback when @t3tools/shared/nodeSqliteClient does not yet expose withAtomicBatches (owned by Stream B1).
-    const withAtomicBatches = <A, E, R>(
-      use: (
-        batch: (
-          statements: ReadonlyArray<Statement.Statement<unknown>>,
-        ) => Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError.SqlError>,
-      ) => Effect.Effect<A, E, R>,
-    ): Effect.Effect<A, E | SqlError.SqlError, R> => {
-      const candidate = (
-        NodeSqliteClient as {
-          readonly withAtomicBatches?: <A2, E2, R2>(
-            client: SqlClient.SqlClient,
-            fn: (
-              batch: (
-                statements: ReadonlyArray<Statement.Statement<unknown>>,
-              ) => Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError.SqlError>,
-            ) => Effect.Effect<A2, E2, R2>,
-          ) => Effect.Effect<A2, E2 | SqlError.SqlError, R2>;
-        }
-      ).withAtomicBatches;
-      if (typeof candidate === "function") return candidate(sql, use);
-      return sql.withTransaction(
-        Effect.suspend(() => use((statements) => sql.withTransaction(sql.batch(statements)))),
-      );
-    };
-
     // A user can answer after terminal normalization reads the pending request.
     // Recheck inside the write transaction so stale cleanup cannot erase answers.
     const guardRequestCancellations =
@@ -671,7 +645,7 @@ const layerBase: Layer.Layer<
     const commitProgress = (group: ProgressGroup) =>
       publishInOrder(
         (takeLane) =>
-          withAtomicBatches((batch) =>
+          NodeSqliteClient.withAtomicBatches(sql, (batch) =>
             Effect.gen(function* () {
               if (waiting === group) waiting = undefined;
               const highWater = yield* ProjectionStore.finishProgress(sql);
