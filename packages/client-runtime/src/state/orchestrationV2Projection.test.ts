@@ -594,6 +594,55 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.visibleTurnItems).toEqual([inheritedRow]);
     expect(next?.visibleTurnItems[0]).toBe(inheritedRow);
   });
+
+  it("keeps an inherited row when a local item with the same id is streamed or hidden", () => {
+    const local = commandItem("item-shared");
+    const inherited = { ...local, threadId: ThreadId.make("thread-source") };
+    const inheritedRow = {
+      position: 0,
+      visibility: "inherited" as const,
+      sourceThreadId: inherited.threadId,
+      sourceItemId: inherited.id,
+      item: inherited,
+    };
+    const localRow = {
+      position: 1,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: local.id,
+      item: local,
+    };
+    const itemEvent = (item: OrchestrationV2TurnItem) =>
+      ({
+        id: `event-${item.status}`,
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: item,
+      }) as OrchestrationV2DomainEvent;
+
+    const inheritedOnly = { ...emptyProjection, runs: [run], visibleTurnItems: [inheritedRow] };
+    expect(
+      applyOrchestrationV2ProjectionEvent(inheritedOnly, itemEvent(local))?.visibleTurnItems.map(
+        (row) => [row.sourceThreadId, row.sourceItemId],
+      ),
+    ).toEqual([
+      [inherited.threadId, local.id],
+      [threadId, local.id],
+    ]);
+
+    const hidden = applyOrchestrationV2ProjectionEvent(
+      {
+        ...emptyProjection,
+        runs: [{ ...run, status: "rolled_back" }],
+        turnItems: [local],
+        visibleTurnItems: [inheritedRow, localRow],
+      },
+      itemEvent({ ...local, status: "failed" }),
+    );
+    expect(hidden?.visibleTurnItems).toEqual([inheritedRow]);
+  });
 });
 
 it("does not scan every row against every run for a streaming item update", () => {

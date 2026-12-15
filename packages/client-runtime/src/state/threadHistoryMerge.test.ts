@@ -202,6 +202,63 @@ describe("threadHistoryMerge", () => {
     ]);
   });
 
+  it("expands the local deferred-work anchor when an inherited row shares its item id", () => {
+    const inherited = {
+      ...row(1),
+      visibility: "inherited" as const,
+      sourceThreadId: "fork-source" as never,
+      item: { ...row(1).item, threadId: "fork-source" as never },
+    };
+    const anchor = {
+      ...row(1),
+      position: 1,
+      item: { ...row(1).item, deferredWork: { cursor: "work", itemCount: 2, lastOrdinal: 3 } },
+    };
+    const expanded = mergeOlderHistoryIntoProjection(
+      { ...v2Projection, turnItems: [anchor.item], visibleTurnItems: [inherited, anchor] },
+      [row(1), row(2)],
+      { anchorId: anchor.sourceItemId, nextCursor: null },
+    );
+    expect(
+      expanded.visibleTurnItems.map((entry) => [entry.sourceThreadId, entry.sourceItemId]),
+    ).toEqual([
+      ["fork-source", "item-1"],
+      [v2ThreadId, "item-1"],
+      [v2ThreadId, "item-2"],
+    ]);
+    expect(expanded.visibleTurnItems[0]?.item).toBe(inherited.item);
+    expect(expanded.visibleTurnItems[1]?.item.deferredWork).toBeUndefined();
+  });
+
+  it("orders equal-ordinal deferred rows by item id like the server", () => {
+    const tied = (id: string, ordinal: number) => ({
+      ...row(0),
+      sourceItemId: id as never,
+      item: { ...row(0).item, id: id as never, ordinal },
+    });
+    const anchor = {
+      ...tied("item-a", 10),
+      item: {
+        ...tied("item-a", 10).item,
+        deferredWork: { cursor: "work", itemCount: 3, lastOrdinal: 11 },
+      },
+    };
+    const expanded = mergeOlderHistoryIntoProjection(
+      {
+        ...v2Projection,
+        turnItems: [anchor.item, tied("item-b", 11).item],
+        visibleTurnItems: [anchor, { ...tied("item-b", 11), position: 1 }],
+      },
+      [tied("item-c", 11)],
+      { anchorId: "item-a", nextCursor: null },
+    );
+    expect(expanded.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
+      "item-a",
+      "item-b",
+      "item-c",
+    ]);
+  });
+
   it("places pages beside gaps by ordinal and tracks what each leaves unloaded", () => {
     const rows = (first: number, last: number) =>
       Array.from({ length: last - first + 1 }, (_, offset) => row(first + offset));
