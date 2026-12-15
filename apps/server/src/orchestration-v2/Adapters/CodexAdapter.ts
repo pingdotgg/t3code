@@ -5779,6 +5779,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly nativeRequestId: string;
           readonly questions: ReadonlyArray<CodexSchema.ToolRequestUserInputParams__ToolRequestUserInputQuestion>;
           readonly responseMode?: "message";
+          // Set when the native item id is shared by several requests, as with MCP forms.
+          readonly identity?: "request";
         }) {
           const createdAt = yield* DateTime.now;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -5808,15 +5810,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 description: nonEmptyText(option.description, option.label),
               })) ?? [],
           }));
-          const nodeId = idAllocator.derive.nodeFromProviderItem({
-            driver: CODEX_PROVIDER,
-            nativeItemId: input.nativeItemId,
-          });
-          const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: CODEX_PROVIDER,
-            nativeItemId: input.nativeItemId,
-          });
-          const ordinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
+          const byRequest = input.identity === "request";
+          const nodeId = byRequest
+            ? idAllocator.derive.approvalNode({ requestId })
+            : idAllocator.derive.nodeFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId: input.nativeItemId,
+              });
+          const turnItemId = byRequest
+            ? idAllocator.derive.approvalTurnItem({ requestId })
+            : idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId: input.nativeItemId,
+              });
+          const ordinal = yield* resolveItemOrdinal(
+            input.context,
+            byRequest ? `${input.nativeItemId}:${requestId}` : input.nativeItemId,
+          );
           const node: OrchestrationV2ExecutionNode = {
             id: nodeId,
             threadId: input.context.projectionThreadId,
@@ -7303,6 +7313,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 context,
                 nativeItemId: nativeRequestId,
                 nativeRequestId,
+                identity: "request",
                 questions: choices.map((choice) => ({
                   id: choice.key,
                   header: choice.title,

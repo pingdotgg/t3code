@@ -1117,6 +1117,70 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps each pending MCP form choice from one server as its own question", () =>
+    Effect.gen(function* () {
+      const form = {
+        serverName: "applytest",
+        mode: "form",
+        message: "Apply the test change?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            decision: {
+              type: "string",
+              oneOf: [
+                { const: "apply", title: "Apply this change" },
+                { const: "cancel", title: "Cancel" },
+              ],
+            },
+          },
+          required: ["decision"],
+        },
+      } as const;
+      let responses: ReadonlyArray<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-required-choice-twice",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              responses = yield* Effect.all(
+                [
+                  controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    ...form,
+                  }),
+                  controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    ...form,
+                  }),
+                ],
+                { concurrency: "unbounded" },
+              );
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Apply the test change twice.");
+      const first = yield* turn.awaitRequest();
+      const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+      const questions = harness.turnItems().filter((item) => item.type === "user_input_request");
+      assert.equal(new Set(questions.map((item) => item.id)).size, 2);
+      assert.equal(new Set(questions.map((item) => item.nodeId)).size, 2);
+      yield* turn.respond({ requestId: second.id, answers: { decision: ["Cancel"] } });
+      yield* turn.respond({ requestId: first.id, answers: { decision: ["Apply this change"] } });
+      yield* turn.awaitTerminal();
+      assert.sameDeepMembers(
+        [...responses],
+        [
+          { action: "accept", content: { decision: "apply" } },
+          { action: "accept", content: { decision: "cancel" } },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { serverName: "t3-code-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },
