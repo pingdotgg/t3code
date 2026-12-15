@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drive actual subprocesses and their file permissions.
+// oxlint-disable effecttsgo/node-builtin-import -- Drive actual subprocesses and their file permissions.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

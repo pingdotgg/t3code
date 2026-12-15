@@ -17,9 +17,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -32,8 +34,6 @@ import {
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-
-vi.mock("@t3tools/shared/threadFindText", { spy: true });
 
 const layerTest = Layer.mergeAll(
   EventStore.layer,
@@ -373,6 +373,45 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("starts at the hit a search snippet shows, not the entry's first", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("cafe", 1, "We offer décafé, then café with dessert."),
+        item(
+          "auth",
+          2,
+          "Check the authentication middleware in `apps/userauth/login.ts`\n\nbefore we touch **anything** else in the auth flow.",
+        ),
+      ]);
+      const near = (entryId: string, query: string, before: string, after: string) =>
+        projection.searchThread({
+          threadId,
+          query,
+          start: { entryId, occurrence: 0, near: { before, after } },
+        });
+      const cafe = () => near("cafe", "café", "We offer décafé, then ", " with dessert.");
+      assert.deepEqual((yield* cafe()).match, { entryId: "cafe", runId, occurrence: 1 });
+      // A completed scan of the same query keeps counts only, and still finds the hit.
+      assert.equal((yield* cafe()).match?.occurrence, 1);
+      // The snippet drops markdown marks and collapses whitespace; the render shows the path as a label.
+      const auth = yield* near("auth", "auth", "…before we touch anything else in the ", " flow.");
+      assert.deepEqual(auth.match, { entryId: "auth", runId, occurrence: 1 });
+      // A paragraph or heading of its own has its surrounding text in other rendered blocks.
+      yield* putItems([
+        item("blocks", 3, "décafé\n\ncafé"),
+        item("heading", 4, "authentication\n\n# auth\n\nlater"),
+      ]);
+      assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
+      assert.equal(
+        (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
+        1,
+      );
+      // Text that is nowhere in the message starts at its first hit, as without it.
+      assert.equal((yield* near("auth", "auth", "≠", "≠")).match?.occurrence, 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds matches beyond the recent history window", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -480,6 +519,37 @@ describe("V2 thread find", () => {
           1,
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("matches inline drive paths as code on a host that cannot open them", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([item("drive", 1, "Open `C:\\work\\app.ts:42`.")]);
+      const count = (query: string) =>
+        Effect.map(projection.searchThread({ threadId, query }), (result) => result.totalMatches);
+      assert.equal(yield* count("C:\\work\\app.ts:42"), 1);
+      assert.equal(yield* count("app.ts · L42"), 0);
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provide(
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "ChildProcess",
+                    method: "spawn",
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    ),
   );
 
   it.effect("rejects deleted threads and keeps results scoped to their thread", () =>

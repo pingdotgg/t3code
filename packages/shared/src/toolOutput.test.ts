@@ -4,6 +4,7 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
+  homeWidgetIdFromToolItem,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -48,6 +49,13 @@ describe("compactDynamicToolOutput", () => {
       compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+  });
+
+  it("keeps a saved widget's id through the server's compaction and the client's", () => {
+    const content = JSON.stringify({ widget: { id: "home-widget:1", title: "Game night" } });
+    const toolName = "mcp__t3-code__t3_widget_set";
+    const wire = compactDynamicToolOutput({ content }, toolName);
+    expect(homeWidgetIdFromToolItem({ toolName, output: wire })).toBe("home-widget:1");
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {
@@ -99,6 +107,8 @@ describe("toolOutputIndicatesFailure", () => {
       "A parameter cannot be found that matches parameter name",
       "<exited with exit code 2>",
       "Exited with exit code 1",
+      "Command exited with code 1.",
+      "exit with code 2",
       "exit code: 127",
       "clean exit first, then ExIt CoDe: 3",
     ])
@@ -110,6 +120,9 @@ describe("toolOutputIndicatesFailure", () => {
       "Done",
       "exit code: 0",
       "Exited with exit code 0",
+      "Command exited with code 0.",
+      "exit with code\n2\n",
+      "243:  // A backend started while another server holds this home's lock can only exit with code 78.",
       "cannot find path",
       "is not recognized",
       "exit",
