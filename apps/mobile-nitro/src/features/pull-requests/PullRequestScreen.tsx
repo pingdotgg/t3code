@@ -41,7 +41,7 @@ import {
 } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListDataSourceConfig,
   type ListItem,
@@ -717,7 +717,7 @@ export function PullRequestScreen() {
     [guideData, canWriteGuide, guideRunning, guideStartError, guideError, m],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {

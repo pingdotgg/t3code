@@ -1115,6 +1115,25 @@ describe("ChatMarkdown copy", () => {
     ],
     ["> - outer\n>   - child a\n>   - child b", "child a", "child b", "> - child a\n> - child b"],
     [
+      "> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> [!NOTE]\n> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
+    [
       "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
       "child b",
       "child c",
@@ -1496,6 +1515,24 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
       "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
     );
+  });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
   });
 });
 

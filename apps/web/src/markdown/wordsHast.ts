@@ -1178,7 +1178,6 @@ const MATH_SCROLL = [
   "max-w-full",
   "overflow-x-auto",
   "overflow-y-hidden",
-  "px-0.5",
   "py-0.75",
   "in-[.chat-markdown-table-container]:max-w-none",
   "in-[.chat-markdown-table-container]:overflow-visible",
@@ -1199,12 +1198,13 @@ function mathWrapper(svg: Element): Element {
       ...source,
       ...(display
         ? {
-            className: ["chat-markdown-math-display", "block", ...MATH_SCROLL],
+            className: ["chat-markdown-math-display", "block", "px-0.5", ...MATH_SCROLL],
             dataMarkdownMath: "display",
             dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
           }
         : {
-            className: ["inline-block", "align-middle", ...MATH_SCROLL],
+            // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
+            className: ["inline-block", "align-middle", "px-[0.25em]", ...MATH_SCROLL],
             // An inherited rtl direction misplaces and clips the SVG's glyphs.
             dir: "ltr",
             dataMarkdownMath: "inline",
