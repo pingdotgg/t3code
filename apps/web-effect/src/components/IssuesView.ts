@@ -52,6 +52,7 @@ import {
   LucideIcon,
   PlainButton,
   SearchInput,
+  Separator,
   VirtualList,
 } from "../ui/index.ts";
 import { IssueDetailPanel, PaletteLinkedThreads } from "./issue/IssueDetailPanel.ts";
@@ -933,46 +934,54 @@ export const IssuesView = Html.component({
               .children(
                 IssueStateGlyph(h, issue.state),
                 h.span.class("min-w-0 flex-1").children(
-                  h.span.class("flex min-w-0 items-center gap-1.5").children(
-                    h.span
-                      .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
-                      .children(issue.displayKey),
-                    h.span
-                      .attr("dir", textDirection(issue.title))
-                      .class("min-w-0 truncate text-sm")
-                      .children(issue.title),
-                    h.span
-                      .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS} ${MUTED}`)
-                      .children(
-                        issue.assignees.length > 0
-                          ? h.span
-                              .class("flex items-center -space-x-1")
-                              .children(
-                                issue.assignees
-                                  .slice(0, 3)
-                                  .map((assignee) =>
-                                    ActorAvatar(h, assignee)
-                                      .key(assignee.login)
-                                      .class("ring-1 ring-background"),
+                  // apps/web's page rows: the title first, the key after it; a narrow list
+                  // gives the title its own line or two.
+                  h.span
+                    .class(
+                      "flex min-w-0 items-center gap-1.5 @max-md/issue-list:flex-wrap @max-md/issue-list:gap-y-1",
+                    )
+                    .children(
+                      h.span
+                        .attr("dir", textDirection(issue.title))
+                        .class(
+                          "min-w-0 truncate text-sm @max-md/issue-list:w-full @max-md/issue-list:line-clamp-2 @max-md/issue-list:whitespace-normal @max-md/issue-list:wrap-anywhere",
+                        )
+                        .children(issue.title),
+                      h.span
+                        .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
+                        .children(issue.displayKey),
+                      h.span
+                        .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS} ${MUTED}`)
+                        .children(
+                          issue.assignees.length > 0
+                            ? h.span
+                                .class("flex items-center -space-x-1")
+                                .children(
+                                  issue.assignees
+                                    .slice(0, 3)
+                                    .map((assignee) =>
+                                      ActorAvatar(h, assignee)
+                                        .key(assignee.login)
+                                        .class("ring-1 ring-background"),
+                                    ),
+                                )
+                            : null,
+                          issue.commentCount > 0
+                            ? h.span
+                                .class("inline-flex items-center gap-0.5 tabular-nums")
+                                .attr(
+                                  "aria-label",
+                                  m(
+                                    msg`${plural({ count: issue.commentCount }, { one: part`${{ formatted: issue.commentCount.toLocaleString() }} comment`, other: part`${{ formatted: issue.commentCount.toLocaleString() }} comments` })}`,
                                   ),
-                              )
-                          : null,
-                        issue.commentCount > 0
-                          ? h.span
-                              .class("inline-flex items-center gap-0.5 tabular-nums")
-                              .attr(
-                                "aria-label",
-                                m(
-                                  msg`${plural({ count: issue.commentCount }, { one: part`${{ formatted: issue.commentCount.toLocaleString() }} comment`, other: part`${{ formatted: issue.commentCount.toLocaleString() }} comments` })}`,
-                                ),
-                              )
-                              .children(
-                                LucideIcon(h, MessageSquare, { size: 12 }),
-                                String(issue.commentCount),
-                              )
-                          : null,
-                      ),
-                  ),
+                                )
+                                .children(
+                                  LucideIcon(h, MessageSquare, { size: 12 }),
+                                  String(issue.commentCount),
+                                )
+                            : null,
+                        ),
+                    ),
                   h.span
                     .class(
                       `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} ${MUTED}`,
@@ -1161,6 +1170,8 @@ export const IssuesView = Html.component({
             readonly key: string;
             readonly issue: SourceControlApi.ListedIssue;
             readonly showScope: boolean;
+            /** apps/web separates a group's rows with a rule. */
+            readonly separated: boolean;
           };
       const listItems = groups.flatMap((group, groupIndex) => {
         const tracker = group.tracker;
@@ -1185,8 +1196,14 @@ export const IssuesView = Html.component({
                 : m(msg("No issues under these filters.")),
           });
         const showScope = (scopesByGroup.get(group.key) ?? 0) > 1;
-        for (const issue of group.entries)
-          items.push({ kind: "row", key: issueRefKey(issue), issue, showScope });
+        for (const [index, issue] of group.entries.entries())
+          items.push({
+            kind: "row",
+            key: issueRefKey(issue),
+            issue,
+            showScope,
+            separated: index > 0,
+          });
         return items.map((item, index) => ({
           item,
           gap: index > 0 ? "pt-1" : groupIndex > 0 ? "pt-6" : "",
@@ -1285,7 +1302,12 @@ export const IssuesView = Html.component({
                                   ? groupHeader(item.tracker)
                                   : item.kind === "note"
                                     ? note(item.text)
-                                    : row(item.issue, item.showScope),
+                                    : item.separated
+                                      ? [
+                                          Separator(h).class("mb-1"),
+                                          row(item.issue, item.showScope),
+                                        ]
+                                      : row(item.issue, item.showScope),
                               );
                           }),
                         ),

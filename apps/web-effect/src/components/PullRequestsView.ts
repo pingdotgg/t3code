@@ -2130,49 +2130,57 @@ export const PullRequestsView = Html.component({
                       ),
                   ),
                 h.span.class("min-w-0 flex-1").children(
-                  h.span.class("flex min-w-0 items-center gap-1.5").children(
-                    h.span
-                      .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
-                      .on(
-                        "contextmenu",
-                        ({ x, y }) =>
-                          PullRequestsMessage.OpenedRowMenu({
-                            key,
-                            x,
-                            y,
-                            provider: entry.provider,
-                          }),
-                        { preventDefault: true },
-                      )
-                      .children(`#${entry.number}`),
-                    h.span
-                      .attr("dir", textDirection(entry.title))
-                      .class("min-w-0 truncate text-sm")
-                      .children(entry.title),
-                    entry.checksState || entry.reviewDecision
-                      ? h.span
-                          .class(`flex shrink-0 items-center gap-1 ${TEXT_2XS}`)
-                          .children(
-                            entry.checksState ? ChecksStateGlyph(h, entry.checksState, m) : null,
-                            entry.reviewDecision
-                              ? ReviewDecisionGlyph(h, entry.reviewDecision, m)
-                              : null,
-                          )
-                      : null,
-                    h.span
-                      .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS}`)
-                      .children(
-                        entry.stack
-                          ? h.span
-                              .class("inline-flex items-center gap-1 text-muted-foreground")
-                              .children(
-                                LucideIcon(h, Layers, { size: 12 }),
-                                `${entry.stack.position}/${entry.stack.size}`,
-                              )
-                          : null,
-                        DiffStat(h, m, entry, "shrink-0 font-mono"),
-                      ),
-                  ),
+                  // apps/web's page rows: the title first, the number after it; a narrow list
+                  // gives the title its own line or two.
+                  h.span
+                    .class(
+                      "flex min-w-0 items-center gap-1.5 @max-md/pr-list:flex-wrap @max-md/pr-list:gap-y-1",
+                    )
+                    .children(
+                      h.span
+                        .attr("dir", textDirection(entry.title))
+                        .class(
+                          "min-w-0 truncate text-sm @max-md/pr-list:w-full @max-md/pr-list:line-clamp-2 @max-md/pr-list:whitespace-normal @max-md/pr-list:wrap-anywhere",
+                        )
+                        .children(entry.title),
+                      h.span
+                        .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
+                        .on(
+                          "contextmenu",
+                          ({ x, y }) =>
+                            PullRequestsMessage.OpenedRowMenu({
+                              key,
+                              x,
+                              y,
+                              provider: entry.provider,
+                            }),
+                          { preventDefault: true },
+                        )
+                        .children(`#${entry.number}`),
+                      entry.checksState || entry.reviewDecision
+                        ? h.span
+                            .class(`flex shrink-0 items-center gap-1 ${TEXT_2XS}`)
+                            .children(
+                              entry.checksState ? ChecksStateGlyph(h, entry.checksState, m) : null,
+                              entry.reviewDecision
+                                ? ReviewDecisionGlyph(h, entry.reviewDecision, m)
+                                : null,
+                            )
+                        : null,
+                      h.span
+                        .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS}`)
+                        .children(
+                          entry.stack
+                            ? h.span
+                                .class("inline-flex items-center gap-1 text-muted-foreground")
+                                .children(
+                                  LucideIcon(h, Layers, { size: 12 }),
+                                  `${entry.stack.position}/${entry.stack.size}`,
+                                )
+                            : null,
+                          DiffStat(h, m, entry, "shrink-0 font-mono"),
+                        ),
+                    ),
                   h.span
                     .class(
                       `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} text-muted-foreground`,
@@ -2230,7 +2238,9 @@ export const PullRequestsView = Html.component({
           ...group.entries.map((entry, index) => ({
             kind: "row" as const,
             key: pullRequestRefKey(entry),
-            gap: index === 0 && header.length === 0 ? lead : "pt-0.5",
+            gap: index === 0 && header.length === 0 ? lead : "",
+            // apps/web separates a group's rows with a rule.
+            separated: index > 0,
             entry,
           })),
         ];
@@ -2371,7 +2381,11 @@ export const PullRequestsView = Html.component({
                         return VirtualList.Item(h, virtualList, { index, key: item.key })
                           .class(item.gap)
                           .children(
-                            item.kind === "header" ? groupHeader(item.group) : row(item.entry),
+                            item.kind === "header"
+                              ? groupHeader(item.group)
+                              : item.separated
+                                ? [Separator(h), row(item.entry)]
+                                : row(item.entry),
                           );
                       }),
                     ),

@@ -1,5 +1,6 @@
 import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -55,4 +56,37 @@ it.effect("j and k move the picked row through the list", () =>
       .expect(row(142))
       .toHaveAttribute("aria-current", "true");
   }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);
+
+it.effect(
+  "a row reads its title before its number, and a rule separates the rows, as apps/web (#53225)",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const answer = yield* api.listPullRequests({ state: "open" });
+      const first = answer.entries[0];
+      if (first === undefined) return;
+      const s = yield* HtmlScene.make(PullRequestsView, { theme: "dark" });
+      s.resolve(HtmlCommand.Focus, { found: true })
+        .loaded("restored", { page: null, partitions: null })
+        .loaded("list", [
+          {
+            query: "",
+            entries: answer.entries,
+            viewers: answer.viewers,
+            providers: answer.providers,
+            errors: [],
+            nextCursors: {},
+            truncated: false,
+          },
+        ])
+        .loaded("partitions", { authored: [], reviewing: [] })
+        .expectMount(ObserveInView({}))
+        .expect(row(first.number))
+        .toHaveText(
+          new RegExp(`^${first.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}#${first.number}`),
+        )
+        .expect(Locator.inside(list, Locator.attr("data-slot", "separator")))
+        .toExist();
+    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
