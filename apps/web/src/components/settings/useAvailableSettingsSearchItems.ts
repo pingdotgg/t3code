@@ -14,7 +14,10 @@ import { hasMcpFailuresAtom } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
-import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
+import {
+  isProviderSettingsEnvironmentAvailable,
+  supportsProviderUpdateDelay,
+} from "./ProviderSettingsPanel.logic";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
@@ -69,11 +72,7 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.agentFeedback === true,
     ) === true;
-  const hasProviderUpdateDelayEnvironment = environments.some(
-    (environment) =>
-      environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities.providerUpdateDelay === true,
-  );
+  const hasProviderUpdateDelayEnvironment = environments.some(supportsProviderUpdateDelay);
   const hasTextGeneratorsEnvironment =
     environments.some(
       (environment) =>

@@ -366,30 +366,30 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       : resolveSelectedProviderEnvironmentId(options, selectedEnvironmentId, primaryEnvironmentId);
   const selectedEnvironment =
     options.find((environment) => environment.environmentId === effectiveEnvironmentId) ?? null;
-  const searchingForDelay = searchTargetId === searchableSetting("provider-update-delay").id;
-  const searchableEnvironments = options.filter(
-    (environment) =>
+  const selectedEnvironmentCanRenderSettings =
+    selectedEnvironment !== null &&
+    isProviderSettingsEnvironmentAvailable({
+      connectionPhase: selectedEnvironment.connection.phase,
+      hasServerConfig: selectedEnvironment.serverConfig !== null,
+    });
+  const searchableEnvironmentId = options
+    .filter((environment) =>
       isProviderSettingsEnvironmentAvailable({
         connectionPhase: environment.connection.phase,
         hasServerConfig: environment.serverConfig !== null,
-      }) &&
-      (!searchingForDelay ||
-        environment.serverConfig?.environment.capabilities.providerUpdateDelay === true),
-  );
-  const searchableEnvironmentId = searchableEnvironments.toSorted((left, right) =>
-    compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId),
-  )[0]?.environmentId;
+      }),
+    )
+    .toSorted((left, right) =>
+      compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId),
+    )[0]?.environmentId;
   let searchRedirectEnvironmentId: EnvironmentId | undefined;
   {
     if (
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
         searchTargetId === searchableSetting("provider-auto-update").id ||
-        searchingForDelay ||
         searchTargetId === searchableSetting("usage-providers").id) &&
-      !searchableEnvironments.some(
-        (environment) => environment.environmentId === effectiveEnvironmentId,
-      ) &&
+      !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
     ) {
       searchRedirectEnvironmentId = searchableEnvironmentId;
