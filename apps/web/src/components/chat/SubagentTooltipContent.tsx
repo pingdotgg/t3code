@@ -41,6 +41,7 @@ export function SubagentTooltipContent(props: {
   providers?: ReadonlyArray<ServerProvider> | undefined;
   driver?: ProviderDriverKind | undefined;
   elapsed?: ReactNode;
+  hint?: string;
   parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
   childThread?:
     | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection">
@@ -214,6 +215,7 @@ export function SubagentTooltipContent(props: {
           <MiddleTruncate value={preview} className="flex" showTitle={false} />
         </div>
       ) : null}
+      {props.hint ? <span>{props.hint}</span> : null}
     </ThreadHoverCard>
   );
 }

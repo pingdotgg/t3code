@@ -69,6 +69,7 @@ import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
   useProjects,
   useQuietThreadProjection,
+  useQuietThreadShell,
   useQuietThreadShellSelector,
   useThreadRelationshipShells,
   useReopenedRemoteTasks,
@@ -289,11 +290,15 @@ function LineageSubagentTooltip({
   childRef,
   ...props
 }: Omit<ComponentProps<typeof SubagentTooltipContent>, "provider"> & {
-  readonly childRef: ScopedThreadRef;
+  readonly childRef: ScopedThreadRef | null;
 }) {
+  const quietChild = useQuietThreadShell(
+    props.childThread === undefined && childRef && props.origin === "app_owned" ? childRef : null,
+  );
+  const childThread = props.childThread ?? quietChild ?? undefined;
   // Idle children may be omitted from the shell. Read their family only while the card is open.
   const family = useEnvironmentQuery(
-    props.origin === "app_owned" && props.childThread === undefined
+    childRef && props.origin === "app_owned" && childThread === undefined
       ? orchestrationEnvironment.threadFamily({
           environmentId: childRef.environmentId,
           input: { threadId: childRef.threadId },
@@ -301,7 +306,7 @@ function LineageSubagentTooltip({
       : null,
   );
   const child =
-    props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
+    childThread ?? family.data?.threads.find((thread) => thread.id === childRef?.threadId);
   const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
   const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
   const provider = props.providers?.find((provider) => provider.instanceId === providerInstanceId);
@@ -321,6 +326,10 @@ function LineageSubagentTooltip({
 const selectShellTitle = (shell: { readonly title: string } | null) =>
   shell === null ? null : shell.title;
 
+const selectShellProviderInstanceId = (
+  shell: { readonly modelSelection: { readonly instanceId: string } } | null,
+) => (shell === null ? null : shell.modelSelection.instanceId);
+
 /**
  * A task delegated to a linked environment. It has no thread here, so it opens the thread there:
  * in place when this client is connected to that environment, else read-only through this one.
@@ -329,7 +338,7 @@ function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
-  readonly provider: ServerProvider | undefined;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly anyInstanceBadge: boolean;
 }) {
   const gt = useGT();
@@ -338,6 +347,13 @@ function RemoteSubagentRow(props: {
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
+  const childProviderInstanceId = useQuietThreadShellSelector(
+    connected ? childRef : null,
+    selectShellProviderInstanceId,
+  );
+  const provider = props.providers?.find(
+    (entry) => entry.instanceId === (childProviderInstanceId ?? props.agent.providerInstanceId),
+  );
   const titles = useEnvironmentQuery(
     connected && childTitle === null
       ? orchestrationEnvironment.threadTitles({
@@ -376,8 +392,8 @@ function RemoteSubagentRow(props: {
         >
           <ThreadRelationshipIcon
             // The task's own driver here is only a "remote" label.
-            driver={props.provider?.driver}
-            provider={props.provider}
+            driver={provider?.driver}
+            provider={provider}
             anyInstanceBadge={props.anyInstanceBadge}
             fallbackIcon={BotIcon}
             status={status}
@@ -408,16 +424,24 @@ function RemoteSubagentRow(props: {
             </span>
           </span>
         </TooltipTrigger>
-        <TooltipPopup side="left">
-          <LineageTooltipContent
+        <ThreadHoverCardPopup side="left">
+          <LineageSubagentTooltip
+            childRef={connected ? childRef : null}
             title={title}
+            origin={props.agent.origin}
+            model={props.agent.model}
+            modelSelection={props.agent.modelSelection}
+            providerInstanceId={props.agent.providerInstanceId}
+            providers={props.providers}
+            status={status}
+            elapsed={<AgentElapsed agent={timing} />}
             hint={
               opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
                 : gt`Open on ${{ label: remoteChild.label }}`
             }
           />
-        </TooltipPopup>
+        </ThreadHoverCardPopup>
       </Tooltip>
     </li>
   );
@@ -1284,9 +1308,7 @@ export function ThreadRelationshipsPanel(props: {
                       agent={row.remote}
                       parentRef={ref}
                       // Its provider instance belongs to the environment it runs in.
-                      provider={providersByEnvironment
-                        .get(row.remote.remoteChild.environmentId)
-                        ?.find((entry) => entry.instanceId === row.remote.providerInstanceId)}
+                      providers={providersByEnvironment.get(row.remote.remoteChild.environmentId)}
                       anyInstanceBadge={hasInstanceBadge(providerEntries)}
                     />
                   ) : (
