@@ -37,6 +37,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -70,6 +71,7 @@ vi.mock("../state/assets", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useScratchProject", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
@@ -157,6 +159,72 @@ describe("sidebar header new thread", () => {
       expect(openCommandPalette).not.toHaveBeenCalled();
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
+  });
+});
+
+describe("sidebar New session", () => {
+  async function clickNewSession(input: {
+    projects: Project[];
+    activeThread: EnvironmentThreadShell | null;
+    defaultProjectRef: ReturnType<typeof scopeProjectRef> | null;
+  }) {
+    const startThread = vi.fn().mockResolvedValue(null);
+    const startScratchThread = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useProjects).mockReturnValue(input.projects);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: input.activeThread,
+      defaultProjectRef: input.defaultProjectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    vi.mocked(useScratchProject).mockReturnValue({
+      scratchWorkspaceRootFor: () => "/scratch",
+      scratchEnvironmentId: () => EnvironmentId.make("local"),
+      openScratchProject: vi.fn(),
+      startScratchThread,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByTestId("sidebar-new-session"));
+    return { startThread, startScratchThread };
+  }
+
+  it("opens a draft in the viewed project", async () => {
+    const projects = [project("active"), project("idle")];
+    const viewed = makeThreadFixture({
+      environmentId: EnvironmentId.make("local"),
+      id: ThreadId.make("viewed"),
+      projectId: ProjectId.make("idle"),
+    });
+    const { startThread, startScratchThread } = await clickNewSession({
+      projects,
+      activeThread: viewed,
+      defaultProjectRef: scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("active")),
+    });
+    await vi.waitFor(() =>
+      expect(startThread).toHaveBeenCalledExactlyOnceWith(
+        scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("idle")),
+      ),
+    );
+    expect(startScratchThread).not.toHaveBeenCalled();
+  });
+
+  it("with no projects opens a draft without a project", async () => {
+    const { startThread, startScratchThread } = await clickNewSession({
+      projects: [],
+      activeThread: null,
+      defaultProjectRef: null,
+    });
+    await vi.waitFor(() =>
+      expect(startScratchThread).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("local")),
+    );
+    expect(startThread).not.toHaveBeenCalled();
   });
 });
 

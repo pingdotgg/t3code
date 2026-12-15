@@ -153,6 +153,7 @@ import {
   useMarkThreadVisited,
   useThreadActions,
 } from "../hooks/useThreadActions";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -273,6 +274,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { Button } from "./ui/button";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -1091,6 +1093,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
+  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   const navigate = useNavigate();
   const navigateSplitTarget = (target: ThreadRouteTarget) =>
     void navigateToTarget(navigate, target);
@@ -3664,6 +3667,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  // The viewed project, then the last used one; with no projects, a draft without one.
+  const startNewSession = async () => {
+    if (isMobile) setOpenMobile(false);
+    const scopedProjectRef = resolveScopedNewThreadProjectRef({
+      shiftKey: false,
+      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
+    });
+    if (scopedProjectRef) {
+      await handleNewThread(scopedProjectRef);
+      return;
+    }
+    const started = await startNewThreadFromContext({
+      activeDraftThread: newThreadContext.activeDraftThread,
+      activeThread: newThreadContext.activeThread ?? undefined,
+      defaultProjectRef: newThreadContext.defaultProjectRef,
+      handleNewThread,
+    });
+    if (started) return;
+    const environmentId = scratchEnvironmentId(null);
+    if (environmentId) await startScratchThread(environmentId);
+    else openCommandPalette({ open: "new-thread-in" });
+  };
+
   const createSplitNewThread = async () => {
     let created: { draftId: DraftId } | null = null;
     const record: typeof handleNewThread = async (projectRef, options) => {
@@ -3711,6 +3738,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            <Button
+              variant="outline"
+              size="sm"
+              className="mb-2 w-full justify-start"
+              data-testid="sidebar-new-session"
+              onClick={() => void startNewSession()}
+            >
+              <PlusIcon />
+              {gt`New session`}
+            </Button>
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
