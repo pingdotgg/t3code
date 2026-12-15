@@ -247,16 +247,12 @@ async function odfHtml(
           )
       : undefined;
   const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
-  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
-  // another number format or start value breaks it.
+  // Impress counts a shape's or table cell's numbered lists as one run, over plain paragraphs, until a bullet
+  // list or another number format or start value breaks it.
   const odpRun = "\nodp";
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
-  if (
-    odfSlide &&
-    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
-  )
-    endOdpRun();
+  if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
   for (const child of node.children)
     children += await odfHtml(
       child,
