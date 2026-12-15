@@ -1076,6 +1076,7 @@ export function useComposerSend(input: ComposerSendInput) {
       baseBranchForWorktree,
       compactBeforeSend,
       turnDispatchMode,
+      persistNextTurnSettings,
       shouldQueueBehindActiveRun,
     } = planComposerTurn({
       messageText: messageTextForSend,
@@ -1549,7 +1550,7 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
-    if (failure === null && isServerThread) {
+    if (failure === null && persistNextTurnSettings) {
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId: threadIdForSend,
         createdAt: messageCreatedAt,

@@ -18,6 +18,9 @@ If `copilot` is not on your `PATH`, set **Binary path** in the provider's settin
 Send a follow-up while Copilot works, with or without images. It stops the tool the main agent is
 running and answers right away, while background agents keep working.
 
+A steer uses the running turn's permissions. If you change **Permissions** while Copilot works, the
+change applies from the next turn. To apply it sooner, stop the turn first.
+
 ## Approvals
 
 Choose **Auto** in the thread's **Permissions** menu to use Copilot's Assisted review.
