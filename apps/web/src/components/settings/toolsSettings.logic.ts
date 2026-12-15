@@ -137,15 +137,19 @@ export function projectMcpServerRow(
     transport: override?.transport ?? config.transport,
   }));
   const first = resolved[0]!;
-  const firstKey = JSON.stringify(first);
-  if (resolved.some((entry) => JSON.stringify(entry) !== firstKey)) {
-    return { ...inherited, note: { kind: "mixed", tone: "warning" }, source: "mixed" };
-  }
+  const transportKey = JSON.stringify(first.transport);
+  const sameTransport = resolved.every((entry) => JSON.stringify(entry.transport) === transportKey);
+  const sameSwitch = resolved.every((entry) => entry.enabled === first.enabled);
+  const mixed: Pick<ProjectMcpServerRow, "note" | "source"> = {
+    note: { kind: "mixed", tone: "warning" },
+    source: "mixed",
+  };
 
-  const command = first.transport.type === "stdio";
-  if (JSON.stringify(first.transport) !== JSON.stringify(config.transport)) {
+  if (sameTransport && transportKey !== JSON.stringify(config.transport)) {
     // The environment's sign-in, reachability and icon belong to the address it replaces.
-    const unavailable = command ? "runs-locally" : first.enabled ? undefined : "turned-off";
+    const command = first.transport.type === "stdio";
+    const unavailable =
+      sameSwitch && !first.enabled ? "turned-off" : command ? "runs-locally" : undefined;
     const replacement: McpGatewayServer = {
       name: server.name,
       summary: mcpServerTransportSummary(first.transport),
@@ -158,21 +162,20 @@ export function projectMcpServerRow(
       source: "project",
       environmentTransport: false,
       command,
+      ...(sameSwitch ? {} : mixed),
     };
   }
+  if (!sameTransport || !sameSwitch) return { ...inherited, ...mixed };
 
-  // The server's own order of reasons: a command is local whether or not it is switched on.
+  // Off comes first: agents in the project don't get a switched-off command either.
   const { unavailable: environmentUnavailable, ...rest } = server;
-  const unavailable =
-    environmentUnavailable === "runs-locally"
+  const unavailable = !first.enabled
+    ? "turned-off"
+    : environmentUnavailable !== "turned-off"
       ? environmentUnavailable
-      : !first.enabled
-        ? "turned-off"
-        : environmentUnavailable !== "turned-off"
-          ? environmentUnavailable
-          : gatewayEnabled
-            ? undefined
-            : "labs-off";
+      : gatewayEnabled
+        ? undefined
+        : "labs-off";
   const effective: McpGatewayServer = unavailable === undefined ? rest : { ...rest, unavailable };
   const note = mcpServerNote(effective, config);
   return {

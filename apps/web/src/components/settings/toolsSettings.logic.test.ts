@@ -81,6 +81,46 @@ describe("projectMcpServerRow", () => {
     ]);
   });
 
+  it("shows a command the project switches off as turned off", () => {
+    const stdio = { type: "stdio", command: "npx", args: ["files-mcp"], env: [] } as const;
+    const files: McpGatewayServer = {
+      ...server,
+      summary: "npx files-mcp",
+      unavailable: "runs-locally",
+    };
+    const filesConfig: McpServerConfig = { enabled: true, transport: stdio };
+    expect(kindOf(files, filesConfig, [{ enabled: false }], true)).toEqual([
+      "turned-off",
+      "project",
+    ]);
+    expect(kindOf(files, filesConfig, [{ enabled: true }], true)).toEqual(["local", "project"]);
+    expect(kindOf(files, filesConfig, [undefined], true)).toEqual(["local", "environment"]);
+    expect(kindOf(server, config, [{ enabled: false, transport: stdio }], true)).toEqual([
+      "turned-off",
+      "project",
+    ]);
+  });
+
+  it("keeps a shared replacement address when only the switch is mixed", () => {
+    const replaced = { ...transport, url: "https://staging.example/mcp" };
+    const row = projectMcpServerRow(
+      { ...server, signIn: "signed-in", icon: "data:image/png;base64,AA==" },
+      config,
+      [
+        { enabled: true, transport: replaced },
+        { enabled: false, transport: replaced },
+      ],
+      true,
+    );
+    expect(row).toEqual({
+      server: { name: "tracker", summary: replaced.url, signIn: "no-sign-in" },
+      note: { kind: "mixed", tone: "warning" },
+      source: "mixed",
+      environmentTransport: false,
+      command: false,
+    });
+  });
+
   it("drops the environment's sign-in for a replaced address", () => {
     const url = "https://staging.example/mcp";
     const row = projectMcpServerRow(
