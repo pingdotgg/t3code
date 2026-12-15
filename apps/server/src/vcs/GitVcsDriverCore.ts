@@ -4989,7 +4989,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         const markerLinesByFile = new Map<string, Set<number>>();
         for (const report of check.stdout.split("\n")) {
-          const match = /^(.*):(\d+): leftover conflict marker$/.exec(report);
+          const match = /^(.*):(\d+): leftover conflict marker$/s.exec(report);
           if (match === null) continue;
           const lines = markerLinesByFile.get(match[1]!) ?? new Set<number>();
           lines.add(Number(match[2]) - 1);
