@@ -10,7 +10,7 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** The English title the server gives a new scratch project; shown translated. */
@@ -478,7 +478,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     readonly preferredEnvironmentId?: EnvironmentId | null;
     readonly groupScratchProjects?: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ProjectGroup<TProject>> {
   const resolvedPhysicalProjects = resolvePhysicalProjects(
     input.projects,

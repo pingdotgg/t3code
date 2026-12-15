@@ -99,13 +99,17 @@ const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
 /**
- * apps/mobile's resolveFileChipTarget: `~/` expands against the workspace's home. A path inside
+ * apps/mobile's resolveFileChipTarget: `~/` expands against the environment's home. A path inside
  * the workspace opens workspace-relative, so the file viewer names its project.
  */
-function threadFilePaths(path: string, workspaceRoot: string | null) {
+function threadFilePaths(
+  path: string,
+  workspaceRoot: string | null,
+  homeDirectory: string | undefined,
+) {
   const resolved =
     HOME_PATH.test(path) && workspaceRoot !== null
-      ? resolvePathLinkTarget(path, workspaceRoot)
+      ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
       : path;
   if (HOME_PATH.test(resolved)) return null;
   const inside = workspaceRelativeFilePath(resolved, workspaceRoot);
@@ -132,6 +136,10 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
+}
+
+function environmentHomeDirectory(environmentId: EnvironmentId): string | undefined {
+  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.homeDirectory;
 }
 
 function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId): ScopedThreadRef {
@@ -324,7 +332,11 @@ function openMessageLink(
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
       const path =
         directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
-      const paths = threadFilePaths(path, threadWorkspaceRoot(threadRef));
+      const paths = threadFilePaths(
+        path,
+        threadWorkspaceRoot(threadRef),
+        environmentHomeDirectory(threadRef.environmentId),
+      );
       if (paths !== null) {
         navigation.push("ThreadFile", {
           ...threadRef,
@@ -392,11 +404,13 @@ function fileLinkPaths(
   target: MessageLinkTarget,
   directory: string | null,
   workspaceRoot: string | null,
+  homeDirectory: string | undefined,
 ) {
   if (target.kind !== "file") return null;
   return threadFilePaths(
     directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory),
     workspaceRoot,
+    homeDirectory,
   );
 }
 
@@ -428,10 +442,14 @@ function threadLinkMenusJson(
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
+  const homeDirectory = environmentHomeDirectory(threadRef.environmentId);
   const menus = [];
   for (const [url, kindUrl] of urls) {
     const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
-    const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
+    const ids = messageLinkMenuItems(
+      target,
+      fileLinkPaths(target, directory, workspaceRoot, homeDirectory),
+    );
     if (ids.length === 0) continue;
     menus.push({
       url,
@@ -477,13 +495,23 @@ function runLinkMenuAction(
       return;
     case "copy-full-path":
     case "copy-relative-path": {
-      const paths = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef));
+      const paths = fileLinkPaths(
+        target,
+        directory,
+        threadWorkspaceRoot(threadRef),
+        environmentHomeDirectory(threadRef.environmentId),
+      );
       const path = id === "copy-full-path" ? paths?.fullPath : paths?.relativePath;
       if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
       return;
     }
     case "save": {
-      const fullPath = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef))?.fullPath;
+      const fullPath = fileLinkPaths(
+        target,
+        directory,
+        threadWorkspaceRoot(threadRef),
+        environmentHomeDirectory(threadRef.environmentId),
+      )?.fullPath;
       if (fullPath == null) return;
       void refreshAssetUrl(threadRef.environmentId, {
         _tag: "media-file",
@@ -789,7 +817,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       } else if (mention.kind === "model") {
         void showAlert(mention.title, mention.details);
       } else if (mention.instructionsPath !== undefined) {
-        const paths = threadFilePaths(mention.instructionsPath, threadWorkspaceRoot(threadRef));
+        const paths = threadFilePaths(
+          mention.instructionsPath,
+          threadWorkspaceRoot(threadRef),
+          environmentHomeDirectory(threadRef.environmentId),
+        );
         if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
       }
     },
