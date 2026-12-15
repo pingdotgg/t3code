@@ -258,8 +258,16 @@ function narrowSkillFilter(
   return { includeGroups, excludeNames };
 }
 
-// agy does not expand ~, so a ~/ path stays relative to the config file.
-function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: string): string {
+// agy 1.5.30+ expands a leading ~, ~/ (and ~\ on Windows) to the home folder.
+function resolveSkillsConfigPath(
+  path: Path.Path,
+  rawPath: string,
+  baseDir: string,
+  userHome: string,
+): string {
+  if (rawPath === "~" || rawPath.startsWith("~/") || rawPath.startsWith(`~${path.sep}`)) {
+    return path.resolve(userHome, rawPath.slice(2));
+  }
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
@@ -422,7 +430,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     const nextVisited = new Set(visitedConfigs);
     nextVisited.add(resolvedConfigPath);
     for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
+      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, input.userHome);
       yield* scanSkillsConfig(
         inheritedPath,
         path.dirname(inheritedPath),
@@ -433,7 +441,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       );
     }
     for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
+      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, input.userHome);
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
   });
