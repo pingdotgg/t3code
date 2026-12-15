@@ -3,7 +3,14 @@ import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { ThreadRouteTarget } from "../threadRoutes";
-import { EMPTY_LAYOUT, findPane, findPaneByTarget, MAX_PANES, paneCount } from "./splitLayout";
+import {
+  EMPTY_LAYOUT,
+  findPane,
+  findPaneByTarget,
+  MAX_PANES,
+  paneCount,
+  type SplitLayout,
+} from "./splitLayout";
 import { useSplitViewStore } from "./splitViewStore";
 
 const env = "env-1" as EnvironmentId;
@@ -94,6 +101,15 @@ describe("splitViewStore", () => {
     const before = layout();
     store().syncActiveTarget(thread("z"));
     expect(layout()).toBe(before);
+  });
+
+  it("does not persist an empty pane waiting for its draft", async () => {
+    openTwo();
+    store().openAt("append", null);
+    const { storage, name } = useSplitViewStore.persist.getOptions();
+    const saved = (await storage!.getItem(name!)) as { state: { layout: SplitLayout } } | null;
+    expect(paneCount(saved!.state.layout)).toBe(2);
+    expect(findPaneByTarget(saved!.state.layout, thread("b"))).not.toBeNull();
   });
 
   it("persists layout under t3code:split-view:v1", async () => {

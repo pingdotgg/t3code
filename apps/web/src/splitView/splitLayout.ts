@@ -84,39 +84,35 @@ export function insertPane(
   );
   const column = layout.columns[columnIndex]!;
   if (at.side === "left" || at.side === "right") {
-    const half = column.size / 2;
     const added: SplitColumn = {
       id: `${newId}:column`,
-      size: half,
+      size: 1,
       panes: [{ id: newId, target, size: 1 }],
     };
-    const resized = { ...column, size: half };
-    const replacement = at.side === "left" ? [added, resized] : [resized, added];
+    const replacement = at.side === "left" ? [added, column] : [column, added];
     return {
-      columns: [
+      columns: equalize([
         ...layout.columns.slice(0, columnIndex),
         ...replacement,
         ...layout.columns.slice(columnIndex + 1),
-      ],
+      ]),
       activePaneId: newId,
     };
   }
   const paneIndex = column.panes.findIndex((pane) => pane.id === at.paneId);
   const pane = column.panes[paneIndex]!;
-  const half = pane.size / 2;
-  const added: SplitPane = { id: newId, target, size: half };
-  const resized = { ...pane, size: half };
-  const replacement = at.side === "top" ? [added, resized] : [resized, added];
+  const added: SplitPane = { id: newId, target, size: 1 };
+  const replacement = at.side === "top" ? [added, pane] : [pane, added];
   return replaceColumn(
     layout,
     columnIndex,
     {
       ...column,
-      panes: [
+      panes: equalize([
         ...column.panes.slice(0, paneIndex),
         ...replacement,
         ...column.panes.slice(paneIndex + 1),
-      ],
+      ]),
     },
     newId,
   );
@@ -245,8 +241,13 @@ function moveBetween(
   const second = items[index + 1];
   if (!first || !second) return null;
   const total = first.size + second.size;
+  if (total < 2 * min) return null;
   const next = Math.min(Math.max(first.size + delta, min), total - min);
   return items.map((item, i) => (i === index ? next : i === index + 1 ? total - next : item.size));
+}
+
+function equalize<T extends { readonly size: number }>(items: readonly T[]): T[] {
+  return items.map((item) => ({ ...item, size: 1 / items.length }));
 }
 
 function normalize<T extends { readonly size: number }>(items: readonly T[]): T[] {

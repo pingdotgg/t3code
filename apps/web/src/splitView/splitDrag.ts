@@ -5,7 +5,14 @@ import { useStableCallback } from "../hooks/useStableCallback";
 
 import type { DraftId } from "../composerDraftStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
-import { canInsert, type DropSide, findPane, findPaneByTarget, isSplit } from "./splitLayout";
+import {
+  canInsert,
+  type DropSide,
+  findPane,
+  findPaneByTarget,
+  isSplit,
+  targetKey,
+} from "./splitLayout";
 import { useSplitViewStore } from "./splitViewStore";
 
 const EDGE_FRACTION = 0.25;
@@ -84,7 +91,7 @@ export function setSplitRootTarget(target: ThreadRouteTarget | null) {
   rootTarget = target;
 }
 
-function resolveZone(point: { x: number; y: number }) {
+function resolveZone(point: { x: number; y: number }, item: SplitDragItem) {
   const element = document.elementFromPoint(point.x, point.y);
   if (!element || element.closest(COMPOSER_DROP_SELECTOR)) return null;
   const paneElement = element.closest<HTMLElement>(PANE_SELECTOR);
@@ -95,14 +102,20 @@ function resolveZone(point: { x: number; y: number }) {
   const { layout } = useSplitViewStore.getState();
   if (paneId === "root") {
     if (!rootTarget || isSplit(layout)) return null;
+    if (
+      item.kind === "thread" &&
+      targetKey(rootTarget) === targetKey({ kind: "server", threadRef: item.threadRef })
+    ) {
+      return null;
+    }
     return { paneId, rect, side, at: { single: rootTarget, side } } as const;
   }
   if (!canInsert(layout, paneId, side)) return null;
   return { paneId, rect, side, at: { paneId, side } } as const;
 }
 
-export function moveSplitDrag(point: { x: number; y: number }, _item: SplitDragItem): boolean {
-  const zone = resolveZone(point);
+export function moveSplitDrag(point: { x: number; y: number }, item: SplitDragItem): boolean {
+  const zone = resolveZone(point, item);
   previewStore.set(
     zone && {
       paneId: zone.paneId,
@@ -128,7 +141,7 @@ export function dropSplitDrag(
   item: SplitDragItem,
   { onNew, navigate }: SplitDropDeps,
 ): boolean {
-  const zone = resolveZone(point);
+  const zone = resolveZone(point, item);
   if (!zone) return false;
   const store = useSplitViewStore.getState();
 

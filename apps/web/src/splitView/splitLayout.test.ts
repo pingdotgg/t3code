@@ -151,6 +151,20 @@ describe("splitLayout", () => {
     expect(sizes(layout.columns)[0]).toBeCloseTo(0.9);
   });
 
+  it("repeated inserts share space equally", () => {
+    let layout = two();
+    for (const id of ["p3", "p4", "p5"]) layout = appendColumn(layout, thread(id), id)!;
+    for (const size of sizes(layout.columns)) expect(size).toBeCloseTo(0.2);
+    const stacked = insertPane(layout, { paneId: "p5", side: "bottom" }, thread("p6"), "p6")!;
+    const rows = insertPane(stacked, { paneId: "p6", side: "bottom" }, thread("p7"), "p7")!;
+    for (const size of sizes(rows.columns.at(-1)!.panes)) expect(size).toBeCloseTo(1 / 3);
+  });
+
+  it("resizeColumns leaves a pair narrower than two minimums alone", () => {
+    const narrow = resizeColumns(grid(5, 1), 0, 0.05, 0.25);
+    for (const size of sizes(narrow.columns)) expect(size).toBeCloseTo(0.2);
+  });
+
   it("EMPTY_LAYOUT has no panes", () => {
     expect(paneCount(EMPTY_LAYOUT)).toBe(0);
   });

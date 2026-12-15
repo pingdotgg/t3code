@@ -38,6 +38,14 @@ interface SplitViewState {
   resizeRows: (columnId: string, upperIndex: number, delta: number, min: number) => void;
 }
 
+function withoutEmptyPanes(layout: SplitLayout): SplitLayout {
+  const next = layout.columns
+    .flatMap((column) => column.panes)
+    .filter((pane) => pane.target === null)
+    .reduce((current, pane) => removePane(current, pane.id), layout);
+  return paneCount(next) < 2 ? EMPTY_LAYOUT : next;
+}
+
 export const useSplitViewStore = create<SplitViewState>()(
   persist(
     (set, get) => {
@@ -105,7 +113,8 @@ export const useSplitViewStore = create<SplitViewState>()(
         }
       }),
       version: 1,
-      partialize: ({ layout }) => ({ layout }),
+      // An empty pane only lives until its new draft exists, so a reload must not keep it.
+      partialize: ({ layout }) => ({ layout: withoutEmptyPanes(layout) }),
     },
   ),
 );

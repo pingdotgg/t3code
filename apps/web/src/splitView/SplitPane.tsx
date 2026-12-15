@@ -7,6 +7,7 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useThreadPopout } from "../threadPopoutStore";
 import { navigateToTarget } from "./navigateToTarget";
+import { SplitPaneFallbackClose } from "./SplitPaneCloseButton";
 import { SplitPaneContext } from "./splitPaneContext";
 import { findPane, removePane, type SplitPane as SplitPaneModel } from "./splitLayout";
 import { useSplitViewStore } from "./splitViewStore";
@@ -20,7 +21,7 @@ function useClosePane(paneId: string) {
     const next = remaining.activePaneId ? findPane(remaining, remaining.activePaneId) : null;
     close(paneId);
     if (layout.activePaneId === paneId && next?.pane.target) {
-      void navigateToTarget(navigate, next.pane.target);
+      void navigateToTarget(navigate, next.pane.target, { replace: true });
     }
   });
 }
@@ -63,8 +64,8 @@ export function SplitPane({
       onPointerDownCapture={activate}
       onFocusCapture={activate}
     >
-      {target ? (
-        <SplitPaneContext value={{ paneId: pane.id, active, onClose }}>
+      <SplitPaneContext value={{ paneId: pane.id, active, onClose }}>
+        {target ? (
           <ComposerHandleContext value={active ? sharedComposerHandle : null}>
             <ThreadRouteView
               target={target}
@@ -77,10 +78,13 @@ export function SplitPane({
               }}
             />
           </ComposerHandleContext>
-        </SplitPaneContext>
-      ) : (
-        <div className="h-full w-full bg-background" />
-      )}
+        ) : (
+          <>
+            <div className="h-full w-full bg-background" />
+            <SplitPaneFallbackClose />
+          </>
+        )}
+      </SplitPaneContext>
     </div>
   );
 }

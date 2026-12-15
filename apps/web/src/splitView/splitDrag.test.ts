@@ -64,6 +64,14 @@ describe("split drag controller", () => {
     ).toBe(false);
   });
 
+  it("no zone for the shown thread over its own single view", () => {
+    pointerOver("root");
+    const item = { kind: "thread", threadRef: scopeThreadRef(env, ThreadId.make("root")) } as const;
+    expect(moveSplitDrag(point, item)).toBe(false);
+    expect(dropSplitDrag(point, item, { onNew: vi.fn(), navigate: vi.fn() })).toBe(false);
+    expect(layout()).toEqual(EMPTY_LAYOUT);
+  });
+
   it("no zone when full", () => {
     const pane = (id: string) => ({ id, target: thread(id), size: 0.5 });
     const full: SplitLayout = {

@@ -21,6 +21,7 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { SplitPaneFallbackClose } from "../splitView/SplitPaneCloseButton";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
 import {
@@ -222,7 +223,7 @@ export function ThreadRouteView({
     target,
   ]);
 
-  let view: React.ReactNode = null;
+  let view: React.ReactElement | null = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
     if (
@@ -300,6 +301,7 @@ export function ThreadRouteView({
   return pane ? (
     <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
       {content}
+      {view?.type === ChatView ? null : <SplitPaneFallbackClose />}
     </div>
   ) : (
     <SidebarInset

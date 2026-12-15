@@ -137,6 +137,29 @@ it("only the active pane renders the close button", async () => {
   expect(closeButtonIn("pane-1")).toBeNull();
 });
 
+it("a pane without a chat header can still be closed", async () => {
+  const { app } = await openSplit({
+    threads: twoThreads(),
+    layout: {
+      columns: [
+        {
+          id: "column-0",
+          size: 0.5,
+          panes: [{ id: "pane-0", target: server("thread-a"), size: 1 }],
+        },
+        { id: "column-1", size: 0.5, panes: [{ id: "pane-1", target: null, size: 1 }] },
+      ],
+      activePaneId: "pane-0",
+    },
+    route: pathOf("thread-a"),
+  });
+  await using _app = app;
+
+  await vi.waitFor(() => expect(closeButtonIn("pane-1")).not.toBeNull());
+  await userEvent.click(closeButtonIn("pane-1")!);
+  await vi.waitFor(() => expect(paneCount(useSplitViewStore.getState().layout)).toBe(0));
+});
+
 it("clicking an inactive pane activates it and navigates to its thread", async () => {
   const { app, router } = await openSplit({
     threads: twoThreads(),
@@ -208,6 +231,8 @@ it("last pane returns to single view", async () => {
     expect(paneElement("root")).not.toBeNull();
     expect(router.history.location.pathname).toBe(pathOf("thread-b"));
   });
+  // Replace, so Back cannot bring a closed pane's thread back into the remaining pane.
+  expect(router.history.length).toBe(1);
   expect(document.querySelectorAll("[data-split-pane]")).toHaveLength(1);
   expect(useSplitViewStore.getState().layout).toEqual(EMPTY_LAYOUT);
   await vi.waitFor(() => expect(editorIn("root")).not.toBeNull());
