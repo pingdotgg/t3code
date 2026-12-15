@@ -575,6 +575,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
     publishRepositoryAction.isAllowed &&
     hasReadyPublishProvider &&
     selectedPublishProviderReadiness.ready &&
+    !checkoutPublishHost.isPending &&
     !publishRepositoryAction.isPending &&
     publishRepositoryOwner.length > 0 &&
     publishRepositoryName.length > 0;
@@ -592,6 +593,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         provider: publishProvider,
         repository: publishRepository.trim(),
         visibility: publishVisibility,
+        ...(definitionPublishHost === null && publishHost ? { expectedHost: publishHost } : {}),
         remoteName: publishRemoteName.trim() || "origin",
         protocol: publishProtocol,
       });

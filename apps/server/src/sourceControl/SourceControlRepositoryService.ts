@@ -604,6 +604,7 @@ export const make = Effect.gen(function* () {
         cwd: input.cwd,
         repository: input.repository.trim(),
         visibility: input.visibility,
+        ...(input.expectedHost ? { expectedHost: input.expectedHost } : {}),
       });
       const remoteUrl = selectRemoteUrl(urls, input.protocol);
       const remoteName = yield* git.ensureRemote({
