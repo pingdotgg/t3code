@@ -35,7 +35,7 @@ import {
   mixStops,
   timingCopyFor,
 } from "./horizonCard";
-import type { BeatProps, FinaleFinish, Vp, WrappedVersion } from "./HorizonWrapped";
+import type { BeatProps, FinaleFinish, Vp } from "./wrappedShared";
 import {
   FinaleStage,
   HOURS_24,
@@ -58,7 +58,7 @@ import {
   prefersReducedMotion,
   resolveConduit,
   smoothPath,
-} from "./HorizonWrapped";
+} from "./wrappedShared";
 
 interface Slide {
   readonly id: string;
@@ -1794,7 +1794,6 @@ function Chrome({
   onGo,
   onToggle,
   onRingEnd,
-  onSwitchVersion,
   onClose,
 }: {
   readonly year: number;
@@ -1806,7 +1805,6 @@ function Chrome({
   readonly onGo?: ((next: number) => void) | undefined;
   readonly onToggle?: (() => void) | undefined;
   readonly onRingEnd?: (() => void) | undefined;
-  readonly onSwitchVersion?: ((v: WrappedVersion) => void) | undefined;
   readonly onClose?: (() => void) | undefined;
 }) {
   const slide = SLIDES[index]!;
@@ -1815,13 +1813,7 @@ function Chrome({
 
   return (
     <div className="hg-chrome" aria-hidden={live ? undefined : "true"}>
-      <WrappedHead
-        year={year}
-        version="gabriel"
-        live={live}
-        onSwitchVersion={onSwitchVersion}
-        onClose={onClose}
-      />
+      <WrappedHead year={year} live={live} onClose={onClose} />
 
       <div className="hz-transport" data-testid={live ? "hz-transport" : undefined}>
         <button
@@ -1938,7 +1930,6 @@ export function HorizonGabrielWrapped({
   hideMoney,
   setHideMoney,
   onBeatChange,
-  onSwitchVersion,
   onClose,
   onOpenUsage,
 }: {
@@ -1947,7 +1938,6 @@ export function HorizonGabrielWrapped({
   readonly hideMoney: boolean;
   readonly setHideMoney: (next: boolean) => void;
   readonly onBeatChange?: ((beat: number) => void) | undefined;
-  readonly onSwitchVersion: (v: WrappedVersion) => void;
   readonly onClose: () => void;
   readonly onOpenUsage: () => void;
 }) {
@@ -2116,7 +2106,6 @@ export function HorizonGabrielWrapped({
           onGo={goTo}
           onToggle={toggle}
           onRingEnd={() => goTo(cur.i + 1)}
-          onSwitchVersion={onSwitchVersion}
           onClose={onClose}
         />
 

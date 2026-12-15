@@ -11,13 +11,6 @@ import { resolveWrappedTimeZone, useWrapped, WRAPPED_YEAR } from "../../state/wr
 import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
 import { HorizonGabrielWrapped } from "./HorizonGabrielWrapped";
-import { HorizonWrapped, type WrappedVersion } from "./HorizonWrapped";
-
-function resolveInitialVersion(): WrappedVersion {
-  if (typeof window === "undefined") return "horizon";
-  const v = new URLSearchParams(window.location.search).get("v");
-  return v === "gabriel" || v === "graphic" || v === "v2" ? "gabriel" : "horizon";
-}
 
 function T3HeaderMark() {
   return (
@@ -219,7 +212,6 @@ export function WrappedPage() {
   const navigate = useNavigate();
   const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
   const [ignoredOffline, setIgnoredOffline] = useState(false);
-  const [version, setVersion] = useState<WrappedVersion>(resolveInitialVersion);
   const [beatIndex, setBeatIndex] = useState(0);
   const [hideMoney, setHideMoney] = useState(false);
 
@@ -255,29 +247,13 @@ export function WrappedPage() {
     return <NoPromptsScreen onNewThread={handleClose} onClose={handleClose} />;
   }
 
-  if (version === "gabriel") {
-    return (
-      <HorizonGabrielWrapped
-        model={model}
-        initialBeatIndex={beatIndex}
-        hideMoney={hideMoney}
-        setHideMoney={setHideMoney}
-        onBeatChange={setBeatIndex}
-        onSwitchVersion={setVersion}
-        onClose={handleClose}
-        onOpenUsage={handleOpenUsage}
-      />
-    );
-  }
-
   return (
-    <HorizonWrapped
+    <HorizonGabrielWrapped
       model={model}
       initialBeatIndex={beatIndex}
       hideMoney={hideMoney}
       setHideMoney={setHideMoney}
       onBeatChange={setBeatIndex}
-      onSwitchVersion={setVersion}
       onClose={handleClose}
       onOpenUsage={handleOpenUsage}
     />
