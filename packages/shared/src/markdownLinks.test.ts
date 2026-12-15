@@ -297,6 +297,27 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
   });
+
+  it.each([
+    "src/routes/[id=integer]/+page.svelte",
+    "src/routes/[id=integer]/+page.ts:3:5",
+    "src/routes/[[lang=locale]]/+page.server.ts:3:5",
+    "src/routes/[...rest=path]/+page.ts",
+  ])("links the SvelteKit param matcher route %s in inline code and markdown", (route) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(route)).toBe(true);
+    expect(parseMarkdownFileLink(route)).not.toBeNull();
+  });
+
+  it("keeps bare assignments out of inline code and markdown file links", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("a=b/c.ts")).toBe(false);
+    expect(parseMarkdownFileLink("a=b/c.ts")).toBeNull();
+  });
+
+  it("rejects repeated optional matchers without backtracking", () => {
+    const text = `${"[[a=b]]".repeat(30)}/x=`;
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+    expect(parseMarkdownFileLink(text)).toBeNull();
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
@@ -309,6 +330,19 @@ describe("absoluteFilePathMatches", () => {
     [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
   ])("finds %s as %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([
+    ["see C:\\Users\\me\\clip.mp4 now", "C:\\Users\\me\\clip.mp4"],
+    ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
+  ])("finds the Windows drive path in %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it("skips drive paths on a host that cannot open them", () => {
+    expect(
+      absoluteFilePathMatches("see C:\\a\\b.md and /tmp/c.md", false).map((match) => match.path),
+    ).toEqual(["/tmp/c.md"]);
   });
 
   it("ends a path at an ellipsis", () => {
