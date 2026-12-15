@@ -23339,5 +23339,7 @@
         "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "b8eaaff9cd16d24e": "Home Screen widgets aren't supported on this platform. Add it from T3 Code on your phone."
 }

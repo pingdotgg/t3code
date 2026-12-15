@@ -25344,5 +25344,7 @@
         "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Widżet ekranu głównego",
+  "b8eaaff9cd16d24e": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Dodaj go w T3 Code na telefonie."
 }

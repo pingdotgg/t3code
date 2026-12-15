@@ -23652,5 +23652,7 @@
         "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Widget da Tela de Início",
+  "b8eaaff9cd16d24e": "Widgets da Tela de Início não são compatíveis com esta plataforma. Adicione-o pelo T3 Code no seu celular."
 }

@@ -23643,5 +23643,7 @@
         "other": ["Intentó eliminar widgets de la pantalla de inicio ", ["count"], " veces"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
+  "b8eaaff9cd16d24e": "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. Añádelo desde T3 Code en tu teléfono."
 }

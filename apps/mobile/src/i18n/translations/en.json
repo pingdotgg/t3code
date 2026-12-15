@@ -14149,5 +14149,12 @@
   "af14d98ea14638ce": ["Started ", ["title"], "."],
   "96443cf98fb8d972": "T3 Code couldn't do that.",
   "d1ff4e050cceab22": "That took too long, so T3 Code didn't do it. Try again.",
-  "62fbb03140bb2a52": "T3 Code couldn't read the project's branches. Try again."
+  "62fbb03140bb2a52": "T3 Code couldn't read the project's branches. Try again.",
+  "f4b11cba3f95acdb": "Home Screen widget",
+  "3de27c47288a73e8": "Loading widget…",
+  "79660b93d914e497": "This widget was deleted.",
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
+  "6759f4c70136add9": "Add to Home Screen",
+  "24efeff49e81ac53": ["Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “", ["title"], "”."]
 }

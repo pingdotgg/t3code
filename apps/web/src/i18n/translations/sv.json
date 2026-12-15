@@ -23480,5 +23480,7 @@
         "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Hemskärmswidget",
+  "b8eaaff9cd16d24e": "Hemskärmswidgetar stöds inte på den här plattformen. Lägg till den från T3 Code på telefonen."
 }

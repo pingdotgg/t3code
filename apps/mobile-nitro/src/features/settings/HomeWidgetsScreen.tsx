@@ -19,6 +19,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { addHomeWidgetToHomeScreen } from "../../widgets/addHomeWidget.ts";
 import { isUnsupportedServer } from "../../widgets/homeWidgetsRuntime.ts";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
@@ -134,13 +135,15 @@ function EnvironmentWidgets(props: { readonly target: SettingsTarget }) {
           <EllipsisMenu
             accessibilityTitle={m(msg`Actions for ${{ title: widget.title }}`)}
             items={[
+              { id: "add", title: m(msg("Add to Home Screen")) },
               ...(widget.threadId === undefined
                 ? []
                 : [{ id: "thread", title: m(msg("Open thread")) }]),
               { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
             ]}
             onSelect={(id) => {
-              if (id === "thread") openThread(widget);
+              if (id === "add") addHomeWidgetToHomeScreen(m, environmentId, widget);
+              else if (id === "thread") openThread(widget);
               else if (id === "delete") void remove(widget);
             }}
           />

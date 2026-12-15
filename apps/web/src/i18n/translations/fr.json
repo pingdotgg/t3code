@@ -23751,5 +23751,7 @@
         "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "b8eaaff9cd16d24e": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. Ajoutez-le depuis T3 Code sur votre téléphone."
 }
