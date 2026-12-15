@@ -1112,6 +1112,76 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("never guesses between hosts, across PR numbers, or from hidden links", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: makeProject(null),
+        thread: makeThread([
+          makeLink(43),
+          makeLink(43, {
+            host: "gitlab.com",
+            url: "https://gitlab.com/t3tools/t3code/-/merge_requests/43",
+          }),
+          makeLink(44, { source: "stack-dismissed" }),
+          makeLink(46, { url: "https://github.com/other/repo/pull/46" }),
+          makeLink(47, { url: "https://github.com/t3tools/t3code/pull/48" }),
+          makeLink(49, { url: "https://gitlab.com/t3tools/t3code/-/merge_requests/49" }),
+          makeLink(50, { host: "review.example", url: "https://review.example/review/unrelated" }),
+        ]),
+        pullRequests: { update: () => Effect.die("must not edit") },
+      });
+      for (const [number, message] of [
+        [43, "several hosts"],
+        [44, "Link the PR"],
+        [45, "Link the PR"],
+        [46, "does not match"],
+        [47, "does not match"],
+        [49, "does not match"],
+        [50, "does not match"],
+      ] as const) {
+        const error = yield* Effect.flip(
+          harness.call("pull_request_update", {
+            number,
+            repository: "t3tools/t3code",
+            title: "New title",
+          }),
+        );
+        expect(error.message).toContain(message);
+      }
+    }),
+  );
+
+  it.effect("reruns a named check using the linked PR when the workspace has no remote", () =>
+    Effect.gen(function* () {
+      const check = "Actual T3 Code Android interactions";
+      const harness = yield* makeHarness({
+        project: makeProject(null),
+        thread: makeThread([
+          makeLink(266, { repository: "other/api", url: "https://github.com/other/api/pull/266" }),
+          makeLink(266),
+        ]),
+        pullRequests: {
+          rerunChecks: (ref) =>
+            Effect.sync(() => {
+              expect(ref).toMatchObject({
+                host: "github.com",
+                repository: "t3tools/t3code",
+                number: 266,
+                check,
+              });
+              return [{ name: check, rerun: true, detail: null }];
+            }),
+        },
+      });
+      const result = yield* harness.call("ci_rerun", {
+        repository: "T3Tools/T3Code",
+        number: 266,
+        check,
+      });
+      expect(result.checks).toMatchObject([{ name: check, rerun: true }]);
+    }),
+  );
+
   it.effect("re-running checks reopens a watch that saw its checks finish", () =>
     Effect.gen(function* () {
       const watch = {

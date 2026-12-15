@@ -771,7 +771,55 @@ const make = Effect.gen(function* () {
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const target = yield* resolvePullRequestTarget(named, project);
+    const repository = input.repository?.toLowerCase();
+    const matches =
+      repository === undefined || input.number === undefined
+        ? []
+        : visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
+            (link) => link.number === input.number && link.repository.toLowerCase() === repository,
+          );
+    const [link] = matches;
+    const linkedTarget = Effect.gen(function* () {
+      if (repository === undefined || input.number === undefined) {
+        return yield* new PullRequestForgeError({
+          detail: "Pass the linked PR's repository and number in a multi-repository workspace.",
+        });
+      }
+      if (!link) {
+        return yield* new PullRequestForgeError({
+          detail: "Link the PR by URL first, then pass its repository and number.",
+        });
+      }
+      if (matches.some((other) => !threadPullRequestKeysEqual(link, other))) {
+        return yield* new PullRequestForgeError({
+          detail: "This repository and PR number match several hosts in this thread.",
+        });
+      }
+      const resolved = yield* resolvePullRequestTarget({ url: link.url }, project).pipe(
+        Effect.option,
+      );
+      if (Option.isNone(resolved) || !threadPullRequestKeysEqual(resolved.value, link)) {
+        return yield* new PullRequestForgeError({
+          detail: "The linked URL does not match the requested PR. Link a recognized PR URL.",
+        });
+      }
+      return resolved.value;
+    });
+    const defaultTarget = resolvePullRequestTarget(named, project).pipe(
+      Effect.catchTags({
+        PullRequestHostRequiredError: () => linkedTarget,
+        PullRequestUrlUnavailableError: (error) =>
+          project.repositoryIdentity?.provider === "unknown" ? linkedTarget : Effect.fail(error),
+      }),
+    );
+    // A PR opened from another checkout can use a different forge from the project root.
+    const useLinkedTarget =
+      link !== undefined &&
+      repository !== branchRepository?.toLowerCase() &&
+      !ownPullRequestRepositories(project.repositoryIdentity).some(
+        ({ key }) => key.repository.toLowerCase() === repository,
+      );
+    const target = yield* useLinkedTarget ? linkedTarget : defaultTarget;
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
