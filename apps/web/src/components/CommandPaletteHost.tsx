@@ -43,7 +43,11 @@ import {
   type CommandPaletteView,
   type SearchOverlayMode,
 } from "./CommandPalette.logic";
-import { CommandPaletteContent } from "./CommandPaletteContent";
+import {
+  CommandPaletteContent,
+  readInputSelection,
+  type PendingInputSelection,
+} from "./CommandPaletteContent";
 import { CommandDialog, CommandDialogPopup } from "./ui/command";
 import { Spinner } from "./ui/spinner";
 
@@ -61,6 +65,10 @@ interface CommandPaletteSessionProps {
 export interface CommandPaletteViewsProps extends CommandPaletteSessionProps {
   /** What the session held when the views loaded, edits made while loading included. */
   readonly initialSearch: CommandPaletteSearchState;
+  /** The caret or selection the loading input held, so the next edit lands where it would have. */
+  readonly initialSelection: PendingInputSelection | null;
+  /** Enter was pressed on this search while the views loaded. */
+  readonly submitOnLoad: boolean;
 }
 
 type CommandPaletteViews = (props: CommandPaletteViewsProps) => ReactNode;
@@ -208,6 +216,10 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
   const [loadFailure, setLoadFailure] = useState<{ readonly error: unknown } | null>(null);
   // Swapping inputs mid-composition would discard the uncommitted text.
   const [isComposing, setIsComposing] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [selection, setSelection] = useState<PendingInputSelection | null>(null);
+  // The search Enter was pressed on; any later edit or step back replaces it and drops the Enter.
+  const [submitted, setSubmitted] = useState<CommandPaletteSearchState | null>(null);
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
   const [workspaceFolderOwner] = useState(() =>
@@ -241,7 +253,9 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
     let current = true;
     void loadCommandPaletteViews().then(
       (views) => {
-        if (current) setViews(() => views);
+        if (!current) return;
+        setSelection(readInputSelection(inputRef.current));
+        setViews(() => views);
       },
       (error: unknown) => {
         if (current) setLoadFailure({ error });
@@ -253,7 +267,16 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
   }, []);
 
   if (loadFailure) throw loadFailure.error;
-  if (Views && !isComposing) return <Views {...props} initialSearch={search} />;
+  if (Views && !isComposing) {
+    return (
+      <Views
+        {...props}
+        initialSearch={search}
+        initialSelection={selection}
+        submitOnLoad={submitted === search}
+      />
+    );
+  }
 
   const isSubmenu = search.views.length > 0;
   const loading = (
@@ -263,7 +286,10 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
   );
   const compositionProps = {
     onCompositionStart: () => setIsComposing(true),
-    onCompositionEnd: () => setIsComposing(false),
+    onCompositionEnd: () => {
+      setSelection(readInputSelection(inputRef.current));
+      setIsComposing(false);
+    },
   };
 
   if (props.mode === "files") {
@@ -272,6 +298,7 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
         aria-label={gt`File picker`}
         escapeLabel={gt({ context: "button, leaves the file picker" })`Back`}
         inputProps={{ placeholder: gt`Search files…`, ...compositionProps }}
+        inputRef={inputRef}
         mode="none"
         onValueChange={(query) => dispatchSearch({ type: "query", query })}
         panelSize="tall-list"
@@ -287,6 +314,7 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
         aria-label={gt`Search project contents`}
         escapeLabel={gt`Back`}
         inputProps={{ placeholder: gt`Search project contents…`, ...compositionProps }}
+        inputRef={inputRef}
         mode="none"
         onValueChange={(query) => dispatchSearch({ type: "query", query })}
         panelSize="fill"
@@ -326,12 +354,21 @@ function CommandPaletteSession(props: CommandPaletteSessionProps) {
             ? { startAddon: <FolderIcon /> }
             : {}),
         onKeyDown: (event) => {
+          const modified = event.ctrlKey || event.shiftKey || event.altKey || event.metaKey;
+          // Enter that confirms an IME candidate is part of typing, not a submit.
+          if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            if (modified) return;
+            event.preventDefault();
+            setSubmitted(search);
+            return;
+          }
           if (!isSubmenuBackKey(event, search)) return;
           event.preventDefault();
           dispatchSearch({ type: "back" });
         },
         ...compositionProps,
       }}
+      inputRef={inputRef}
       mode="none"
       onValueChange={(query) =>
         dispatchSearch({ type: "query", query: resolvePastedPath(search.query, query) })

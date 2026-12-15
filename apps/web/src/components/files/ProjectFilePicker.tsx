@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -10,7 +10,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
-import { CommandPaletteContent } from "../CommandPaletteContent";
+import { CommandPaletteContent, type PendingInputSelection } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import {
@@ -23,6 +23,7 @@ import { useProjectFilePickerQuery } from "./projectFilesQueryState";
 interface ProjectFilePickerProps {
   /** Typed while the picker was still loading. */
   readonly initialQuery?: string | undefined;
+  readonly initialSelection?: PendingInputSelection | null | undefined;
   readonly setOpen: (open: boolean) => void;
 }
 
@@ -88,6 +89,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const gt = useGT();
   const messages = useMessages();
   const [query, setQuery] = useState(props.initialQuery ?? "");
+  const initialSelectionRef = useRef(props.initialSelection ?? null);
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const result = useProjectFilePickerQuery(
     target.environmentId,
@@ -139,6 +141,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       escapeLabel={gt({ context: "button, leaves the file picker" })`Back`}
       footerActionLabel={gt`Open file`}
       inputProps={{ placeholder: gt`Search files…` }}
+      pendingSelectionRef={initialSelectionRef}
       mode="none"
       items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {
@@ -181,6 +184,7 @@ export function ProjectFilePicker(props: ProjectFilePickerProps) {
     <OpenProjectFilePicker
       setOpen={props.setOpen}
       initialQuery={props.initialQuery}
+      initialSelection={props.initialSelection}
       target={target}
     />
   );

@@ -25,6 +25,17 @@ export interface PendingInputSelection {
   readonly direction: "forward" | "backward" | "none" | null;
 }
 
+export function readInputSelection(input: HTMLInputElement | null): PendingInputSelection | null {
+  return input
+    ? {
+        value: input.value,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        direction: input.selectionDirection,
+      }
+    : null;
+}
+
 function restorePendingSelection(
   input: HTMLInputElement,
   pendingSelectionRef: RefObject<PendingInputSelection | null> | undefined,
@@ -43,6 +54,7 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
   readonly footerTrailing?: ReactNode;
   readonly inputAccessory?: ReactNode;
   readonly inputProps: ComponentProps<typeof CommandInput>;
+  readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly pendingSelectionRef?: RefObject<PendingInputSelection | null>;
   readonly panelSize?: "list" | "tall-list" | "fill";
   readonly showBackHint?: boolean;
@@ -56,6 +68,7 @@ export function CommandPaletteContent({
   footerTrailing,
   inputAccessory,
   inputProps,
+  inputRef,
   pendingSelectionRef,
   panelSize = "list",
   showBackHint,
@@ -70,6 +83,7 @@ export function CommandPaletteContent({
             autoFocus={false}
             {...inputProps}
             ref={(input) => {
+              if (inputRef) inputRef.current = input;
               if (!input) return;
               restorePendingSelection(input, pendingSelectionRef);
               claimFocusInOpenDialog(input);

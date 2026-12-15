@@ -313,13 +313,20 @@ function isRunningCustomFrontend(): boolean {
 
 export function CommandPaletteViews(props: CommandPaletteViewsProps) {
   if (props.mode === "files") {
-    return <ProjectFilePicker setOpen={props.setOpen} initialQuery={props.initialSearch.query} />;
+    return (
+      <ProjectFilePicker
+        setOpen={props.setOpen}
+        initialQuery={props.initialSearch.query}
+        initialSelection={props.initialSelection}
+      />
+    );
   }
   if (props.mode === "content") {
     return (
       <ProjectContentSearchDialog
         onOpenChange={props.setOpen}
         initialQuery={props.initialSearch.query}
+        initialSelection={props.initialSelection}
       />
     );
   }
@@ -330,6 +337,8 @@ export function CommandPaletteViews(props: CommandPaletteViewsProps) {
       openChildSearch={props.openChildSearch}
       initialContext={props.initialContext}
       initialSearch={props.initialSearch}
+      initialSelection={props.initialSelection}
+      submitOnLoad={props.submitOnLoad}
     />
   );
 }
@@ -343,6 +352,8 @@ function OpenCommandPaletteDialog(props: {
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
   readonly initialSearch: CommandPaletteSearchState;
+  readonly initialSelection: PendingInputSelection | null;
+  readonly submitOnLoad: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -383,8 +394,18 @@ function OpenCommandPaletteDialog(props: {
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
-  // Entering or leaving browse mode remounts the input; carry the caret across it.
-  const remountSelectionRef = useRef<PendingInputSelection | null>(null);
+  // Entering or leaving browse mode remounts the input, as does loading these views; carry the caret across it.
+  const remountSelectionRef = useRef(props.initialSelection);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const submitOnLoadRef = useRef(props.submitOnLoad);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Enter pressed while the views loaded has to go through the input's key handling, which exists only once this view has mounted.
+  useEffect(() => {
+    if (!submitOnLoadRef.current) return;
+    submitOnLoadRef.current = false;
+    inputRef.current?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+  }, []);
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
@@ -3544,6 +3565,7 @@ function OpenCommandPaletteDialog(props: {
         }
       }}
       onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event.target)}
+      inputRef={inputRef}
       pendingSelectionRef={remountSelectionRef}
       showBackHint={isSubmenu}
       value={query}

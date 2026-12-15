@@ -2,7 +2,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
 
 import { plural, T, useGT, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
@@ -13,7 +13,7 @@ import { useProjectContentSearch } from "~/state/queries";
 import { readEnvironmentScope } from "~/state/session";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
-import { CommandPaletteContent } from "../CommandPaletteContent";
+import { CommandPaletteContent, type PendingInputSelection } from "../CommandPaletteContent";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
@@ -22,6 +22,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 interface ProjectContentSearchDialogProps {
   /** Typed while the dialog was still loading. */
   readonly initialQuery?: string | undefined;
+  readonly initialSelection?: PendingInputSelection | null | undefined;
   readonly onOpenChange: (open: boolean) => void;
 }
 
@@ -107,6 +108,7 @@ const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
 
 function OpenContentSearchDialog(props: {
   readonly initialQuery?: string | undefined;
+  readonly initialSelection?: PendingInputSelection | null | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly target: ActiveProjectTarget;
 }) {
@@ -117,6 +119,7 @@ function OpenContentSearchDialog(props: {
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
   const [query, setQuery] = useState(props.initialQuery ?? "");
+  const initialSelectionRef = useRef(props.initialSelection ?? null);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
@@ -241,6 +244,7 @@ function OpenContentSearchDialog(props: {
           }
         },
       }}
+      pendingSelectionRef={initialSelectionRef}
       mode="none"
       onValueChange={setQuery}
       panelSize="fill"
@@ -358,6 +362,7 @@ export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProp
       key={`${target.environmentId}:${target.cwd}`}
       onOpenChange={props.onOpenChange}
       initialQuery={props.initialQuery}
+      initialSelection={props.initialSelection}
       target={target}
     />
   ) : (
