@@ -243,3 +243,22 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
     ),
   );
 });
+
+describe("DesktopHomeOwner.homeOwnedMessage", () => {
+  it("gives a background service owner a stop command that names the AgentVela home", () => {
+    const message = DesktopHomeOwner.homeOwnedMessage(
+      Option.some({ pid: 24684, port: 3773, serviceManaged: true, serverVersion: "0.1.16" }),
+      "C:\\Users\\me\\.agentvela",
+    );
+    assert.match(message, /agentvela service uninstall --base-dir \S+/);
+    assert.include(message, 'agentvela service uninstall --base-dir "C:\\Users\\me\\.agentvela"');
+  });
+
+  it("names a known home when no owner is recorded, and stays generic when the home is unknown", () => {
+    assert.include(
+      DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.agentvela"),
+      '`--base-dir "/home/me/.agentvela"`',
+    );
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), '--base-dir "');
+  });
+});

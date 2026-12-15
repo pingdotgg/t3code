@@ -1,3 +1,4 @@
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t3tools/contracts";
@@ -128,6 +129,7 @@ function layerPool(
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
+    readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
   return DesktopBackendPool.layer.pipe(
@@ -209,9 +211,11 @@ function layerPool(
           pickFiles: () => Effect.die("unexpected file picker"),
           showMessageBox: () => Effect.die("unexpected message box"),
           showMessageBoxSync: () => Effect.die("unexpected message box"),
-          showErrorBox: () => Effect.void,
+          showErrorBox: options.onErrorBox ?? (() => Effect.void),
         } satisfies ElectronDialog.ElectronDialog["Service"]),
-        ElectronApp.layer,
+        options.onErrorBox
+          ? Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void })
+          : ElectronApp.layer,
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
           ensureMain: Effect.die("unexpected window ensure"),
@@ -473,6 +477,53 @@ describe("DesktopBackendPool", () => {
         assert.isTrue(Option.isNone((yield* instance.snapshot).activePid));
         assert.isTrue(Option.isNone(yield* pool.get(id)));
       }).pipe(Effect.provide(layerPool(Ref.makeUnsafe("Windows"), { backend })));
+    }),
+  );
+
+  it.effect("names the WSL distro's AgentVela home when a WSL primary finds it owned", () =>
+    Effect.gen(function* () {
+      const errorBox = yield* Deferred.make<string>();
+      yield* Effect.gen(function* () {
+        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
+        const message = yield* Deferred.await(errorBox);
+        assert.include(message, '--base-dir "/home/me/.agentvela"');
+        assert.notInclude(message, "/test-home");
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
+            config: { ...runningConfig, runningDistro: "Ubuntu", wslT3Home: "/home/me/.agentvela" },
+            fileSystem: {
+              exists: () => Effect.succeed(true),
+              readFileString: (path) => Effect.die(`read the desktop home's ${path}`),
+            },
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Effect.succeed(
+                    ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                  ),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                }),
+              ),
+            ),
+            onErrorBox: (_title, content) =>
+              Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+          }),
+        ),
+      );
     }),
   );
 

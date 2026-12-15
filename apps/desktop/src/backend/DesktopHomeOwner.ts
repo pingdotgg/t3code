@@ -219,14 +219,29 @@ export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable
   return true;
 });
 
-export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
-  Option.match(owner, {
-    onNone: () =>
-      m(
+/**
+ * For a home whose owner is unknown. `baseDir` is the AgentVela home itself (not its `userdata`), or null
+ * when the backend's home is not known here, as for a WSL distro without an absolute T3CODE_HOME.
+ */
+export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
+  baseDir === null
+    ? m(
         msg(
           "Another AgentVela server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `agentvela update`. If the older launcher cannot update, run `agentvela service uninstall` and optionally reinstall with `agentvela service install` from a current CLI. If `agentvela` is missing or outdated, install the latest AgentVela release, and pass `--base-dir` with the service's AgentVela home to each command. Then reopen AgentVela. You can also set a separate T3CODE_HOME and pair with the running server.",
         ),
-      ),
+      )
+    : m(
+        msg(
+          "Another AgentVela server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `agentvela update`. If the older launcher cannot update, run `agentvela service uninstall` and optionally reinstall with `agentvela service install` from a current CLI. If `agentvela` is missing or outdated, install the latest AgentVela release, and pass `{flag}` to each command. Then reopen AgentVela. You can also set a separate T3CODE_HOME and pair with the running server.",
+        ),
+        { flag: `--base-dir "${baseDir}"` },
+      );
+
+/** `baseDir` is the AgentVela home itself, not its `userdata` state directory. */
+export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: string): string => {
+  const uninstallCommand = `agentvela service uninstall --base-dir "${baseDir}"`;
+  return Option.match(owner, {
+    onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
       const variables = {
         pid: String(owner.pid),
@@ -237,15 +252,15 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
         return owner.serverVersion
           ? m(
               msg(
-                "The AgentVela background service is using this AgentVela home (PID {pid}, port {port}, version {version}). Stop it with `agentvela service uninstall`, passing `--base-dir` with this AgentVela home, and reopen AgentVela. You can also set a separate T3CODE_HOME and pair with the running server.",
+                "The AgentVela background service is using this AgentVela home (PID {pid}, port {port}, version {version}). Stop it with `{command}` and reopen AgentVela. You can also set a separate T3CODE_HOME and pair with the running server.",
               ),
-              variables,
+              { ...variables, command: uninstallCommand },
             )
           : m(
               msg(
-                "The AgentVela background service is using this AgentVela home (PID {pid}, port {port}). Stop it with `agentvela service uninstall`, passing `--base-dir` with this AgentVela home, and reopen AgentVela. You can also set a separate T3CODE_HOME and pair with the running server.",
+                "The AgentVela background service is using this AgentVela home (PID {pid}, port {port}). Stop it with `{command}` and reopen AgentVela. You can also set a separate T3CODE_HOME and pair with the running server.",
               ),
-              variables,
+              { ...variables, command: uninstallCommand },
             );
       }
       return owner.serverVersion
@@ -263,3 +278,4 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
           );
     },
   });
+};
