@@ -29,19 +29,17 @@ export function useChangesPreview(input: {
   );
   const [breakdownState, setBreakdownState] = useState<BreakdownState>("idle");
   const breakdownRequested = breakdownState !== "idle";
+  const matchesDiffPanel = isDiffPanelOpen || input.changesBaseRef !== null;
   const statusTotals =
-    isDiffPanelOpen || input.changesBaseRef !== null || !breakdownRequested
-      ? null
-      : resolveChangesTotals(input.gitStatus);
+    matchesDiffPanel || !breakdownRequested ? null : resolveChangesTotals(input.gitStatus);
   const shouldFetch =
-    isDiffPanelOpen ||
-    input.changesBaseRef !== null ||
+    matchesDiffPanel ||
     (statusTotals !== null &&
       statusTotals.breakdown === null &&
       (statusTotals.insertions > 0 || statusTotals.deletions > 0));
   const changesStatusRevision = branchChangesStatusRevision(input.gitStatus) ?? null;
-  // Same input and workspace revision as the Diff panel's branch query, so both read one
-  // cached result, under the same status detail.
+  // With the Diff panel's inputs, both read one cached result. A hover-only fetch counts
+  // whitespace like the status totals, so the row's numbers do not change under the pointer.
   const query = useEnvironmentQuery(
     shouldFetch &&
       input.showChanges &&
@@ -56,7 +54,7 @@ export function useChangesPreview(input: {
             input: {
               cwd: input.gitCwd,
               ...(input.changesBaseRef ? { baseRef: input.changesBaseRef } : {}),
-              ignoreWhitespace: input.ignoreWhitespace,
+              ignoreWhitespace: matchesDiffPanel && input.ignoreWhitespace,
               metadataOnly: true,
               sourceKind: "branch-range",
             },
@@ -66,7 +64,6 @@ export function useChangesPreview(input: {
         )
       : null,
   );
-  const isBreakdownPending = breakdownRequested && query.isPending;
   const resolvedTotals = breakdownRequested
     ? resolveChangesTotals(
         input.gitStatus,
@@ -76,12 +73,11 @@ export function useChangesPreview(input: {
   const hasPopup =
     resolvedTotals !== null &&
     (resolvedTotals.insertions > 0 || resolvedTotals.deletions > 0) &&
-    (resolvedTotals.breakdown !== null || isBreakdownPending);
+    resolvedTotals.breakdown !== null;
   const markIntent = () => setBreakdownState((state) => (state === "open" ? "open" : "intent"));
   const clearIntent = () => setBreakdownState((state) => (state === "intent" ? "idle" : state));
   return {
     data: query.data,
-    isBreakdownPending,
     tooltipProps: {
       onOpenChange: (open: boolean) => {
         if (open) {

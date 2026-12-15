@@ -1816,11 +1816,6 @@ function CheckoutGitActionsControl({
                 formatCount={formatDiffCount}
               />
             </TooltipPopup>
-          ) : changesPreview.isBreakdownPending &&
-            (changesTotals.insertions > 0 || changesTotals.deletions > 0) ? (
-            <TooltipPopup side="bottom">
-              <T>Loading breakdown</T>
-            </TooltipPopup>
           ) : null}
         </Tooltip>
       ) : null}

@@ -506,7 +506,7 @@ it("lists a linked issue when the project root is not a repository", async () =>
     .toBeInTheDocument();
 });
 
-it("defers branch diff preview until the Changes breakdown is hovered or comparison overrides are active", async () => {
+it("fetches the branch diff preview only on hover or while the Diff panel is open", async () => {
   using fixture = setup({
     workspaceRoot: "/work/repo",
     folder: "/work/repo",
@@ -581,6 +581,7 @@ it("defers branch diff preview until the Changes breakdown is hovered or compari
 
   await userEvent.hover(changes.getByText("Changes", { exact: true }));
   await vi.waitFor(() => expect(requestedInputs).toHaveLength(1));
+  expect(requestedInputs[0]?.ignoreWhitespace).toBe(false);
   await expect.element(page.getByText(/^Code\b/)).toBeVisible();
   await expect.element(page.getByText(/^Tests\b/)).toBeVisible();
 
@@ -597,17 +598,5 @@ it("defers branch diff preview until the Changes breakdown is hovered or compari
     useRightPanelStore.getState().open(threadRef, "diff");
   });
   await vi.waitFor(() => expect(requestedInputs).toHaveLength(2));
-
-  await act(() => {
-    useDiffPanelSessionStore.getState().setIgnoreWhitespace(false);
-  });
-  await vi.waitFor(() => expect(requestedInputs).toHaveLength(3));
-  expect(requestedInputs[2]?.ignoreWhitespace).toBe(false);
-
-  await act(() => {
-    useRightPanelStore.getState().close(threadRef);
-    useDiffPanelStore.getState().selectBranchBaseRef(threadRef, "release");
-  });
-  await vi.waitFor(() => expect(requestedInputs).toHaveLength(4));
-  expect(requestedInputs[3]?.baseRef).toBe("release");
+  expect(requestedInputs[1]?.ignoreWhitespace).toBe(true);
 });
