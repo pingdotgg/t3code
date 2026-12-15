@@ -234,6 +234,19 @@ function dnsLookupErrorCode(error: unknown): string | null {
   return null;
 }
 
+function networkUnreachable(error: unknown, depth = 0): boolean {
+  if (depth >= 6 || typeof error !== "object" || error === null) return false;
+  // A dual-stack connect fails with every address it tried, under the first one's code.
+  if (error instanceof AggregateError) {
+    return (
+      error.errors.length > 0 &&
+      error.errors.every((attempt) => networkUnreachable(attempt, depth + 1))
+    );
+  }
+  if ("code" in error && error.code === "ENETUNREACH") return true;
+  return "cause" in error && networkUnreachable(error.cause, depth + 1);
+}
+
 const DNS_ERROR_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME"]);
 // Answers that the name does not exist, which a resolver may have cached. EAI_AGAIN means
 // the resolver did not answer. glibc behind systemd-resolved can report NXDOMAIN as EBUSY.
@@ -379,7 +392,7 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.catch((error) => {
           const code = dnsLookupErrorCode(error);
-          if (code === "ENETUNREACH")
+          if (code === "ENETUNREACH" || networkUnreachable(error))
             return Effect.succeed<EndpointProbe>({ kind: "network_unreachable" });
           if (code === null) return Effect.succeed<EndpointProbe>({ kind: "network_error" });
           if (!NOT_FOUND_CODES.has(code))
