@@ -20,6 +20,7 @@ import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "../../lib/threadActivity";
 import { useEnvironmentScope } from "../../state/session";
 
@@ -38,6 +39,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt("Allow once") },
     { decision: "acceptForSession", label: gt("Allow session") },
@@ -85,7 +87,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
                 {gt(
                   "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-                  { count: detail.hiddenLength, hidden: detail.hiddenLength.toLocaleString() },
+                  {
+                    count: detail.hiddenLength,
+                    hidden: detail.hiddenLength.toLocaleString(locale),
+                  },
                 )}
               </Text>
               <ApprovalTextScroll parts={detail.tail} fromEnd />
