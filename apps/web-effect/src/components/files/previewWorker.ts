@@ -153,11 +153,12 @@ export const readPreviewBytes = Effect.fn("readPreviewBytes")(function* (
   url: string,
   maxBytes: number,
   sizeBytes?: number,
-): Effect.fn.Return<ArrayBuffer, PreviewError, HttpClient.HttpClient> {
+): Effect.fn.Return<ArrayBuffer, PreviewError, HttpClient.HttpClient | Scope.Scope> {
   if (sizeBytes !== undefined && sizeBytes > maxBytes) {
     return yield* failureCode("document-too-large", sizeBytes);
   }
-  const client = yield* HttpClient.HttpClient;
+  // Scoped, so a download rejected before its body is read is cancelled at once.
+  const client = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response = yield* client
     .get(url)
     .pipe(Effect.mapError(() => failureCode("document-unavailable")));
@@ -185,4 +186,4 @@ export const readPreviewBytes = Effect.fn("readPreviewBytes")(function* (
     offset += chunk.length;
   }
   return bytes.buffer;
-});
+}, Effect.scoped);
