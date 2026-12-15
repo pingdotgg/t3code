@@ -31,6 +31,7 @@ import {
   type ServerConfig as ServerConfigValue,
   type ServerProcessSignal,
   type ServerProcessResourceHistoryInput,
+  isProviderCheckoutInvestigationCapable,
 } from "@t3tools/contracts";
 import { nextCommandId } from "../lib/clientIds.ts";
 import * as Context from "effect/Context";
@@ -412,6 +413,8 @@ export const DataModelOption = Schema.Struct({
   driver: Schema.optional(Schema.String),
   /** The provider instance can run now (apps/web's `isProviderInstanceHealthy`). */
   providerHealthy: Schema.optional(Schema.Boolean),
+  /** The agent can investigate a checkout, so it can write a review guide. */
+  investigatesCheckout: Schema.optional(Schema.Boolean),
   /** Available and not in error: the automatic default's weaker fallback. */
   providerSelectable: Schema.optional(Schema.Boolean),
   /** The driver's built-in instance, ordered before its custom instances. */
@@ -803,7 +806,7 @@ function stripLeadingQualifier(value: string, qualifier: string | undefined): st
   return value.replace(pattern, "").trim() || value;
 }
 
-function dataModelOptions(config: ServerConfigValue): ReadonlyArray<DataModelOption> {
+export function dataModelOptions(config: ServerConfigValue): ReadonlyArray<DataModelOption> {
   return config.providers.flatMap((provider) => {
     if (!provider.enabled) return [];
     const available = provider.availability !== "unavailable";
@@ -828,6 +831,7 @@ function dataModelOptions(config: ServerConfigValue): ReadonlyArray<DataModelOpt
       descriptors: model.capabilities?.optionDescriptors ?? [],
       driver: provider.driver,
       providerHealthy,
+      ...(isProviderCheckoutInvestigationCapable(provider) ? {} : { investigatesCheckout: false }),
       providerSelectable: available && provider.status !== "error",
       instanceIsDefault: provider.instanceId === defaultInstanceIdForDriver(provider.driver),
       isDefault: model.isDefault === true,

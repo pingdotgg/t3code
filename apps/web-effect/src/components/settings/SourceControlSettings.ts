@@ -1943,8 +1943,10 @@ const pickerModels = (
     (option) =>
       option.supportsTextGeneration &&
       option.providerHealthy !== false &&
-      // Text generators cannot investigate a checkout, so they never write review guides.
-      (field === "writer" || !settings.textGeneratorIds.includes(option.provider)),
+      // Text generators, and agents that cannot investigate a checkout, never write review guides.
+      (field === "writer" ||
+        (option.investigatesCheckout !== false &&
+          !settings.textGeneratorIds.includes(option.provider))),
   );
 
 /** apps/web's ProviderModelPicker and TraitsPicker beside the "use a separate model" switch. */
