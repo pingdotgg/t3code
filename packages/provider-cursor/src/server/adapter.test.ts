@@ -486,8 +486,10 @@ describe("CursorAdapter", () => {
       let teamBlocksT3 = false;
       let outage = false;
 
-      const setDeviceAccess = (device: boolean) =>
-        seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
+      const setDeviceAccess = (device: boolean, work = false) =>
+        seedMcpSession(threadId, {
+          capabilities: [...(device ? ["device", "preview"] : []), ...(work ? ["work"] : [])],
+        });
 
       const { harness, thread } = yield* openCursorHarness({
         threadId,
@@ -605,16 +607,21 @@ describe("CursorAdapter", () => {
           sent.includes("## T3 Code devices"),
           sent.includes("## T3 Code browser"),
           sent.includes("<runtime_info>"),
+          sent.includes("## Work Items"),
         ] as const;
       });
-      const told = (orch: boolean, dev: boolean, runtime: boolean) =>
-        [orch, dev, dev, runtime] as const;
+      const told = (orch: boolean, dev: boolean, runtime: boolean, work = false) =>
+        [orch, dev, dev, runtime, work] as const;
 
-      yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, true));
+      yield* setDeviceAccess(true, true);
+      assert.deepEqual(yield* send(), told(false, true, true, true));
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
-      assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
+      assert.deepEqual(
+        yield* send(),
+        told(true, true, true, true),
+        "compaction drops instructions",
+      );
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);

@@ -159,17 +159,26 @@ fork's file.
     they need no work-log copy in `T3_MCP_TOOLS` and show as plain tool calls.
   - `mcp/McpInvocationContext.ts` (the capability) and `orchestration-v2/ProviderSessionManager.ts`
     (it is given, and a live credential without it is replaced).
-  - The rules: Claude's system prompt append (`ClaudeAdapter.ts`), an additional-context entry of
-    its own for Codex (`CodexAdapter.ts`, `provider/CodexDeveloperInstructions.ts`), and the ACP
-    and OpenCode instructions (`orchestrationInstructions.ts` in `packages/provider-core`, with one
-    line each in the adapters of `provider-acp`, `provider-cursor` and both of `provider-opencode`).
-    Antigravity, Pi and Muse Code get the tools but not the rules text. `package.json` in
-    `provider-core` exports the file. No type or test fails if a merge drops the capability lines
-    in `ProviderSessionManager.ts` or the adapters' lines; check them after a merge.
+  - The rules go wherever T3 Code puts its own instructions for each provider: Claude's system
+    prompt append (`ClaudeAdapter.ts`), an additional-context entry of its own for Codex
+    (`CodexAdapter.ts`, `provider/CodexDeveloperInstructions.ts`), the ACP and OpenCode
+    instructions (`orchestrationInstructions.ts` in `packages/provider-core`, with one line each in
+    the adapters of `provider-acp`, which also carries Antigravity, Kiro and fx, `provider-cursor`,
+    which keeps a sent flag for them as it does for the browser guide, and both of
+    `provider-opencode`), Pi's system prompt through T3's Pi extension (the `T3_MCP_WORK_TOOLS`
+    flag in `provider-pi`'s `mcpInjection.ts` and `mcpExtensionSource.ts`, with Pi's own copy that
+    says to find the tools with `tool_search`), and each Muse Code turn's input beside the browser
+    guide (`provider-muse`'s `adapter.ts`). `package.json` in `provider-core` exports the file. No
+    type or test fails if a merge drops the capability lines in `ProviderSessionManager.ts` or the
+    one-line uses in the ACP and OpenCode adapters; check them after a merge.
+  - After each T3 Code merge, search for every `has("preview")` and every use of
+    `T3_CODE_BROWSER_TOOL_INSTRUCTIONS`: each place that gives the browser guide needs its matching
+    Work line, or a new T3 Code prompt path silently goes without the rules.
   - `provider/agentContextBudget.json` counts the tools. When it conflicts in a merge, take
     upstream's and set the value its test measures. `ClaudeAdapter.test.ts`,
-    `CodexDeveloperInstructions.test.ts` and `orchestrationInstructions.test.ts` check the rules
-    arrive only with the capability.
+    `CodexDeveloperInstructions.test.ts`, `orchestrationInstructions.test.ts`, Pi's
+    `mcpInjection.test.ts` (the flag) and `mcpExtensionSource.test.ts` (the prompt), Cursor's and
+    Muse Code's `adapter.test.ts` check the rules arrive only with the capability.
   - `evals/mcp-tool-use/run.ts` lists the tools and sends the rules for a case whose world sets
     `workAccess`; the cases are in `cases/work.ndjson`.
 - A thread's Work Items show in T3 Code's Linked items, drawn by

@@ -164,6 +164,8 @@ export function t3OrchestrationPrompt(input: {
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  /** Unset: Work is not tracked on its own and arrives only with the orchestration block. */
+  readonly workInstructionsDelivered?: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
@@ -177,6 +179,9 @@ export function t3OrchestrationPrompt(input: {
             : undefined,
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasWorkTools === true && input.workInstructionsDelivered === false
+            ? MOORAGE_WORK_INSTRUCTIONS
             : undefined,
         ]
       : [
