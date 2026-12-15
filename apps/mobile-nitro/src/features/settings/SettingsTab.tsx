@@ -35,6 +35,7 @@ import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
+import { PipelineScreen, PipelinesScreen } from "./PipelinesScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
@@ -82,6 +83,8 @@ const StandardSourceControlProviderScreen = standardSettings(SourceControlProvid
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
+const StandardPipelinesScreen = standardSettings(PipelinesScreen);
+const StandardPipelineScreen = standardSettings(PipelineScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
 const StandardAboutScreen = standardSettings(AboutScreen);
@@ -240,6 +243,20 @@ export function SettingsTab() {
         name="ScheduledTaskThread"
         component={ScheduledTaskThreadScreen}
         options={{ title: m(msg("Destination")) }}
+      />
+      <SettingsStack.Screen
+        name="Pipelines"
+        component={StandardPipelinesScreen}
+        getId={() => "Pipelines"}
+        options={{ title: m(msg("Pipelines")) }}
+      />
+      <SettingsStack.Screen
+        name="Pipeline"
+        component={StandardPipelineScreen}
+        options={({ route }) => ({
+          title:
+            route.params.pipelineId === null ? m(msg("New pipeline")) : m(msg("Edit pipeline")),
+        })}
       />
       <SettingsStack.Screen
         name="Projects"

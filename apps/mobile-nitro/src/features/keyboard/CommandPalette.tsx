@@ -444,6 +444,13 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "pipelines",
+        kind: "action",
+        title: m(msg("Pipelines")),
+        searchTerms: ["workflow", "steps", "chain"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Pipelines" } }),
+      },
+      {
         key: "usage",
         kind: "action",
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
