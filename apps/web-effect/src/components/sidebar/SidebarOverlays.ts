@@ -1103,7 +1103,7 @@ export function ThreadGroupDialog(
                 Button(h, {
                   size: "sm",
                   disabled: !removing && (name === "" || dialog.iconInvalid === true),
-                  element: h.button.attr("type", "submit"),
+                  type: "submit",
                 }).children(
                   removing
                     ? title
