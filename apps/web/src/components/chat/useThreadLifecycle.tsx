@@ -759,7 +759,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         useUiStateStore.getState().threadLastVisitedAtById[scopedThreadKey(activeThreadRef)],
       );
       if (hasUnseenCompletion({ ...thread, lastVisitedAt })) {
-        markThreadVisited(activeThreadRef, thread.updatedAt);
+        const completedAt = thread.latestRun?.completedAt ?? thread.updatedAt;
+        const visitedAt =
+          Date.parse(thread.updatedAt) > Date.parse(completedAt) ? thread.updatedAt : completedAt;
+        markThreadVisited(activeThreadRef, visitedAt);
       } else {
         markThreadUnread(activeThreadRef);
       }
