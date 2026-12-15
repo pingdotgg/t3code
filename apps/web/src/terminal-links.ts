@@ -93,6 +93,10 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
+// The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
+// `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`.
+const DASH_LINE_AFTER_PATH_PATTERN =
+  /^: (\d+): (?:Syntax error: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|[^:]+: (?:not found|Permission denied|parameter not set))\s*$/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
@@ -109,8 +113,9 @@ const REQUEST_ROUTE_PATTERN =
   /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
 // The tail of `redis://host/0` or `file:///a.mjs` is not a path. One-letter schemes stay drives,
 // a diff's `+` or `-` may lead, and the lookbehind keeps runs from being rescanned at every suffix.
+// A scheme never starts inside a path or file name, so `src/my_lib.rs:/// docs` from grep keeps its file.
 const SCHEME_URL_PATTERN = new RegExp(
-  String.raw`(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
+  String.raw`(?<![A-Za-z\d_+.\\/-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
   "gu",
 );
 // Nor is the tail of an SCP-style Git remote such as `git@github.com:acme/widgets.git`. Only a
@@ -254,6 +259,7 @@ function collectMatches(
   kind: TerminalLinkKind,
   candidates: Iterable<LinkCandidate>,
   existing: TerminalLinkMatch[],
+  continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
 
@@ -317,6 +323,7 @@ function collectMatches(
         ? (quotedPath !== undefined
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+              (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
               POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
           )?.[1]
         : undefined;
@@ -389,7 +396,13 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-export function extractTerminalLinks(line: string, folder?: string): TerminalLinkMatch[] {
+// `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
+// does, so nothing may be read from where the text ends.
+export function extractTerminalLinks(
+  line: string,
+  folder?: string,
+  continues = false,
+): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -434,16 +447,21 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   ]).filter((match) => !isProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
-          ...promptMatches,
-          ...urlMatches,
-        ])
+      ? collectMatches(
+          line,
+          "path",
+          spacedFolderCandidates(line, separatedLine, folder),
+          [...promptMatches, ...urlMatches],
+          continues,
+        )
       : [];
-  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
-    ...promptMatches,
-    ...urlMatches,
-    ...folderMatches,
-  ]);
+  const bareMatches = collectMatches(
+    line,
+    "path",
+    separatedLine.matchAll(FILE_PATH_PATTERN),
+    [...promptMatches, ...urlMatches, ...folderMatches],
+    continues,
+  );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
     const quoted = quotedMatches.find((other) => overlaps(match, other));
