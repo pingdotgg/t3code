@@ -1835,14 +1835,19 @@ export const layer = Layer.effect(
               const scheduledNext =
                 task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
               // A slot still on time that came after the interrupted run started was never sent,
-              // unless an edit or re-enable during the run already moved the task to a later day.
+              // unless an edit or re-enable during the run already saved a later occurrence. A
+              // stored time between the two (another host zone's today) still means today's slot.
+              const laterOccurrence =
+                slot === null ? null : nextScheduledRunAt(task.schedule, slot);
               const next =
                 slot !== null &&
                 Option.isSome(startedAt) &&
                 DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
                 !(
+                  laterOccurrence !== null &&
                   Option.isSome(scheduledNext) &&
-                  DateTime.isGreaterThan(scheduledNext.value, recoveryTime)
+                  DateTime.toEpochMillis(scheduledNext.value) >=
+                    DateTime.toEpochMillis(laterOccurrence)
                 )
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
