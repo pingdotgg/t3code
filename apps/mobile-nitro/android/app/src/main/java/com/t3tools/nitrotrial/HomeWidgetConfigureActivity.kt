@@ -24,7 +24,9 @@ class HomeWidgetConfigureActivity : Activity() {
       finish()
       return
     }
-    // Backing out still places the widget; it then shows the newest agent widget.
+    // Backing out still places the widget, showing the newest agent widget. Before Android 12 the
+    // host skips the first onUpdate for a configured widget, so draw it here.
+    HomeWidgetProvider.update(this, AppWidgetManager.getInstance(this), widgetId)
     setResult(RESULT_OK, resultIntent())
 
     val payload = HomeWidgetProvider.readPayload(this)

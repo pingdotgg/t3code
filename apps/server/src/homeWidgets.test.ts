@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -17,13 +18,16 @@ it.layer(layer)("HomeWidgetService", (it) => {
   it.effect("creates, updates, streams and deletes widgets", () =>
     Effect.gen(function* () {
       const widgets = yield* HomeWidgets.HomeWidgetService;
+      const subscribed = yield* Deferred.make<void>();
       const lists = yield* widgets.subscribeList().pipe(
+        Stream.tap(() => Deferred.succeed(subscribed, undefined)),
         Stream.map(({ widgets }) => widgets.map((widget) => widget.title)),
         // Change signals coalesce, so a subscriber sees the latest list, not every step.
         Stream.takeUntil((titles) => titles.includes("Open PRs")),
         Stream.runCollect,
         Effect.forkChild,
       );
+      yield* Deferred.await(subscribed);
 
       const threadId = ThreadId.make("thread-1");
       const created = yield* widgets.set({

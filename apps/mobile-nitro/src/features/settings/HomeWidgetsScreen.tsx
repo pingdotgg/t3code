@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -68,7 +69,9 @@ function EnvironmentWidgets(props: { readonly target: SettingsTarget }) {
     result._tag === "Failure"
       ? Cause.hasInterruptsOnly(result.cause)
         ? m(msg("The connection dropped before the widgets loaded."))
-        : m(msg("This environment's server does not support Home Screen widgets yet."))
+        : Cause.hasDies(result.cause)
+          ? m(msg("This environment's server does not support Home Screen widgets yet."))
+          : (errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("An error occurred.")))
       : result._tag === "Initial"
         ? m(msg("Loading widgets…"))
         : widgets.length === 0

@@ -35,8 +35,9 @@ export const homeWidgetSourcesAtom = Atom.make((get): HomeWidgetSources => {
     const result = get(serverEnvironment.homeWidgetsLive({ environmentId, input: {} }));
     const widgets = AsyncResult.isSuccess(result)
       ? result.value.widgets
-      : // A server without widgets rejects the stream; a dropped connection only interrupts it.
-        AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)
+      : // Only a server without the method (an unknown-tag defect) means it has no widgets;
+        // a dropped connection or a typed error keeps the cached list.
+        AsyncResult.isFailure(result) && Cause.hasDies(result.cause)
         ? []
         : null;
     environments.push({ environmentId, label: presentation.entry.target.label, widgets });
@@ -54,6 +55,7 @@ export const homeWidgetSourcesAtom = Atom.make((get): HomeWidgetSources => {
 
 let cache: HomeWidgetCache | undefined;
 let lastCacheJson: string | undefined;
+let cacheWrite = Promise.resolve();
 
 function loadCache(): HomeWidgetCache {
   if (cache !== undefined) return cache;
@@ -78,9 +80,12 @@ export function publishHomeWidgets(
   const cacheJson = encodeCache(cache);
   if (cacheJson !== lastCacheJson) {
     lastCacheJson = cacheJson;
-    void t3Platform()
-      .writeCacheFile(CACHE_FILE, cacheJson)
-      .catch(() => undefined);
+    // Writes run in order; a failed one clears the marker so the next publish retries it.
+    cacheWrite = cacheWrite
+      .then(() => t3Platform().writeCacheFile(CACHE_FILE, cacheJson))
+      .catch(() => {
+        if (lastCacheJson === cacheJson) lastCacheJson = undefined;
+      });
   }
   const payload = {
     theme,

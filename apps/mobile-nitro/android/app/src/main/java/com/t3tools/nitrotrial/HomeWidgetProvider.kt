@@ -89,7 +89,7 @@ class HomeWidgetProvider : AppWidgetProvider() {
       views.removeAllViews(R.id.home_widget_elements)
       if (widget == null) {
         val message = when {
-          selectedKey != null && all.isNotEmpty() ->
+          selectedKey != null && payload != null ->
             text(payload, "deleted") ?: "This widget was deleted. Hold to choose another."
           else -> text(payload, "empty") ?: context.getString(R.string.widget_home_empty)
         }

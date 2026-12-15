@@ -139,13 +139,15 @@ const make = Effect.gen(function* () {
         `;
       return created;
     });
+    // Uninterruptible so a cancelled request cannot commit without telling subscribers.
     const widgetId = yield* sql.withTransaction(write).pipe(
       Effect.catchIf(
         (error) => error._tag !== "HomeWidgetError",
         (cause) => Effect.fail(fail("Could not save the Home Screen widget.", { cause })),
       ),
+      Effect.tap(() => notifyChanged),
+      Effect.uninterruptible,
     );
-    yield* notifyChanged;
     const { widgets } = yield* list();
     const widget = widgets.find((candidate) => candidate.id === widgetId);
     if (widget === undefined) {
@@ -162,11 +164,12 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) =>
           fail("Could not delete the Home Screen widget.", { widgetId: id, cause }),
         ),
+        Effect.tap((rows) => (rows.length === 0 ? Effect.void : notifyChanged)),
+        Effect.uninterruptible,
       );
       if (deleted.length === 0) {
         return yield* fail(`No Home Screen widget has id ${id}.`, { widgetId: id });
       }
-      yield* notifyChanged;
       return { id };
     },
   );
