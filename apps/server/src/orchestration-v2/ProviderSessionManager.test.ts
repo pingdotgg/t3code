@@ -2786,7 +2786,7 @@ it.effect(
         // Codex already moved the rollout to archived_sessions; a second
         // thread/archive fails with "no rollout found for thread id".
         assert.equal(yield* archivesOfChild, 0);
-        // A runtime opened after the idle release never loaded the child.
+        // The archive is remembered past the runtime that sent it.
         yield* TestClock.adjust("2 seconds");
         assert.isFalse(yield* manager.isLive(child.providerSessionId));
         assert.equal(yield* archivesOfChild, 0);
@@ -2803,6 +2803,7 @@ it.effect("ProviderSessionManagerV2 retries a delegated child archive that faile
       Effect.flatMap((left) => (left > 0 ? unimplemented("archive failed") : Effect.void)),
     );
     yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const child = yield* seedDelegatedChild("archive-retry");
       const archivesOfChild = Effect.gen(function* () {
         yield* child.detachParent;
@@ -2813,6 +2814,9 @@ it.effect("ProviderSessionManagerV2 retries a delegated child archive that faile
       yield* child.deliver;
       yield* Queue.clear(unloads);
       assert.equal(yield* archivesOfChild, 1);
+      // A failed archive is retried by the runtime opened after the idle release.
+      yield* TestClock.adjust("2 seconds");
+      assert.isFalse(yield* manager.isLive(child.providerSessionId));
       assert.equal(yield* archivesOfChild, 1);
       assert.equal(yield* archivesOfChild, 0);
     }).pipe(
@@ -2820,4 +2824,29 @@ it.effect("ProviderSessionManagerV2 retries a delegated child archive that faile
       Effect.scoped,
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 archives a delegated child delivered after its runtime closed",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const child = yield* seedDelegatedChild("archive-late");
+        const archivesOfChild = Effect.gen(function* () {
+          yield* child.detachParent;
+          return (yield* Queue.clear(unloads)).filter(
+            (unload) => unload === "archive:native-archive-late-child",
+          ).length;
+        });
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* manager.isLive(child.providerSessionId));
+        yield* child.deliver;
+        yield* Queue.clear(unloads);
+        assert.equal(yield* archivesOfChild, 1);
+        assert.equal(yield* archivesOfChild, 0);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+    }),
 );
