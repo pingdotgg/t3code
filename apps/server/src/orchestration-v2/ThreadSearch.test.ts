@@ -4,11 +4,13 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
@@ -25,9 +27,12 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -1126,4 +1131,148 @@ it.effect("searches on the reader worker while the writer is busy", () =>
       );
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "resolveSearchThreadInput picks worktree, project-root, or override skills and preserves explicit skills",
+  () =>
+    Effect.gen(function* () {
+      const defaultProviderId = ProviderInstanceId.make("claudeAgent");
+      const overrideProviderId = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project:search-skills");
+      const worktreeThreadId = ThreadId.make("thread:search-skills-worktree");
+      const rootThreadId = ThreadId.make("thread:search-skills-root");
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: defaultProviderId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "machine-skill",
+              displayName: "Machine Skill",
+              path: "/skills/machine/SKILL.md",
+              enabled: true,
+            },
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/worktree-a",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "worktree-skill",
+                  displayName: "Worktree Skill",
+                  path: "/workspace/worktree-a/.agents/skills/worktree-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+            {
+              cwd: `/work/${projectId}`,
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "project-skill",
+                  displayName: "Project Skill",
+                  path: `/work/${projectId}/.agents/skills/project-skill/SKILL.md`,
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          instanceId: overrideProviderId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "codex-skill",
+              displayName: "Codex Skill",
+              path: "/skills/codex/SKILL.md",
+              enabled: true,
+            },
+          ],
+        },
+      ];
+      const testLayer = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...base,
+            getProviders: Effect.succeed(providers),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-search-skills-" })));
+
+      yield* Effect.gen(function* () {
+        yield* createProject(projectId);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const makeThreadEvent = (id: ThreadId, worktreePath: string | null) => {
+          const base = thread(id, projectId);
+          if (base.type !== "thread.created") return base;
+          return {
+            ...base,
+            providerInstanceId: defaultProviderId,
+            payload: {
+              ...base.payload,
+              providerInstanceId: defaultProviderId,
+              modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+              worktreePath,
+            },
+          };
+        };
+        yield* projections.apply(makeThreadEvent(worktreeThreadId, "/workspace/worktree-a"));
+        yield* projections.apply(makeThreadEvent(rootThreadId, null));
+
+        const fromWorktree = yield* resolveSearchThreadInput({
+          threadId: worktreeThreadId,
+          query: "Worktree Skill",
+        });
+        assert.deepEqual(fromWorktree.skills, [
+          { name: "worktree-skill", displayName: "Worktree Skill" },
+        ]);
+
+        const fromProjectRoot = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Project Skill",
+        });
+        assert.deepEqual(fromProjectRoot.skills, [
+          { name: "project-skill", displayName: "Project Skill" },
+        ]);
+
+        const fromOverrideProvider = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          providerInstanceId: overrideProviderId,
+          query: "Codex Skill",
+        });
+        assert.deepEqual(fromOverrideProvider.skills, [
+          { name: "codex-skill", displayName: "Codex Skill" },
+        ]);
+
+        const explicit = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Legacy",
+          skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        });
+        assert.deepEqual(explicit.skills, [{ name: "legacy-skill", displayName: "Legacy Skill" }]);
+      }).pipe(Effect.provide(testLayer));
+    }).pipe(Effect.scoped),
 );
