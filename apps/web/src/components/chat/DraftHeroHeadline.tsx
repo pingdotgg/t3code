@@ -57,7 +57,10 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { projectIconColorClassName } from "../../projectIconColors";
+import { deriveProjectIdentity } from "../../projectIdentity";
 import { DraftProjectName } from "./DraftProjectName";
+import { DraftSketchUnderline } from "./DraftSketchUnderline";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
@@ -186,11 +189,18 @@ export function DraftHeroHeadline({
     return true;
   };
 
+  const accentIcon = activeProjectGroup?.projectIcon ?? activeProject?.projectIcon;
+
   const projectSelector = shouldShowProjectMenu ? (
     <DraftHeroProjectPicker
       pickableGroups={pickableGroups}
       activeProjectRef={activeProjectRef}
       activeProjectKey={activeProjectKey}
+      underlineClassName={projectIconColorClassName(
+        accentIcon && accentIcon.kind !== "emoji"
+          ? accentIcon.color
+          : deriveProjectIdentity(resolvedProjectTitle ?? "").color,
+      )}
       resolvedProjectTitle={resolvedProjectTitle}
       isScratchDraft={isScratchDraft}
       showProjectEnvironments={showProjectEnvironments}
@@ -286,6 +296,7 @@ function DraftHeroProjectPicker({
   pickableGroups,
   activeProjectRef,
   activeProjectKey,
+  underlineClassName,
   resolvedProjectTitle,
   isScratchDraft,
   showProjectEnvironments,
@@ -299,6 +310,7 @@ function DraftHeroProjectPicker({
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
+  readonly underlineClassName: string;
   readonly resolvedProjectTitle: string | null;
   readonly isScratchDraft: boolean;
   readonly showProjectEnvironments: boolean;
@@ -432,7 +444,12 @@ function DraftHeroProjectPicker({
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          <span className="relative block min-w-0">
+            <DraftProjectName value={triggerLabel} singleLine />
+            {resolvedProjectTitle && !isScratchDraft ? (
+              <DraftSketchUnderline className={underlineClassName} />
+            ) : null}
+          </span>
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>
