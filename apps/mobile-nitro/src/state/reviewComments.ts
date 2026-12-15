@@ -1,19 +1,21 @@
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type OrchestrationMessageContext,
-  type ReviewCommentContextRecord,
+  ReviewCommentContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import {
   formatComposerContextReference,
   reidentifyComposerContext,
 } from "@t3tools/shared/composerContextReferences";
 import {
-  formatReviewCommentContext,
+  buildReviewCommentContextRecord,
+  relocateReviewComment,
+  type ReviewCommentLine,
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 
 import { randomUUID } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -36,6 +38,8 @@ export function pendingReviewCommentsAtom(ref: ScopedThreadRef) {
   return pendingFamily(JSON.stringify([ref.environmentId, ref.threadId]));
 }
 
+const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
+
 /** Adds a comment on `target`; false when the draft already holds as many records as a message can. */
 export function addReviewComment(
   ref: ScopedThreadRef,
@@ -45,14 +49,16 @@ export function addReviewComment(
   const atom = pendingReviewCommentsAtom(ref);
   const current = appAtomRegistry.get(atom);
   if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
-  const upgraded = upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
-  const { text, context } = reidentifyComposerContext(upgraded.text, upgraded.records, randomUUID);
+  const baseRecord = buildReviewCommentContextRecord(target, comment);
+  if (!isReviewCommentContextRecord(baseRecord)) return false;
+  const { text, context } = reidentifyComposerContext(
+    formatComposerContextReference(baseRecord),
+    [baseRecord],
+    randomUUID,
+  );
   const record = context.records[0];
-  if (record?.kind !== "review-comment") return false;
-  appAtomRegistry.set(atom, [
-    ...current,
-    { reference: text.trim(), record: record as ReviewCommentContextRecord },
-  ]);
+  if (!record || !isReviewCommentContextRecord(record)) return false;
+  appAtomRegistry.set(atom, [...current, { reference: text.trim(), record }]);
   return true;
 }
 
@@ -75,6 +81,28 @@ export function addPullRequestContext(
     { reference: formatComposerContextReference(record), record },
   ]);
   return true;
+}
+
+/** Moves pending comments on `sectionId` onto the lines they quote in refreshed `files`. */
+export function relocateReviewComments(
+  ref: ScopedThreadRef,
+  sectionId: string,
+  files: ReadonlyArray<{ readonly path: string; readonly lines: ReadonlyArray<ReviewCommentLine> }>,
+): void {
+  const atom = pendingReviewCommentsAtom(ref);
+  const current = appAtomRegistry.get(atom);
+  let moved = false;
+  const next = current.map((comment) => {
+    if (comment.record.sectionId !== sectionId || comment.record.pullRequest !== undefined) {
+      return comment;
+    }
+    const file = files.find((candidate) => candidate.path === comment.record.filePath);
+    const record = file && relocateReviewComment(comment.record, file.lines);
+    if (!record) return comment;
+    moved = true;
+    return { reference: formatComposerContextReference(record), record };
+  });
+  if (moved) appAtomRegistry.set(atom, next);
 }
 
 export function removeReviewComment(ref: ScopedThreadRef, contextId: string): void {

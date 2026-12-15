@@ -1,3 +1,4 @@
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -28,9 +29,9 @@ import {
   Table2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -59,6 +60,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -106,6 +108,17 @@ function renderedToggleLabel(
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
+}
+
+// Removing a video leaves its download open. React can reattach the ref in the same commit.
+function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return;
+  return () =>
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+      video.removeAttribute("src");
+      video.load();
+    });
 }
 
 export function AttachmentFilePreview(props: {
@@ -156,6 +169,7 @@ export function AttachmentFilePreview(props: {
   const locale = useFormattingLocale();
   const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
+  const readMessages = useEffectEvent(() => messages);
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
   const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
@@ -180,7 +194,7 @@ export function AttachmentFilePreview(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, messages) ?? error.message,
       }),
   });
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
@@ -233,7 +247,7 @@ export function AttachmentFilePreview(props: {
         setLocalUrl({ file, url: local.url });
       },
       () => {
-        if (!disposed) setError(m(msg("The attachment is unavailable.")));
+        if (!disposed) setError(readMessages()(msg("The attachment is unavailable.")));
       },
     );
     return () => {
@@ -253,13 +267,17 @@ export function AttachmentFilePreview(props: {
     void refresh()
       .then((url) => {
         if (cancelled) return;
-        if (!url) throw new Error(m(msg("Reconnect to the environment and try again.")));
+        if (!url)
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         setRemoteUrl(url);
       })
       .catch((cause: unknown) => {
         if (!cancelled)
-          setError(thrownErrorMessage(cause, m) ?? m(msg("The attachment is unavailable.")));
+          setError(
+            thrownErrorMessage(cause, readMessages()) ??
+              readMessages()(msg("The attachment is unavailable.")),
+          );
       });
     return () => {
       cancelled = true;
@@ -285,7 +303,8 @@ export function AttachmentFilePreview(props: {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
         const target = await refresh();
         if (controller.signal.aborted) return;
-        if (!target) throw new Error(m(msg("Reconnect to the environment and try again.")));
+        if (!target)
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         if (target !== url) {
           setRemoteUrl(target);
@@ -305,7 +324,10 @@ export function AttachmentFilePreview(props: {
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
-        setContentError(thrownErrorMessage(cause, m) ?? m(msg("Could not load this file.")));
+        setContentError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("Could not load this file.")),
+        );
     });
     return () => controller.abort();
   }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
@@ -348,7 +370,7 @@ export function AttachmentFilePreview(props: {
         toastManager.add({
           type: "error",
           title: gt`Could not save file`,
-          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+          description: thrownErrorMessage(cause, messages) ?? gt`Please try again.`,
         });
       }
       setSaving(false);
@@ -397,13 +419,17 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-        <ChatMarkdown
-          text={maskMarkdownFrontmatter(content.text)}
-          cwd={undefined}
-          className="mx-auto max-w-4xl px-6 py-5"
-        />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(content.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )
@@ -455,6 +481,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={cancelDetachedVideo}
         controls
         playsInline
         src={url}
@@ -502,7 +529,7 @@ export function AttachmentFilePreview(props: {
       </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
       <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
-        {props.name}
+        {voiceMessageDuration(props) === null ? props.name : gt`Audio preview`}
       </span>
       {props.sizeBytes > 0 ? (
         <span className="ml-2 shrink-0 text-muted-foreground">
@@ -562,7 +589,7 @@ export function AttachmentFilePreview(props: {
                 toastManager.add({
                   type: "error",
                   title: gt`Could not copy file`,
-                  description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+                  description: thrownErrorMessage(cause, messages) ?? gt`Try again.`,
                 }),
               );
           }}

@@ -163,6 +163,7 @@ export function PullRequestDiscussionScreen() {
           {thread.path === null ? null : (
             <PrimaryButton
               label={m(msg("View file diff"))}
+              tone="secondary"
               enabled
               onPress={() =>
                 navigation.push("PullRequestDiff", { ...params, path: thread.path ?? "" })
@@ -194,6 +195,7 @@ export function PullRequestDiscussionScreen() {
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
+              iosRenderer="label"
               layout={{ flex: 1 }}
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
