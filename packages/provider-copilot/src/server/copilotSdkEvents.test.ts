@@ -1,4 +1,4 @@
-import type { SessionEvent } from "@microsoft/copilot-sdk";
+import type { PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as AcpSchema from "effect-acp/compat";
@@ -7,6 +7,7 @@ import type { AcpAdapterV2ExtensionContext } from "@t3tools/provider-acp/server/
 import { makeCopilotSubagentRouting } from "@t3tools/provider-acp-registry/server/copilotAcp";
 
 import {
+  copilotApprovalPresentation,
   copilotPermissionDecision,
   copilotSdkClosesAssistantMessage,
   copilotSdkForkBoundary,
@@ -17,6 +18,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotSessionApproval,
   copilotSkillCommandNames,
   copilotSkillCommandText,
   copilotSlashCommand,
@@ -351,7 +353,7 @@ it("rejects a permission unless an allow option was selected", () => {
   const selected = (optionId: string) =>
     copilotPermissionDecision({ outcome: { outcome: "selected", optionId } });
   assert.deepEqual(selected("allow_once"), { kind: "approve-once" });
-  assert.deepEqual(selected("allow_always"), { kind: "approve-for-session" });
+  assert.deepEqual(selected("allow_always"), { kind: "approve-once" });
   assert.deepEqual(selected("reject_once"), { kind: "reject" });
   assert.deepEqual(
     copilotPermissionDecision({
@@ -363,6 +365,89 @@ it("rejects a permission unless an allow option was selected", () => {
   assert.deepEqual(copilotPermissionDecision({ outcome: { outcome: "cancelled" } }), {
     kind: "reject",
   });
+});
+
+const shellRequest = (fields: object = {}) =>
+  ({
+    kind: "shell",
+    fullCommandText: "git commit -m a",
+    intention: "Save the work",
+    canOfferSessionApproval: true,
+    hasWriteFileRedirection: false,
+    commandSegments: [{ identifier: "git commit", fullCommandText: "git commit -m a" }],
+    ...fields,
+  }) as unknown as PermissionRequest;
+const shellPrompt = (fields: object = {}) =>
+  ({
+    kind: "commands",
+    fullCommandText: "git commit -m a",
+    commandIdentifiers: ["git commit"],
+    canOfferSessionApproval: true,
+    ...fields,
+  }) as unknown as Parameters<typeof copilotSessionApproval>[1];
+
+it("remembers no more than the one scope an approval names", () => {
+  assert.deepEqual(copilotSessionApproval(shellRequest(), shellPrompt()), {
+    label: 'Always allow "git commit" commands',
+    decision: {
+      kind: "approve-for-session",
+      approval: { kind: "commands", commandIdentifiers: ["git commit"] },
+    },
+  });
+  const segment = { identifier: "git commit", fullCommandText: "git commit" };
+  for (const [request, prompt] of [
+    // The CLI can name one identifier for a longer line.
+    [shellRequest({ commandSegments: [segment, segment] }), shellPrompt()],
+    [shellRequest({ commandSegments: undefined }), shellPrompt()],
+    [shellRequest(), shellPrompt({ commandIdentifiers: ["git commit", "rm"] })],
+    [shellRequest({ hasWriteFileRedirection: true }), shellPrompt()],
+    [shellRequest({ canOfferSessionApproval: false }), shellPrompt()],
+    [shellRequest(), shellPrompt({ canOfferSessionApproval: false })],
+    [shellRequest(), shellPrompt({ kind: "path", accessKind: "read", paths: ["/etc"] })],
+    [shellRequest(), undefined],
+  ] as const) {
+    assert.isUndefined(copilotSessionApproval(request, prompt));
+  }
+  const decisionFor = (request: object) => {
+    const typed = request as PermissionRequest;
+    return copilotSessionApproval(typed, typed as Parameters<typeof copilotSessionApproval>[1])
+      ?.decision;
+  };
+  assert.deepEqual(decisionFor({ kind: "url", url: "https://a.example:8443/x?y" }), {
+    kind: "approve-for-session",
+    domain: "https://a.example:8443",
+  });
+  assert.isUndefined(decisionFor({ kind: "url", url: "file:///etc/passwd" }));
+  assert.deepEqual(decisionFor({ kind: "mcp", serverName: "fx", toolName: "deploy" }), {
+    kind: "approve-for-session",
+    approval: { kind: "mcp", serverName: "fx", toolName: "deploy" },
+  });
+  assert.isUndefined(decisionFor({ kind: "read", path: "/repo/a" }));
+});
+
+it("shows the action an approval runs, with secrets hidden", () => {
+  const command = "git status; git push --force";
+  assert.deepEqual(
+    copilotApprovalPresentation(shellRequest({ fullCommandText: command }), undefined),
+    { requestKind: "command", prompt: command },
+  );
+  const { prompt = "" } = copilotApprovalPresentation(
+    {
+      kind: "mcp",
+      serverName: "fx",
+      toolName: "deploy",
+      args: {
+        env: "prod",
+        list: [{ "API.Key": "s3cret", access__key: "s3cret" }],
+        Authorization: { bearer: "s3cret" },
+        password: 90210,
+      },
+    } as unknown as PermissionRequest,
+    undefined,
+  );
+  assert.include(prompt, "fx: deploy");
+  assert.include(prompt, "prod");
+  assert.notMatch(prompt, /s3cret|90210/);
 });
 
 it("replays complete messages from history, leaving out sub-agents", () => {

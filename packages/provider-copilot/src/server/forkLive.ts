@@ -596,7 +596,6 @@ const openRuntime = Effect.fn("forkLive.openRuntime")(function* (cwd: string) {
   });
   yield* Effect.addFinalizer(() => Effect.promise(() => base.stop().catch(() => undefined)));
   let session: Awaited<ReturnType<typeof base.createSession>> | undefined;
-  let commands: ReadonlyArray<string> = [];
   const restores: Array<string> = [];
   const trail: Array<string> = [];
   const runtime = yield* makeCopilotSdkRuntime({
@@ -622,9 +621,6 @@ const openRuntime = Effect.fn("forkLive.openRuntime")(function* (cwd: string) {
         return session;
       },
     },
-    onCommands: (_sessionId, next) => {
-      commands = next.map((entry) => entry.name);
-    },
   });
   yield* runtime.handleRequestPermission(() =>
     Effect.succeed({ outcome: { outcome: "selected", optionId: "allow_once" } }),
@@ -633,7 +629,6 @@ const openRuntime = Effect.fn("forkLive.openRuntime")(function* (cwd: string) {
     runtime,
     restores,
     trail,
-    commands: () => commands,
     history: Effect.promise(async () => (await session?.history()) ?? []),
     permissionMode: Effect.promise(async () => session?.permissionMode()),
   };
@@ -667,27 +662,23 @@ const checkStopBeforeSend = Effect.fn("forkLive.checkStopBeforeSend")(function* 
   report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
 }, Effect.scoped);
 
-/** A native command that turns on allow-all: the thread's mode must be back afterwards. Free. */
+/** T3 Code answers /allow-all itself, so the CLI keeps the thread's permission mode. Free. */
 const checkAllowAllRestore = Effect.fn("forkLive.checkAllowAllRestore")(function* (cwd: string) {
-  const name = "allow-all: the thread's permission mode is restored after /allow-all";
-  const { runtime, restores, commands, permissionMode } = yield* openRuntime(cwd);
+  const name = "allow-all: typed in a thread, it leaves the CLI's permission mode alone";
+  const { runtime, restores, history, permissionMode } = yield* openRuntime(cwd);
   yield* runtime.start();
-  if (!commands().includes("allow-all")) {
-    return report("SKIP", name, `this CLI lists no allow-all command (${commands().join(", ")})`);
-  }
   const before = restores.length;
-  yield* runtime
+  const result = yield* runtime
     .prompt({ prompt: [{ type: "text", text: "/allow-all" }] })
     .pipe(Effect.timeoutOption(TURN_TIMEOUT));
   const after = yield* permissionMode;
-  if (restores.length === before) {
-    return report("INFO", `${name}: the command left the CLI in ${after}, so nothing was learned`);
-  }
-  report(
-    after === "manual" ? "PASS" : "FAIL",
-    name,
-    after === "manual" ? undefined : `the CLI is in ${after} after the command`,
-  );
+  const sent = (yield* history).filter(isRootUserMessage).length;
+  const problems = [
+    Option.isSome(result) ? undefined : "the command timed out",
+    after === "manual" && restores.length === before ? undefined : `the CLI went to ${after}`,
+    sent === 0 ? undefined : `${sent} message(s) reached Copilot`,
+  ].filter((problem) => problem !== undefined);
+  report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
 }, Effect.scoped);
 
 /** Two steers in Autopilot: the second interrupts the first, and the turn must still end once. */

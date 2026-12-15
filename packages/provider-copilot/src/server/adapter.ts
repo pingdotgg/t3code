@@ -44,6 +44,7 @@ import { GitHubCopilotSettings } from "../settings.ts";
 import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
 import {
   COPILOT_META_KEY,
+  copilotSdkApprovalPresentation,
   copilotSdkCarriesSystemInstructions,
   copilotSdkClosesAssistantMessage,
   copilotSdkForkFromTurn,
@@ -116,6 +117,21 @@ function makeCopilotSdkMcpApps(
   };
 }
 
+/** Offers "Always allow" only where the runtime attached a rule, under the scope it stands for. */
+const gitHubCopilotApprovalOptions: NonNullable<AcpAdapterV2Flavor["approvalOptions"]> = ({
+  options,
+}) => {
+  const always = options.find((option) => option.kind === "allow_always");
+  return [
+    { decision: "cancel", label: "Cancel" },
+    { decision: "decline", label: "Decline" },
+    ...(always === undefined
+      ? []
+      : [{ decision: "acceptForSession" as const, label: always.name }]),
+    { decision: "accept", label: "Approve" },
+  ];
+};
+
 function gitHubCopilotPromptFailure(cause: unknown) {
   return makeProviderFailure({
     cause,
@@ -179,6 +195,8 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
       if (policy.runtimeMode === "auto" && review?.assistedApproval !== true) return "ask";
       return "allow";
     },
+    approvalOptions: gitHubCopilotApprovalOptions,
+    approvalPresentation: copilotSdkApprovalPresentation,
     mcpAppDocument: (toolCall) =>
       copilotSdkMcpAppDocument(toolCall.data.meta, toolCall.data.rawOutput),
     mcpApps: makeCopilotSdkMcpApps,

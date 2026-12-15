@@ -146,6 +146,15 @@ function makeFakes() {
       return { errors: ["Invalid skill"], warnings: ["Duplicate name"] };
     },
     commands: async () => [{ name: "usage", description: "Show usage" }],
+    resetSessionApprovals: async () => {
+      calls.push("reset-approvals");
+      return { success: true };
+    },
+    schedules: async () => [{ id: 3, prompt: "say hi", nextRunAt: "2026-01-01T00:00:00Z" }],
+    stopSchedule: async (id) => {
+      calls.push(`stop-schedule:${id}`);
+      return id === 3;
+    },
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return commandResult;
@@ -454,7 +463,9 @@ it.effect("keeps Assisted review on resume, rejects prototype modes, and clears 
     );
     assert.deepEqual(decision, { kind: "reject" });
     yield* runtime.setConfigOption("permission_mode", "manual");
+    assert.notInclude(fakes.calls, "reset-approvals");
     yield* runtime.loadSession("session-3");
+    assert.include(fakes.calls, "reset-approvals");
     assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
 
     yield* runtime.closeSession();
@@ -789,6 +800,42 @@ it.effect("does not send a steer that Stop overtook during its permission check"
   }).pipe(Effect.scoped),
 );
 
+it.effect("answers the commands T3 Code owns without running them in Copilot", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const replies: Array<string> = [];
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.handleSessionUpdate(({ update }) =>
+      Effect.sync(() => {
+        if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+          replies.push(update.content.text);
+        }
+      }),
+    );
+    yield* runtime.start();
+    const say = (text: string) => runtime.prompt({ prompt: [{ type: "text", text }] });
+
+    for (const text of [
+      "/Allow-All off",
+      "/yolo",
+      " /PLAN add a page",
+      "/fleet go",
+      "/every list",
+    ]) {
+      assert.strictEqual((yield* say(text)).stopReason, "end_turn");
+    }
+    yield* say("/loop 5m say hi");
+    yield* say("/after cancel #3");
+    yield* say("/reset-allowed-tools");
+
+    assert.deepEqual(fakes.calls, ["stop-schedule:3", "reset-approvals"]);
+    assert.strictEqual(replies.length, 8);
+    assert.include(replies[0], "set to Supervised");
+    assert.include(replies[4], "3: say hi");
+    assert.include(replies[5], "did not schedule this");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("does not run a native command stopped during its permission check", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
@@ -1113,7 +1160,7 @@ it.effect("forks another session using that session's own history", () =>
 
     yield* runtime.forkSession("source", undefined, copilotSdkForkFromTurn.forkMeta("u1"));
 
-    assert.deepEqual(fakes.calls, ["sessionHistory:source", "fork:source:u2"]);
+    assert.deepEqual(fakes.calls, ["sessionHistory:source", "fork:source:u2", "reset-approvals"]);
   }).pipe(Effect.scoped),
 );
 

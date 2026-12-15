@@ -297,6 +297,7 @@ it("keeps one /compact and one /model, since T3 has its own", () => {
   const commands = gitHubCopilotSlashCommands([
     { name: "compact", description: "Copilot's" },
     { name: "model", description: "Copilot's" },
+    { name: "allow-all", description: "Copilot's" },
     { name: "usage", description: "Show usage" },
   ]);
 

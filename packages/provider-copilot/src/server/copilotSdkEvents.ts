@@ -2,6 +2,7 @@ import type {
   MCPServerConfig,
   Model,
   ModelBillingTokenPrices,
+  PermissionHandler,
   PermissionRequest,
   PermissionRequestResult,
   SessionEvent,
@@ -9,6 +10,7 @@ import type {
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 
+import { ProviderRequestKind } from "@t3tools/contracts";
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 
 import {
@@ -513,15 +515,168 @@ export function copilotPermissionToolCall(
   return { toolCallId, title, kind, status: "pending", rawInput: input };
 }
 
+type PermissionPromptRequest = NonNullable<Parameters<PermissionHandler>[1]["promptRequest"]>;
+
+const SECRET_KEY =
+  /token|secret|passw|passphrase|authorization|cookie|credential|(?:api|private|access)key/i;
+const MAX_SHOWN_ARGUMENTS = 4_000;
+
+const withoutSecrets = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutSecrets);
+  const fields = unknownRecord(value);
+  return fields === undefined
+    ? value
+    : Object.fromEntries(
+        Object.entries(fields).map(([key, entry]) => [
+          key,
+          SECRET_KEY.test(key.replace(/[^a-z]/gi, "")) ? "[hidden]" : withoutSecrets(entry),
+        ]),
+      );
+};
+
+function shownArguments(args: unknown): string {
+  const text = args === undefined ? undefined : JSON.stringify(withoutSecrets(args), null, 2);
+  if (text === undefined) return "";
+  return text.length <= MAX_SHOWN_ARGUMENTS
+    ? `\n${text}`
+    : `\n${text.slice(0, MAX_SHOWN_ARGUMENTS)}\n… ${text.length - MAX_SHOWN_ARGUMENTS} more characters`;
+}
+
+/**
+ * What an approval card shows: the action itself, because Copilot's `intention` is the model's own
+ * description of it. `prompt` is the narrower question the CLI asks when it derives one.
+ */
+export function copilotApprovalPresentation(
+  request: PermissionRequest,
+  prompt: PermissionPromptRequest | undefined,
+): { readonly requestKind?: ProviderRequestKind; readonly prompt?: string } {
+  const asked = prompt ?? request;
+  const permission = (text: string) => ({ requestKind: "permission" as const, prompt: text });
+  switch (asked.kind) {
+    case "shell":
+    case "commands":
+      return { requestKind: "command", prompt: asked.fullCommandText };
+    case "path":
+      return permission(
+        [
+          `Allow ${asked.accessKind} access to:`,
+          ...asked.paths,
+          ...(asked.fullCommandText === undefined ? [] : ["", asked.fullCommandText]),
+        ].join("\n"),
+      );
+    // The shared adapter already names the file.
+    case "read":
+    case "write":
+      return {};
+    case "url":
+      return permission(
+        asked.redirectedFrom === undefined
+          ? asked.url
+          : `${asked.url}\nRedirected from ${asked.redirectedFrom}`,
+      );
+    case "mcp":
+      return permission(`${asked.serverName}: ${asked.toolName}${shownArguments(asked.args)}`);
+    case "custom-tool":
+      return permission(asked.toolName);
+    case "hook":
+      return permission(`${asked.hookMessage ?? "A hook asks for approval"}\n${asked.toolName}`);
+    case "memory":
+      return permission(`Memory: ${asked.fact}`);
+    case "workflow":
+      return permission(`Workflow ${asked.operation}: ${asked.name}`);
+    case "extension-management":
+      return permission(`Extension ${asked.operation}: ${asked.extensionName ?? "all"}`);
+    case "extension-launch":
+      return permission(`Start extension ${asked.extensionName}`);
+    case "extension-env-access":
+      return permission(
+        `Extension ${asked.extensionName} reads: ${asked.environmentVariables.join(", ")}`,
+      );
+  }
+}
+
+const decodeApprovalPresentation = Schema.decodeUnknownOption(
+  Schema.Struct({
+    [COPILOT_META_KEY]: Schema.Struct({
+      presentation: Schema.Struct({
+        requestKind: Schema.optionalKey(ProviderRequestKind),
+        prompt: Schema.optionalKey(Schema.String),
+      }),
+    }),
+  }),
+);
+
+export function copilotSdkApprovalPresentation(request: AcpSchema.RequestPermissionRequest) {
+  const decoded = decodeApprovalPresentation(request._meta);
+  return decoded._tag === "Some" ? decoded.value[COPILOT_META_KEY].presentation : undefined;
+}
+
+const urlOrigin = (url: string) => {
+  if (!URL.canParse(url)) return undefined;
+  const { origin, protocol } = new URL(url);
+  return protocol === "https:" || protocol === "http:" ? origin : undefined;
+};
+
+/**
+ * The narrowest rule "Always allow" can stand for, or undefined when only this one request can be
+ * approved. Copilot remembers nothing without a rule, and refuses a URL approval without one.
+ */
+export function copilotSessionApproval(
+  request: PermissionRequest,
+  prompt: PermissionPromptRequest | undefined,
+): { readonly label: string; readonly decision: PermissionRequestResult } | undefined {
+  const remember = (
+    scope: string,
+    rule: Omit<Extract<PermissionRequestResult, { kind: "approve-for-session" }>, "kind">,
+  ) => ({
+    label: `Always allow ${scope}`,
+    decision: { kind: "approve-for-session" as const, ...rule },
+  });
+  if (request.kind === "shell" && prompt?.kind === "commands") {
+    const [identifier, ...others] = prompt.commandIdentifiers;
+    // Copilot can name one command of a longer line, which the rule would then cover in part.
+    if (
+      identifier === undefined ||
+      others.length > 0 ||
+      request.commandSegments?.length !== 1 ||
+      request.hasWriteFileRedirection ||
+      !request.canOfferSessionApproval ||
+      !prompt.canOfferSessionApproval
+    ) {
+      return undefined;
+    }
+    return remember(`"${identifier}" commands`, {
+      approval: { kind: "commands", commandIdentifiers: [identifier] },
+    });
+  }
+  if (request.kind === "write" && prompt?.kind === "write") {
+    return request.canOfferSessionApproval && prompt.canOfferSessionApproval
+      ? remember("all file writes", { approval: { kind: "write" } })
+      : undefined;
+  }
+  // The request names the tool `server-tool`; the rule needs the server's own name for it.
+  if (prompt?.kind === "mcp") {
+    return remember(`${prompt.toolName} from ${prompt.serverName}`, {
+      approval: { kind: "mcp", serverName: prompt.serverName, toolName: prompt.toolName },
+    });
+  }
+  if (prompt?.kind === "url") {
+    const origin = urlOrigin(prompt.url);
+    return origin === undefined ? undefined : remember(origin, { domain: origin });
+  }
+  return undefined;
+}
+
 export function copilotPermissionDecision(
   response: AcpSchema.RequestPermissionResponse,
+  sessionApproval?: PermissionRequestResult,
 ): PermissionRequestResult {
   if (response.outcome.outcome !== "selected") return { kind: "reject" };
   switch (response.outcome.optionId) {
     case "allow_once":
       return { kind: "approve-once" };
     case "allow_always":
-      return { kind: "approve-for-session" };
+      return sessionApproval ?? { kind: "approve-once" };
     default: {
       const feedback = stringField(unknownRecord(response._meta), "feedback");
       return { kind: "reject", ...(feedback === undefined ? {} : { feedback }) };
@@ -719,11 +874,33 @@ export function copilotSdkPrompt(prompt: ReadonlyArray<AcpSchema.ContentBlock>) 
 
 /** T3 prepends its instructions to a session's first prompt; a command is what follows them. */
 export function copilotSlashCommand(prompt: string) {
-  const text = withoutT3Instructions(prompt);
+  const text = withoutT3Instructions(prompt).trimStart();
   // Plugin skills are named `plugin:skill`.
   const match = /^\/([\w:-]+)(?:\s+([\s\S]*\S))?\s*$/.exec(text);
   return match === null ? undefined : { name: match[1]!, input: match[2] };
 }
+
+/** Commands T3 Code answers itself, by their native names and aliases. */
+const T3_OWNED_COMMANDS: ReadonlyMap<
+  string,
+  "permissions" | "reset-approvals" | "plan" | "fleet" | "schedule"
+> = new Map([
+  ["allow-all", "permissions"],
+  ["yolo", "permissions"],
+  ["permissions", "permissions"],
+  ["reset-allowed-tools", "reset-approvals"],
+  ["plan", "plan"],
+  ["fleet", "fleet"],
+  ["after", "schedule"],
+  ["every", "schedule"],
+  ["loop", "schedule"],
+]);
+
+/**
+ * Copilot would change the thread's permissions or plan behind T3 Code, or go on working after the
+ * turn ended. A skill with one of these names cannot run: Copilot runs its command instead.
+ */
+export const t3OwnedCopilotCommand = (name: string) => T3_OWNED_COMMANDS.get(name.toLowerCase());
 
 /**
  * The names a session runs as skills. Copilot matches a command by name or alias in any case, so

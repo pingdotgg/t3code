@@ -144,6 +144,13 @@ export interface CopilotSdkSession {
   readonly truncate: (eventId: string) => Promise<void>;
   readonly reloadSkills: CopilotSession["rpc"]["skills"]["reload"];
   readonly commands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
+  /** Forgets "Always allow" answers given in this session, not those saved for the folder. */
+  readonly resetSessionApprovals: () => Promise<{ readonly success: boolean }>;
+  readonly schedules: () => Promise<
+    ReadonlyArray<{ readonly id: number; readonly prompt: string; readonly nextRunAt: string }>
+  >;
+  /** False when no schedule has this id. */
+  readonly stopSchedule: (id: number) => Promise<boolean>;
   readonly invokeCommand: (
     name: string,
     input: string | undefined,
@@ -265,6 +272,10 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     },
     reloadSkills: () => session.rpc.skills.reload(),
     commands: async () => (await session.rpc.commands.list()).commands,
+    resetSessionApprovals: () =>
+      session.rpc.permissions.resetSessionApprovals({ includeLocation: false }),
+    schedules: async () => (await session.rpc.schedule.list()).entries,
+    stopSchedule: async (id) => (await session.rpc.schedule.stop({ id })).entry !== undefined,
     invokeCommand: (name, input) =>
       session.rpc.commands.invoke({ name, ...(input === undefined ? {} : { input }) }),
     mcpAppTools: async (serverName) =>

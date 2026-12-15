@@ -43,6 +43,7 @@ import {
   FORWARDED_SESSION_EVENTS,
   PERMISSION_OPTIONS,
   PLAN_DECLINED_FEEDBACK,
+  copilotApprovalPresentation,
   copilotCommandResultText,
   copilotPermissionDecision,
   copilotPermissionToolCall,
@@ -52,12 +53,14 @@ import {
   copilotSdkInjectedSteerId,
   copilotSdkMcpServers,
   copilotSdkPrompt,
+  copilotSessionApproval,
   copilotSlashCommand,
   copilotContextTiers,
   currentAutoTier,
   makeCopilotSdkEventTranslator,
   makeInitializeResult,
   stringField,
+  t3OwnedCopilotCommand,
   visibleCopilotAutoTiers,
 } from "./copilotSdkEvents.ts";
 
@@ -359,13 +362,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     options.onCommands?.(active.sessionId, commands);
     yield* emit(active.sessionId, {
       sessionUpdate: "available_commands_update",
-      availableCommands: commands.map((command) => ({
-        name: command.name,
-        description: command.description,
-        ...(command.input === undefined
-          ? {}
-          : { input: { type: "text" as const, hint: command.input.hint } }),
-      })),
+      availableCommands: commands
+        .filter((command) => t3OwnedCopilotCommand(command.name) === undefined)
+        .map((command) => ({
+          name: command.name,
+          description: command.description,
+          ...(command.input === undefined
+            ? {}
+            : { input: { type: "text" as const, hint: command.input.hint } }),
+        })),
     });
   });
 
@@ -555,21 +560,31 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     const handler = permissionHandler;
     if (handler === undefined) return { kind: "reject" };
+    const sessionApproval = requiresApproval
+      ? undefined
+      : copilotSessionApproval(request, invocation.promptRequest);
+    // Under Assisted review Copilot drops these answers when the turn ends.
+    const approvalLifetime = permissionMode === "assisted" ? "this turn" : "this session";
+    const presentation = copilotApprovalPresentation(request, invocation.promptRequest);
     return runPromise(
       answered("session/request_permission", (context) =>
         handler(
           {
             sessionId: invocation.sessionId,
-            _meta: { [COPILOT_META_KEY]: { assistedApproval, requiresApproval } },
+            _meta: { [COPILOT_META_KEY]: { assistedApproval, requiresApproval, presentation } },
             toolCall: copilotPermissionToolCall(request),
-            options: requiresApproval
-              ? PERMISSION_OPTIONS.filter((option) => option.kind !== "allow_always")
-              : PERMISSION_OPTIONS,
+            options: PERMISSION_OPTIONS.flatMap((option) =>
+              option.kind !== "allow_always"
+                ? [option]
+                : sessionApproval === undefined
+                  ? []
+                  : [{ ...option, name: `${sessionApproval.label} ${approvalLifetime}` }],
+            ),
           },
           context,
         ),
       ).pipe(
-        Effect.map(copilotPermissionDecision),
+        Effect.map((response) => copilotPermissionDecision(response, sessionApproval?.decision)),
         Effect.orElseSucceed((): PermissionRequestResult => ({ kind: "reject" })),
       ),
     );
@@ -762,6 +777,14 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     auto = catalog.auto;
   });
 
+  const resetApprovals = Effect.fnUntraced(function* (active: CopilotSdkSession) {
+    const method = "permissions/resetSessionApprovals";
+    const { success } = yield* boundedRpc(method, () => active.resetSessionApprovals());
+    if (!success) {
+      return yield* requestError(method, "Copilot could not clear its session approvals.");
+    }
+  });
+
   const resume = Effect.fnUntraced(function* (
     sessionId: string,
     activation?: AcpSessionRuntime.AcpSessionActivationOptions,
@@ -769,6 +792,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const next = yield* boundedRpc("session/load", () =>
       client.resumeSession(sessionId, sessionConfig(activation)),
     );
+    // Changing Permissions resumes the session. Copilot documents "Always allow" answers as lasting
+    // through a resume, and those given under Auto must not go on approving in Supervised.
+    if (permissionMode === "manual") yield* resetApprovals(next);
     const result = yield* adopt(next);
     const replay = makeCopilotSdkEventTranslator();
     for (const event of yield* boundedRpc("session/load", () => next.history())) {
@@ -1074,6 +1100,50 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return { kind: "text" as const, text: diagnostics.join("\n") || "Reloaded skills." };
   });
 
+  const permissionsLabel = () => {
+    if (permissionMode === "assisted") return "Auto";
+    return options.runtimePolicy?.runtimeMode === "full-access" ? "Full access" : "Supervised";
+  };
+
+  const answerSchedule = Effect.fnUntraced(function* (active: CopilotSdkSession, input: string) {
+    const stop = /^(?:stop|cancel)\s+#?(\d+)$/i.exec(input);
+    if (stop !== null) {
+      const stopped = yield* boundedRpc("schedule/stop", () =>
+        active.stopSchedule(Number(stop[1])),
+      );
+      return stopped ? `Stopped schedule ${stop[1]}.` : `There is no schedule ${stop[1]}.`;
+    }
+    if (input !== "" && !/^(?:list|stop|cancel)\b/i.test(input)) {
+      return "T3 Code cannot follow work Copilot starts on a schedule, so it did not schedule this. Use a scheduled task in T3 Code instead. `/every list` and `/every stop <id>` manage schedules this session already has.";
+    }
+    const schedules = yield* boundedRpc("schedule/list", () => active.schedules());
+    return schedules.length === 0
+      ? "This session has no schedules."
+      : schedules
+          .map(({ id, prompt, nextRunAt }) => `- ${id}: ${prompt} (next run ${nextRunAt})`)
+          .join("\n");
+  });
+
+  const answerOwnedCommand = Effect.fnUntraced(function* (
+    active: CopilotSdkSession,
+    owned: NonNullable<ReturnType<typeof t3OwnedCopilotCommand>>,
+    input = "",
+  ) {
+    switch (owned) {
+      case "permissions":
+        return `T3 Code decides what Copilot may do, and this thread is set to ${permissionsLabel()}. Nothing was changed. Use the thread's Permissions menu to change it.`;
+      case "reset-approvals":
+        yield* resetApprovals(active);
+        return "Cleared this session's Always allow answers.";
+      case "plan":
+        return "T3 Code did not run this. Switch the thread to Plan mode in the composer, then send your request.";
+      case "fleet":
+        return "T3 Code cannot follow the agents /fleet starts, so it did not run this. Ask Copilot to use background agents instead.";
+      case "schedule":
+        return yield* answerSchedule(active, input);
+    }
+  });
+
   const prompt = Effect.fn("CopilotSdkRuntime.prompt")(function* (
     payload: Omit<AcpSchema.PromptRequest, "sessionId">,
     promptOptions?: { readonly dispatched?: Deferred.Deferred<void> },
@@ -1087,10 +1157,27 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       }
       return { stopReason: "cancelled" } satisfies AcpSchema.PromptResponse;
     });
-    // A previous command may have changed permissions even if it or the restore failed.
-    yield* ensurePermissionMode(active);
+    const answer = Effect.fnUntraced(function* (text: string | undefined) {
+      if (text !== undefined) {
+        yield* emit(active.sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text },
+        }).pipe(Effect.ignore);
+      }
+      if (promptOptions?.dispatched !== undefined) {
+        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+      }
+      return { stopReason: "end_turn" } satisfies AcpSchema.PromptResponse;
+    });
     const message = copilotSdkPrompt(payload.prompt);
     const slash = copilotSlashCommand(message.prompt);
+    const owned = slash && t3OwnedCopilotCommand(slash.name);
+    if (owned !== undefined) {
+      const text = yield* answerOwnedCommand(active, owned, slash?.input);
+      return yield* cancelCount === cancelsAtStart ? answer(text) : stopped;
+    }
+    // A previous command may have changed permissions even if it or the restore failed.
+    yield* ensurePermissionMode(active);
     let outgoing = message;
     // `send` drops a slash command silently, so a known command goes through `invoke`.
     const command = slash && commands.find((entry) => entry.name === slash.name);
@@ -1113,17 +1200,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       if (result === undefined) return yield* stopped;
       if (result.kind !== "agent-prompt") {
         if (result.kind === "set-model") yield* setConfigOption("model", result.model);
-        const text = copilotCommandResultText(result);
-        if (text !== undefined) {
-          yield* emit(active.sessionId, {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text },
-          }).pipe(Effect.ignore);
-        }
-        if (promptOptions?.dispatched !== undefined) {
-          yield* Deferred.succeed(promptOptions.dispatched, undefined);
-        }
-        return { stopReason: "end_turn" } satisfies AcpSchema.PromptResponse;
+        return yield* answer(copilotCommandResultText(result));
       }
       outgoing = { ...message, prompt: result.prompt };
     }

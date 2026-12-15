@@ -149,6 +149,15 @@ function makeFakeSdkClient() {
     },
     reloadSkills: async () => ({ errors: [], warnings: [] }),
     commands: async () => [{ name: "grilling", kind: "skill", description: "" }],
+    resetSessionApprovals: async () => {
+      calls.push("reset-approvals");
+      return { success: true };
+    },
+    schedules: async () => [{ id: 3, prompt: "say hi", nextRunAt: "2026-01-01T00:00:00Z" }],
+    stopSchedule: async (id) => {
+      calls.push(`stop-schedule:${id}`);
+      return id === 3;
+    },
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return { kind: "agent-prompt", prompt: "skill prompt", displayPrompt: `/${name}` };
@@ -364,6 +373,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                   kind: "shell",
                   toolCallId: id,
                   intention: "Run shell",
+                  fullCommandText: `rm ${id}`,
                   managedApprovalRequired: managed,
                 } as PermissionRequest,
                 {
@@ -373,8 +383,19 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
               ),
             );
             let requestId: RuntimeRequestId | undefined;
-            while (requestId === undefined) {
+            let card: unknown;
+            while (requestId === undefined || card === undefined) {
               const next = yield* Queue.take(received);
+              if (
+                next.type === "turn_item.updated" &&
+                next.turnItem.type === "approval_request" &&
+                next.turnItem.status === "waiting"
+              ) {
+                card = [
+                  next.turnItem.prompt,
+                  next.turnItem.options?.map(({ decision }) => decision),
+                ];
+              }
               if (
                 next.type === "runtime_request.updated" &&
                 next.runtimeRequest.status === "pending"
@@ -383,6 +404,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                 requestId = next.runtimeRequest.id;
               }
             }
+            assert.deepEqual(card, [`rm ${id}`, ["cancel", "decline", "accept"]]);
             yield* session.respondToRuntimeRequest({
               requestId,
               decision: "decline",
