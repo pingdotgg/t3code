@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   useEffect,
   useEffectEvent,
@@ -36,6 +35,7 @@ import {
 } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
