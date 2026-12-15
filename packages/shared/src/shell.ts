@@ -501,6 +501,114 @@ const execWindowsEnvironmentProbe = (
     });
   });
 
+// HKEY_LOCAL_MACHINE then HKEY_CURRENT_USER, as in windowsEnvironmentValueCommand.
+const WINDOWS_PATH_REGISTRY_KEYS = [
+  [-0x7ffffffe, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"],
+  [-0x7fffffff, "Environment"],
+] as const;
+const ERROR_FILE_NOT_FOUND = 2;
+const REG_EXPAND_SZ = 2;
+const RRF_NOEXPAND = 0x10000000;
+const RRF_RT_PATH_STRING = 0x6; // REG_SZ | REG_EXPAND_SZ
+
+type RegistryPathValue = { readonly value: string; readonly expand: boolean };
+export type WindowsPathReader = () => Promise<ReadonlyArray<RegistryPathValue>>;
+export const WindowsPathRegistry = Context.Reference<WindowsPathReader | undefined>(
+  "@t3tools/shared/shell/WindowsPathRegistry",
+  { defaultValue: () => undefined },
+);
+
+export function makeWindowsPathReader(
+  loadKoffi: () => Promise<typeof import("koffi")>,
+): WindowsPathReader {
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const getValue = koffi
+      .load("advapi32.dll")
+      .func("__stdcall", "RegGetValueW", "int32", [
+        "intptr_t",
+        "str16",
+        "str16",
+        "uint32",
+        "void *",
+        "void *",
+        "void *",
+      ]);
+    const result: Array<RegistryPathValue> = [];
+    for (const [root, key] of WINDOWS_PATH_REGISTRY_KEYS) {
+      const type = Buffer.alloc(4);
+      const data = Buffer.alloc(128 * 1024);
+      const bytes = Buffer.alloc(4);
+      bytes.writeUInt32LE(data.length);
+      const code = await new Promise<number>((resolve, reject) => {
+        getValue.async(
+          root,
+          key,
+          "Path",
+          RRF_NOEXPAND | RRF_RT_PATH_STRING,
+          type,
+          data,
+          bytes,
+          (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
+        );
+      });
+      if (code === ERROR_FILE_NOT_FOUND) continue;
+      if (code !== 0) throw new Error("Cannot read the Windows PATH");
+      const value = data.subarray(0, bytes.readUInt32LE()).toString("utf16le");
+      if (!value.endsWith("\0") || value.indexOf("\0") !== value.length - 1) {
+        throw new Error("Unexpected Windows PATH encoding");
+      }
+      result.push({ value: value.slice(0, -1), expand: type.readUInt32LE() === REG_EXPAND_SZ });
+    }
+    return result;
+  };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: ReturnType<typeof read> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
+}
+
+export const readWindowsRegistryPath = Effect.fn("shell.readWindowsRegistryPath")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  const read = yield* WindowsPathRegistry;
+  if (read === undefined) return undefined;
+  const values = yield* Effect.tryPromise({
+    try: read,
+    catch: () => "RegistryReadFailed" as const,
+  }).pipe(
+    Effect.timeoutOption(Duration.seconds(1)),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  if (Option.isNone(values)) return undefined;
+  // Desktop may already have applied a cached shell environment. Expand with the same fresh
+  // launch snapshot the no-profile subprocess receives, including case-insensitive lookup.
+  const inherited = new Map(
+    Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]),
+  );
+  const paths = values.value.map(({ value, expand }) => {
+    if (!expand) return value;
+    // Windows consumes the closing % only for known names. In "100%;%SystemRoot%"
+    // the second % still starts a variable.
+    const parts = value.split("%");
+    let result = parts[0]!;
+    for (let i = 1; i < parts.length; i++) {
+      const name = parts[i]!;
+      const replacement = i + 1 < parts.length ? inherited.get(name.toUpperCase()) : undefined;
+      if (replacement === undefined) {
+        result += `%${name}`;
+      } else {
+        i++;
+        result += replacement + parts[i]!;
+      }
+    }
+    return result;
+  });
+  return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined;
+});
+
 export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
   function* (
     names: ReadonlyArray<string>,
@@ -508,6 +616,10 @@ export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentF
     execFile: typeof execWindowsEnvironmentProbe = execWindowsEnvironmentProbe,
   ) {
     if (names.length === 0) return {};
+    if (!options.loadProfile && names.length === 1 && names[0] === "PATH") {
+      const PATH = yield* readWindowsRegistryPath(yield* HostProcess.Environment);
+      if (PATH !== undefined) return { PATH };
+    }
 
     const command = buildWindowsEnvironmentCaptureCommand(names);
     const args = [
