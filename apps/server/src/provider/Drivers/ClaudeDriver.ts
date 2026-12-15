@@ -378,10 +378,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         (workspaceId !== undefined &&
           current?.auth.workspaceId !== undefined &&
           workspaceId !== current.auth.workspaceId);
-      yield* claimClaudeScopedLimitNames(scopedLimitNames, {
+      const identity = {
         email: capabilities.email,
         workspaceId,
-      });
+        accountCheckedAt: capabilities.accountCheckedAt,
+      };
+      yield* claimClaudeScopedLimitNames(scopedLimitNames, identity);
       if (switchedAccount) {
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
@@ -395,7 +397,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const usageLimits = yield* recordClaudeUsageResponse(
         scopedLimitNames,
         { response: capabilities.usage, checkedAt: capabilities.usageCheckedAt ?? checkedAt },
-        { email: capabilities.email, workspaceId },
+        identity,
       );
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =

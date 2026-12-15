@@ -118,12 +118,15 @@ export function resolveUsageLimitsAfterProbe(input: {
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
   // Probes can fail permanently (org-disabled nonessential traffic); keep streamed windows.
-  if (
-    probed?.unavailable?.reason === "probeFailed" &&
-    published &&
-    (!published.unavailable || published.windows.length > 0)
-  ) {
-    return published;
+  if (probed?.unavailable?.reason === "probeFailed" && published) {
+    if (!published.unavailable && published.windows.length === 0) return published;
+    // A kept window that has reset is no current reading, so it no longer hides the failure.
+    const probedAt = Date.parse(probed.checkedAt);
+    const windows = published.windows.filter(
+      (window) => !(Date.parse(window.resetsAt ?? "") <= probedAt),
+    );
+    if (windows.length === published.windows.length && windows.length > 0) return published;
+    if (windows.length > 0) return { ...published, windows };
   }
   if (
     published &&

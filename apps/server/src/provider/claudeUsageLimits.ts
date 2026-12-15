@@ -58,6 +58,7 @@ export interface ClaudeScopedLimitNames {
   readonly account?: {
     readonly email: string | undefined;
     readonly workspaceId: string | undefined;
+    readonly accountCheckedAt?: string | undefined;
   };
 }
 
@@ -282,7 +283,12 @@ export function claudeUsageResponseToLimits(input: {
 type ClaudeAccountIdentity = {
   readonly email?: string | undefined;
   readonly workspaceId?: string | undefined;
+  /** When the probe read the account, so a probe that finishes late cannot take over a newer one's names. */
+  readonly accountCheckedAt?: string | undefined;
 };
+
+const readEarlier = (a: string | undefined, b: string | undefined) =>
+  a !== undefined && b !== undefined && Date.parse(a) < Date.parse(b);
 
 function ownsNames(names: ClaudeScopedLimitNames, identity: ClaudeAccountIdentity): boolean {
   const owner = names.account;
@@ -303,12 +309,28 @@ export const claimClaudeScopedLimitNames = (
 ): Effect.Effect<void> =>
   Ref.update(namesRef, (names) => {
     const email = identity.email?.toLowerCase();
-    return ownsNames(names, identity)
-      ? {
-          ...names,
-          account: { email, workspaceId: identity.workspaceId ?? names.account?.workspaceId },
-        }
-      : { overageIncluded: undefined, account: { email, workspaceId: identity.workspaceId } };
+    const owner = names.account;
+    if (ownsNames(names, identity)) {
+      return {
+        ...names,
+        account: {
+          email,
+          workspaceId: identity.workspaceId ?? owner?.workspaceId,
+          accountCheckedAt: readEarlier(identity.accountCheckedAt, owner?.accountCheckedAt)
+            ? owner?.accountCheckedAt
+            : (identity.accountCheckedAt ?? owner?.accountCheckedAt),
+        },
+      };
+    }
+    if (readEarlier(identity.accountCheckedAt, owner?.accountCheckedAt)) return names;
+    return {
+      overageIncluded: undefined,
+      account: {
+        email,
+        workspaceId: identity.workspaceId,
+        accountCheckedAt: identity.accountCheckedAt,
+      },
+    };
   });
 
 export const recordClaudeUsageResponse = (

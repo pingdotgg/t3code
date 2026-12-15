@@ -265,6 +265,26 @@ describe("claudeRateLimitEventToUpdate", () => {
           { email: "a@example.com" },
         );
         expect((yield* Ref.get(ref)).overageIncluded).toBeUndefined();
+
+        // A probe that read account A before B's probe and failed late keeps B's name.
+        const b = { email: "b@example.com", accountCheckedAt: "2026-11-06T12:01:00.000Z" };
+        yield* claimClaudeScopedLimitNames(ref, b);
+        yield* recordClaudeUsageResponse(
+          ref,
+          { checkedAt, response: { rate_limits_available: true, rate_limits: named as never } },
+          b,
+        );
+        yield* claimClaudeScopedLimitNames(ref, {
+          email: "a@example.com",
+          accountCheckedAt: "2026-11-06T12:00:00.000Z",
+        });
+        expect((yield* Ref.get(ref)).overageIncluded).toBe("Fable");
+        // A newer probe of another account still drops it.
+        yield* claimClaudeScopedLimitNames(ref, {
+          email: "a@example.com",
+          accountCheckedAt: "2026-11-06T12:02:00.000Z",
+        });
+        expect((yield* Ref.get(ref)).overageIncluded).toBeUndefined();
       }),
   );
 

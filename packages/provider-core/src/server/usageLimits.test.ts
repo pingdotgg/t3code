@@ -137,5 +137,14 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(
       resolveUsageLimitsAfterProbe({ published: { ...streamed, windows: [] }, probed: failed }),
     ).toBe(failed);
+    // Windows that reset before the failed probe are dropped; with none left the failure shows.
+    const later = { ...failed, checkedAt: session.resetsAt };
+    expect(resolveUsageLimitsAfterProbe({ published, probed: later })).toEqual({
+      ...published,
+      windows: [weekly],
+    });
+    expect(
+      resolveUsageLimitsAfterProbe({ published: { checkedAt, windows: [session] }, probed: later }),
+    ).toBe(later);
   });
 });

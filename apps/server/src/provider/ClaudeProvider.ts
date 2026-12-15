@@ -325,6 +325,8 @@ export type ClaudeCapabilitiesProbe = {
   readonly usage?: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits"> &
     Partial<Pick<SDKControlGetUsageResponse, "subscription_type">>;
   readonly usageCheckedAt?: string;
+  /** When the account fields above were read. */
+  readonly accountCheckedAt?: string;
   /** Each settings source's `maxEffortLevel` caps; Claude Code clamps every higher effort. */
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
   /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
@@ -688,6 +690,7 @@ const probeClaudeCapabilities = (
           slashCommands: parseClaudeInitializationCommands(init.commands),
           ...(init.models?.length ? { models: init.models } : {}),
           ...(usage ? { usage, usageCheckedAt } : {}),
+          accountCheckedAt: usageCheckedAt,
           ...(effortCapSources ? { effortCapSources } : {}),
           ...(settingsBaseUrl === undefined ? {} : { settingsBaseUrl }),
         } satisfies ClaudeCapabilitiesProbe;
