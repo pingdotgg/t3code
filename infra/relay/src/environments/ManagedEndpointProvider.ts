@@ -198,12 +198,12 @@ export class ManagedEndpointProvider extends Context.Service<
 >()("t3code-relay/environments/ManagedEndpointProvider") {}
 
 export interface ManagedEndpointTunnel {
-  readonly id?: string | null;
-  readonly name?: string | null;
-  readonly status?: string | null;
-  readonly createdAt?: string | null;
-  readonly connsInactiveAt?: string | null;
-  readonly deletedAt?: string | null;
+  readonly id?: string | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly status?: string | null | undefined;
+  readonly createdAt?: string | null | undefined;
+  readonly connsInactiveAt?: string | null | undefined;
+  readonly deletedAt?: string | null | undefined;
 }
 
 export interface ManagedEndpointTunnelListRequest {
@@ -255,11 +255,14 @@ export class ManagedEndpointTunnelClient extends Context.Service<
     ) => Effect.Effect<
       {
         readonly result: ReadonlyArray<ManagedEndpointTunnel>;
-        readonly resultInfo?: {
-          readonly page?: number | null;
-          readonly perPage?: number | null;
-          readonly totalCount?: number | null;
-        } | null;
+        readonly resultInfo?:
+          | {
+              readonly page?: number | null | undefined;
+              readonly perPage?: number | null | undefined;
+              readonly totalCount?: number | null | undefined;
+            }
+          | null
+          | undefined;
       },
       ManagedEndpointTunnelClientError
     >;
@@ -279,8 +282,8 @@ export class ManagedEndpointTunnelClient extends Context.Service<
     readonly getConfiguration: (tunnelId: string) => Effect.Effect<
       {
         readonly ingress: ReadonlyArray<{
-          readonly hostname?: string | null;
-          readonly path?: string | null;
+          readonly hostname?: string | null | undefined;
+          readonly path?: string | null | undefined;
           readonly service: string;
         }>;
       },
