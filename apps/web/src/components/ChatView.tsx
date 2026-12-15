@@ -169,7 +169,6 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
-import { SplitPaneCloseButton } from "../splitView/SplitPaneCloseButton";
 import { SplitPaneContext } from "../splitView/splitPaneContext";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -4112,7 +4111,6 @@ export default function ChatView(props: ChatViewProps) {
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
-            <SplitPaneCloseButton />
           </header>
         )}
 

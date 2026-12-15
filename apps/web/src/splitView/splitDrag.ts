@@ -8,7 +8,7 @@ import type { ThreadRouteTarget } from "../threadRoutes";
 import { canInsert, type DropSide, findPane, findPaneByTarget, isSplit } from "./splitLayout";
 import { useSplitViewStore } from "./splitViewStore";
 
-export const EDGE_FRACTION = 0.25;
+const EDGE_FRACTION = 0.25;
 const DRAG_THRESHOLD_PX = 5;
 const PANE_SELECTOR = "[data-split-pane]";
 const COMPOSER_DROP_SELECTOR = "[data-thread-context-drop]";

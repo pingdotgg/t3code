@@ -53,11 +53,12 @@ export function SplitPane({
     if (!active && target) void navigateToTarget(navigate, target);
   };
 
+  // contain:layout anchors the header's position:fixed titlebar controls to this pane.
   return (
     <div
       data-split-pane={pane.id}
       data-active={active}
-      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden data-[active=true]:ring-1 data-[active=true]:ring-primary/25 data-[active=true]:ring-inset"
+      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden [contain:layout] data-[active=true]:ring-1 data-[active=true]:ring-primary/25 data-[active=true]:ring-inset"
       style={{ flex: `${pane.size} 1 0%` }}
       onPointerDownCapture={activate}
       onFocusCapture={activate}

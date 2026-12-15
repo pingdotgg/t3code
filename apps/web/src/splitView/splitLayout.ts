@@ -2,8 +2,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import type { ThreadRouteTarget } from "../threadRoutes";
 
-export const MAX_COLUMNS = 5;
-export const MAX_ROWS = 5;
+const MAX_COLUMNS = 5;
+const MAX_ROWS = 5;
 export const MAX_PANES = 10;
 
 /** `target: null` is an empty pane waiting for the draft a "+ New" drop is creating. */
