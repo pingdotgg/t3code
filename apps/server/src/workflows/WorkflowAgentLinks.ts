@@ -12,6 +12,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -37,7 +38,7 @@ const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as con
 
 // T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
 const WAIT_PIECE = Duration.seconds(45);
-const DETAIL_DEADLINE = Duration.seconds(2);
+const DETAIL_MS = 2_000;
 const MAX_REASON_CHARS = 500;
 const MAX_LAST_SAID_CHARS = 300;
 const MAX_LAST_SAID_LINES = 3;
@@ -315,7 +316,7 @@ export const make = Effect.gen(function* () {
   const result = Effect.fn("WorkflowAgentLinks.result")(function* (
     turn: AgentTurn,
     environment: string,
-    options?: { readonly quiet?: Duration.Duration | undefined },
+    options?: Parameters<Service["result"]>[1],
   ): Effect.fn.Return<AgentResult, WorkflowAgentError> {
     const ended = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
     /** The result a later turn submits, or nothing once the thread has been quiet. */
@@ -385,10 +386,13 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        // The reason is a hint: reading it must not hold the failure past the step's deadline,
-        // which would turn it into a timeout and skip the step's second attempt.
+        // The reason is a hint: reading it must not hold the failure past the caller's deadline,
+        // which would turn it into a timeout and skip the step's second attempt. Half of what is
+        // left keeps the read clear of that deadline.
+        const left = (options?.deadline ?? Infinity) - (yield* Clock.currentTimeMillis);
+        const budget = Math.max(0, Math.min(DETAIL_MS, left / 2));
         const detail = yield* endedDetail(turn.threadId, turnId, status, environment).pipe(
-          Effect.timeoutOption(DETAIL_DEADLINE),
+          Effect.timeoutOption(Duration.millis(budget)),
           Effect.map(Option.getOrElse(() => status)),
           Effect.orElseSucceed(() => status),
         );

@@ -10,6 +10,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { settleTurn } from "./workflowAgent.ts";
 
 const isFailure = Schema.is(OrchestratorMcpFailure);
 
@@ -45,6 +47,10 @@ const peerLinksLayer = (disabled?: string) =>
 const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
 
+const LATE = Symbol("late");
+/** An answer that arrives after `ms`. */
+const late = (ms: number, answer: unknown) => ({ [LATE]: { ms, answer } });
+
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
@@ -61,8 +67,15 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string
               arguments: input.arguments,
               runtimeMode: input.limits.runtimeMode,
             });
-            const answer = left.get(input.tool)?.shift();
-            return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
+            const next = left.get(input.tool)?.shift();
+            const { ms, answer } =
+              typeof next === "object" && next !== null && LATE in next
+                ? (next[LATE] as { readonly ms: number; readonly answer: unknown })
+                : { ms: 0, answer: next };
+            const reply = isFailure(answer)
+              ? Effect.fail(answer)
+              : decodeAnswer(input.success, answer);
+            return ms === 0 ? reply : Effect.delay(reply, Duration.millis(ms));
           }),
       }),
     ),
@@ -495,6 +508,44 @@ it.effect("a failed turn there is reported at once when its activity cannot be r
     assert.deepStrictEqual(result, { ending: "failed", detail: "failed", reply: "" });
     assert.isAtMost((yield* Clock.currentTimeMillis) - startedAt, 3_000);
   }),
+);
+
+it.effect(
+  "a failed turn found after the step's time is up is still failed, however slow its reason",
+  () =>
+    Effect.gen(function* () {
+      const busy = new OrchestratorMcpFailure({ code: "orchestration_error", message: "busy" });
+      const there = peer({
+        t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "failed" }],
+        t3_thread_wait: [late(1_750, { ...waited, status: "failed", timedOut: false })],
+        t3_thread_read: [late(1_750, run("failed")), busy, busy, busy, busy, busy, busy],
+      });
+      const agents = Effect.map(WorkflowAgentLinks.make, (links) =>
+        WorkflowAgents.of({
+          start: () => Effect.die(new Error("Unexpected start")),
+          result: (turn, options) => links.result(turn, "env-b", options),
+          interrupt: (thread, options) =>
+            links.interrupt(thread.threadId, "env-b", thread.turnId, options),
+        }),
+      );
+      const settled = yield* settleTurn({
+        agent: {
+          step: "write",
+          turn: { threadId: "thread-1", turnId: "turn-1", environment: "env-b" },
+          startedAt: -60_000,
+          timeoutMs: 60_000,
+          owesOutput: false,
+          onFailure: "return",
+        },
+      }).pipe(
+        Effect.provideServiceEffect(WorkflowAgents, agents),
+        Effect.provide(there.layer),
+        Effect.raceFirst(Effect.forever(TestClock.adjust("250 millis"))),
+      );
+      assert.deepStrictEqual(settled, {
+        result: { ending: "failed", detail: "failed", reply: "" },
+      });
+    }),
 );
 
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>

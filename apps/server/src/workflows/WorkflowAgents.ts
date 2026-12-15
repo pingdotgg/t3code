@@ -103,7 +103,11 @@ export class WorkflowAgents extends Context.Service<
      */
     readonly result: (
       turn: AgentTurn,
-      options?: { readonly quiet?: Duration.Duration | undefined },
+      options?: {
+        readonly quiet?: Duration.Duration | undefined;
+        /** When the caller stops waiting, in epoch ms. Optional detail is cut short to fit it. */
+        readonly deadline?: number | undefined;
+      },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
      * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
