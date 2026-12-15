@@ -202,7 +202,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
-      "drops shadow links into the previous shared home but keeps unrelated links",
+      "drops only the shadow links T3 created for a previous shared home",
       () =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
@@ -222,6 +222,14 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             resolveCodexHomeLayout(
               decodeCodexSettings({ homePath, shadowHomePath: shadowHome }),
             ).pipe(Effect.flatMap(materializeCodexShadowHome));
+
+          // A link the user created themselves, pointing into the old home before T3 ran.
+          yield* writeTextFile(path.join(oldHome, "notes.md"), "notes\n");
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(oldHome, "notes.md"),
+            path.join(shadowHome, "notes.md"),
+          );
 
           yield* materialize(oldHome);
           yield* writeTextFile(path.join(shadowHome, "local-note.txt"), "keep\n");
@@ -247,6 +255,10 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           expect(yield* fileSystem.readLink(path.join(shadowHome, "hooks.json"))).toBe(
             path.join(elsewhere, "hooks.json"),
+          );
+          // The user-created link into the old home is not T3's to remove.
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "notes.md"))).toBe(
+            path.join(oldHome, "notes.md"),
           );
           expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
             "keep\n",
