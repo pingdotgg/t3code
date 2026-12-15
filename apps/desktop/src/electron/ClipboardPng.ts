@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads local PNG files at the desktop boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads local PNG files at the desktop boundary.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";

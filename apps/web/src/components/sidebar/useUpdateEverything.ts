@@ -1,7 +1,6 @@
-import { msg, useMessages } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
@@ -118,13 +117,7 @@ export function useUpdateEverything(
       localMachines: machines.filter((machine) => machine.hostedByThisApp),
       servers: moving,
       skipped,
-      providerMachines: providers.machines.map((machine) => ({
-        environmentId: machine.environmentId,
-        label: machine.label,
-        providers: machine.candidates.map(
-          (candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
-        ),
-      })),
+      providerMachines: providers.machines,
     },
     resolve,
   );
@@ -190,7 +183,7 @@ export function useUpdateEverything(
           updateProviders: async () => {
             const runs = await providers.updateAll({ quiet: true });
             const outcomes = runs.map((run) => {
-              const runOutcome = getProviderUpdateRunOutcome(run);
+              const runOutcome = getProviderUpdateRunOutcome(run, resolve);
               if (runOutcome.status !== "updated") {
                 providerFailures.set(
                   run.environmentId,
@@ -269,12 +262,15 @@ export function useUpdateEverything(
           },
         });
         const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
-          collectUpdateEverythingResult({
-            localVersion: null,
-            localFailures,
-            servers: finished,
-            providers: outcome.providers,
-          });
+          collectUpdateEverythingResult(
+            {
+              localVersion: null,
+              localFailures,
+              servers: finished,
+              providers: outcome.providers,
+            },
+            resolve,
+          );
         if (outcome.localReady && installLocal) {
           if (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS)) {
             setUpdateEverythingRun(
@@ -295,7 +291,7 @@ export function useUpdateEverything(
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)));
+        showUpdateEverythingResult(result(await Promise.all(outcome.servers)), await getMessages());
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;

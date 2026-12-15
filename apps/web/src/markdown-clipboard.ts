@@ -1,6 +1,8 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
@@ -19,6 +21,8 @@ const SANITIZED_HTML_SELECTOR = [
 const ALERT_ATTRIBUTE = "data-markdown-alert";
 const ALERT_LABEL = "data-markdown-alert-label";
 const LIST_ITEM_CHECKBOX = ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]';
+const footnoteLabel = (target: string | null | undefined) =>
+  /^#?(?:user-content-)*fn-(.+)$/.exec(target ?? "")?.[1];
 
 export interface MarkdownClipboardPayload {
   text: string;
@@ -107,6 +111,10 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
 }
 
 function serializeCodeBlock(pre: Element): string {
+  if (pre.closest("[data-footnotes]")) {
+    const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
+    return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
+  }
   return verbatimBlock((pre.textContent ?? "").replace(/\n$/, ""));
 }
 
@@ -118,6 +126,7 @@ function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
     const align =
       (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
+    if (align === "left") return ":---";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
     return "---";
@@ -212,7 +221,9 @@ function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
     if (child.nodeType === Node.ELEMENT_NODE && (child as Element).hasAttribute(ALERT_LABEL)) {
       continue;
     }
-    content += serializeNode(child, inTableCell);
+    const next = serializeNode(child, inTableCell);
+    if (next && content && !content.endsWith("\n") && startsLine(child)) content += "\n\n";
+    content += next;
   }
   if (!inTableCell) content = escapeBlockStarts(content);
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
@@ -251,8 +262,9 @@ function serializeDetails(details: Element): string {
 // `\[…\]` would read as display math.
 const INLINE_MARKDOWN =
   /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
+const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
-const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
@@ -264,12 +276,17 @@ function driveStartOf(word: string): number {
 
 /** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
 function escapeProse(text: string): string {
+  const formulas = markdownMathRanges(text);
+  const inFormula = (index: number) =>
+    formulas.some(({ start, end }) => index >= start && index < end);
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
     let bypassDrive = false;
     let prefix = "";
     let prefixCursor = 0;
-    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
+      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
+      if (match === "$" && !inFormula(wordOffset + offset)) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -299,8 +316,19 @@ function escapeProse(text: string): string {
 const sameWebUrl = (label: string, href: string) =>
   /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
-const autolinksBare = (label: string, href: string) =>
-  /^https?:/i.test(href) ? sameWebUrl(label, href) : label === href;
+function autolinksBare(label: string, href: string, following: () => string): boolean {
+  if (!/^https?:/i.test(href)) return label === href;
+  if (!sameWebUrl(label, href)) return false;
+  // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
+  // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
+  const suffix = /^[^ \t\r\n</]*\/?/.exec(following())?.[0];
+  if (!suffix) return true;
+  const [paragraph] = markdownTree(label + suffix, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return (
+    link?.type === "element" && link.tagName === "a" && link.position?.end.offset === label.length
+  );
+}
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
@@ -370,7 +398,7 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     const href = destinations.get(node);
     if (href === undefined || start === undefined) continue;
     const label = plain.slice(start, end);
-    if (autolinksBare(label, href)) continue;
+    if (autolinksBare(label, href, () => plain.slice(end))) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     parts.push(
       prefix,
@@ -406,18 +434,39 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
 }
 
 function serializeAnchor(anchor: Element, inTableCell: boolean): string {
+  if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
   const content = serializeChildren(anchor, inTableCell);
   const href = anchor.getAttribute("href") ?? "";
-  if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
+  // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
+  const fragment = href.startsWith("#");
+  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
-  if (label !== content) return markdownAnchor(content, href, inTableCell);
+  // GFM never autolinks a bare fragment.
+  if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
+  const bare =
+    !/&#?[A-Za-z0-9]+;/.test(href) &&
+    autolinksBare(shown, href, () => {
+      let after = "";
+      let node: Node = anchor;
+      for (;;) {
+        // Chat wraps a link and its punctuation in a span, leaving the rest of "?q" outside it.
+        while (!node.nextSibling && node.parentElement?.tagName === "SPAN")
+          node = node.parentElement;
+        const next = node.nextSibling;
+        if (!next || (next.nodeType !== Node.COMMENT_NODE && next.nodeType !== Node.TEXT_NODE))
+          return after;
+        after += serializeNode(next, inTableCell);
+        if (/[ \t\r\n</]/.test(after)) return after;
+        node = next;
+      }
+    });
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
@@ -433,12 +482,39 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
   return inTableCell ? text.replaceAll("|", "\\|") : text;
 }
 
+// Blocks whose Markdown must start on its own line. Compact raw HTML such as
+// `<li>a<ul>` puts one right after text, with no line break between them, and
+// `<dl><dt>a</dt><dd>b</dd>` puts each definition right after its term.
+const LINE_START_TAGS = new Set([
+  "ARTICLE",
+  "BLOCKQUOTE",
+  "DD",
+  "DIV",
+  "DL",
+  "DT",
+  "HR",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "TABLE",
+  "UL",
+]);
+const startsLine = (node: Node) =>
+  node.nodeType === Node.ELEMENT_NODE &&
+  (LINE_START_TAGS.has(node.nodeName) ||
+    /^H[1-6]$/.test(node.nodeName) ||
+    // Chat tables and highlighted code render inside wrappers, not as a bare TABLE or PRE.
+    (node as Element).hasAttribute("data-language") ||
+    (node as Element).classList.contains("chat-markdown-table-container"));
+
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
   for (const child of node.childNodes) {
     const next = serializeNode(child, inTableCell);
+    if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
     // Text ending in an unescaped `!` would turn a following link into an image.
-    if (next.startsWith("[") && out.endsWith("!")) {
+    if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
       let backslashes = 0;
       while (out[out.length - 2 - backslashes] === "\\") backslashes += 1;
       if (backslashes % 2 === 0) out = out.slice(0, -1) + "\\!";
@@ -530,6 +606,15 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "DIV":
     case "SECTION":
     case "ARTICLE": {
+      if (element.hasAttribute("data-footnotes")) {
+        return [...element.querySelectorAll(":scope > ol > li")]
+          .map((item, index) => {
+            const label = footnoteLabel(item.getAttribute("id")) ?? index + 1;
+            const body = escapeBlockStarts(serializeChildren(item, inTableCell).trim());
+            return `[^${label}]: ${body.replace(/\n(?=.)/g, "\n    ")}\n\n`;
+          })
+          .join("");
+      }
       const content = serializeChildren(element, inTableCell);
       return content && !content.endsWith("\n") ? `${content}\n` : content;
     }
@@ -651,6 +736,7 @@ const WIDE_GRAPHEME =
 let graphemes: Intl.Segmenter | undefined;
 
 function monospaceWidth(text: string): number {
+  if (/^[ -~]*$/.test(text)) return text.length;
   graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   let width = 0;
   for (const { segment } of graphemes.segment(text)) width += WIDE_GRAPHEME.test(segment) ? 2 : 1;
@@ -762,14 +848,18 @@ const TABLE_SECTION_TAGS = new Set(["THEAD", "TBODY", "TFOOT"]);
 const HTML_CELL_BLOCK_TAGS = new Set([
   "ARTICLE",
   "BLOCKQUOTE",
+  "DD",
   "DETAILS",
   "DIV",
+  "DL",
+  "DT",
   "H1",
   "H2",
   "H3",
   "H4",
   "H5",
   "H6",
+  "HR",
   "LI",
   "OL",
   "P",
@@ -1023,7 +1113,10 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
 }
 
 function enclosingWrappers(node: Node): Element[] {
-  if (isList(node)) return [node];
+  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  if (ref) return [ref];
+  if (isList(node))
+    return node.parentElement?.hasAttribute("data-footnotes") ? [node, node.parentElement] : [node];
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {

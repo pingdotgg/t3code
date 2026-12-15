@@ -11,9 +11,9 @@ import {
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -23,8 +23,12 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
-import { isProjectScopedSettingKey } from "./scopedSettings";
+import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
+import {
+  isProjectScopedSettingKey,
+  overrideChangesField,
+  pickSettingField,
+} from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -59,7 +63,7 @@ const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
 function formatValue(
   key: keyof ServerSettings,
   value: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
@@ -156,17 +160,10 @@ function settingValueForLayer(settings: ServerSettings, key: keyof ServerSetting
     : settings[key];
 }
 
-/** A row that edits one field of an object setting shows that field, not the whole object. */
-function pickSettingField(value: unknown, field: string | undefined): unknown {
-  return field !== undefined && typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)[field]
-    : value;
-}
-
 export function isEnvironmentSettingCustomized(
   settings: ServerSettings,
   key: keyof ServerSettings,
-  field?: string,
+  field?: SettingField,
 ): boolean {
   return !Equal.equals(
     pickSettingField(settingValueForLayer(settings, key), field),
@@ -179,13 +176,22 @@ export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
-  resolve: MessageResolver = m,
-  field?: string,
+  resolve: MessageResolver = mSource,
+  field?: SettingField,
 ): readonly InheritanceLayer[] {
   const pick = (value: unknown): unknown => pickSettingField(value, field);
   const environmentValue = pick(settingValueForLayer(environmentSettings, key));
   const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
-  const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const keySource = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const source =
+    keySource === "project" &&
+    !overrideChangesField(
+      target.settings[key],
+      settingValueForLayer(environmentSettings, key),
+      field,
+    )
+      ? "environment"
+      : keySource;
   const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];
@@ -268,7 +274,7 @@ export function SettingInheritance({
     "environmentId" | "label" | "displayUrl" | "serverConfig"
   >[];
   keys: readonly (keyof ServerSettings)[];
-  field?: string | undefined;
+  field?: SettingField | undefined;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {

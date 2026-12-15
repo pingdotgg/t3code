@@ -201,6 +201,49 @@ describe("native pasted image cleanup", () => {
     expect(files.get(uri)?.deleted).toBe(true);
     expect(files.get(gif)?.deleted).toBe(true);
   });
+
+  it("preserves images over 2000px without resizing when resizeImages is false", async () => {
+    const header = new Uint8Array(24);
+    header.set([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    new DataView(header.buffer).setUint32(16, 1080);
+    new DataView(header.buffer).setUint32(20, 4000);
+    const pngBase64 = Buffer.from(header).toString("base64");
+    const uri = "content://media/external/images/media/44";
+    files.set(uri, { base64: pngBase64, deleted: false, mimeType: "image/png" });
+    manipulator.manipulate.mockClear();
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(files.get(`${STORED}-pasted-image.png`)?.base64).toBe(pngBase64);
+    expect(manipulator.manipulate).not.toHaveBeenCalled();
+  });
+
+  it("converts HEIC without forcing a 2000px resize when resizeImages is false", async () => {
+    const uri = "content://media/external/images/media/45";
+    files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });
+    manipulator.state.sourceSize = { width: 3024, height: 4032 };
+    manipulator.manipulate.mockClear();
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
+    const context = manipulator.manipulate.mock.results[0]?.value as {
+      resize: ReturnType<typeof vi.fn>;
+    };
+    expect(context.resize).not.toHaveBeenCalled();
+  });
 });
 
 describe("composerStripAttachments", () => {

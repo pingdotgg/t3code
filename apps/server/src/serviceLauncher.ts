@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import -- the launcher must survive unloadable server versions, so it uses Node built-ins without Effect
+// oxlint-disable effecttsgo/global-timers -- the launcher has no Effect runtime; its kill grace, lock retries and polls are plain timers
 // The launcher must survive unloadable server versions; use Node built-ins without Effect.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -708,11 +708,20 @@ async function restoreDatabaseBackup(
   for (const directory of directories) await syncDirectory(directory);
 }
 
-async function discardDatabaseBackup(baseDir: string, updateId: string): Promise<void> {
+async function discardDatabaseBackup(
+  baseDir: string,
+  updateId: string,
+  removeStaging: (stagingDir: string) => Promise<void> = (stagingDir) =>
+    NodeFSP.rm(stagingDir, { recursive: true, force: true }),
+): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, updateId);
-  if (!(await pathExists(backupDir))) return;
-  await NodeFSP.rm(backupDir, { recursive: true, force: true });
-  await syncDirectory(NodePath.dirname(backupDir));
+  const stagingDir = `${backupDir}.staging`;
+  // Recovery trusts the published directory as a complete snapshot while the update is pending.
+  if (await pathExists(backupDir)) {
+    await NodeFSP.rename(backupDir, stagingDir);
+    await syncDirectory(NodePath.dirname(backupDir));
+  }
+  await removeStaging(stagingDir).catch(() => undefined);
 }
 
 export async function readServiceState(filePath: string): Promise<ServiceState> {
@@ -997,11 +1006,15 @@ export class Launcher {
   #done = false;
   readonly #completion = Promise.withResolvers<void>();
   readonly #backupSpaceProbe: Partial<BackupSpaceProbe> | undefined;
+  readonly #readStartFreeBytes: ((directory: string) => Promise<number>) | undefined;
   readonly #serviceUnit: ServiceUnit | undefined;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
   #stateDirFreeProbes = 0;
   readonly #output: number | undefined;
+  readonly #writeLog: ((line: string) => void) | undefined;
+  readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
+  readonly #removeBackupStaging: ((stagingDir: string) => Promise<void>) | undefined;
   readonly #lockPath: string | undefined;
   #servingLock: { readonly close: () => void } | undefined;
   readonly #stopChildOverIpc: boolean;
@@ -1011,11 +1024,15 @@ export class Launcher {
     state: ServiceState,
     options: {
       readonly backupSpaceProbe?: Partial<BackupSpaceProbe>;
+      readonly readStartFreeBytes?: (directory: string) => Promise<number>;
       readonly serviceUnit?: ServiceUnit;
       readonly environment?: Readonly<NodeJS.ProcessEnv>;
       readonly stateDirOwnerPollMs?: number;
       /** Launcher and server output, for managers that cannot redirect it. */
       readonly output?: number;
+      readonly writeLog?: (line: string) => void;
+      readonly onChildSpawn?: (child: NodeChildProcess.ChildProcess) => void;
+      readonly removeBackupStaging?: (stagingDir: string) => Promise<void>;
       /** Makes this the only launcher for its home; a replacement waits for the one stopping. */
       readonly lockPath?: string;
       /** Windows `kill()` is TerminateProcess, which skips the server's shutdown finalizers. */
@@ -1025,9 +1042,13 @@ export class Launcher {
     this.#baseDir = baseDir;
     this.#stateDirOwnerPollMs = options.stateDirOwnerPollMs ?? STATE_DIR_OWNER_POLL_MS;
     this.#backupSpaceProbe = options.backupSpaceProbe;
+    this.#readStartFreeBytes = options.readStartFreeBytes;
     this.#serviceUnit = options.serviceUnit;
     this.#environment = { ...(options.environment ?? process.env) };
     this.#output = options.output;
+    this.#writeLog = options.writeLog;
+    this.#onChildSpawn = options.onChildSpawn;
+    this.#removeBackupStaging = options.removeBackupStaging;
     this.#lockPath = options.lockPath;
     // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
     this.#stopChildOverIpc = options.stopChildOverIpc ?? process.platform === "win32";
@@ -1092,10 +1113,15 @@ export class Launcher {
     return terminateChild(child, signal, this.#stopChildOverIpc);
   }
 
+  #discardDatabaseBackup(updateId: string): Promise<void> {
+    return discardDatabaseBackup(this.#baseDir, updateId, this.#removeBackupStaging);
+  }
+
   // Diagnostics are best-effort: a full log filesystem must not stop the launcher waiting for space.
   #log(line: string): void {
     try {
-      if (this.#output === undefined) process.stderr.write(line);
+      if (this.#writeLog !== undefined) this.#writeLog(line);
+      else if (this.#output === undefined) process.stderr.write(line);
       else NodeFS.writeSync(this.#output, line);
     } catch {}
   }
@@ -1156,9 +1182,10 @@ export class Launcher {
         ? this.#state.update.dbPath
         : NodePath.join(this.#baseDir, "userdata", "statev2.sqlite");
     const resolvedDatabasePath = await restoreTarget(databasePath).catch(() => databasePath);
+    const readFreeBytes = this.#readStartFreeBytes ?? filesystemBackupSpaceProbe.readFreeBytes;
     const freeBytes = async (directory: string): Promise<number> => {
       try {
-        return await filesystemBackupSpaceProbe.readFreeBytes(directory);
+        return await readFreeBytes(directory);
       } catch (cause) {
         const parent = NodePath.dirname(directory);
         if ((cause as NodeJS.ErrnoException).code === "ENOENT" && parent !== directory) {
@@ -1203,17 +1230,30 @@ export class Launcher {
     const release = await acquireServiceSelectionLock(this.#statePath);
     try {
       const selected = await readServiceState(this.#statePath);
+      const restartPending = restartPendingPath(this.#baseDir);
+      // A local install that deferred its restart selects its version and leaves the marker;
+      // an update to exactly that version takes over the restart with the usual trial.
+      const takesOverDeferredInstall =
+        next.update?.status === "pending" &&
+        selected.update === undefined &&
+        selected.activeVersion === next.update.targetVersion &&
+        (await NodeFSP.readFile(restartPending, "utf8").catch(() => undefined))?.trim() ===
+          next.update.targetVersion;
       // Local installs replace the selection and clear its update record. An old
       // launcher must not restore its own selection when asked to update again.
       if (
-        selected.activeVersion !== this.#state.activeVersion ||
-        selected.update?.id !== this.#state.update?.id ||
-        selected.update?.status !== this.#state.update?.status
+        !takesOverDeferredInstall &&
+        (selected.activeVersion !== this.#state.activeVersion ||
+          selected.update?.id !== this.#state.update?.id ||
+          selected.update?.status !== this.#state.update?.status)
       ) {
         throw new Error("Service selection changed. Restart the service before updating.");
       }
       await writeServiceState(this.#statePath, next);
       this.#state = next;
+      if (takesOverDeferredInstall) {
+        await NodeFSP.rm(restartPending, { force: true }).catch(() => undefined);
+      }
     } finally {
       release();
     }
@@ -1253,7 +1293,7 @@ export class Launcher {
     const update = this.#state.update;
     if (update?.status !== "pending") {
       if (update !== undefined) {
-        await discardDatabaseBackup(this.#baseDir, update.id).catch(() => undefined);
+        await this.#discardDatabaseBackup(update.id).catch(() => undefined);
       }
       try {
         await this.#startChild(this.#state.activeVersion, "active", update);
@@ -1321,6 +1361,7 @@ export class Launcher {
           ? ["inherit", appendStdout ? "pipe" : "inherit", appendStderr ? "pipe" : "inherit", "ipc"]
           : ["ignore", this.#output, this.#output, "ipc"],
     });
+    this.#onChildSpawn?.(child);
     if (child.stdout !== null) appendOutput(child.stdout, 1);
     if (child.stderr !== null) appendOutput(child.stderr, 2);
     await new Promise<void>((resolve, reject) => {
@@ -1481,7 +1522,7 @@ export class Launcher {
     try {
       await sendMessage(child.process, { type: "committed", updateId: committed.id });
     } finally {
-      await discardDatabaseBackup(this.#baseDir, committed.id).catch(() => undefined);
+      await this.#discardDatabaseBackup(committed.id).catch(() => undefined);
       await this.#repointServiceUnit(committed.targetVersion);
     }
   }
@@ -1581,14 +1622,13 @@ export class Launcher {
   }
 
   // Stay idle until the lock frees to avoid supervisor restart loops. A pending update resumes its
-  // trial, since the other owner may have migrated the database past fromVersion. It stays pending
-  // only once its backup is gone, so no later trial, even after a launcher restart, restores it over
-  // the other owner's writes; exit 78 comes before the child opens the database.
+  // trial, since the other owner may have migrated the database past fromVersion. Exit 78 comes
+  // before the child opens the database. Retire the backup so a retry cannot undo the owner's writes.
   async #idleWhileStateDirOwned(): Promise<void> {
     this.#clearTimer();
     const pending = this.#state.update;
     if (pending?.status === "pending") {
-      const discarded = await discardDatabaseBackup(this.#baseDir, pending.id).then(
+      const discarded = await this.#discardDatabaseBackup(pending.id).then(
         () => true,
         () => false,
       );
@@ -1654,7 +1694,7 @@ export class Launcher {
       update: outcome,
     };
     await this.#selectState(next);
-    await discardDatabaseBackup(this.#baseDir, pending.id).catch(() => undefined);
+    await this.#discardDatabaseBackup(pending.id).catch(() => undefined);
     try {
       await this.#startChild(next.activeVersion, "active", outcome);
     } finally {

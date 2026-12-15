@@ -2,9 +2,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
 } from "@t3tools/shared/composerContextClipboard";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import { readMediaPng } from "../media/mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
@@ -22,7 +20,9 @@ export async function copySnapshot(src: string, text: string, fragment: string):
     return;
   }
   if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
-    throw new Error(m(msg("Snapshot copying requires a secure browser connection.")));
+    throw new Error(
+      (await getMessages())(msg("Snapshot copying requires a secure browser connection.")),
+    );
   }
   const formats = {
     "image/png": readMediaPng(src),

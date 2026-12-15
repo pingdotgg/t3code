@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import type {
@@ -9,7 +9,12 @@ import type {
   HostPressureSevereSince,
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
-import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  HOST_PRESSURE_KINDS,
+  hostPressureRanking,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -21,14 +26,18 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
+import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
+import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
 
 export class HostResources extends Context.Service<
   HostResources,
@@ -40,6 +49,42 @@ export class HostResources extends Context.Service<
     readonly readPressure: Effect.Effect<HostPressure>;
   }
 >()("t3/resourceTelemetry/HostResources") {}
+
+interface HostCpuSample {
+  readonly times: {
+    readonly user: number;
+    readonly nice: number;
+    readonly sys: number;
+    readonly idle: number;
+    readonly irq: number;
+  };
+}
+
+interface HostStatfsSample {
+  readonly blocks: number;
+  readonly bsize: number;
+  readonly bavail: number;
+}
+
+export const HostSystemProbes = Context.Reference<{
+  readonly statfs: (path: string) => Promise<HostStatfsSample>;
+  readonly realpath: (path: string) => Promise<string>;
+  readonly cpus: () => ReadonlyArray<HostCpuSample>;
+  readonly totalmem: () => number;
+  readonly freemem: () => number;
+  readonly loadavg: () => ReadonlyArray<number>;
+  readonly availableParallelism: () => number;
+}>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
+  defaultValue: () => ({
+    statfs: (path) => NodeFSP.statfs(path),
+    realpath: (path) => NodeFSP.realpath(path),
+    cpus: () => NodeOS.cpus(),
+    totalmem: () => NodeOS.totalmem(),
+    freemem: () => NodeOS.freemem(),
+    loadavg: () => NodeOS.loadavg(),
+    availableParallelism: () => NodeOS.availableParallelism(),
+  }),
+});
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {
@@ -68,8 +113,8 @@ function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
   return cpu.count > 0 ? cpu : null;
 }
 
-function readCpu() {
-  const cpus = NodeOS.cpus();
+function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
+  const cpus = getCpus();
   const cpu = cpus.reduce(
     (sum, { times }) => ({
       idle: sum.idle + times.idle,
@@ -281,6 +326,7 @@ export function nextPressureLevels(
 }
 
 const PRESSURE_INTERVAL = "5 seconds";
+const MAC_MEMORY_WARNING_BYTES = 8 * 1024 ** 3;
 // Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
 const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
@@ -574,9 +620,8 @@ export function parseDarwinMounts(
 
 const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
 
-/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
-function parseWindowsDrives(
-  output: string,
+function buildWindowsMounts(
+  drives: ReadonlyArray<WindowsFixedDrive>,
   t3Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   const t3Letters = new Set<string>();
@@ -585,11 +630,9 @@ function parseWindowsDrives(
     if (letter) t3Letters.add(letter);
   }
   const kept = new Map<string, DiscoveredMount>();
-  for (const rawLine of output.split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-    const tab = rawLine.indexOf("\t");
-    const rawMount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
-    const rawLabel = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
+  for (const drive of drives) {
+    const rawMount = drive.mount.trim();
+    const rawLabel = drive.label.trim();
     if (!/^[A-Za-z]:\\?$/.test(rawMount)) continue;
     const letter = rawMount[0]!.toUpperCase();
     if (kept.has(letter)) continue;
@@ -600,6 +643,22 @@ function parseWindowsDrives(
     });
   }
   return [...kept.values()];
+}
+
+/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
+function parseWindowsDrives(
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  const drives: Array<WindowsFixedDrive> = [];
+  for (const rawLine of output.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const tab = rawLine.indexOf("\t");
+    const mount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
+    const label = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
+    drives.push({ mount, label });
+  }
+  return buildWindowsMounts(drives, t3Dirs);
 }
 
 function cgroupNumber(text: string, pattern: RegExp): number | null {
@@ -614,9 +673,14 @@ const make = Effect.fn("makeHostResources")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
+  const probes = yield* HostSystemProbes;
   const config = yield* Config.ServerConfig;
+  const scope = yield* Scope.Scope;
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
+  const macWarning = yield* Ref.make<{ since: number; lastSeen: number; critical: boolean } | null>(
+    null,
+  );
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
@@ -660,7 +724,8 @@ const make = Effect.fn("makeHostResources")(function* () {
           )
         : null;
     const cpu =
-      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ?? readCpu();
+      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ??
+      readCpu(probes.cpus);
     const ancestors = new Map<string, CpuLimit>();
     if (cgroup !== null && options?.ancestors) {
       for (
@@ -718,7 +783,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       else inFlightPrimaryProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       const entry = {
-        promise: NodeFSP.statfs(directory)
+        promise: probes
+          .statfs(directory)
           .catch(() => null)
           .finally(() => {
             pendingStatfs.delete(directory);
@@ -800,7 +866,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       }
       pendingRealPath.add(directory);
       inFlightOptionalProbes++;
-      return NodeFSP.realpath(directory)
+      return probes
+        .realpath(directory)
         .catch(() => null)
         .finally(() => {
           pendingRealPath.delete(directory);
@@ -829,6 +896,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       return parseDarwinMounts(output, resolvedDirs);
     }
     if (platform === "win32") {
+      const nativeDrives = yield* readWindowsFixedDrivesNative();
+      if (nativeDrives !== null) {
+        return buildWindowsMounts(nativeDrives, resolvedDirs);
+      }
       const output = yield* spawner
         .string(
           ChildProcess.make(
@@ -843,7 +914,8 @@ const make = Effect.fn("makeHostResources")(function* () {
           ),
         )
         .pipe(
-          Effect.timeout("1500 millis"),
+          // Windows PowerShell often needs several seconds to cold-start.
+          Effect.timeout("15 seconds"),
           Effect.orElseSucceed(() => ""),
         );
       return parseWindowsDrives(output, resolvedDirs);
@@ -869,7 +941,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
       return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
-    return yield* Cache.get(subprocessMountCache, "mounts");
+    // Await from a scope-owned fiber: the sample deadline would otherwise interrupt the lookup, so a
+    // slow PowerShell start would never be cached and Windows would never list its other drives.
+    const lookup = yield* Cache.get(subprocessMountCache, "mounts").pipe(Effect.forkIn(scope));
+    return yield* Fiber.join(lookup);
   });
 
   const sampleDisks = Effect.gen(function* () {
@@ -940,6 +1015,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const ioCgroup = agents === undefined ? serverCgroupPath : `${CGROUP_ROOT}${agents.slice}`;
     const ioPsi = linux
       ? (ioCgroup === null ? "" : yield* readFile(`${ioCgroup}/io.pressure`)) ||
+        (yield* readFile(`${CGROUP_ROOT}/io.pressure`)) ||
         (yield* readFile("/proc/pressure/io"))
       : "";
     const agentsPsi =
@@ -956,7 +1032,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Windows reports a zero load average, which would read as calm.
     const loadPerCpu =
       cpuSome === null && platform !== "win32"
-        ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
+        ? probes.loadavg()[0]! / Math.max(1, probes.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
@@ -970,7 +1046,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     let hostCpu =
       loadPerCpu !== null
         ? {
-            ...readCpu(),
+            ...readCpu(probes.cpus),
             quota: null,
             usage: null,
             ancestors: new Map<string, CpuLimit>(),
@@ -1061,16 +1137,33 @@ const make = Effect.fn("makeHostResources")(function* () {
       previousCpu === null || now - previousCpu.at > CPU_SAMPLE_MAX_AGE_MS
         ? null
         : (now - previousCpu.at) * 1000;
-    // The more pressured resource names the culprits; `hostPressureRanking` mirrors this.
-    const rankBy =
-      next.memory === "none" && next.cpu === "none"
-        ? null
-        : RANK[next.cpu] > RANK[next.memory]
-          ? "cpu"
-          : "memory";
+    const macMemory = platform === "darwin" && next.memory !== "none";
+    const footprints =
+      macMemory && nativeTelemetry.processFootprints
+        ? yield* nativeTelemetry.processFootprints.pipe(Effect.orElseSucceed(() => []))
+        : [];
+    const appBytes = footprints.reduce((total, row) => total + (row.footprintBytes ?? 0), 0);
+    const overLimit = appBytes > MAC_MEMORY_WARNING_BYTES;
+    const roots = agentScope.processes?.roots;
+    const macAgents = overLimit && roots?.size ? macAgentUsage(roots, footprints) : [];
+    // One normal poll can be a blip. Two clear the dismissal even inside the episode gap.
+    if (platform === "darwin" && previous.memory === "none" && next.memory === "none") {
+      yield* Ref.set(macWarning, null);
+    }
+    const critical = next.memory === "severe";
+    const warning = overLimit
+      ? yield* Ref.updateAndGet(macWarning, (last) => ({
+          since:
+            !last || now - last.lastSeen > EPISODE_GAP_MS || (critical && !last.critical)
+              ? now
+              : last.since,
+          lastSeen: now,
+          critical,
+        }))
+      : null;
     const agentUsage =
-      rankBy === null || agents === undefined
-        ? []
+      agents === undefined || (next.memory === "none" && next.cpu === "none")
+        ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
             readFile(`/sys/fs/cgroup${scope.path}/memory.current`).pipe(
               Effect.map((text): HostPressureAgent => {
@@ -1092,11 +1185,27 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
-    return {
+    const pressure = {
       ...next,
+      ...(macMemory
+        ? {
+            macOSMemory: warning
+              ? {
+                  since: warning.since,
+                  agentBytes:
+                    macAgents.length === 0
+                      ? null
+                      : roundCoarsely(macAgents.reduce((sum, agent) => sum + agent.memoryBytes, 0)),
+                }
+              : null,
+          }
+        : {}),
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
-      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
       severeSince: since,
+    };
+    return {
+      ...pressure,
+      heaviestAgents: heaviestAgents(agentUsage, hostPressureRanking(pressure)),
     } satisfies HostPressure;
   });
 
@@ -1130,9 +1239,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
     }
 
-    let totalMemoryBytes = NodeOS.totalmem();
+    let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let availableMemoryBytes = NodeOS.freemem();
+    let availableMemoryBytes = probes.freemem();
     if (platform === "linux") {
       const meminfo = yield* readFile("/proc/meminfo");
       const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
