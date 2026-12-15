@@ -1,6 +1,9 @@
 import { parseMarkdownFileLink, UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
+import type { Nodes, Root } from "hast";
+import { toHtml } from "hast-util-to-html";
 
+import { SANITIZED_FRAGMENT_PREFIX } from "./components/chat/markdownFragments";
 import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE"]);
@@ -935,6 +938,86 @@ const HTML_TABLE_STYLE = "border-collapse:collapse";
 const HTML_CELL_STYLE = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top";
 const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;color:#1f2328;font-weight:600`;
 
+/** Prepare fresh, sanitized preview trees for editors without the app's CSS or controls. */
+export function markdownHtmlSerializer(alertLabel: (kind: string) => string | undefined) {
+  const references = new Map<number, number>();
+  const visit = (node: Nodes, numbers: readonly number[], rtl = false): void => {
+    if (node.type !== "element") return;
+    const props = node.properties;
+    const rightToLeft = props.dir === "rtl" || (props.dir !== "ltr" && rtl);
+    if (node.tagName === "table") {
+      props.style = HTML_TABLE_STYLE;
+      // GitHub's paste helper would otherwise treat the entire document as a single spreadsheet.
+      props.dataPasteMarkdownSkip = "";
+    }
+    if (node.tagName === "th" || node.tagName === "td") {
+      props.style = htmlCellStyle(node.tagName, String(props.align ?? ""), rightToLeft);
+    }
+    if (node.tagName === "blockquote" && typeof props.dataAlert === "string") {
+      const label = alertLabel(props.dataAlert);
+      if (label)
+        node.children.unshift({
+          type: "element",
+          tagName: "strong",
+          properties: {},
+          children: [{ type: "text", value: label }],
+        });
+    }
+    if (props.dataFootnotes !== undefined) {
+      node.children = node.children.filter((child) => {
+        const classes = child.type === "element" && child.properties.className;
+        return !Array.isArray(classes) || !classes.includes("sr-only");
+      });
+    }
+    const label =
+      node.tagName === "a" && node.children[0]?.type === "text" ? node.children[0] : null;
+    // The preview auto-links bare file paths. Authored Markdown links have source positions.
+    const barePath =
+      !node.position &&
+      (props.dataBareDrivePath !== undefined ||
+        (label?.value.startsWith("/") && label.value === props.href));
+    if (
+      barePath ||
+      (props.dataFootnoteRef !== undefined && !/^[1-9]\d*$/.test(label?.value ?? ""))
+    ) {
+      node.tagName = "span";
+      node.properties = {};
+    } else if (props.dataFootnoteRef !== undefined && label) {
+      const number = numbers[Number(label.value) - 1] ?? Number(label.value);
+      const count = (references.get(number) ?? 0) + 1;
+      references.set(number, count);
+      label.value = String(number);
+      delete props.ariaDescribedBy;
+      props.id = `${SANITIZED_FRAGMENT_PREFIX}user-content-fnref-${number}${count > 1 ? `-${count}` : ""}`;
+      props.href = `#user-content-fn-${number}`;
+    }
+    // The preview resolves fragment links against prefixed IDs. Paste targets use literal hrefs.
+    if (
+      node.tagName === "a" &&
+      typeof props.href === "string" &&
+      props.href.startsWith("#") &&
+      props.href.length > 1
+    ) {
+      props.href = `#${SANITIZED_FRAGMENT_PREFIX}${props.href.slice(1)}`;
+    }
+    if (node.tagName === "input" && props.type === "checkbox") {
+      node.tagName = "span";
+      node.properties = {};
+      node.children = [{ type: "text", value: props.checked ? "☑" : "☐" }];
+    } else if (props.dataMarkdownMath && typeof props.dataMarkdownCopy === "string") {
+      node.tagName = props.dataMarkdownMath === "display" ? "pre" : "code";
+      node.properties = {};
+      node.children = [{ type: "text", value: props.dataMarkdownCopy.trim() }];
+    } else {
+      for (const child of node.children) visit(child, numbers, rightToLeft);
+    }
+  };
+  return (tree: Root, numbers: readonly number[] = []) => {
+    for (const child of tree.children) visit(child, numbers);
+    return toHtml(tree);
+  };
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -1078,13 +1161,17 @@ function htmlSpanAttributes(cell: Element): string {
   return attributes;
 }
 
+function htmlCellStyle(tag: "th" | "td", align: string, rtl: boolean) {
+  // Header cells default to the start side like the chat; paste targets would center them.
+  const textAlign = htmlCellAlignment(align || (tag === "th" ? "start" : ""), rtl);
+  return `${tag === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${textAlign ? `;text-align:${textAlign}` : ""}`;
+}
+
 function htmlTableCell(cell: Element, rtl: boolean): string {
   const tag = cell.tagName === "TH" ? "th" : "td";
   // An absent inline style reads as "", so fall back to the align attribute on any falsy value.
   const align = (cell as HTMLElement).style?.textAlign || cell.getAttribute("align") || "";
-  // Header cells default to the start side like the chat; paste targets would center them.
-  const textAlign = htmlCellAlignment(align || (tag === "th" ? "start" : ""), rtl);
-  const style = `${tag === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${textAlign ? `;text-align:${textAlign}` : ""}`;
+  const style = htmlCellStyle(tag, align, rtl);
   // Bare text, no <p>: Word would drop its 8pt gap but switch to its web font.
   return `<${tag} style="${style}"${htmlSpanAttributes(cell)}>${htmlCellContent(cell)}</${tag}>`;
 }

@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
+import { useMessages } from "gt-react";
 import { toHtml } from "hast-util-to-html";
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -13,12 +14,13 @@ import {
   renderedMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
+import { GITHUB_ALERT_PRESENTATIONS } from "~/components/ChatMarkdown";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { markdownImageCopy } from "~/components/chat/ChatMarkdownMedia";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-import { serializeMarkdownChunk } from "~/markdown-clipboard";
+import { markdownHtmlSerializer, serializeMarkdownChunk } from "~/markdown-clipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
@@ -58,6 +60,8 @@ import {
 } from "@t3tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
+// Copy is synchronous. Bound both the source and the much larger HTML of dense tables.
+const MAX_RICH_COPY_CHARS = 4 * 1024 * 1024;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 // Generic types such as List<T> and autolinks are common in otherwise plain source.
@@ -72,7 +76,8 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
-function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
+function chunkExtensions(footnotesMode: MarkdownExtensions["footnotes"]) {
+  if (footnotesMode === "only") return CHUNK_FOOTNOTES_ONLY;
   if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
   if (footnotesMode === "omit") return CHUNK_FOOTNOTES_OMIT;
   return undefined;
@@ -420,7 +425,7 @@ function copyEnclosedMarkdown(
 }
 
 function chunkHast(
-  { text, footnotesMode }: Pick<PreparedMarkdownChunk, "text" | "footnotesMode">,
+  { text, footnotesMode }: { text: string; footnotesMode?: MarkdownExtensions["footnotes"] },
   math: boolean,
 ) {
   return wordsHast(maskMarkdownFrontmatter(text), {
@@ -480,15 +485,15 @@ function usesDefinitionLabel(text: string, labels: ReadonlySet<string>): boolean
   return false;
 }
 
-export function copyMarkdownGap(input: {
+interface MarkdownCopy {
   readonly chunks: readonly MarkdownChunk[];
-  readonly start: number;
   readonly end: number;
   readonly definitions: string;
   readonly footnotes?: MarkdownFootnotes | undefined;
   readonly render: (text: string, footnoteNumbers: readonly number[]) => string;
-}): string {
-  const { chunks, start, end, definitions, footnotes, render } = input;
+}
+
+function markdownCopyRenderer({ chunks, end, definitions, footnotes, render }: MarkdownCopy) {
   const numbers = new Map<string, number>();
   // The preview seeds each row with all earlier citations. Doing that for every
   // copied row costs quadratic time. Number them once, in order of first use.
@@ -512,11 +517,17 @@ export function copyMarkdownGap(input: {
     const stubs = Array.from(labels.values(), (label) => `[^${label}]: .`);
     // Close the last definition so it cannot absorb a leading indented code block.
     if (stubs.length) stubs.push("<!-- -->");
-    const prefix = [definitions, ...stubs].filter(Boolean).join("\n\n");
     const source = joinMarkdownChunks(chunks.slice(from, to));
+    const prefix = [source.includes("[") ? definitions : "", ...stubs].filter(Boolean).join("\n\n");
     return render(withMarkdownDefinitions(source, prefix), [...labels.keys()]);
   };
 
+  return { numbers, renderRange };
+}
+
+export function copyMarkdownGap(input: MarkdownCopy & { readonly start: number }): string {
+  const { chunks, start, end, definitions, footnotes } = input;
+  const { numbers, renderRange } = markdownCopyRenderer(input);
   const middle = chunks.slice(start, end);
   const size = middle.reduce((n, chunk) => n + chunk.text.length + 1, 0);
   if (size <= LARGE_MARKDOWN_CHUNK_MAX_CHARS) return renderRange(start, end);
@@ -613,6 +624,41 @@ export function ChunkedMarkdown(props: {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
   const chunkTree = (prepared: Pick<PreparedMarkdownChunk, "text" | "footnotesMode">) =>
     chunkHast(prepared, math);
+  const copyTree = (text: string) =>
+    chunkTree({ text, footnotesMode: props.footnotes ? "omit" : undefined });
+  const messages = useMessages();
+  const copyAll = (clipboard: DataTransfer) => {
+    const text = joinMarkdownChunks(chunks);
+    clipboard.setData("text/plain", text);
+    if (text.length > MAX_RICH_COPY_CHARS) return;
+    const serializeMarkdownHtml = markdownHtmlSerializer((kind) => {
+      const label = GITHUB_ALERT_PRESENTATIONS[kind]?.label;
+      return label && messages(label);
+    });
+    const { renderRange } = markdownCopyRenderer({
+      chunks,
+      end: chunks.length,
+      definitions: props.definitions,
+      footnotes: props.footnotes,
+      render: (text, numbers) => serializeMarkdownHtml(copyTree(text), numbers),
+    });
+    // Serialize one preview piece at a time without mounting offscreen rows.
+    const meta = '<meta charset="utf-8">';
+    let html = meta;
+    for (const item of items) {
+      if (item.kind === "footnotes") {
+        html += serializeMarkdownHtml(
+          chunkHast({ text: item.section.text, footnotesMode: "only" }, math),
+        );
+      } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
+        html += `<pre>${toHtml({ type: "text", value: item.chunk.text })}</pre>`;
+      } else {
+        html += renderRange(item.index, item.index + 1);
+      }
+      if (html.length > MAX_RICH_COPY_CHARS) return;
+    }
+    if (html !== meta) clipboard.setData("text/html", html);
+  };
   const theme = useRenderedAppearance();
   const copyGap = (start: number, end: number) =>
     copyMarkdownGap({
@@ -621,15 +667,10 @@ export function ChunkedMarkdown(props: {
       end,
       definitions: props.definitions,
       footnotes: props.footnotes,
-      render: (text, numbers) =>
-        copyMarkdownTree(
-          chunkTree({ text, footnotesMode: props.footnotes ? "omit" : undefined }),
-          theme,
-          numbers,
-        ),
+      render: (text, numbers) => copyMarkdownTree(copyTree(text), theme, numbers),
     });
   const { attach, containerRef, pinnedIndices, copySelection } = useMarkdownSelection(
-    chunks,
+    copyAll,
     copyGap,
   );
   const positionKey = previewPositionKey(

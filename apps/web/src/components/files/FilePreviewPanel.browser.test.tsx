@@ -834,20 +834,22 @@ describe("workspace browser preview refresh", () => {
 
 describe("rendered Markdown selection", () => {
   const copy = () => {
-    let copied: string | undefined;
+    let text = "";
+    let html = "";
     const read = (event: ClipboardEvent) => {
-      copied = event.clipboardData?.getData("text/plain");
+      text = event.clipboardData?.getData("text/plain") ?? "";
+      html = event.clipboardData?.getData("text/html") ?? "";
     };
     window.addEventListener("copy", read);
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
     document.execCommand("copy");
-    return copied;
+    return { text, html };
   };
 
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}File end`;
+    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}| Item |\r| --- |\r| **File end** |`;
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, contents, "cr.md")}
@@ -858,10 +860,16 @@ describe("rendered Markdown selection", () => {
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
-    expect(copy()).toBe(contents);
+    expect(copy().text).toBe(contents);
     document.getSelection()?.removeAllRanges();
     document.execCommand("selectAll");
-    expect(copy()).toBe(contents);
+    const { text, html } = copy();
+    expect(text).toBe(contents);
+    const pasted = document.createElement("template");
+    pasted.innerHTML = html;
+    expect(
+      pasted.content.querySelector("table[data-paste-markdown-skip] td strong")?.textContent,
+    ).toBe("File end");
   });
 
   it("copies a backward drag across offscreen Markdown after scrolling away from both ends", async () => {
@@ -906,7 +914,7 @@ describe("rendered Markdown selection", () => {
     }
     list.scrollTop = (list.scrollHeight - list.clientHeight) / 2;
     await vi.waitFor(() => expect(list.textContent).toContain("Guide"));
-    expect(copy()).toBe(selected("[Guide](https://example.com/guide)"));
+    expect(copy().text).toBe(selected("[Guide](https://example.com/guide)"));
   });
 
   it("copies only a word selected inside the preview", async () => {

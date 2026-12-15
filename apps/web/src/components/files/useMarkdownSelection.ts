@@ -1,4 +1,3 @@
-import { joinMarkdownChunks, type MarkdownChunk } from "@t3tools/shared/markdownChunks";
 import { useRef, useState, type ClipboardEvent } from "react";
 
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -51,7 +50,7 @@ function extendDrag(selection: Selection, origin: StaticRange, node: Node, offse
 
 type CopyGap = (start: number, end: number) => string;
 
-export function useMarkdownSelection(chunks: readonly MarkdownChunk[], copyGap: CopyGap) {
+export function useMarkdownSelection(copyAll: (clipboard: DataTransfer) => void, copyGap: CopyGap) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [indices, setIndices] = useState<number[]>([]);
   const attach = (container: HTMLDivElement) => {
@@ -206,7 +205,19 @@ export function useMarkdownSelection(chunks: readonly MarkdownChunk[], copyGap: 
     if (event.defaultPrevented) return;
     const selection = event.currentTarget.ownerDocument.getSelection();
     if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
-    const text = selectedMarkdown(event.currentTarget, selection.getRangeAt(0), chunks, copyGap);
+    const container = event.currentTarget;
+    const range = selection.getRangeAt(0);
+    if (
+      range.startContainer === container &&
+      range.endContainer === container &&
+      range.startOffset === 0 &&
+      range.endOffset === container.childNodes.length
+    ) {
+      event.preventDefault();
+      copyAll(event.clipboardData);
+      return;
+    }
+    const text = selectedMarkdown(container, range, copyGap);
     if (text === undefined) return;
     event.preventDefault();
     event.clipboardData.setData("text/plain", text);
@@ -214,20 +225,7 @@ export function useMarkdownSelection(chunks: readonly MarkdownChunk[], copyGap: 
   return { attach, containerRef, pinnedIndices: indices, copySelection };
 }
 
-function selectedMarkdown(
-  container: HTMLElement,
-  range: Range,
-  chunks: readonly MarkdownChunk[],
-  copyGap: CopyGap,
-) {
-  if (
-    range.startContainer === container &&
-    range.endContainer === container &&
-    range.startOffset === 0 &&
-    range.endOffset === container.childNodes.length
-  ) {
-    return joinMarkdownChunks(chunks);
-  }
+function selectedMarkdown(container: HTMLElement, range: Range, copyGap: CopyGap) {
   const first = selectionRow(container, range.startContainer);
   const last = selectionRow(container, range.endContainer);
   if (!first || !last || first === last) return;
