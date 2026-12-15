@@ -247,6 +247,16 @@ async function odfHtml(
           )
       : undefined;
   const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
+  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
+  // another number format or start value breaks it.
+  const odpRun = "\nodp";
+  const endOdpRun = () =>
+    listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
+  if (
+    odfSlide &&
+    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
+  )
+    endOdpRun();
   for (const child of node.children)
     children += await odfHtml(
       child,
@@ -285,9 +295,16 @@ async function odfHtml(
         : 1;
   // A list split by a paragraph continues the one it names, or the last one in its style and level.
   const styleKey = `${nextList[0]}\n${nextList[1]}`;
+  const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
+  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
+  const continueNumbering = node.attrs["text:continue-numbering"];
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (node.attrs["text:continue-numbering"] === "true" ? styleKey : undefined);
+    (continueNumbering === "true"
+      ? styleKey
+      : odpList && continueNumbering === undefined
+        ? odpKey
+        : undefined);
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   let start =
     continuedFrom === undefined
@@ -303,8 +320,13 @@ async function odfHtml(
       seen = true;
     }
     listEnds.set(styleKey, last);
+    if (odpList) {
+      endOdpRun();
+      listEnds.set(odpKey, last);
+    }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
+  if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
