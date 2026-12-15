@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   buildIssueChatLaunchPlan,
@@ -12,7 +13,12 @@ import {
   type IssueLaunchContextRecord,
   type IssueLaunchWorkspace,
 } from "@t3tools/client-runtime/issue-launch";
-import type { EnvironmentId, IssueDetail, ProjectId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type IssueDetail,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, MessageSquarePlusIcon, WorkflowIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -22,6 +28,8 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { issueContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
@@ -52,7 +60,14 @@ export function IssueLaunchBar({
   const newThread = useNewThreadHandler();
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const starting = useRef(false);
-  const support = issueLaunchSupport(useServerConfigs().get(environmentId));
+  const serverConfig = useServerConfigs().get(environmentId);
+  const support = issueLaunchSupport(serverConfig);
+  const canStartChat = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canStartPipelines = useAtomValue(
+    serverEnvironment.startPipelineRun.permissionAtom(environmentId),
+  );
+  const canRunPipeline =
+    canStartPipelines && serverConfig?.environment.capabilities.pipelines === true;
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const connections = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
@@ -62,7 +77,7 @@ export function IssueLaunchBar({
   const [picked, setPicked] = useState<string | null>(() =>
     readLaunchProjectChoice(storage, choiceKey),
   );
-  if (!canLaunchFromIssue(detail, support)) return null;
+  if (!canLaunchFromIssue(detail, support) || (!canStartChat && !canRunPipeline)) return null;
 
   const target = resolveIssueLaunchProject({
     detail,
@@ -133,49 +148,55 @@ export function IssueLaunchBar({
           </SelectPopup>
         </Select>
       )}
-      <Group>
+      {canStartChat ? (
+        <Group>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={launchDetail === null}
+            onClick={() => void startChat("worktree")}
+          >
+            <MessageSquarePlusIcon aria-hidden />
+            <T>Start chat</T>
+          </Button>
+          <GroupSeparator />
+          <Menu>
+            <MenuTrigger
+              disabled={launchDetail === null}
+              render={
+                <Button size="icon-sm" variant="outline" aria-label={gt`More ways to start`} />
+              }
+            >
+              <ChevronDownIcon aria-hidden />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => void startChat("worktree")}>
+                {branchName ? (
+                  <T>
+                    New worktree · <Var>{branchName}</Var>
+                  </T>
+                ) : (
+                  <T>New worktree</T>
+                )}
+              </MenuItem>
+              <MenuItem onClick={() => void startChat("local")}>
+                <T>Local checkout</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </Group>
+      ) : null}
+      {canRunPipeline ? (
         <Button
           size="sm"
           variant="outline"
           disabled={launchDetail === null}
-          onClick={() => void startChat("worktree")}
+          onClick={() => setPipelineOpen(true)}
         >
-          <MessageSquarePlusIcon aria-hidden />
-          <T>Start chat</T>
+          <WorkflowIcon aria-hidden />
+          <T>Run pipeline</T>
         </Button>
-        <GroupSeparator />
-        <Menu>
-          <MenuTrigger
-            disabled={launchDetail === null}
-            render={<Button size="icon-sm" variant="outline" aria-label={gt`More ways to start`} />}
-          >
-            <ChevronDownIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem onClick={() => void startChat("worktree")}>
-              {branchName ? (
-                <T>
-                  New worktree · <Var>{branchName}</Var>
-                </T>
-              ) : (
-                <T>New worktree</T>
-              )}
-            </MenuItem>
-            <MenuItem onClick={() => void startChat("local")}>
-              <T>Local checkout</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </Group>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={launchDetail === null}
-        onClick={() => setPipelineOpen(true)}
-      >
-        <WorkflowIcon aria-hidden />
-        <T>Run pipeline</T>
-      </Button>
+      ) : null}
       {pipelineOpen && launchDetail !== null ? (
         <IssuePipelineDialog
           environmentId={environmentId}

@@ -2130,7 +2130,7 @@ function normalizePersistedDraftThreads(
         worktreePath: normalizedWorktreePath,
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
         startFromOrigin,
-        // Draft sessions saved before other trackers hold `launchIssue`.
+        // Draft sessions saved before other trackers hold `linearIssue`.
         ...(isIssueLaunchDraft(candidateDraftThread.launchIssue)
           ? { launchIssue: candidateDraftThread.launchIssue }
           : isIssueLaunchDraft(candidateDraftThread.linearIssue)

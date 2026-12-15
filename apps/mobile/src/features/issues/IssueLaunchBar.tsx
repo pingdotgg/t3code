@@ -9,7 +9,12 @@ import {
   resolveIssueLaunchProject,
   type IssueLaunchWorkspace,
 } from "@t3tools/client-runtime/issue-launch";
-import { ProjectId, type EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  ProjectId,
+  type EnvironmentId,
+  type IssueDetail,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -27,6 +32,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { createIssueChatDraft } from "./issueChatDraft";
 import type { IssueParams } from "./issueParams";
@@ -49,6 +55,7 @@ export function IssueLaunchBar(props: {
   const canStartPipelines = useAtomValue(
     serverEnvironment.startPipelineRun.permissionAtom(environmentId),
   );
+  const canStartChat = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useServerConfigs().get(environmentId);
   const canRunPipeline =
     canStartPipelines && serverConfig?.environment.capabilities.pipelines === true;
@@ -66,7 +73,7 @@ export function IssueLaunchBar(props: {
     : {};
   const choiceKey = launchProjectChoiceKey(environmentId, detail.tracker, detail.scope);
   const support = issueLaunchSupport(serverConfig);
-  if (!canLaunchFromIssue(detail, support)) return null;
+  if (!canLaunchFromIssue(detail, support) || (!canStartChat && !canRunPipeline)) return null;
 
   const gapNote = issueLaunchGapNote(detail, messages);
   const target = resolveIssueLaunchProject({
@@ -141,24 +148,26 @@ export function IssueLaunchBar(props: {
           </Pressable>
         </Menu>
       )}
-      <SplitButton
-        label={gt`Start chat`}
-        icon="plus.bubble"
-        loading={startingChat}
-        disabled={startingChat || launchProjectId === null}
-        onPress={() => startChat("worktree")}
-        menuTitle={gt`Start chat in`}
-        actions={[
-          {
-            id: "worktree",
-            title: branchName ? gt`New worktree · ${{ branch: branchName }}` : gt`New worktree`,
-          },
-          { id: "local", title: gt`Local checkout` },
-        ]}
-        onPressAction={(id) => {
-          if (id === "worktree" || id === "local") startChat(id);
-        }}
-      />
+      {canStartChat ? (
+        <SplitButton
+          label={gt`Start chat`}
+          icon="plus.bubble"
+          loading={startingChat}
+          disabled={startingChat || launchProjectId === null}
+          onPress={() => startChat("worktree")}
+          menuTitle={gt`Start chat in`}
+          actions={[
+            {
+              id: "worktree",
+              title: branchName ? gt`New worktree · ${{ branch: branchName }}` : gt`New worktree`,
+            },
+            { id: "local", title: gt`Local checkout` },
+          ]}
+          onPressAction={(id) => {
+            if (id === "worktree" || id === "local") startChat(id);
+          }}
+        />
+      ) : null}
       {canRunPipeline ? (
         <Button
           label={gt`Run pipeline`}

@@ -5,7 +5,6 @@ import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
-  CircleDotIcon,
   ImageIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
@@ -25,6 +24,7 @@ import type {
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { LinearIcon } from "../Icons";
+import { issueTrackerPresentation } from "../issue/issuePresentation";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SkillChipIcon } from "./SkillInlineText";
 
@@ -32,7 +32,7 @@ type Theme = "light" | "dark";
 
 // Upload progress and PR state stay with the editor, so the row shows each reference by kind.
 const CONTEXT_REFERENCE_ICONS: Record<
-  ComposerDraftContextRecord["kind"],
+  Exclude<ComposerDraftContextRecord["kind"], "issue">,
   (label: string, theme: Theme) => ReactElement
 > = {
   image: () => <ImageIcon />,
@@ -43,8 +43,13 @@ const CONTEXT_REFERENCE_ICONS: Record<
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
   "linear-issue": () => <LinearIcon className="size-[1em]" />,
-  issue: () => <CircleDotIcon />,
 };
+
+function contextReferenceIcon(entry: ComposerDraftContextRecord, label: string, theme: Theme) {
+  if (entry.kind !== "issue") return CONTEXT_REFERENCE_ICONS[entry.kind](label, theme);
+  const { Icon } = issueTrackerPresentation(entry.record.tracker);
+  return <Icon className="size-[1em]" />;
+}
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.
 function resolvedContextRecord(
@@ -102,7 +107,7 @@ export function CollapsedComposerPromptPreview(props: {
           <ContextChipShell
             key={key}
             kind={entry.kind}
-            icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
+            icon={contextReferenceIcon(entry, segment.label, props.theme)}
             label={segment.label}
           />
         ) : (
