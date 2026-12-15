@@ -77,7 +77,7 @@ const SLIDES: readonly Slide[] = [
     bg: "#0B0D12",
     ink: "#F4EFE6",
     dim: "rgba(244,239,230,.66)",
-    accent: "#3D6BFF",
+    accent: "#818CF8",
     dark: true,
   },
   {
@@ -241,7 +241,18 @@ function Count({
 
 /* ───────────────────────── 01 · Cover ───────────────────────── */
 
-const COBALT_HOT = "#3D6BFF";
+const NIGHT_ACCENT = "#818CF8";
+const NIGHT_HORIZON_RULE =
+  "linear-gradient(90deg, #312E81 0%, #6366F1 32%, #8B5CF6 64%, #1E293B 100%)";
+const NIGHT_BANDS = [
+  "linear-gradient(90deg, #3730A3 0%, #6366F1 38%, #7C3AED 70%, #1E293B 100%)",
+  "linear-gradient(90deg, #312E81 0%, #4F46E5 36%, #6D28D9 68%, #1E293B 100%)",
+  "linear-gradient(90deg, #27256E 0%, #4338CA 34%, #5B21B6 66%, #172033 100%)",
+  "linear-gradient(90deg, #1E1B4B 0%, #3730A3 34%, #4C1D95 66%, #131B2E 100%)",
+  "linear-gradient(90deg, #1A1842 0%, #312E81 36%, #3B1A78 68%, #111827 100%)",
+  "linear-gradient(90deg, #151436 0%, #272566 36%, #2E155C 68%, #0F172A 100%)",
+  "linear-gradient(90deg, #12112B 0%, #1E1B4B 36%, #231247 68%, #0D1322 100%)",
+] as const;
 
 function buildSeaBands(
   rule: number,
@@ -290,7 +301,7 @@ function CoverBeat({ model, vp }: BeatProps) {
         }}
       >
         <Mask ms={140}>
-          Code Wrapped <span style={{ color: COBALT_HOT }}>{model.year}</span>
+          Code Wrapped <span style={{ color: NIGHT_ACCENT }}>{model.year}</span>
         </Mask>
       </div>
 
@@ -319,10 +330,17 @@ function CoverBeat({ model, vp }: BeatProps) {
 
       <div
         className="hz-abs hz-growx"
-        style={{ left: 0, top: hy, width: w, height: rule, background: COBALT_HOT, ...d(80) }}
+        style={{
+          left: 0,
+          top: hy,
+          width: w,
+          height: rule,
+          background: NIGHT_HORIZON_RULE,
+          ...d(80),
+        }}
       />
 
-      {bands.map(({ y, t, delay }) => (
+      {bands.map(({ y, t, delay }, idx) => (
         <div
           key={`band-${y}-${t}`}
           className="hz-abs hz-growx"
@@ -331,24 +349,11 @@ function CoverBeat({ model, vp }: BeatProps) {
             top: hy + y,
             width: w,
             height: t,
-            background: COBALT_HOT,
-            overflow: "hidden",
+            background: NIGHT_BANDS[Math.min(idx, NIGHT_BANDS.length - 1)],
+            opacity: Math.max(0.28, 0.92 - idx * 0.1),
             ...d(delay),
           }}
-        >
-          <svg
-            style={{ position: "absolute", left: m, top: rule - y }}
-            width={markW}
-            height={markH}
-            aria-hidden="true"
-          >
-            <path
-              d={T3_PATH}
-              fill="#F4EFE6"
-              transform={`translate(${-T3_BOX.x * scale} ${(T3_BOX.y + T3_BOX.h) * scale}) scale(${scale} ${-scale})`}
-            />
-          </svg>
-        </div>
+        />
       ))}
 
       <div
