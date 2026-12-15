@@ -38,6 +38,23 @@ describe("chat canvas model", () => {
     expect(resolve(1400, 900)).toBe("popover");
   });
 
+  it("keeps the chat from passing where a card waiting on a panel transition will put it", () => {
+    const resolve = (width: number, widestWidth = width, narrowestWidth = width) =>
+      resolveChatCanvasModel({
+        measurements: { ...measurements(width), narrowestWidth, widestWidth },
+        detailsCardMeasurement: null,
+        threadRef,
+        preview: null,
+        detailsCardInlineOpen: true,
+      }).layout.chat;
+    const settled = resolve(1300);
+    // Mid-close, the canvas is wide enough to center the chat right of where the card leaves it.
+    const closing = resolve(1240, 1300, 900);
+    expect(closing.left).toBe(settled.left);
+    expect(closing.width).toBe(settled.width);
+    expect(resolve(1000, 1300, 900).left).toBeLessThan(settled.left);
+  });
+
   it("gives a closed card the presentation it opens in beside a dragged preview", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight: number | null = 400) =>
       resolveChatCanvasModel({
