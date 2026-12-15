@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, ProviderInstanceId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -527,7 +528,6 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
           fs
             .makeDirectory(path.dirname(file), { recursive: true })
             .pipe(Effect.andThen(fs.writeFileString(file, text)));
-        // agy links the user's plugins into the profile after this check, so both must pass.
         for (const config of [
           path.join(fixture.profileDirectory, "config"),
           path.join(fixture.userHome, ".gemini", "config"),
@@ -548,7 +548,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         }
         expect(fixture.state.workspaces.length).toBe(available ? 2 : 0);
         yield* fixture.assertCleaned;
-      }),
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect.skipIf(!symlinksSupported)(
@@ -579,7 +579,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         expect(fixture.state.workspaces.length).toBe(1);
         expect(fixture.state.starts).toBe(0);
         yield* fixture.assertCleaned;
-      }),
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("closes all helper resources when stopped by caller", () =>
