@@ -2583,9 +2583,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Later `-c` wins, so the repository's own hooks still do not run.
         const hooks = path.join(privateObjects, "hooks");
         const hook = path.join(hooks, "reference-transaction");
-        // Git for Windows starts hooks with its own sh, which reads forward slashes.
-        const quoted = (directory: string) =>
-          `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
+        const quoted = (directory: string) => `'${directory.replaceAll("'", "'\\''")}'`;
         const target = quoted(objectsPath);
         const writeHook = Effect.gen(function* () {
           yield* fileSystem.makeDirectory(hooks);
@@ -2611,27 +2609,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           yield* fileSystem.chmod(hook, 0o755);
         });
         // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
-        // so the hook has to be seen to start first. Windows has no such permission.
-        const hookStarts =
-          hostPlatform === "win32"
-            ? Effect.succeed(true)
-            : commandSpawner
-                .spawn(
-                  ChildProcess.make(hook, [], {
-                    cwd: privateObjects,
-                    env: {},
-                    stdin: "ignore",
-                    stdout: "ignore",
-                    stderr: "ignore",
-                  }),
-                )
-                .pipe(
-                  Effect.flatMap((child) => child.exitCode),
-                  Effect.scoped,
-                  Effect.timeoutOption(PUSH_HOOKS_START_TIMEOUT),
-                  Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
+        // so the hook has to be seen to start first.
+        const hookStarts = commandSpawner
+          .spawn(
+            ChildProcess.make(hook, [], {
+              cwd: privateObjects,
+              env: {},
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(
+            Effect.flatMap((child) => child.exitCode),
+            Effect.scoped,
+            Effect.timeoutOption(PUSH_HOOKS_START_TIMEOUT),
+            Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
         const hookReady = Effect.gen(function* () {
           if (!(yield* gitAtLeast(fetchCwd, 28))) return false;
           yield* writeHook;
@@ -4046,15 +4041,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const env = yield* HostProcess.Environment;
       if (env.GIT_REPLACE_REF_BASE || env.GIT_SHALLOW_FILE || env.GIT_GRAFT_FILE) return null;
       // Only `git config` honors `GIT_CONFIG`; `git remote` reads the full config stack.
-      const configEnv: NodeJS.ProcessEnv =
-        hostPlatform === "win32"
-          ? Object.fromEntries(
-              [
-                ...Object.keys(env).filter((key) => key.toUpperCase() === "GIT_CONFIG"),
-                "GIT_CONFIG",
-              ].map((key) => [key, undefined]),
-            )
-          : { GIT_CONFIG: undefined };
+      const configEnv: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
       const [layout, config] = yield* Effect.all(
         [
           executeGit(operation, cwd, [
