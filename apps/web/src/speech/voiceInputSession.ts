@@ -71,6 +71,7 @@ export type VoiceInputTarget = {
   /** A target that can outlive its editor (a thread draft) keeps recording when the owner changes. */
   readonly persistent: boolean;
   readonly open: (() => void) | null;
+  readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
@@ -278,6 +279,7 @@ export class VoiceInputSession {
           description: detail ? `${detail} ${added}` : added,
         });
       },
+      waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: (): VoiceDraftSnapshot | null => {
         const target = this.target;
         const draft = target?.readDraft();

@@ -193,6 +193,7 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -2219,22 +2220,20 @@ function ComposerPromptEditorTiptapInner(
     ) {
       return;
     }
-    const normalizedExpandedCursor = initialSelection
-      ? initialExpandedCursor
-      : expandEditorCursor(value, cursor);
+    const requested = requestedRangeRef.current;
+    requestedRangeRef.current = null;
+    const range = !draftChanged && requested?.value === value ? requested : null;
+    const start =
+      range?.start ??
+      (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
+    const end = range?.end ?? start;
     snapshotRef.current = {
       value,
       cursor,
-      expandedCursor: normalizedExpandedCursor,
+      expandedCursor: start,
       contextIds: collectInlineContextIds(value),
     };
-    const requested = requestedRangeRef.current;
-    requestedRangeRef.current = null;
-    const selectionEnd =
-      !draftChanged && requested?.value === value && requested.start === normalizedExpandedCursor
-        ? requested.end
-        : normalizedExpandedCursor;
-    selectionRangeRef.current = { start: normalizedExpandedCursor, end: selectionEnd };
+    selectionRangeRef.current = { start, end };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
     const isFocused = Boolean(rootElement && document.activeElement === rootElement);
@@ -2335,7 +2334,7 @@ function ComposerPromptEditorTiptapInner(
         },
       );
     }
-    selectMarkdownOffset(editor, value, normalizedExpandedCursor, selectionEnd);
+    selectMarkdownOffset(editor, value, start, end);
     const map = serializeEditorDoc(editor.state.doc);
     if (isFocused) scrollTiptapCaretIntoView(editor);
     // A redraw later in this commit drops the editor's scroll offset, so reveal on the next frame.
@@ -2488,6 +2487,10 @@ function ComposerPromptEditorTiptapInner(
     );
   };
 
+  const finishCompositionWait = useRef<(() => void) | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replaced editor or draft may never receive compositionend
+  useEffect(() => () => finishCompositionWait.current?.(), [draftKey, editor]);
+
   useImperativeHandle(
     editorRef,
     () => ({
@@ -2531,6 +2534,22 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
+      waitForComposition: (signal) => {
+        if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
+        const { dom } = editor.view;
+        return new Promise<void>((resolve) => {
+          const finish = () => {
+            dom.removeEventListener("compositionend", finish);
+            signal.removeEventListener("abort", finish);
+            finishCompositionWait.current = null;
+            resolve();
+          };
+          finishCompositionWait.current = finish;
+          // ProseMirror queues its final DOM flush before this listener resumes the draft read.
+          dom.addEventListener("compositionend", finish);
+          signal.addEventListener("abort", finish);
+        });
+      },
       requestSelectionRange: (value, range) => {
         requestedRangeRef.current = { value, ...range };
       },

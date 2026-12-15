@@ -139,6 +139,8 @@ export type VoiceInputControllerDependencies = {
       ) => Promise<string> | null)
     | undefined;
   readonly onPostProcessingError?: (error: unknown) => void;
+  /** An editor with uncommitted input can defer the final draft read until that input settles. */
+  readonly waitForDraft?: (signal: AbortSignal) => Promise<void> | undefined;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (
     text: string,
@@ -729,6 +731,11 @@ export class VoiceInputController {
         if (!this.isCurrent(operationToken)) return;
       }
 
+      const pendingInput = transcript.trim() ? this.dependencies.waitForDraft?.(signal) : undefined;
+      if (pendingInput) {
+        await pendingInput;
+        if (!this.isCurrent(operationToken)) return;
+      }
       const result = resolveTranscriptCommit(
         capturedDraft,
         this.dependencies.readDraft(),

@@ -182,14 +182,15 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
   expect(speech.cancel).toHaveBeenCalledTimes(2);
 });
 
-it("routes pop-out Enter from the body but leaves the focused editor in control", async () => {
+it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
   const view = window.open("about:blank", "", "popup,width=480,height=320");
   if (!view) throw new Error("expected a pop-out window");
   using _popout = { [Symbol.dispose]: () => view.close() };
   const submit = vi.fn();
+  const speech = recording();
   await using _screen = await render(
     <OwnerWindowContext value={view}>
-      <Probe speech={recording()} onSubmitKey={submit} />
+      <Probe speech={speech} onSubmitKey={submit} />
     </OwnerWindowContext>,
   );
   const field = view.document.createElement("textarea");
@@ -200,4 +201,7 @@ it("routes pop-out Enter from the body but leaves the focused editor in control"
   field.focus();
   field.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
   expect(submit).toHaveBeenCalledTimes(1);
+  const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  expect(field.dispatchEvent(cancel)).toBe(false);
+  expect(speech.cancel).toHaveBeenCalledOnce();
 });
