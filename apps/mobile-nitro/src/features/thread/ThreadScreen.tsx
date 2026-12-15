@@ -140,7 +140,6 @@ import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
-import { useIsDictating } from "./dictation.ts";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -1523,8 +1522,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     worktreeSetupProps,
   ]);
 
-  const dictating = useIsDictating(scopedThreadKey(threadRef));
-  const canQuote = hasComposer && canOperate && !dictating;
+  const canQuote = hasComposer && canOperate;
   useEffect(
     () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
     [navigation],

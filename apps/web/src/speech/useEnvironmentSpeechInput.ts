@@ -93,7 +93,6 @@ type DraftInput = {
 };
 
 export type VoiceInputPersistentDraft = {
-  readonly watchQuestions?: (() => () => void) | undefined;
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
   readonly open: () => void;
@@ -423,7 +422,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
       open: persistent?.open ?? null,
-      watchQuestions: persistent?.watchQuestions,
       readDraft: () => {
         if (live()) return latestRef.current.input.readDraft();
         const text = persistent?.readStoredText();
