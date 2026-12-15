@@ -96,12 +96,12 @@ vi.mock("../../components/ui/NativePresentation", () => ({
   },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
+vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
-import { useAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState } from "../../state/assets";
 import {
   MarkdownImageAvailableWidthContext,
   ThreadMarkdownImage,
@@ -316,10 +316,10 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
 
 it("gives each occurrence of a repeated image its own presentation source", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.mocked(useAssetUrlState).mockReturnValue({
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
     _tag: "Success",
     url: "https://example.test/photo.png",
-  } as ReturnType<typeof useAssetUrlState>);
+  } as ReturnType<typeof useImageAssetUrlState>);
   harness.presentationSources = [];
   const root = createRoot(document.createElement("div"));
   const onPressPreview = vi.fn();
@@ -358,10 +358,10 @@ it("gives each occurrence of a repeated image its own presentation source", asyn
 
 it("opens a repeated message image from the tapped copy, inside the message gallery", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.mocked(useAssetUrlState).mockReturnValue({
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
     _tag: "Success",
     url: "https://example.test/photo.png",
-  } as ReturnType<typeof useAssetUrlState>);
+  } as ReturnType<typeof useImageAssetUrlState>);
   harness.presentationSources = [];
   harness.pressablesByLabel = {};
   const root = createRoot(document.createElement("div"));

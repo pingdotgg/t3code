@@ -246,6 +246,95 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps issue label changes from later resource event pages", () =>
+    Effect.gen(function* () {
+      const visited: Array<string> = [];
+      const api = yield* tracker((args) => {
+        const path = args[1]!;
+        if (!path.includes("/resource_label_events?")) return answer(path);
+        visited.push(path);
+        const next = path.endsWith("&page=1") ? "2" : "";
+        const body = next
+          ? answer(path)
+          : encode([
+              { id: 7, action: "add", created_at: "2026-07-04T00:00:00Z", label: { name: "p1" } },
+            ]);
+        return args.includes("--include")
+          ? `HTTP/2 200\r\nX-Next-Page: ${next}\r\n\r\n${body}`
+          : body;
+      });
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        key: "42",
+      });
+      expect(issue.events).toContainEqual(
+        expect.objectContaining({ kind: "labeled", detail: "p1" }),
+      );
+      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+    }),
+  );
+
+  it.effect("keeps issue state transitions from later resource event pages", () =>
+    Effect.gen(function* () {
+      const visited: Array<string> = [];
+      const api = yield* tracker((args) => {
+        const path = args[1]!;
+        if (!path.includes("/resource_state_events?")) return answer(path);
+        visited.push(path);
+        const next = path.endsWith("&page=1") ? "2" : "";
+        const event = next
+          ? { id: 4, state: "closed", created_at: "2026-07-01T02:00:00Z" }
+          : { id: 5, state: "reopened", created_at: "2026-07-01T03:00:00Z" };
+        const body = encode([event]);
+        return args.includes("--include")
+          ? `HTTP/2 200\r\nX-Next-Page: ${next}\r\n\r\n${body}`
+          : body;
+      });
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        key: "42",
+      });
+      expect(
+        issue.events.filter((event) => event.id.startsWith("state-")).map((event) => event.kind),
+      ).toEqual(["closed", "reopened"]);
+      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+    }),
+  );
+
+  it.effect("counts raw state events when pagination headers are missing", () =>
+    Effect.gen(function* () {
+      const visited: Array<string> = [];
+      const api = yield* tracker((args) => {
+        const path = args[1]!;
+        if (!path.includes("/resource_state_events?")) return answer(path);
+        visited.push(path);
+        return path.endsWith("&page=1")
+          ? encode(
+              Array.from({ length: 100 }, (_, id) => ({
+                id,
+                state: "unknown",
+                created_at: "2026-07-01T00:00:00Z",
+              })),
+            )
+          : encode([{ id: 101, state: "reopened", created_at: "2026-07-02T00:00:00Z" }]);
+      });
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        key: "42",
+      });
+      expect(
+        issue.events.filter((event) => event.id.startsWith("state-")).map((event) => event.id),
+      ).toEqual(["state-101"]);
+      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+    }),
+  );
+
   it.effect("pages a listing by GitLab's page number and stops on a short page", () =>
     Effect.gen(function* () {
       const paths: string[] = [];

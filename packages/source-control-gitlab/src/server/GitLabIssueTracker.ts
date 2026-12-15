@@ -49,7 +49,7 @@ import {
 } from "./gitLabMergeRequestJson.ts";
 
 const KIND = IssueTrackerKind.make("gitlab");
-/** How many pages of system notes the timeline reads before giving up on the rest. */
+/** How many pages the timeline reads from each paged activity source. */
 const MAX_ACTIVITY_PAGES = 20;
 
 const CAPABILITIES: IssueCapabilities = {
@@ -384,6 +384,36 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       return events;
     });
 
+    const pagedEvents = Effect.fn("GitLabIssueTracker.pagedEvents")(function* (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly path: string;
+      readonly decode: typeof decodeStateEventsJson;
+    }) {
+      const events: IssueEvent[] = [];
+      let page = 1;
+      for (let count = 0; count < MAX_ACTIVITY_PAGES; count++) {
+        const result = yield* read({
+          ...input,
+          operation: "getIssue",
+          path: paged(input.path, page),
+          includeHeaders: true,
+          decode: (raw) => {
+            const { body, nextPage } = splitPagedResponse(raw);
+            return Result.map(input.decode(body), (decoded) => ({
+              events: decoded.events,
+              nextPage:
+                nextPage === undefined && decoded.rawCount >= PAGE_SIZE ? page + 1 : nextPage,
+            }));
+          },
+        });
+        events.push(...result.events);
+        if (result.nextPage == null || result.nextPage <= page) break;
+        page = result.nextPage;
+      }
+      return events;
+    });
+
     const awards = (input: {
       readonly cwd: string;
       readonly host: string;
@@ -558,18 +588,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   operation: "getIssue",
                 }),
                 activity({ cwd: input.cwd, host: input.host, path }),
-                read({
+                pagedEvents({
                   cwd: input.cwd,
                   host: input.host,
-                  operation: "getIssue",
-                  path: paged(`${path}/resource_label_events`, 1),
+                  path: `${path}/resource_label_events`,
                   decode: decodeLabelEventsJson,
                 }),
-                read({
+                pagedEvents({
                   cwd: input.cwd,
                   host: input.host,
-                  operation: "getIssue",
-                  path: paged(`${path}/resource_state_events`, 1),
+                  path: `${path}/resource_state_events`,
                   decode: decodeStateEventsJson,
                 }),
                 linked({ cwd: input.cwd, host: input.host, path, endpoint: "closed_by" }),
