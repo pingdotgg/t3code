@@ -601,6 +601,42 @@ describe("providerMaintenanceRunner", () => {
         "Update command exited with code 243: npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex'",
       output: "npm error code EACCES",
     },
+    {
+      name: "npm network error over its proxy hint",
+      stdout: "",
+      stderr: [
+        "npm error code ECONNREFUSED",
+        "npm error syscall connect",
+        "npm error errno ECONNREFUSED",
+        "npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
+        "npm error     at ClientRequest.<anonymous> (/usr/lib/node_modules/npm/node_modules/minipass-fetch/lib/index.js:130:14)",
+        "npm error",
+        "npm error If you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'",
+        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
+      ].join("\n"),
+      code: 1,
+      message:
+        "Update command exited with code 1: npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
+      output: "npm error code ECONNREFUSED",
+    },
+    {
+      name: "npm registry error over its trailing hints",
+      stdout: "",
+      stderr: [
+        "npm error code E404",
+        "npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
+        "npm error 404",
+        "npm error 404  The requested resource '@openai/codex@latest' could not be found or you do not have permission to access it.",
+        "npm error 404",
+        "npm error 404 Note that you can also install from a",
+        "npm error 404 tarball, folder, http url, or git url.",
+        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
+      ].join("\n"),
+      code: 1,
+      message:
+        "Update command exited with code 1: npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
+      output: "npm error code E404",
+    },
   ] as const)(
     "records command failure output in provider update state: $name",
     ({ stdout, stderr, code, message, output }) =>
@@ -734,6 +770,7 @@ describe("providerMaintenanceRunner", () => {
 
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
+    const localAccount = ProviderInstanceId.make("codex_local_account");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -741,6 +778,7 @@ describe("providerMaintenanceRunner", () => {
         [
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
+          { ...baseProvider, instanceId: localAccount },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
@@ -748,6 +786,12 @@ describe("providerMaintenanceRunner", () => {
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
       const updater = yield* makeTestRunner({
         ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
+          Effect.succeed({
+            ...lifecycleFor(provider),
+            ...(instanceId === localAccount ? { update: null } : {}),
+            ...(instanceId === CODEX_WORK_INSTANCE_ID ? {} : { installPath: "/bin/codex" }),
+          }),
         prepareUpdate: (instanceIds) =>
           Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
       });
@@ -773,7 +817,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
-        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",

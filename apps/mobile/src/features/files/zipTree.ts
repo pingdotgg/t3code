@@ -1,7 +1,7 @@
 import { foldSearchText } from "@t3tools/shared/path";
-import { msg, plural, part as gtPart } from "gt-react-native";
+import { mSource, msg, plural, part as gtPart } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface ZipEntry {
   readonly path: string;
@@ -134,7 +134,7 @@ export function zipDownloadTimeLeft(
     readonly totalBytes: number;
     readonly elapsedMs: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (input.receivedBytes <= 0 || input.totalBytes <= input.receivedBytes || input.elapsedMs < 1000)
     return null;
