@@ -7,9 +7,22 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   expect(findThreadSearchOccurrences("İİİ needle", "needle")).toEqual([4]);
   expect(findThreadSearchOccurrences('Add "use client" at the top', "“use client”")).toEqual([4]);
   expect(findThreadSearchOccurrences("Add “use client” at the top", '"use client"')).toEqual([4]);
+  const lengths: number[] = [];
+  expect(findThreadSearchOccurrences("Le café et le café", "café", lengths)).toEqual([3, 15]);
+  expect(lengths).toEqual([5, 4]);
+  expect(findThreadSearchOccurrences("(café) café", "(café)")).toEqual([0]);
 });
 
 it("matches a leading query space against a whole whitespace run in linear time", () => {
   expect(findThreadSearchOccurrences("a  z", " z")).toEqual([1]);
   expect(findThreadSearchOccurrences(`${" ".repeat(100_000)}x`, " z")).toEqual([]);
+});
+
+it("reuses a query across rows and recompiles when it changes", () => {
+  expect(findThreadSearchOccurrences("xx use client and use  client", "use client")).toEqual([
+    3, 18,
+  ]);
+  expect(findThreadSearchOccurrences("use client", "use client")).toEqual([0]);
+  expect(findThreadSearchOccurrences("use client", "client")).toEqual([4]);
+  expect(findThreadSearchOccurrences("use server", "use client")).toEqual([]);
 });

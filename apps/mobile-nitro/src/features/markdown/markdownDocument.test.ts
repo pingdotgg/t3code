@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   extractInlineMarkdownImageUrls,
+  inlineVideoLinks,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
@@ -159,6 +160,61 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(rewritten).toContain("| ![Table](<http://127.0.0.1:4100/api/assets/signed-b>) |");
     expect(rewritten).toContain("`![Ignored](/Users/julius/c.png)`");
     expect(rewritten).toContain("![Code](/Users/julius/d.png)");
+
+    const clips = [
+      "    ![Demo](./clip.mp4)",
+      "\t![Tab](./clip.mp4)",
+      "",
+      "Watch ![Demo](./clip.mp4) here. ![Demo](./clip.mp4)",
+      "- ![](./clip.mp4)",
+      "    - ![Nested](./clip.mp4)",
+      "      ![More](./clip.mp4)",
+      "`![Demo](./clip.mp4)` and [![Demo](./clip.mp4)](https://example.com)",
+      "Try `video:\n![Demo](./clip.mp4)` then ![Demo](./clip.mp4) here.",
+    ];
+    expect(
+      inlineVideoLinks(clips.join("\n"), new Map([["./clip.mp4", { name: "clip.mp4" }]])).text,
+    ).toBe(
+      [
+        ...clips.slice(0, 3),
+        "Watch [Demo](<./clip.mp4>) here. ![Demo](./clip.mp4)",
+        "- [clip.mp4](<./clip.mp4>)",
+        "    - [Nested](<./clip.mp4>)",
+        "      [More](<./clip.mp4>)",
+        clips[7],
+        "Try `video:\n![Demo](./clip.mp4)` then [Demo](<./clip.mp4>) here.",
+      ].join("\n"),
+    );
+    const sample = "Write ``example:\n![Demo](./clip.mp4)\nend``.";
+    expect(markdownParts(sample)).toEqual([{ kind: "markdown", line: 0, text: sample }]);
+    expect(extractInlineMarkdownImageUrls(sample)).toEqual([]);
+  });
+
+  it("routes escaped video links separately from authored URLs", () => {
+    const raw = "https://example.com/a|b.mp4";
+    const escaped = "https://example.com/a%7Cb.mp4";
+    const videos = new Map([[raw, { name: "Demo" }]]);
+    const list = `- ![Demo](${raw})`;
+    const plain = inlineVideoLinks(list, videos);
+    expect(plain.text).toBe(`- [Demo](<${escaped}>)`);
+    expect(plain.targets.get(escaped)?.href).toBe(raw);
+
+    videos.set(escaped, { name: "Second" });
+    const browser = `[Browser](${escaped})`;
+    const mixed = inlineVideoLinks(`${list} ![](${escaped}) ${browser}`, videos);
+    const [first, second] = mixed.targets.keys();
+    expect(mixed.text).toBe(`- [Demo](<${first}>) [Second](<${second}>) ${browser}`);
+    expect([...mixed.targets.values()].map((target) => target.href)).toEqual([raw, escaped]);
+    expect(mixed.targets.has(escaped)).toBe(false);
+
+    const reference = inlineVideoLinks(
+      `- ![Demo][clip]\n\n[Browser][clip]\n\n[clip]: ${escaped}`,
+      new Map([[escaped, { name: "Demo" }]]),
+    );
+    const [alias] = reference.aliases;
+    expect(reference.targets.has(escaped)).toBe(false);
+    expect(reference.targets.get(alias!)?.href).toBe(escaped);
+    expect(reference.text).toBe(`- [Demo](<${alias}>)\n\n[Browser][clip]\n\n[clip]: ${escaped}`);
   });
 
   it("keeps fenced images literal after a fence line with trailing text", () => {
@@ -208,6 +264,12 @@ describe("markdownLinksJson", () => {
       "file-icons/pierre_default.png",
       "file-icons/pierre_default.png",
     ]);
+  });
+
+  it("leaves split drive paths as code on a host that cannot open them", () => {
+    const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
+    expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
+    expect(markdownWithMultilineFileLinks(markdown)).toContain("](<C:");
   });
 
   it("links file paths split across lines inside inline code spans and blockquotes", () => {

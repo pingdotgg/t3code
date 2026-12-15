@@ -1,3 +1,4 @@
+import { hasWavHeader } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -122,17 +123,8 @@ export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
   if (Option.isNone(header) || header.value.length < 12) return false;
   const bytes = Buffer.from(header.value);
   switch (extension) {
-    case ".wav": {
-      if (
-        size <= 44 ||
-        bytes.toString("latin1", 0, 4) !== "RIFF" ||
-        bytes.toString("latin1", 8, 12) !== "WAVE"
-      )
-        return false;
-      // Streaming encoders can leave the RIFF length unknown.
-      const length = bytes.readUInt32LE(4);
-      return length === 0xffffffff || length + 8 <= size;
-    }
+    case ".wav":
+      return hasWavHeader(bytes, size);
     case ".mp3": {
       if (bytes.toString("latin1", 0, 3) !== "ID3") return mp3FrameAt(bytes, 0)?.offset === 0;
       // ID3 artwork can be much larger than the first audio frame.

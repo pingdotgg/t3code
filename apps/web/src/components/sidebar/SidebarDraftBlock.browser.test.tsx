@@ -134,3 +134,38 @@ it("lays a right-to-left project name out right to left above the draft preview"
 
   await expect.element(screen.getByText(projectName)).toHaveAttribute("dir", "rtl");
 });
+
+it("does not re-render while typing in the open draft", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+  const environmentId = EnvironmentId.make("open-draft-environment");
+  const draftId = DraftId.make("open-draft");
+  initial.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("open-draft-project")),
+    draftId,
+    { threadId: ThreadId.make("open-draft-thread") },
+  );
+  initial.setPrompt(draftId, "Frozen preview");
+  const onRender = vi.fn();
+  await using screen = await render(
+    <Profiler id="draft-block" onRender={onRender}>
+      <ul>
+        <DraftBlock routeDraftId={draftId} />
+      </ul>
+    </Profiler>,
+  );
+  const row = screen.getByTestId("sidebar-draft-row");
+  await expect.element(row).toHaveAccessibleName("Frozen preview, Unsent draft");
+
+  const rendersBeforeTyping = onRender.mock.calls.length;
+  await act(() => initial.setPrompt(draftId, "Frozen preview, now edited"));
+  expect(onRender).toHaveBeenCalledTimes(rendersBeforeTyping);
+  await expect.element(row).toHaveAccessibleName("Frozen preview, Unsent draft");
+});
