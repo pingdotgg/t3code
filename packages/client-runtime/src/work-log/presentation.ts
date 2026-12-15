@@ -1082,7 +1082,10 @@ function latestThoughtHeading(markdown: string): string | undefined {
   let heading = THOUGHT_HEADING.exec(markdown)?.[1];
   if (heading === undefined) return undefined;
   let fence = "";
-  for (const line of markdown.split("\n")) {
+  // The last line may still be streaming (`**Note:**` before ` more text`), so it never counts.
+  const lines = markdown.split("\n");
+  lines.pop();
+  for (const line of lines) {
     const marker = FENCE_LINE.exec(line);
     if (marker && !fence) fence = marker[1]!;
     else if (marker && marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = "";
