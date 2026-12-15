@@ -314,6 +314,13 @@ class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
 }
 
 // apps/web opens Advanced when a settings search lands on a row inside it.
+// apps/web's PACKAGE_FIELD_TEXT entries for the links host settings name.
+const HOST_FIELD_TEXT = new Map([["Create an API token", msg("Create an API token")]]);
+const hostFieldText = (m: M, text: string) => {
+  const known = HOST_FIELD_TEXT.get(text);
+  return known === undefined ? text : m(known);
+};
+
 const ADVANCED_TARGETS: FoldTargets<"advanced"> = [
   ["advanced", ["follow-change-request-templates", "source-control-writer-model"]],
 ];
@@ -1475,20 +1482,34 @@ const GenericHostSettings = (
               "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
             )
             .children(
-              h.div
-                .class("min-w-0 flex-1 space-y-1")
-                .children(
-                  h.div
-                    .class("flex min-h-5 items-center gap-1.5")
-                    .children(
-                      h.h3.class("text-sm font-medium text-foreground").children(field.label),
-                    ),
-                  field.description
-                    ? h.p
-                        .class("max-w-2xl text-pretty text-xs leading-normal text-muted-foreground")
-                        .children(field.description)
-                    : null,
-                ),
+              h.div.class("min-w-0 flex-1 space-y-1").children(
+                h.div
+                  .class("flex min-h-5 items-center gap-1.5")
+                  .children(
+                    h.h3.class("text-sm font-medium text-foreground").children(field.label),
+                  ),
+                field.description || field.descriptionLink
+                  ? h.p
+                      .class("max-w-2xl text-pretty text-xs leading-normal text-muted-foreground")
+                      .children(
+                        field.description,
+                        field.descriptionLink
+                          ? [
+                              " ",
+                              h.a
+                                .attr("href", field.descriptionLink.href)
+                                .attr("target", "_blank")
+                                .attr("rel", "noreferrer noopener")
+                                .class(inlineButtonClass())
+                                .children(
+                                  hostFieldText(m, field.descriptionLink.label),
+                                  LucideIcon(h, ExternalLink, { size: 12 }),
+                                ),
+                            ]
+                          : null,
+                      )
+                  : null,
+              ),
               h.div
                 .class(
                   "flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end",

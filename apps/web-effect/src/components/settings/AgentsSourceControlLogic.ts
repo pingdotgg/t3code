@@ -67,6 +67,8 @@ export interface HostSettingsField {
   readonly key: string;
   readonly label: string;
   readonly description: string | null;
+  /** A link after the description, such as where to create the token the field takes. */
+  readonly descriptionLink: { readonly label: string; readonly href: string } | null;
   readonly placeholder: string | null;
   readonly secret: boolean;
   /** The field can read a secret provider's reference instead of a typed value. */
@@ -81,6 +83,7 @@ function titleize(key: string): string {
 }
 
 type Annotations = Readonly<Record<string, unknown>>;
+const isDescriptionLink = Schema.is(Schema.Struct({ label: Schema.String, href: Schema.String }));
 const annotationsOf = (schema: Schema.Top): Annotations =>
   ((Schema.resolveAnnotationsKey(schema) ?? Schema.resolveAnnotations(schema)) as
     | Annotations
@@ -112,6 +115,9 @@ export function hostSettingsFields(
           label: typeof annotations["title"] === "string" ? annotations["title"] : titleize(key),
           description:
             typeof annotations["description"] === "string" ? annotations["description"] : null,
+          descriptionLink: isDescriptionLink(form["descriptionLink"])
+            ? { label: form["descriptionLink"].label, href: form["descriptionLink"].href }
+            : null,
           placeholder: typeof form["placeholder"] === "string" ? form["placeholder"] : null,
           secret: isSecretSetting(field),
           acceptsReference: acceptsSecretReference(field),
