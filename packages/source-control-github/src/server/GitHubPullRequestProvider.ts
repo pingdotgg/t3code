@@ -110,7 +110,9 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
             "approve-workflows",
           ] as const)
         : []),
-      ...(access.canUpdate ? (["ready", "draft", "close", "reopen"] as const) : []),
+      ...(access.canUpdate ? (["ready", "draft"] as const) : []),
+      ...(access.canClose ? (["close"] as const) : []),
+      ...(access.canReopen ? (["reopen"] as const) : []),
       ...(access.canUpdateBranch === true ? (["update-branch"] as const) : []),
     ],
     comment: true,

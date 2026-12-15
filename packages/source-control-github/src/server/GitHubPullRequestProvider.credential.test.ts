@@ -92,6 +92,8 @@ it.effect("keeps branch deletion on the credential that passed source repository
                   viewerPermission: "READ",
                   pullRequest: {
                     viewerCanUpdate: false,
+                    viewerCanClose: false,
+                    viewerCanReopen: false,
                     viewerDidAuthor: false,
                     headRepository: { viewerPermission: "WRITE" },
                   },

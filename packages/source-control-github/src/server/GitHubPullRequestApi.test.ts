@@ -107,6 +107,8 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         createdAt: "2026-07-01T00:00:00Z",
         updatedAt: "2026-07-02T00:00:00Z",
         viewerCanUpdate: true,
+        viewerCanClose: true,
+        viewerCanReopen: true,
         viewerDidAuthor: false,
         viewerCanUpdateBranch: true,
         baseRef: { compare: { behindBy: 2 } },

@@ -138,6 +138,8 @@ fragment PullRequestCoreFields on PullRequest {
     position
   }
   viewerCanUpdate
+  viewerCanClose
+  viewerCanReopen
   viewerDidAuthor
   viewerCanUpdateBranch
   reviewRequests(first: $requestedReviewers) {
@@ -502,6 +504,8 @@ query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
     viewerPermission
     pullRequest(number: $number) {
       viewerCanUpdate
+      viewerCanClose
+      viewerCanReopen
       viewerDidAuthor
       headRepository {
         viewerPermission

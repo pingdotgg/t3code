@@ -390,6 +390,8 @@ describe("pull request detail decoding", () => {
             isInMergeQueue: false,
             mergeQueueEntry: null,
             viewerCanUpdate: true,
+            viewerCanClose: true,
+            viewerCanReopen: true,
             viewerDidAuthor: false,
             viewerCanUpdateBranch: false,
             baseRef: null,
@@ -438,6 +440,17 @@ describe("pull request detail decoding", () => {
       expect(detail.canEditMaintainerEdits).toBe(allowed);
     },
   );
+
+  it("keeps an author from reopening a pull request a maintainer closed", () => {
+    const detail = detailOf([], {
+      state: "CLOSED",
+      viewerDidAuthor: true,
+      viewerCanUpdate: true,
+      viewerCanClose: true,
+      viewerCanReopen: false,
+    });
+    expect(detail.viewerAccess).toMatchObject({ canUpdate: true, canReopen: false });
+  });
 
   const detailJson = JSON.stringify({
     comments: [{ id: "c1", body: "second", createdAt: "2026-07-04T00:00:00Z" }],
@@ -786,7 +799,13 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "READ",
-            pullRequest: { viewerCanUpdate: false, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              viewerCanUpdate: false,
+              viewerCanClose: false,
+              viewerCanReopen: false,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ),
@@ -795,9 +814,30 @@ describe("viewer permission decoding", () => {
       canWrite: false,
       canTriage: false,
       canUpdate: false,
+      canClose: false,
+      canReopen: false,
       didAuthor: false,
       canDeleteBranch: false,
     });
+  });
+
+  it("reads close and reopen apart from update, as GitHub reports them", () => {
+    expect(
+      expectSuccess(
+        decodeViewerPermissionsJson(
+          viewerJson({
+            viewerPermission: "READ",
+            pullRequest: {
+              viewerCanUpdate: true,
+              viewerCanClose: true,
+              viewerCanReopen: false,
+              viewerDidAuthor: true,
+              headRepository: null,
+            },
+          }),
+        ),
+      ),
+    ).toMatchObject({ canUpdate: true, canClose: true, canReopen: false });
   });
 });
 

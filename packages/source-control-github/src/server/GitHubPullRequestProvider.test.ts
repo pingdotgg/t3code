@@ -26,6 +26,8 @@ const coreFields = {
     canWrite: true,
     canTriage: true,
     canUpdate: true,
+    canClose: true,
+    canReopen: true,
     didAuthor: false,
     mergeCapabilities: { merge: true, squash: true, rebase: true },
     autoMergeAllowed: true,
@@ -112,6 +114,8 @@ describe("gitHubViewerPermissions", () => {
         canDeleteBranch: true,
         canTriage: true,
         canUpdate: true,
+        canClose: true,
+        canReopen: true,
         didAuthor: false,
         autoMergeAllowed: true,
       }),
@@ -143,6 +147,8 @@ describe("gitHubViewerPermissions", () => {
         canWrite: false,
         canTriage: false,
         canUpdate: false,
+        canClose: false,
+        canReopen: false,
         didAuthor: false,
         autoMergeAllowed: true,
       }),
@@ -162,6 +168,8 @@ describe("gitHubViewerPermissions", () => {
         canWrite: false,
         canTriage: false,
         canUpdate: true,
+        canClose: true,
+        canReopen: true,
         didAuthor: true,
         autoMergeAllowed: true,
       }),
@@ -173,6 +181,29 @@ describe("gitHubViewerPermissions", () => {
       requestReviewers: false,
       labels: false,
     });
+  });
+
+  it("offers Reopen only when GitHub lets the viewer reopen, not whenever they may update", () => {
+    const readOnly = { canWrite: false, canTriage: false, autoMergeAllowed: true };
+    expect(
+      gitHubViewerPermissions({
+        ...readOnly,
+        canUpdate: true,
+        canClose: true,
+        canReopen: false,
+        didAuthor: true,
+      }).actions,
+    ).toEqual(["ready", "draft", "close"]);
+    expect(
+      gitHubViewerPermissions({
+        ...readOnly,
+        canTriage: true,
+        canUpdate: false,
+        canClose: true,
+        canReopen: true,
+        didAuthor: false,
+      }).actions,
+    ).toEqual(["close", "reopen"]);
   });
 
   it.effect("uses the permissions carried by the core read without a second request", () =>
@@ -371,6 +402,8 @@ describe("gitHubViewerPermissions", () => {
               canWrite: true,
               canTriage: true,
               canUpdate: true,
+              canClose: true,
+              canReopen: true,
               didAuthor: false,
               mergeCapabilities: { merge: true, squash: true, rebase: true },
               autoMergeAllowed: true,
@@ -471,6 +504,8 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
             canWrite: true,
             canTriage: true,
             canUpdate: true,
+            canClose: true,
+            canReopen: true,
             didAuthor: false,
             mergeCapabilities: { merge: true, squash: true, rebase: true },
             autoMergeAllowed: true,

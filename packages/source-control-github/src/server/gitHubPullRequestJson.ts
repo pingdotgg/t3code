@@ -438,6 +438,19 @@ function toPullRequestViewerFields(
   return { canUpdate: raw?.viewerCanUpdate !== false, didAuthor: raw?.viewerDidAuthor === true };
 }
 
+/** An author keeps `viewerCanUpdate` on a pull request a maintainer closed, yet may not reopen it. */
+function toPullRequestStateAccess(
+  raw:
+    | {
+        readonly viewerCanClose?: boolean | undefined;
+        readonly viewerCanReopen?: boolean | undefined;
+      }
+    | null
+    | undefined,
+): { readonly canClose: boolean; readonly canReopen: boolean } {
+  return { canClose: raw?.viewerCanClose !== false, canReopen: raw?.viewerCanReopen !== false };
+}
+
 function toActor(raw: ActorFields | null | undefined): PullRequestActor | null {
   const login = trimmed(raw?.login);
   return login === null
@@ -1225,6 +1238,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
       canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
       canTriage: toCanTriage(repository.viewerPermission),
       ...toPullRequestViewerFields(pr),
+      ...toPullRequestStateAccess(pr),
       canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
       mergeCapabilities: toRepositoryMergeCapabilities(repository),
       autoMergeAllowed: repository.autoMergeAllowed,
@@ -1911,6 +1925,8 @@ export interface GitHubViewerAccess {
   readonly canDeleteBranch?: boolean;
   readonly canTriage: boolean;
   readonly canUpdate: boolean;
+  readonly canClose: boolean;
+  readonly canReopen: boolean;
   readonly didAuthor: boolean;
   /** Permitted and update needed; false also covers current branches. Absent if unread. */
   readonly canUpdateBranch?: boolean;
@@ -1928,6 +1944,7 @@ export function toViewerPermissions(result: ViewerPermissions.Result): GitHubVie
     canDeleteBranch: toCanWrite(repository.pullRequest?.headRepository?.viewerPermission),
     canTriage: toCanTriage(repository.viewerPermission),
     ...toPullRequestViewerFields(repository.pullRequest),
+    ...toPullRequestStateAccess(repository.pullRequest),
   };
 }
 
