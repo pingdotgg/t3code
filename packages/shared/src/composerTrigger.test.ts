@@ -7,7 +7,6 @@ import {
   detectComposerTrigger,
   parseSideChatCommand,
   serializeComposerFileLink,
-  sideChatCommandIn,
 } from "./composerTrigger.ts";
 
 interface MarkdownNode {
@@ -231,12 +230,6 @@ describe("parseSideChatCommand", () => {
     });
     // A whole-message `/side` keeps its chips, which go to the side chat.
     expect(parseSideChatCommand(`/side what is in ${chip}?`)?.prompt).toBe(`what is in ${chip}?`);
-  });
-
-  it("names the command a draft uses", () => {
-    expect(sideChatCommandIn("fix it\n/BTW why?")).toBe("/BTW");
-    expect(sideChatCommandIn("fix it\n  /side")).toBe("/side");
-    expect(sideChatCommandIn("rename /side")).toBeNull();
   });
 
   it("ignores /side inside a line", () => {

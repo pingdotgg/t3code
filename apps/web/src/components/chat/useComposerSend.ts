@@ -149,6 +149,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  replaceComposerContextReferences,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -908,8 +909,10 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         // Puts the question back after whatever the draft holds now, so no edit is lost.
         const livePrompt = readPrompt();
-        const sidePart = promptAtSend.slice(
-          promptAtSend.search(/^[^\S\n]*\/(?:side|btw)(?=\s|$)/im),
+        // Its chips already moved into the thread's text, so the question keeps only their labels.
+        const sidePart = replaceComposerContextReferences(
+          promptAtSend.slice(promptAtSend.search(/^[^\S\n]*\/(?:side|btw)(?=\s|$)/im)),
+          ({ label }) => label,
         );
         if (livePrompt === mainText) showPrompt(promptAtSend);
         else showPrompt(`${livePrompt.trimEnd()}\n\n${sidePart.trimStart()}`.trim());
