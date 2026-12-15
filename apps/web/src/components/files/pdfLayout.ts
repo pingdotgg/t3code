@@ -12,9 +12,7 @@ export function pdfPageWidth(viewportWidth: number, pageWidth: number, zoom: num
 }
 
 export function stepPdfZoom(scale: number, direction: 1 | -1) {
-  return direction > 0
-    ? Math.min(PDF_MAX_ZOOM, scale + PDF_ZOOM_STEP)
-    : Math.max(PDF_MIN_ZOOM, scale - PDF_ZOOM_STEP);
+  return Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, scale + direction * PDF_ZOOM_STEP));
 }
 
 /** Top offset of each page plus the end of the last one; ratios are height / width. */
