@@ -6856,6 +6856,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const reportedContextWindows = new Map<string, number>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
+  // Idle release closes the runtime, but the resumed Claude session retains the same context.
+  const adoptedCompactions = new Map<string, { inputTokens?: number }>();
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     claudeReportedContextWindow(
@@ -7356,7 +7358,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // session once per turn. Only background compaction uses it: token usage leaves it out.
         const autoCompactThresholds = new Map<string, number>();
         const autoCompactThresholdReads = new WeakSet<ActiveClaudeTurnContext>();
-        let adoptedCompaction: { nativeThreadId: string; inputTokens?: number } | undefined;
         const goalCheckedTurns = new Set<string>();
         // Background subagents can finish after root settlement; retain their registry for wake evidence and hydration.
         const sessionSubagentsByTaskId = yield* Ref.make(new Map<string, ActiveClaudeSubagent>());
@@ -7964,7 +7965,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.compactionTokens = undefined;
             // The adopted summary and its replayed tail can already exceed the trigger.
             // Count growth against the remaining space, starting at Claude's first measurement.
-            if (adoptedCompaction?.nativeThreadId === context.nativeThreadId) {
+            const adoptedCompaction = adoptedCompactions.get(context.nativeThreadId);
+            if (adoptedCompaction !== undefined) {
               adoptedCompaction.inputTokens ??= tokenUsage.inputTokens;
               if (
                 shouldPrepareBackgroundCompaction(
@@ -7973,7 +7975,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   adoptedCompaction.inputTokens,
                 )
               )
-                adoptedCompaction = undefined;
+                adoptedCompactions.delete(context.nativeThreadId);
             }
           }
           // Marked before any await, so concurrent usage updates start one read.
@@ -13400,8 +13402,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return;
             }
             // A failed or interrupted attempt leaves the retained context in place.
-            if (adoptedCompaction?.nativeThreadId === context.nativeThreadId)
-              adoptedCompaction = undefined;
+            adoptedCompactions.delete(context.nativeThreadId);
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
@@ -17175,7 +17176,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !(yield* Deferred.await(turn.canPrepareCompaction).pipe(
                 Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
               )) ||
-              adoptedCompaction?.nativeThreadId === sourceNativeThreadId ||
+              adoptedCompactions.has(sourceNativeThreadId) ||
               live.lastTurn !== turn ||
               live.stopping ||
               (yield* Ref.get(queryContext)) !== live
@@ -17359,7 +17360,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               new Set(current).add(prepared.nativeThreadId),
             );
             deliveredAppContext.set(prepared.nativeThreadId, new Map());
-            adoptedCompaction = { nativeThreadId: prepared.nativeThreadId };
+            adoptedCompactions.set(prepared.nativeThreadId, {});
             // The next turn must rename the fork to the thread title.
             const {
               claudeDeliveredAppContext: _delivered,
