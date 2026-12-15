@@ -1653,7 +1653,6 @@ type SettlementThreadRow = Pick<
   | "latest_run_started_at"
   | "latest_run_completed_at"
   | "latest_run_quiet_tools_json"
-  | "last_error"
   | "terminal_failure_payload_json"
   | "latest_user_message_at"
 > & {
@@ -11869,17 +11868,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
               (
-                SELECT json_extract(session.payload_json, '$.lastError')
-                FROM orchestration_v2_projection_provider_session_bindings binding
-                CROSS JOIN orchestration_v2_projection_provider_sessions session
-                  ON session.provider_session_id = binding.provider_session_id
-                WHERE r.status = 'failed'
-                  AND binding.thread_id = t.thread_id
-                  AND session.provider_instance_id = t.provider_instance_id
-                ORDER BY session.updated_at DESC, session.provider_session_id DESC
-                LIMIT 1
-              ) AS last_error,
-              (
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
                 WHERE r.status = 'failed'
@@ -12003,6 +11991,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
+            const failedThreadIds = rows
+              .filter((row) => row.terminal_failure_payload_json !== null)
+              .map((row) => ThreadId.make(row.thread_id));
+            const lastErrorByThreadKey = new Map<string, string | null>();
+            if (failedThreadIds.length > 0) {
+              const errorRows = yield* sql<{
+                readonly thread_id: string;
+                readonly provider_instance_id: string;
+                readonly last_error: string | null;
+              }>`
+                SELECT
+                  binding.thread_id,
+                  session.provider_instance_id,
+                  json_extract(session.payload_json, '$.lastError') AS last_error
+                FROM orchestration_v2_projection_provider_session_bindings binding
+                JOIN orchestration_v2_projection_provider_sessions session
+                  ON session.provider_session_id = binding.provider_session_id
+                WHERE binding.thread_id IN (SELECT value FROM json_each(${encodeIdList(failedThreadIds)}))
+                ORDER BY session.updated_at DESC, session.provider_session_id DESC
+              `;
+              for (const errorRow of errorRows) {
+                const key = `${errorRow.thread_id}\0${errorRow.provider_instance_id}`;
+                if (!lastErrorByThreadKey.has(key)) {
+                  lastErrorByThreadKey.set(key, errorRow.last_error);
+                }
+              }
+            }
             return yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
                 const thread = yield* decodeThreadPayload(row.payload_json);
@@ -12013,9 +12028,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   row.terminal_failure_payload_json === null
                     ? null
                     : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
+                const lastError =
+                  row.terminal_failure_payload_json === null
+                    ? null
+                    : (lastErrorByThreadKey.get(`${row.thread_id}\0${thread.providerInstanceId}`) ??
+                      null);
                 const { lastErrorClass } = threadErrorSummary(
                   terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
-                  row.last_error,
+                  lastError,
                 );
                 return {
                   ...thread,
