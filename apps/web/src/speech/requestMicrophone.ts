@@ -11,8 +11,11 @@ function recoverAudioService(openedAt: number): Promise<boolean> {
   const current: NonNullable<typeof recovery> = { restarted: Promise.resolve(false) };
   current.restarted = (
     window.desktopBridge?.restartAudioService?.().catch(() => false) ?? Promise.resolve(false)
-  ).finally(() => {
-    current.settledAt = Date.now();
+  ).then((restarted) => {
+    // A skipped restart (e.g. while macOS asks for microphone access) must not satisfy later stalls.
+    if (restarted) current.settledAt = Date.now();
+    else if (recovery === current) recovery = undefined;
+    return restarted;
   });
   recovery = current;
   return current.restarted;

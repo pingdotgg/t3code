@@ -108,3 +108,26 @@ it("lets an open that starts during a replacement reuse it", async () => {
     vi.useRealTimers();
   }
 });
+
+it("retries recovery after a restart was skipped", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + 180_000);
+  const stream = {} as MediaStream;
+  const getUserMedia = vi
+    .fn()
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValue(stream);
+  const restartAudioService = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  using _env = setup({ getUserMedia, platform: "darwin", restartAudioService });
+  try {
+    void requestMicrophone("");
+    await vi.advanceTimersByTimeAsync(3_000);
+    const second = requestMicrophone("");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await second).toBe(stream);
+    expect(restartAudioService).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
