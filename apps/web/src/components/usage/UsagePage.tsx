@@ -253,9 +253,8 @@ export function UsagePage() {
   );
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
-    const nextPreferences = { ...preferences, ...patch };
-    setPreferences(nextPreferences);
-    saveUsagePagePreferences(nextPreferences);
+    setPreferences({ ...preferences, ...patch });
+    saveUsagePagePreferences({ ...readUsagePagePreferences(), ...patch });
   };
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
@@ -560,7 +559,12 @@ export function UsagePage() {
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
                 order={preferences.limitOrder}
-                onOrderChange={(limitOrder) => updatePreferences({ limitOrder })}
+                onOrderChange={(limitOrder) => {
+                  if (limitOrder.sort === "soonest" || limitOrder.sort === "latest") {
+                    setLimitsNow(Date.now());
+                  }
+                  updatePreferences({ limitOrder });
+                }}
               />
             ) : shown === null ? (
               <UsageSkeleton />

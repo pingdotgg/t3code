@@ -1,4 +1,10 @@
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import {
+  DndContext,
+  PointerSensor,
+  type CollisionDetection,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
@@ -768,6 +774,27 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
+const closestPool: CollisionDetection = ({
+  pointerCoordinates,
+  droppableContainers,
+  droppableRects,
+}) => {
+  if (!pointerCoordinates) return [];
+  const { y } = pointerCoordinates;
+  let nearest;
+  let distance = Infinity;
+  for (const { id } of droppableContainers) {
+    const rect = droppableRects.get(id);
+    if (!rect) continue;
+    const gap = Math.max(rect.top - y, y - rect.bottom, 0);
+    if (gap < distance) {
+      nearest = id;
+      distance = gap;
+    }
+  }
+  return nearest === undefined ? [] : [{ id: nearest }];
+};
+
 function orderedPools(pools: readonly LimitPool[], order: LimitOrder, now: number) {
   const rank = (pool: LimitPool) => {
     if (order.sort === "manual") {
@@ -831,12 +858,13 @@ function PoolSection({
             aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
             aria-keyshortcuts="ArrowUp ArrowDown"
             onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
               if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
               event.preventDefault();
               event.stopPropagation();
               onMove(event.key === "ArrowUp" ? -1 : 1);
             }}
-            className="flex size-7 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+            className="flex size-7 cursor-grab touch-none items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
           >
             <GripVerticalIcon className="size-4" />
           </button>
@@ -956,7 +984,7 @@ export function UsageLimitsPooled({
         <DndContext
           sensors={sensors}
           modifiers={[restrictToVerticalAxis]}
-          collisionDetection={closestCenter}
+          collisionDetection={closestPool}
           onDragEnd={({ active, over }) => {
             if (over)
               move(
