@@ -51,6 +51,11 @@ interface FakeCodexClientController {
   ) => Effect.Effect<void, CodexError.CodexAppServerError>;
   /** Schedules async notifications/requests in the fake's own scope after yielding once. */
   readonly schedule: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<void>;
+  readonly emitAgentText: (input: {
+    readonly threadId: string;
+    readonly turnId: string;
+    readonly text: string;
+  }) => Effect.Effect<void, CodexError.CodexAppServerError>;
   readonly emitTurnStarted: (input: {
     readonly threadId: string;
     readonly turnId: string;
@@ -67,6 +72,19 @@ interface FakeCodexClientController {
     readonly id: string;
     readonly command: string;
     readonly processId?: string | null;
+    readonly status?: "inProgress" | "completed";
+  }) => Effect.Effect<void, CodexError.CodexAppServerError>;
+  readonly emitError: (input: {
+    readonly threadId: string;
+    readonly turnId: string;
+    readonly message: string;
+    readonly willRetry: boolean;
+    readonly codexErrorInfo?: unknown;
+  }) => Effect.Effect<void, CodexError.CodexAppServerError>;
+  readonly emitGoalUpdated: (input: {
+    readonly threadId: string;
+    readonly status: string;
+    readonly turnId?: string | null;
   }) => Effect.Effect<void, CodexError.CodexAppServerError>;
   readonly emitSubagentStarted: (input: {
     readonly parentThreadId: string;
@@ -117,6 +135,7 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
   >();
   let threadCounter = 0;
   let turnCounter = 0;
+  let itemCounter = 0;
   let lastTurn: { readonly threadId: string; readonly turnId: string } | undefined;
 
   const controller: FakeCodexClientController = {
@@ -136,6 +155,28 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
           }),
         ),
       ).pipe(Effect.asVoid),
+    emitAgentText: Effect.fn("CodexFakeClient.emitAgentText")(function* (input) {
+      const { threadId, turnId, text } = input;
+      const id = `item-msg-${++itemCounter}`;
+      yield* controller.emitItem({
+        phase: "started",
+        threadId,
+        turnId,
+        item: { type: "agentMessage", id, text: "" },
+      });
+      yield* controller.emitNotification("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: id,
+        delta: text,
+      });
+      yield* controller.emitItem({
+        phase: "completed",
+        threadId,
+        turnId,
+        item: { type: "agentMessage", id, text },
+      });
+    }),
     emitTurnStarted: Effect.fn("CodexFakeClient.emitTurnStarted")(function* (input) {
       yield* controller.emitNotification("turn/started", {
         threadId: input.threadId,
@@ -165,8 +206,9 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
       );
     }),
     emitCommand: Effect.fn("CodexFakeClient.emitCommand")(function* (input) {
+      const status = input.status ?? "inProgress";
       yield* controller.emitItem({
-        phase: "started",
+        phase: status === "inProgress" ? "started" : "completed",
         threadId: input.threadId,
         turnId: input.turnId,
         item: {
@@ -176,11 +218,39 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
           cwd: "/workspace",
           processId: input.processId ?? null,
           source: "agent",
-          status: "inProgress",
+          status,
           commandActions: [],
           aggregatedOutput: null,
-          exitCode: null,
+          exitCode: status === "completed" ? 0 : null,
           durationMs: null,
+        },
+      });
+    }),
+    emitError: Effect.fn("CodexFakeClient.emitError")(function* (input) {
+      yield* controller.emitNotification("error", {
+        threadId: input.threadId,
+        turnId: input.turnId,
+        willRetry: input.willRetry,
+        error: {
+          message: input.message,
+          codexErrorInfo: input.codexErrorInfo ?? null,
+          additionalDetails: null,
+        },
+      });
+    }),
+    emitGoalUpdated: Effect.fn("CodexFakeClient.emitGoalUpdated")(function* (input) {
+      yield* controller.emitNotification("thread/goal/updated", {
+        threadId: input.threadId,
+        turnId: input.turnId ?? null,
+        goal: {
+          threadId: input.threadId,
+          objective: "Ship the feature",
+          status: input.status,
+          tokenBudget: null,
+          tokensUsed: 0,
+          timeUsedSeconds: 3,
+          createdAt: 1_782_622_440,
+          updatedAt: 1_782_622_450,
         },
       });
     }),
@@ -248,6 +318,21 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
           sandbox: { type: "workspaceWrite" },
         });
       }
+      case "thread/resume": {
+        const cwd = process.cwd();
+        const id = stringField(params, "threadId", "fake-codex-thread-1");
+        return Effect.succeed({
+          thread: { id, preview: "", cwd, createdAt: 1, updatedAt: 1, turns: [] },
+          model: "gpt-5.4",
+          modelProvider: "openai",
+          cwd,
+          approvalPolicy: "on-request",
+          sandbox: { type: "workspaceWrite" },
+        });
+      }
+      case "thread/goal/get":
+      case "thread/goal/set":
+        return Effect.succeed({ goal: null });
       case "turn/start": {
         return Effect.gen(function* () {
           const decoded = yield* decodeCodexTurnStartParams(params).pipe(

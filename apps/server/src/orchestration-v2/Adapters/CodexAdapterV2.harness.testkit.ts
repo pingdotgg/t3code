@@ -22,12 +22,12 @@ export const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSe
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 
-const CODEX_TEST_MODEL_SELECTION = {
+export const CODEX_TEST_MODEL_SELECTION = {
   instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
 
-const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+export const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
