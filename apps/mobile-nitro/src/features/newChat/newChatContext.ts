@@ -12,6 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -34,6 +35,7 @@ export const newChatTargetsAtom = Atom.make((get) =>
             environmentId: environment.environmentId,
             label: environment.environmentLabel,
             connected: environment.connectionState === "connected",
+            pinned: environment.isPinned,
           },
         ]
       : [],
@@ -97,22 +99,24 @@ export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const targetById = new Map(targets.map((entry) => [entry.environmentId, entry]));
+  const defaultTargets = [...catalog.entries.keys()].flatMap((id) => {
+    const entry = targetById.get(id);
+    return entry !== undefined ? [entry] : [];
+  });
   const target =
-    targets.find((entry) => entry.environmentId === draft.environmentId) ??
-    targets.find((entry) => entry.connected) ??
-    targets[0] ??
+    (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
+    defaultTargets.find((entry) => entry.connected) ??
+    defaultTargets[0] ??
     null;
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environmentAllProjects = allProjects.filter(
     (project) => project.environmentId === environmentId,
   );
-  const scratchProject =
-    environmentAllProjects.find((project) =>
-      isScratchProject(project, config?.scratchWorkspaceRoot),
-    ) ?? null;
   const projects = environmentAllProjects.filter(
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
@@ -186,7 +190,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId,
     config,
     projects,
-    scratchProject,
     scratchOffered,
     scratchReady,
     isScratchDraft,

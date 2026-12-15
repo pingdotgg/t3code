@@ -34,7 +34,7 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -66,6 +66,7 @@ type CompactionLabelItem = Pick<
 
 export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
+  locale?: string,
 ): { readonly before: string; readonly after: string } | null {
   if (
     item.status === "running" ||
@@ -74,15 +75,22 @@ export function contextCompactionTokenCounts(
   ) {
     return null;
   }
-  return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
+  return {
+    before: formatTokens(item.beforeTokenCount, locale),
+    after: formatTokens(item.afterTokenCount, locale),
+  };
 }
 
-export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
+export function contextCompactionLabel(
+  item: CompactionLabelItem,
+  resolve: M = mSource,
+  locale?: string,
+): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
   if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
-  const tokens = contextCompactionTokenCounts(item);
+  const tokens = contextCompactionTokenCounts(item, locale);
   return tokens
     ? resolve(
         msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
@@ -264,7 +272,7 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
 
 export function genericCommandStatusLabel(
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return resolve(
     status === "inProgress"
@@ -287,7 +295,7 @@ export function commandlessCommandLabel(
     "itemType" | "command" | "toolTitle" | "label" | "structuredPayload"
   >,
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
   // The provider's own title, before a client substitutes its translated fallback.
@@ -305,7 +313,7 @@ export function resolveWorkEntryToolPresentation(
     "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
   >,
   fallbackStatus?: "inProgress" | "completed",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const definition = resolveT3McpToolDefinition(
     workEntryToolName(entry),
@@ -405,6 +413,10 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
     entry,
     false,
   ));
+}
+
+export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
+  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
@@ -822,6 +834,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
       return 0;
     case "other":
     case "update":
+    case "tool-search":
       return 2;
     default:
       return 1;
@@ -838,7 +851,8 @@ function summarizedSteps(
 
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
+  locale?: string,
 ): {
   summary: string;
   hasFailure: boolean;
@@ -937,8 +951,15 @@ export function summarizeToolGroup(
       ),
     );
   }
+  // German capitalizes nouns mid-sentence, so only the non-noun starts in the German
+  // catalog's summary labels are lowercased; keep this list in step with that catalog.
+  const isGerman = /^de(?:-|$)/i.test(locale ?? "");
+  const lowercaseGermanLead =
+    /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
-    index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
+    index === 0 || (isGerman && !lowercaseGermanLead.test(label))
+      ? label
+      : label.charAt(0).toLowerCase() + label.slice(1),
   );
   const summary = joinClauses(sentenceLabels, resolve);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
@@ -1056,11 +1077,12 @@ export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
   const text = stripBoldMarkers(
     (heading ?? markdown)
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
     .replace(/`+|~~/g, "")
-    .replace(/(^|[^\w*])[*_](?!\s)([^*_\n]+)(?<!\s)[*_](?![\w*])/g, "$1$2")
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
   if (heading !== undefined) return text;

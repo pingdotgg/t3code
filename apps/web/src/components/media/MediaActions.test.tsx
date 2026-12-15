@@ -15,6 +15,10 @@ const state = vi.hoisted(() => ({
   menuFinished: null as (() => void) | null,
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <A,>(callback: A) => callback,
@@ -140,6 +144,22 @@ it("saves the original image and copies the decoded preview", async () => {
 
   expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
   expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+});
+
+it("copies through the desktop main process, which works while the window is unfocused", async () => {
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  });
+
+  await copyImage();
+
+  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.clipboard).not.toHaveBeenCalled();
 });
 
 it.each(["workspace-file"] as const)(

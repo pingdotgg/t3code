@@ -199,6 +199,10 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
     else if (char === "#" && wordStart) {
       const lineEnd = script.indexOf("\n", index);
       carry(lineEnd === -1 ? script.length : lineEnd, "text");
+    } else if (script.startsWith("<<<", index)) {
+      // A here-string, not a heredoc whose tag starts after its second `<`.
+      index += 3;
+      wordStart = false;
     } else {
       const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
       if (heredoc !== undefined) {

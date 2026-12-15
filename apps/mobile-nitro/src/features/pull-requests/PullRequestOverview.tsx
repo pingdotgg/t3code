@@ -32,7 +32,7 @@ import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
   PR_ACTION_ICONS,
@@ -236,11 +236,12 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
             {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
           </Text>
         </View>
@@ -399,7 +400,7 @@ function ReviewersRow(props: {
                 size={18}
                 color={
                   review.reviewState === "APPROVED" && !review.outdated
-                    ? theme.done
+                    ? theme.online
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? theme.danger
                       : theme.iconMuted
@@ -411,6 +412,7 @@ function ReviewersRow(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 layout={{ flex: 1 }}
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
@@ -448,6 +450,7 @@ function ReviewersRow(props: {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                   layout={{ flex: 1 }}
                 >
                   {reviewer.login}
@@ -497,7 +500,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
         icon={
           conflicting ? "exclamationmark.triangle" : clean ? "checkmark.circle" : "arrow.branch"
         }
-        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.done } : {})}
+        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.online } : {})}
         {...(conflicting || (clean && pr.baseComparison !== "behind" && !action.busy)
           ? {}
           : { value: summary })}
@@ -572,7 +575,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? m(msg("Couldn't check stack membership. Refresh before merging."))
           : m(msg("Checking stack membership…"))
         : null);
-  const canMerge = !busy && method !== undefined && reason === null;
+  const canMerge = !pr.mergeQueue && !busy && method !== undefined && reason === null;
   const label = method
     ? scope && scope.layers.length > 1
       ? m(
@@ -613,20 +616,28 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                 label: m(msg({ context: "pull request state" })`Draft`),
                 icon: "git.pull-request.draft",
               }
-            : pr.mergeability === "conflicting"
-              ? { label: m(msg("Resolve conflicts to merge")), icon: "exclamationmark.triangle" }
-              : pr.autoMergeEnabled
-                ? {
-                    label: pr.autoMergeMethod
-                      ? m(
-                          msg`Auto-merge pending (${select({ kind: mergeMethodKind(pr.autoMergeMethod) }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: pr.autoMergeMethod }}` })})`,
-                        )
-                      : m(msg("Auto-merge pending")),
-                    icon: "clock",
-                  }
-                : checkingStack && !busy
-                  ? { label: m(msg("Checking stack…")), icon: "arrow.triangle.merge" }
-                  : null;
+            : pr.mergeQueue
+              ? {
+                  label: m(
+                    msg`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+                  ),
+                  icon: "clock",
+                }
+              : pr.mergeability === "conflicting"
+                ? { label: m(msg("Resolve conflicts to merge")), icon: "exclamationmark.triangle" }
+                : pr.autoMergeEnabled
+                  ? {
+                      label: pr.autoMergeMethod
+                        ? m(
+                            msg`Auto-merge pending (${select({ kind: mergeMethodKind(pr.autoMergeMethod) }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: pr.autoMergeMethod }}` })})`,
+                          )
+                        : m(msg("Auto-merge pending")),
+                      icon: "clock",
+                    }
+                  : checkingStack && !busy
+                    ? { label: m(msg("Checking stack…")), icon: "arrow.triangle.merge" }
+                    : null;
+  const cancelLabel = pr.mergeQueue ? m(msg("Remove from queue")) : m(msg("Disable auto-merge"));
   const autoAction = pr.autoMergeEnabled ? "disable-auto-merge" : "enable-auto-merge";
   // A stack auto-merge request on this layer also covers the open layers below it.
   const stackAutoMerge =
@@ -670,6 +681,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ...(stack.stack &&
           ((action === "enable-auto-merge" && stackAutoMerge) ||
             (action === "disable-auto-merge" &&
+              !pr.mergeQueue &&
               stack.supportsStackActions &&
               pr.capabilities.stackAutoMerge === true))
             ? { stackNumber: stack.stack.number }
@@ -729,7 +741,9 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
             )
         : action === "enable-auto-merge"
           ? m(msg("Enable auto-merge?"))
-          : m(msg("Disable auto-merge?"));
+          : pr.mergeQueue
+            ? m(msg("Remove from queue?"))
+            : m(msg("Disable auto-merge?"));
     const message =
       action === "merge" && scope
         ? m(
@@ -758,7 +772,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? label
           : action === "enable-auto-merge"
             ? m(msg("Enable auto-merge"))
-            : m(msg("Disable auto-merge")),
+            : cancelLabel,
     }).then((confirmed) => {
       if (confirmed) void perform(action, shownHeadSha);
     });
@@ -769,7 +783,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const menu = status?.final
     ? []
     : [
-        ...methods.map((id) => ({
+        ...(pr.mergeQueue ? [] : methods).map((id) => ({
           id,
           title: m(MERGE_METHOD_LABELS[id]),
           group: "",
@@ -780,9 +794,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? [
               {
                 id: autoAction,
-                title: pr.autoMergeEnabled
-                  ? m(msg("Disable auto-merge"))
-                  : m(msg("Enable auto-merge")),
+                title: pr.autoMergeEnabled ? cancelLabel : m(msg("Enable auto-merge")),
                 group: "",
                 on: false,
                 systemImage: "clock",
@@ -1022,7 +1034,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {label.name}
             </Text>
           </View>
@@ -1054,8 +1066,6 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   );
 }
 
-const COLLAPSED_HEIGHT = 240;
-
 function hasMoreLines(text: string, limit: number): boolean {
   let count = 0;
   let idx = -1;
@@ -1076,64 +1086,26 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const body = props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
-  const long = body.length > 600 || hasMoreLines(body, 12);
+  const hasBody = body.trim() !== "";
+  const long = hasBody && (body.length > 600 || hasMoreLines(body, 12));
+  const collapsed = long && !open;
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
-      {body.trim() === "" ? (
+      {!hasBody ? (
         <Text fontSize={14} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
       ) : (
-        <View layout={{ gap: 4 }}>
-          <View
-            layout={
-              long && !open
-                ? { maxHeight: COLLAPSED_HEIGHT, overflow: "hidden" }
-                : { maxHeight: undefined, overflow: "visible" }
-            }
-          >
-            <ForgeMarkdown text={body} />
-            {long && !open ? (
-              <View
-                isUserInteractionEnabled={false}
-                layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 64 }}
-                style={{
-                  background: {
-                    type: "linear-gradient",
-                    colors: [theme.screenClear, theme.screen],
-                    locations: [0, 0.85],
-                    start: { x: 0.5, y: 0 },
-                    end: { x: 0.5, y: 1 },
-                  },
-                }}
-              />
-            ) : null}
-          </View>
-          {long ? (
-            <Pressable
-              onPress={() => toggleExpanded("description")}
-              layout={{
-                flexDirection: "row",
-                justifyContent: "center",
-                alignItems: "center",
-                gap: 4,
-                minHeight: 44,
-              }}
-            >
-              <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                {open ? m(msg("Show less")) : m(msg("Show more"))}
-              </Text>
-              <Icon
-                name={open ? "chevron.up" : "chevron.down"}
-                size={10}
-                color={theme.foreground}
-              />
-            </Pressable>
-          ) : null}
-        </View>
+        <PullRequestBody
+          text={body}
+          collapsed={collapsed}
+          fadeColor={theme.screen}
+          onToggle={() => toggleExpanded("description")}
+        />
       )}
-      {activity === null ||
+      {collapsed ||
+      activity === null ||
       ((activity.reactions ?? []).length === 0 && !permissions.canReact) ? null : (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           <PullRequestReactionPills
@@ -1143,6 +1115,9 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
           />
         </View>
       )}
+      {long && open ? (
+        <PullRequestBodyToggle expanded onToggle={() => toggleExpanded("description")} />
+      ) : null}
     </View>
   );
 });
@@ -1187,7 +1162,7 @@ export function PullRequestOverviewLoading(props: {
               }
               tint={
                 summary.checksState === "passing"
-                  ? theme.done
+                  ? theme.online
                   : summary.checksState === "failing"
                     ? theme.danger
                     : theme.iconMuted
@@ -1219,7 +1194,7 @@ export function PullRequestOverviewLoading(props: {
                     ? "checkmark.circle"
                     : "arrow.branch"
               }
-              tint={conflicting ? theme.danger : clean ? theme.done : theme.iconMuted}
+              tint={conflicting ? theme.danger : clean ? theme.online : theme.iconMuted}
             />
             <View key="merge" layout={{ padding: 12 }}>
               <View
