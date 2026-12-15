@@ -28,6 +28,7 @@ export function createOutdatedServerDescriptionCommand<E>(
 ) {
   return createRuntimeCommand(runtime, {
     label: "environment-data:server:describe-outdated-server",
+    concurrency: { mode: "singleFlight", key: (environmentId: EnvironmentId) => environmentId },
     execute: (environmentId: EnvironmentId) =>
       describeOutdatedHost(environmentId).pipe(Effect.timeout("20 seconds")),
   });

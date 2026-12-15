@@ -2,7 +2,7 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose";
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { View, type ColorValue } from "react-native";
 
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
@@ -17,6 +17,7 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
+  readonly tintColor?: ColorValue;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
@@ -30,6 +31,7 @@ export interface AndroidHeaderAction {
 export function AndroidHeaderIconButton(props: {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
+  readonly tintColor?: ColorValue;
   readonly onPress?: () => void;
   readonly disabled?: boolean;
   readonly selected?: boolean;
@@ -155,6 +157,7 @@ export function AndroidScreenHeader(props: {
                     disabled={action.disabled}
                     selected={action.selected}
                     icon={action.icon}
+                    tintColor={action.tintColor}
                     iconScale={action.iconScale}
                     onPress={action.onPress}
                   />

@@ -1,12 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   collectFleetReleaseChannels,
+  createFleetUpdateMonitor,
   createFleetUpdateRun,
   EMPTY_FLEET_RELEASE_CHECK,
   fetchLatestChannelRelease,
-  fleetUpdateIndicator,
   isFleetUpdateRunActive,
   isServerAtTargetVersion,
   planFleetUpdate,
@@ -41,6 +41,7 @@ import { msg, useMessages } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { m } from "../../i18n/forkMessages";
+import { useAppForeground } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { phoneServerSettingsAtom } from "../../state/phone-server-settings";
 import { updatePhoneClaude } from "../phone/phone-provider";
@@ -75,14 +76,7 @@ const fleetUpdateRunAtom = Atom.make<FleetUpdateRun | null>(null).pipe(
 
 const fleetMachineSnapshotsAtom = Atom.make((get) => {
   const presentations = [...get(environmentPresentations.presentationsAtom).values()];
-  const threadShells = get(environmentThreadShells.threadShellsAtom);
   const outdatedVersions = get(outdatedServerVersionsAtom);
-  const runningByEnv = new Map<EnvironmentId, number>();
-  for (const thread of threadShells) {
-    if (threadRuntimeIsActive(thread.runtime)) {
-      runningByEnv.set(thread.environmentId, (runningByEnv.get(thread.environmentId) ?? 0) + 1);
-    }
-  }
   return presentations.map((presentation) => {
     const environmentId = presentation.entry.target.environmentId;
     const enabled = presentation.entry.enabled;
@@ -108,7 +102,6 @@ const fleetMachineSnapshotsAtom = Atom.make((get) => {
       canManageProviders: connected && sessionHasScope(session, AuthProvidersManageScope),
       canReadProviders: connected && sessionHasScope(session, AuthOrchestrationReadScope),
       updateState,
-      runningThreadCount: runningByEnv.get(environmentId) ?? 0,
     };
   });
 }).pipe(Atom.withLabel("mobile:fleet-update-machines"));
@@ -117,8 +110,25 @@ export function useFleetUpdateRun(): FleetUpdateRun | null {
   return useAtomValue(fleetUpdateRunAtom);
 }
 
+const checkChannelRelease = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:fleet-update:check-channel-release",
+  concurrency: { mode: "singleFlight", key: (channel: CliReleaseChannel) => channel },
+  execute: (channel: CliReleaseChannel) =>
+    fetchLatestChannelRelease(channel, m).pipe(Effect.timeout("20 seconds")),
+});
+
+const monitor = createFleetUpdateMonitor({
+  machines: fleetMachineSnapshotsAtom,
+  run: fleetUpdateRunAtom,
+  checkChannelRelease,
+  describeOutdatedServer,
+  outdatedVersions: outdatedServerVersionsAtom,
+});
+const inactive = Atom.make(undefined);
+
 export function useFleetUpdateIndicator(): FleetUpdateIndicator {
-  return fleetUpdateIndicator(useAtomValue(fleetUpdateRunAtom));
+  useAtomMount(useAppForeground() ? monitor.automatic : inactive);
+  return useAtomValue(monitor.indicator);
 }
 
 export function useFleetUpdatePlan(): {
@@ -130,6 +140,13 @@ export function useFleetUpdatePlan(): {
   const snapshots = useAtomValue(fleetMachineSnapshotsAtom);
   const releases = useAtomValue(fleetReleaseCheckAtom);
   const checking = useAtomValue(fleetCheckingAtom);
+  const threadShells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const runningByEnv = new Map<EnvironmentId, number>();
+  for (const thread of threadShells) {
+    if (threadRuntimeIsActive(thread.runtime)) {
+      runningByEnv.set(thread.environmentId, (runningByEnv.get(thread.environmentId) ?? 0) + 1);
+    }
+  }
   const machines: ReadonlyArray<FleetUpdateMachine> = snapshots.map((snapshot) => ({
     environmentId: snapshot.environmentId,
     label: snapshot.label,
@@ -142,7 +159,7 @@ export function useFleetUpdatePlan(): {
     canMaintain: snapshot.canMaintain,
     canManageProviders: snapshot.canManageProviders,
     updateState: snapshot.updateState,
-    runningThreadCount: snapshot.runningThreadCount,
+    runningThreadCount: runningByEnv.get(snapshot.environmentId) ?? 0,
   }));
   return {
     plan: planFleetUpdate(machines, releases, resolve),
@@ -170,13 +187,6 @@ export function useFleetRunMachineViews(run: FleetUpdateRun): ReadonlyArray<Flee
     ),
   }));
 }
-
-const checkChannelRelease = createRuntimeCommand(connectionAtomRuntime, {
-  label: "mobile:fleet-update:check-channel-release",
-  concurrency: { mode: "singleFlight", key: (channel: CliReleaseChannel) => channel },
-  execute: (channel: CliReleaseChannel) =>
-    fetchLatestChannelRelease(channel, m).pipe(Effect.timeout("20 seconds")),
-});
 
 let activeCheckToken = 0;
 
@@ -213,6 +223,7 @@ export async function checkFleetUpdates(): Promise<void> {
         }).then((result) => {
           if (!isCurrent()) return;
           if (result._tag === "Success") {
+            monitor.recordRelease(appAtomRegistry, channel, result.value);
             appAtomRegistry.update(fleetReleaseCheckAtom, (current) => ({
               ...current,
               versions: { ...current.versions, [channel]: result.value },

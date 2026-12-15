@@ -86,7 +86,9 @@ export function IconButton(props: IconButtonProps) {
         <SymbolView
           name={props.icon === "ellipsis" ? { ios: "ellipsis", android: "more_vert" } : props.icon}
           size={iconSize * (props.iconScale ?? 1)}
-          tintColorClassName={iconTint}
+          {...(props.tintColor && !props.disabled && variant === "standard"
+            ? { tintColor: props.tintColor }
+            : { tintColorClassName: iconTint })}
           type="monochrome"
         />
       </View>

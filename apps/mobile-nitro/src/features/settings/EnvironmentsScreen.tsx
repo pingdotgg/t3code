@@ -17,11 +17,13 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useFleetUpdateAction } from "../updates/useFleetUpdateAction.ts";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's Environments page: this device's environments, then T3 Connect's. */
 export function EnvironmentsScreen() {
   const theme = useTheme();
+  const fleetUpdate = useFleetUpdateAction();
   const m = useMessages();
   const navigation =
     useNavigation<StackNavigationProp<SettingsRoutes & Pick<DetailRoutes, "FleetUpdate">>>();
@@ -73,15 +75,7 @@ export function EnvironmentsScreen() {
         itemStyle="standard"
         actions={{
           items: [
-            ...(presentations.length > 0
-              ? [
-                  {
-                    id: "fleet-update",
-                    title: m(msg("Update fleet")),
-                    systemImage: "arrow.up.circle",
-                  },
-                ]
-              : []),
+            ...(presentations.length > 0 ? [fleetUpdate] : []),
             ...(signedIn
               ? [
                   {

@@ -18,10 +18,12 @@ import {
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
+import { runAtomCommand, type AtomCommand } from "./state/runtime.ts";
 import type { ServerUpdateState } from "./state/server.ts";
 
 export interface FleetUpdateMachine {
@@ -41,7 +43,7 @@ export interface FleetUpdateMachine {
   readonly canMaintain: boolean;
   readonly canManageProviders: boolean;
   readonly updateState: ServerUpdateState;
-  readonly runningThreadCount: number;
+  readonly runningThreadCount?: number;
 }
 
 export interface FleetReleaseCheckState {
@@ -426,7 +428,7 @@ export function planFleetUpdate(
 
     const continuesThreads = config.settings.continueThreadsAfterServerUpdate === true;
     const restarts = serverRow !== null;
-    const runningThreads = restarts ? machine.runningThreadCount : 0;
+    const runningThreads = restarts ? (machine.runningThreadCount ?? 0) : 0;
     if (runningThreads > 0) {
       if (continuesThreads) runningContinuing += runningThreads;
       else runningStopped += runningThreads;
@@ -669,13 +671,97 @@ export function countFleetRunUpdated(run: FleetUpdateRun): {
   return { done, failed, total: run.machines.length };
 }
 
-export type FleetUpdateIndicator = "idle" | "running" | "failed";
+export type FleetUpdateIndicator = "idle" | "available" | "running" | "failed";
 
-export function fleetUpdateIndicator(run: FleetUpdateRun | null): FleetUpdateIndicator {
-  if (run === null) return "idle";
+export function fleetUpdateIndicator(
+  run: FleetUpdateRun | null,
+  hasUpdates = false,
+): FleetUpdateIndicator {
   if (isFleetUpdateRunActive(run)) return "running";
   if (hasFleetUpdateRunFailures(run)) return "failed";
-  return "idle";
+  return hasUpdates ? "available" : "idle";
+}
+
+const FLEET_CHECK_INTERVAL_MS = 30 * 60_000;
+
+// Keep the due time across short app switches, but only run a timer while foregrounded.
+function periodicFleetCheck<Key>(
+  check: (registry: AtomRegistry.AtomRegistry, key: Key) => Promise<void>,
+) {
+  const dueAt = Atom.family((_key: Key) =>
+    Atom.make(0).pipe(Atom.setIdleTTL(FLEET_CHECK_INTERVAL_MS)),
+  );
+  return Atom.family((key: Key) =>
+    Atom.make((get) => {
+      const nextCheck = dueAt(key);
+      const registry = get.registry;
+      // oxlint-disable-next-line effecttsgo/global-date -- The deadline survives suspension of native timers.
+      const delay = Math.max(0, get(nextCheck) - Date.now());
+      // oxlint-disable-next-line effecttsgo/global-timers -- The foreground atom owns this timer outside an Effect runtime.
+      const timer = setTimeout(() => {
+        // oxlint-disable-next-line effecttsgo/global-date -- Schedule from the actual wake time.
+        registry.set(nextCheck, Date.now() + FLEET_CHECK_INTERVAL_MS);
+        void check(registry, key);
+      }, delay);
+      get.addFinalizer(() => clearTimeout(timer));
+    }).pipe(Atom.setIdleTTL(0)),
+  );
+}
+
+export function createFleetUpdateMonitor(input: {
+  readonly machines: Atom.Atom<ReadonlyArray<FleetUpdateMachine>>;
+  readonly run: Atom.Atom<FleetUpdateRun | null>;
+  readonly checkChannelRelease: AtomCommand<CliReleaseChannel, string, unknown>;
+  readonly describeOutdatedServer: AtomCommand<
+    EnvironmentId,
+    { readonly serverVersion: string },
+    unknown
+  >;
+  readonly outdatedVersions: Atom.Writable<ReadonlyMap<EnvironmentId, string>>;
+}) {
+  // The sheet clears its results on every manual check. Keep the last successful lookup
+  // for the button so canceling a check or going offline cannot lose a known release.
+  const versions = Atom.make<FleetReleaseCheckState["versions"]>({}).pipe(Atom.keepAlive);
+  const recordRelease = (
+    registry: AtomRegistry.AtomRegistry,
+    channel: CliReleaseChannel,
+    version: string,
+  ) => registry.update(versions, (current) => ({ ...current, [channel]: version }));
+  const checkRelease = periodicFleetCheck<CliReleaseChannel>(async (registry, channel) => {
+    const result = await runAtomCommand(registry, input.checkChannelRelease, channel, {
+      reportFailure: false,
+    });
+    if (result._tag === "Success") recordRelease(registry, channel, result.value);
+  });
+  const checkOutdated = periodicFleetCheck<EnvironmentId>(async (registry, id) => {
+    const result = await runAtomCommand(registry, input.describeOutdatedServer, id, {
+      reportFailure: false,
+    });
+    if (result._tag === "Success") {
+      registry.update(input.outdatedVersions, (current) =>
+        new Map(current).set(id, result.value.serverVersion),
+      );
+    }
+  });
+  const automatic = Atom.make((get) => {
+    if (isFleetUpdateRunActive(get(input.run))) return;
+    const machines = get(input.machines);
+    for (const channel of collectFleetReleaseChannels(machines)) get(checkRelease(channel));
+    for (const machine of machines) {
+      if (machine.enabled && machine.outdated) get(checkOutdated(machine.environmentId));
+    }
+  }).pipe(Atom.setIdleTTL(0));
+
+  // Provider advisories arrive with server config. A forced model rescan can start or
+  // install providers, so it belongs only to the user's explicit check.
+  const indicator = Atom.make((get) => {
+    const plan = planFleetUpdate(get(input.machines), {
+      ...EMPTY_FLEET_RELEASE_CHECK,
+      versions: get(versions),
+    });
+    return fleetUpdateIndicator(get(input.run), plan.updatingRows.length > 0);
+  });
+  return { automatic, indicator, recordRelease };
 }
 
 export function formatFleetUpdateElapsed(ms: number, resolve: M = mSource): string {

@@ -671,7 +671,7 @@ private constructor(
       append(filterCustomized).append('|')
       filters.forEach { append(it.id).append(':').append(it.on).append(',') }
       append('|')
-      actions.forEach { append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(',') }
+      actions.forEach { append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(':').append(it.tintColor).append(',') }
       append('|')
       menuItems.forEach {
         append(it.id).append(':').append(it.title).append(':').append(it.subtitle ?: "").append(':')
@@ -723,6 +723,7 @@ private constructor(
         "plus" -> "ic_t3_plus"
         "checkmark" -> "ic_t3_check"
         "arrow.clockwise" -> "ic_t3_refresh"
+        "arrow.up.circle" -> "ic_t3_arrow_up_circle"
         "folder" -> "ic_t3_folder"
         "person.2" -> "ic_t3_users"
         "globe" -> "ic_t3_globe"
@@ -742,7 +743,8 @@ private constructor(
         "exclamationmark.triangle" -> "ic_t3_warning"
         else -> null
       }
-      val icon = iconName?.let { tintedIcon(toolbar.context, it, iconTint) }
+      val tint = action.tintColor?.let(HybridComposerEditorView::parseColor) ?: iconTint
+      val icon = iconName?.let { tintedIcon(toolbar.context, it, tint) }
       if (icon != null) {
         item.icon = icon
         item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)

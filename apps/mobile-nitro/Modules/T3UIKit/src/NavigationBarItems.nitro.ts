@@ -22,6 +22,7 @@ export interface NavigationAction {
   readonly id: string;
   readonly title: string;
   readonly systemImage: string;
+  readonly tintColor?: string;
 }
 
 /** A row in the bar's "more" menu, reported by id through `setOnActionSelected`. */

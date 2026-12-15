@@ -1,12 +1,7 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
-import {
-  useFocusEffect,
-  useIsFocused,
-  useNavigation,
-  useNavigationState,
-} from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
@@ -27,9 +22,8 @@ import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
-import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
-import { useFleetUpdateIndicator } from "../../updates/fleetUpdateStore";
+import { useFleetUpdateButton } from "../../updates/useFleetUpdateButton";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
@@ -46,10 +40,8 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
-  const { colors } = useControlTheme();
   const connectionState = useWorkspaceConnectionState();
-  const updateIndicator = useFleetUpdateIndicator();
+  const fleetUpdate = useFleetUpdateButton();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -259,22 +251,8 @@ export function WorkspaceToolbar(props: {
           {selectedTab === "threads" && connectionState.hasConnections ? (
             <Toolbar.Button
               identifier="workspace-fleet-update"
-              accessibilityLabel={
-                updateIndicator === "running"
-                  ? gt`Updating fleet`
-                  : updateIndicator === "failed"
-                    ? gt`Fleet update failed`
-                    : gt`Update fleet`
-              }
               icon="arrow.up.circle"
-              tintColor={
-                updateIndicator === "running"
-                  ? colors["--color-primary-text"]
-                  : updateIndicator === "failed"
-                    ? colors["--color-danger-foreground"]
-                    : undefined
-              }
-              onPress={() => navigation.navigate("FleetUpdate")}
+              {...fleetUpdate}
             />
           ) : null}
           {selectedTab === "threads" && searchHistory.menu

@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
+import { useFleetUpdateButton } from "../updates/useFleetUpdateButton";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
@@ -31,6 +32,7 @@ const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
 export function SettingsEnvironmentsRouteScreen() {
   const gt = useGT();
+  const fleetUpdate = useFleetUpdateButton();
   const {
     connectedEnvironments,
     onReconnectEnvironment,
@@ -121,10 +123,9 @@ export function SettingsEnvironmentsRouteScreen() {
         ...(connectedEnvironments.length > 0
           ? [
               {
-                accessibilityLabel: gt`Update fleet`,
                 icon: "arrow.up.circle" as const,
                 tintColor: headerIconColor,
-                onPress: () => navigation.navigate("FleetUpdate"),
+                ...fleetUpdate,
               },
             ]
           : []),

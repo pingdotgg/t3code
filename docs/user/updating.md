@@ -46,7 +46,7 @@ Turn on **Automatically update provider CLIs** in **Settings → Providers → A
 
 ## Mobile updates
 
-- Update connected environments and providers from **Settings → Environments** on mobile.
+- The up-arrow button on the Chats screen turns green when a server or provider update is available. Tap it anytime to check again and review updates before installing them. You can also open **Settings → Environments**.
 - Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
 
 ## Troubleshooting

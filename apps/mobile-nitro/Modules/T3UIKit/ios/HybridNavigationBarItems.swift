@@ -624,7 +624,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
     let groupTrailing =
       ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
-    let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
+    let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)|\($0.tintColor ?? "")" }.joined(separator: "\u{1F}")
     let buttonsChanged =
       appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
       || appliedGroupedTrailing != groupTrailing || itemChanged
@@ -664,6 +664,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
               })
           }
           button.accessibilityLabel = action.title
+          button.tintColor = action.tintColor.flatMap(cssColor)
           if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
             button.sharesBackground = false
           }

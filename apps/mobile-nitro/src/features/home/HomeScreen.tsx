@@ -145,7 +145,7 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
-import { useFleetUpdateIndicator } from "../updates/fleetUpdateStore.ts";
+import { useFleetUpdateAction } from "../updates/useFleetUpdateAction.ts";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import {
@@ -1597,7 +1597,7 @@ function ChatsContent() {
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
-  const fleetUpdateIndicator = useFleetUpdateIndicator();
+  const fleetUpdate = useFleetUpdateAction();
   const openFleetUpdate = () => stackNavigation.push("FleetUpdate", undefined);
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
 
@@ -1748,18 +1748,7 @@ function ChatsContent() {
         {...(workspaceState.hasConnections && !selectionMode
           ? {
               actions: {
-                items: [
-                  {
-                    id: "fleet-update",
-                    title:
-                      fleetUpdateIndicator === "running"
-                        ? m(msg("Updating fleet"))
-                        : fleetUpdateIndicator === "failed"
-                          ? m(msg("Fleet update failed"))
-                          : m(msg("Update fleet")),
-                    systemImage: "arrow.up.circle",
-                  },
-                ],
+                items: [fleetUpdate],
                 onSelect: (id) => {
                   if (id === "fleet-update") openFleetUpdate();
                 },
