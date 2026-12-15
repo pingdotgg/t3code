@@ -46,7 +46,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
-const olderSettledThreads = createOlderSettledThreadAtoms(
+export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );

@@ -259,6 +259,7 @@ describe("resolveTranscriptCommit", () => {
     ["before an opening curly quote", "“hi”", 0, "then", "auto", "then “hi”"],
     ["after a closing guillemet", "«bonjour»", 9, "puis", "fr-FR", "«bonjour» puis"],
     ["before an opening guillemet", "«bonjour»", 0, "puis", "auto", "puis «bonjour»"],
+    ["after an opening French guillemet", "Il dit «", 8, "bonjour", "fr-FR", "Il dit « bonjour"],
     ["after an opening Danish guillemet", "Han sagde »", 11, "hej", "da-DK", "Han sagde »hej"],
     ["before a closing German quote", "„Hallo “", 7, "Welt", "de-DE", "„Hallo Welt“"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
