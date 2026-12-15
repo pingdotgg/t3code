@@ -1,3 +1,4 @@
+import { resolvePastedPath } from "@t3tools/shared/path";
 import { useGT } from "gt-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import {
@@ -11,14 +12,12 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import { trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import { cn } from "../lib/utils";
 import { restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
-import { useEnvironments } from "../state/environments";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import {
-  workspaceFolderInitialQuery,
-  type CommandPaletteOpenIntent,
-  type CommandPaletteReturnContext,
-  type SearchOverlayMode,
+import type {
+  CommandPaletteOpenIntent,
+  CommandPaletteReturnContext,
+  SearchOverlayMode,
 } from "./CommandPalette.logic";
 import { CommandPaletteContent } from "./CommandPaletteContent";
 import { CommandDialog, CommandDialogPopup } from "./ui/command";
@@ -44,19 +43,15 @@ function PaletteSession(props: CommandPaletteDialogProps) {
   const gt = useGT();
   const [typed, setTyped] = useState<string>();
   const [composition, setComposition] = useState<PromiseWithResolvers<void>>();
-  const { environments } = useEnvironments();
   const intent = props.openIntent;
-  const initial =
-    props.initialContext?.query ??
-    (intent?.kind === "search"
-      ? intent.query
-      : intent?.kind === "change-workspace-folder"
-        ? workspaceFolderInitialQuery(
-            environments.find(
-              (environment) => environment.environmentId === intent.target.thread.environmentId,
-            )?.serverConfig?.settings.addProjectBaseDirectory,
-          )
-        : "");
+  // Submenus pop on Backspace and the folder picker seeds its path in the loaded view;
+  // typing there before it loads would skip both.
+  const acceptsTyping =
+    props.mode !== "command" ||
+    props.initialContext !== undefined ||
+    intent === null ||
+    intent.kind === "search";
+  const initial = props.initialContext?.query ?? (intent?.kind === "search" ? intent.query : "");
   const pending = (
     <CommandPaletteContent
       aria-label={
@@ -69,8 +64,11 @@ function PaletteSession(props: CommandPaletteDialogProps) {
       escapeLabel={props.mode === "command" ? undefined : gt`Back`}
       mode="none"
       value={typed ?? initial}
-      onValueChange={setTyped}
+      onValueChange={(next) =>
+        setTyped(props.mode === "command" ? resolvePastedPath(typed ?? initial, next) : next)
+      }
       inputProps={{
+        disabled: !acceptsTyping,
         onCompositionStart: () => setComposition(Promise.withResolvers<void>()),
         onCompositionEnd: (event) => {
           setTyped(event.currentTarget.value);

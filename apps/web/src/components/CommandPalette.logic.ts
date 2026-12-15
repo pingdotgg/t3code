@@ -23,7 +23,6 @@ import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
   buildAddProjectRemoteSourceReadiness,
-  getAddProjectInitialQuery,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
 } from "@t3tools/client-runtime/operations/projects";
@@ -39,7 +38,6 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import { isExplicitRelativeProjectPath } from "@t3tools/client-runtime/state/projects";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -894,11 +892,6 @@ export function getCommandPaletteInputPlaceholder(
     case "submenu-browse":
       return resolve(msg("Enter path (e.g. ~/projects/my-app)"));
   }
-}
-
-export function workspaceFolderInitialQuery(baseDirectory: string | null | undefined): string {
-  const path = getAddProjectInitialQuery(baseDirectory);
-  return isExplicitRelativeProjectPath(path) ? "~/" : path;
 }
 
 export function getEnvironmentBrowsePlatform(os: string | null | undefined): string {

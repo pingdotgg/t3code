@@ -236,7 +236,6 @@ import {
   getEnvironmentBrowsePlatform,
   remoteProjectInputPlaceholder,
   reduceCommandPaletteSearchState,
-  workspaceFolderInitialQuery,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
@@ -388,8 +387,9 @@ function OpenCommandPaletteDialog(props: {
       const owner = environments.find(
         (environment) => environment.environmentId === workspaceFolder.thread.environmentId,
       );
+      const path = getAddProjectInitialQuery(owner?.serverConfig?.settings.addProjectBaseDirectory);
       return {
-        query: workspaceFolderInitialQuery(owner?.serverConfig?.settings.addProjectBaseDirectory),
+        query: isExplicitRelativeProjectPath(path) ? "~/" : path,
         linkedThreadSearch: null,
       };
     }
