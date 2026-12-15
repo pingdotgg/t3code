@@ -2862,7 +2862,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const continuedRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
         const turnContinuations = new Map<
           string,
-          { readonly context: ActiveCodexTurnContext; readonly retry: ActiveCodexProviderRetry }
+          {
+            readonly context: ActiveCodexTurnContext;
+            readonly retry: ActiveCodexProviderRetry;
+            readonly stop: Deferred.Deferred<never, ProviderAdapter.ProviderAdapterProtocolError>;
+          }
         >();
         const goalActivations = new Map<
           string,
@@ -8499,7 +8503,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
                         )
                           return false;
-                        turnContinuations.set(nativeThreadId, { context, retry: state });
+                        turnContinuations.set(nativeThreadId, {
+                          context,
+                          retry: state,
+                          stop: Deferred.makeUnsafe(),
+                        });
                         yield* finalizeCodexTurn({ ...terminal, continueRun: true });
                         return true;
                       }),
@@ -8531,26 +8539,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       Effect.catch((cause) =>
                         Effect.gen(function* () {
                           if (yield* Deferred.isDone(pending)) return;
-                          yield* Effect.logWarning(
-                            "orchestration-v2.codex-turn-retry-start-failed",
-                            {
-                              providerTurnId: context.providerTurnId,
-                              cause,
-                            },
-                          );
+                          const status = cause === retryStopped ? "interrupted" : "failed";
+                          if (status === "failed") {
+                            yield* Effect.logWarning(
+                              "orchestration-v2.codex-turn-retry-start-failed",
+                              {
+                                providerTurnId: context.providerTurnId,
+                                cause,
+                              },
+                            );
+                          }
+                          const completedAt = yield* DateTime.now;
                           yield* emitProviderEvent({
                             type: "turn_item.updated",
                             driver: CODEX_PROVIDER,
-                            turnItem: codexRetryTurnItem(
-                              context,
-                              state,
-                              "failed",
-                              yield* DateTime.now,
-                            ),
+                            turnItem: codexRetryTurnItem(context, state, status, completedAt),
                           });
                           yield* Deferred.succeed(pending, undefined);
                           yield* turnTerminalizationPermit.withPermits(1)(
-                            emitOrDeferRootTerminal({ ...terminal, providerRetry: state }),
+                            emitOrDeferRootTerminal({
+                              ...terminal,
+                              status,
+                              completedAt,
+                              providerRetry: state,
+                            }),
                           );
                         }),
                       ),
@@ -8877,17 +8889,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
 
         // Once sent, turn/start needs its own RPC deadline so a late answer still has an owner.
+        const retryStopped = toProtocolError("Codex retry stopped before turn/start.");
         const retryExpired = () =>
           toProtocolError("Codex retry deadline elapsed before turn/start.");
         const withRetryDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>, threadId: string) => {
-          const retry = turnContinuations.get(threadId)?.retry;
-          if (retry === undefined) return effect;
+          const continuation = turnContinuations.get(threadId);
+          if (continuation === undefined) return effect;
           return Effect.flatMap(DateTime.now, (now) =>
             Effect.timeoutOrElse(effect, {
-              duration: retryRemainingMs(retry, now),
+              duration: retryRemainingMs(continuation.retry, now),
               orElse: () => Effect.fail(retryExpired()),
             }),
-          );
+          ).pipe(Effect.raceFirst(Deferred.await(continuation.stop)));
         };
 
         const prepareNativeTurn = Effect.fn("CodexAdapter.prepareNativeTurn")(
@@ -8990,15 +9003,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               turnInput,
               codexInput,
             );
-            const retry = turnContinuations.get(threadId)?.retry;
+            const continuation = turnContinuations.get(threadId);
             // An orphan turn can start, and the goal can end or change, at any point before the
             // request. So this reads both again after each wait and marks the request sent in the
             // same step as the last read.
             let input = codexInput;
             let restartObjective: string | undefined;
             while (true) {
-              if (retry !== undefined && retryRemainingMs(retry, yield* DateTime.now) === 0)
-                return yield* retryExpired();
+              if (continuation !== undefined) {
+                if (retryRemainingMs(continuation.retry, yield* DateTime.now) === 0)
+                  return yield* retryExpired();
+                if (Deferred.isDoneUnsafe(continuation.stop)) return yield* retryStopped;
+              }
               const orphan = orphanTurns.get(threadId);
               if (orphan !== undefined) {
                 // A turn that never ends fails this start: its prompt would join that turn. Only
@@ -10039,13 +10055,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (requestedInput) {
               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;
               const continuation =
-                nativeThreadId == null ? undefined : turnContinuations.get(nativeThreadId)?.context;
+                nativeThreadId == null ? undefined : turnContinuations.get(nativeThreadId);
               const startingRetry =
-                continuation?.providerTurnId === latestRunTurnId(requestedInput.providerTurnId)
+                continuation?.context.providerTurnId ===
+                latestRunTurnId(requestedInput.providerTurnId)
                   ? continuation
                   : undefined;
-              if (startingRetry?.turnRetryPending !== undefined) {
-                const started = yield* Deferred.await(startingRetry.turnRetryPending).pipe(
+              if (startingRetry?.context.turnRetryPending !== undefined) {
+                // Cancel preparation. Once sent, turn/start must register before we can interrupt it.
+                yield* Deferred.fail(startingRetry.stop, retryStopped);
+                const started = yield* Deferred.await(startingRetry.context.turnRetryPending).pipe(
                   Effect.timeoutOption("10 seconds"),
                 );
                 if (Option.isNone(started))
@@ -10075,7 +10094,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const lineageRoots = Array.from(
                 new Set([
                   ...(activeTurn === undefined ? [] : [activeTurn]),
-                  ...(startingRetry === undefined ? [] : [startingRetry]),
+                  ...(startingRetry === undefined ? [] : [startingRetry.context]),
                   ...goalTurns,
                 ]),
               );
@@ -10097,7 +10116,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               ];
               if (interruptTargetContexts.length === 0) {
-                if (turnInput.requestRuntimeRestart === true) return;
+                if (startingRetry !== undefined || turnInput.requestRuntimeRestart === true) return;
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be interrupted.`,
                 );

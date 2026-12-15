@@ -2898,6 +2898,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "unrecorded-prompt", maxRetries: 0, outcome: "failed" },
     { mode: "no-progress", maxRetries: 1, outcome: "failed" },
     { mode: "new-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "stop-preparing", maxRetries: 2, outcome: "interrupted" },
     { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
     { mode: "first-in-goal", maxRetries: 2, outcome: "completed" },
     { mode: "progress-before-goal", maxRetries: 2, outcome: "completed" },
@@ -2909,9 +2910,18 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         let attempts = 0;
         const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
         const progress = err === lateInterruptError && maxRetries === 2;
+        const preparing = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `retry-${mode}`,
           client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (mode === "stop-preparing" && attempts === 2 && method === "config/read") {
+                return Deferred.succeed(preparing, undefined).pipe(
+                  Effect.andThen(Effect.delay(fallback(), "70 seconds")),
+                );
+              }
+              return fallback();
+            },
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 const index = attempts++;
@@ -2992,11 +3002,17 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           assert.isEmpty(harness.terminals());
           yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
         }
+        if (mode === "stop-preparing") {
+          yield* Deferred.await(preparing);
+          const stop = yield* turn.interrupt().pipe(Effect.forkScoped);
+          yield* TestClock.adjust("70 seconds");
+          yield* Fiber.join(stop);
+        }
         const terminal = yield* turn.awaitTerminal();
         assert.equal(terminal.status, outcome);
         assert.lengthOf(harness.terminals(), 1);
         const starts = controller.requests().filter((r) => r.method === "turn/start");
-        assert.lengthOf(starts, 1 + maxRetries);
+        assert.lengthOf(starts, mode === "stop-preparing" ? 2 : 1 + maxRetries);
         for (const start of starts.slice(1)) {
           assert.deepEqual((start.params as { readonly input: unknown }).input, []);
         }
@@ -3006,14 +3022,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             retryItems.map((item) => [item.retry?.attempt, item.retry?.maxAttempts, item.status]),
             [
               [1, 2, "completed"],
-              [2, 2, "completed"],
+              [2, 2, mode === "stop-preparing" ? "interrupted" : "completed"],
             ],
           );
           assert.lengthOf(
             harness
               .turnItems()
               .filter((item) => item.type === "command_execution" && item.status === "completed"),
-            mode === "progress-before-goal" ? 1 : 2,
+            mode === "progress-before-goal" || mode === "stop-preparing" ? 1 : 2,
           );
         } else {
           assert.lengthOf(retryItems, maxRetries === 0 ? 0 : 1);
