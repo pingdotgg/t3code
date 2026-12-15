@@ -205,7 +205,31 @@ export function shouldAutoRefreshRollingSummary(input: {
     input.status.effectiveSettings.softThresholdTokens * AUTO_SUMMARY_SOFT_THRESHOLD_RATIO,
   );
   if (input.status.usedTokens < triggerTokens) return false;
-  return input.existingSummary === null || input.newTurnCount >= AUTO_SUMMARY_MIN_NEW_TURNS;
+  return (
+    input.existingSummary === null ||
+    input.existingSummary.summaryText.trim().length === 0 ||
+    input.newTurnCount >= AUTO_SUMMARY_MIN_NEW_TURNS
+  );
+}
+
+export function isRollingSummaryInvalidatedByRollback(
+  summary: CoordinatorRollingSummary | null,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): boolean {
+  if (summary === null || summary.lastSummarizedRunOrdinal <= 0) {
+    return false;
+  }
+  const watermarkRun = runs.find((run) => run.ordinal === summary.lastSummarizedRunOrdinal);
+  if (watermarkRun === undefined || watermarkRun.status !== "completed") {
+    return true;
+  }
+  return runs.some(
+    (run) =>
+      run.status === "rolled_back" &&
+      run.ordinal <= summary.lastSummarizedRunOrdinal &&
+      run.completedAt !== null &&
+      DateTime.formatIso(run.completedAt) > summary.updatedAt,
+  );
 }
 
 export function evaluateCoordinatorContextStatus(input: {

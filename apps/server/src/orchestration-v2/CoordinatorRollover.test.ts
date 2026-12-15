@@ -47,6 +47,7 @@ import {
   buildCoordinatorRolloverSeed,
   deduplicateMemoryCandidates,
   evaluateCoordinatorContextStatus,
+  isRollingSummaryInvalidatedByRollback,
   selectCheapestSummaryModel,
   shouldAutoRefreshRollingSummary,
   type CoordinatorRolloverRecords,
@@ -2160,5 +2161,263 @@ describe("CoordinatorRollover", () => {
         }).pipe(Effect.provide(serviceLayer));
       }),
     ).pipe(Effect.runPromise);
+  });
+
+  it("invalidates and rebuilds rolling summaries and rollover seeds when summarized runs are rolled back", async () => {
+    const coordInstanceId = ProviderInstanceId.make("antigravity-coordinator");
+    const coordDriver = ProviderDriverKind.make("antigravity");
+    const makeRun = (
+      ordinal: number,
+      status: OrchestrationV2Run["status"],
+      at: DateTime.Utc,
+    ): OrchestrationV2Run =>
+      ({
+        id: RunId.make(`run-rb-${ordinal}`),
+        threadId,
+        ordinal,
+        providerInstanceId: coordInstanceId,
+        providerThreadId,
+        modelSelection: { instanceId: coordInstanceId, model: "gemini-2.5-pro" },
+        userMessageId: MessageId.make(`msg-rb-${ordinal}`),
+        rootNodeId: NodeId.make(`node-rb-${ordinal}`),
+        status,
+        requestedAt: at,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      }) as unknown as OrchestrationV2Run;
+
+    const makeTurnItemsForRun = (
+      ordinal: number,
+      userText: string,
+      assistantText: string,
+      at: DateTime.Utc,
+    ): ReadonlyArray<OrchestrationV2TurnItem> =>
+      [
+        {
+          id: TurnItemId.make(`item-rb-u-${ordinal}`),
+          threadId,
+          runId: RunId.make(`run-rb-${ordinal}`),
+          nodeId: NodeId.make(`node-rb-${ordinal}`),
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal * 2,
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(`msg-rb-${ordinal}`),
+          inputIntent: "turn_start",
+          text: userText,
+          attachments: [],
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        },
+        {
+          id: TurnItemId.make(`item-rb-a-${ordinal}`),
+          threadId,
+          runId: RunId.make(`run-rb-${ordinal}`),
+          nodeId: NodeId.make(`node-rb-${ordinal}`),
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal * 2 + 1,
+          type: "assistant_message",
+          messageId: MessageId.make(`msg-rb-a-${ordinal}`),
+          text: assistantText,
+          phase: "final_answer",
+          streaming: false,
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        },
+      ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>;
+
+    const t1 = DateTime.makeUnsafe("2026-12-13T10:01:00.000Z");
+    const t2 = DateTime.makeUnsafe("2026-12-13T10:02:00.000Z");
+    const t3 = DateTime.makeUnsafe("2026-12-13T10:03:00.000Z");
+    const t4 = DateTime.makeUnsafe("2026-12-13T10:04:00.000Z");
+
+    const baseRecords = makeRecords({
+      driver: "antigravity",
+      instanceId: "antigravity-coordinator",
+      contextUsage: { usedTokens: 90_000, maxTokens: 200_000 },
+    });
+    let currentRuns: Array<OrchestrationV2Run> = [
+      makeRun(1, "completed", t1),
+      makeRun(2, "completed", t2),
+    ];
+    let currentTurnItems: Array<OrchestrationV2TurnItem> = [
+      ...makeTurnItemsForRun(1, "Keep SQLite storage", "Confirmed: SQLite stays primary.", t1),
+      ...makeTurnItemsForRun(
+        2,
+        "REVERTED_TASK: migrate to MongoDB",
+        "REVERTED_DECISION: switching storage to MongoDB.",
+        t2,
+      ),
+    ];
+
+    const rollbackEventProcessed = Deferred.makeUnsafe<void>();
+    let signalOnNextRunsRead = false;
+
+    const sqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+
+    await Effect.gen(function* () {
+      const domainEvents = yield* Queue.unbounded<{
+        readonly type: string;
+        readonly threadId: ThreadId;
+        readonly payload: { readonly status: string };
+      }>();
+
+      const serviceLayer = CoordinatorRolloverService.layer.pipe(
+        Layer.provideMerge(sqliteLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(Orchestrator.OrchestratorV2, {
+              streamDomainEvents: Stream.fromQueue(domainEvents),
+            } as unknown as Orchestrator.OrchestratorV2["Service"]),
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+              getThreadRecords: (_requestedThreadId: ThreadId, fields: ReadonlyArray<string>) =>
+                Effect.sync(() => {
+                  const snapshot: CoordinatorRolloverRecords = {
+                    ...baseRecords,
+                    runs: currentRuns,
+                    turnItems: currentTurnItems,
+                  };
+                  return Object.fromEntries([
+                    ["thread", snapshot.thread],
+                    ...fields.map((field) => [field, snapshot[field as keyof typeof snapshot]]),
+                  ]) as never;
+                }).pipe(
+                  Effect.tap(() =>
+                    signalOnNextRunsRead && fields.includes("runs")
+                      ? Deferred.succeed(rollbackEventProcessed, undefined)
+                      : Effect.void,
+                  ),
+                ),
+            } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+            ServerSettings.layerTest({
+              providerInstances: {
+                [coordInstanceId]: {
+                  driver: coordDriver,
+                  enabled: true,
+                  config: {},
+                },
+              },
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const rollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
+          const sql = yield* SqlClient.SqlClient;
+
+          // 1. Summarize Runs 1 & 2 (summary includes Run 2's reverted content).
+          const initial = yield* rollover.refreshSummary(threadId);
+          expect(initial.refreshed).toBe(true);
+          expect(initial.summary?.lastSummarizedRunOrdinal).toBe(2);
+          expect(initial.summary?.summaryText).toContain("Keep SQLite storage");
+          expect(initial.summary?.summaryText).toContain("REVERTED_DECISION");
+
+          // Rolling back an unsummarized later run (ordinal 3 > watermark 2) keeps summary valid.
+          expect(
+            isRollingSummaryInvalidatedByRollback(initial.summary, [
+              ...currentRuns,
+              makeRun(3, "rolled_back", t3),
+            ]),
+          ).toBe(false);
+
+          // 2. Arm manual rollover while summary is at ordinal 2, then revert Run 2.
+          yield* rollover.triggerRollover({ threadId, armed: true, refreshSummary: false });
+          currentRuns = [makeRun(1, "completed", t1), makeRun(2, "rolled_back", t3)];
+          expect(isRollingSummaryInvalidatedByRollback(initial.summary, currentRuns)).toBe(true);
+
+          // 3. Prepare dispatch rollover BEFORE any explicit refresh: must invalidate stale summary,
+          // rebuild from Run 1 only, and emit a seed without reverted Run 2 content.
+          const nextMsgId = MessageId.make("msg-after-rollback");
+          const prepared = yield* rollover.prepareDispatchRollover({
+            threadId,
+            messageId: nextMsgId,
+            text: "Continue from Run 1",
+            createdBy: "user",
+          });
+          expect(prepared?.freshContext).toBe(true);
+          expect(prepared?.coordinatorRollover.reason).toBe("manual");
+
+          const seed = yield* CoordinatorRolloverService.readCoordinatorRolloverSeed(
+            sql,
+            nextMsgId,
+          );
+          expect(seed).toContain("Keep SQLite storage");
+          expect(seed).not.toContain("REVERTED_TASK");
+          expect(seed).not.toContain("REVERTED_DECISION");
+
+          const rebuiltSummary = yield* rollover.getRollingSummary(threadId);
+          expect(rebuiltSummary?.lastSummarizedRunOrdinal).toBe(1);
+          expect(rebuiltSummary?.summaryText).toContain("Keep SQLite storage");
+          expect(rebuiltSummary?.summaryText).not.toContain("REVERTED_DECISION");
+
+          // 4. Add Run 3 after Run 2 rollback, summarize to ordinal 3, then verify no infinite rebuild.
+          currentRuns = [
+            makeRun(1, "completed", t1),
+            makeRun(2, "rolled_back", t3),
+            makeRun(3, "completed", t4),
+          ];
+          currentTurnItems = [
+            ...currentTurnItems,
+            ...makeTurnItemsForRun(3, "Add WAL checkpointing", "Enabled WAL checkpointing.", t4),
+          ];
+          const refreshedAfterNewRun = yield* rollover.refreshSummary(threadId);
+          expect(refreshedAfterNewRun.refreshed).toBe(true);
+          expect(refreshedAfterNewRun.summary?.lastSummarizedRunOrdinal).toBe(3);
+          expect(refreshedAfterNewRun.summary?.summaryText).toContain("Add WAL checkpointing");
+          expect(refreshedAfterNewRun.summary?.summaryText).not.toContain("REVERTED_DECISION");
+
+          const noopRefresh = yield* rollover.refreshSummary(threadId);
+          expect(noopRefresh.refreshed).toBe(false);
+          expect(noopRefresh.summary?.lastSummarizedRunOrdinal).toBe(3);
+
+          // 5. Revert ALL runs and verify run.updated(rolled_back) clears the saved summary row.
+          yield* rollover.start();
+          currentRuns = [
+            makeRun(1, "rolled_back", t4),
+            makeRun(2, "rolled_back", t3),
+            makeRun(3, "rolled_back", t4),
+          ];
+          signalOnNextRunsRead = true;
+          yield* Queue.offer(domainEvents, {
+            type: "run.updated",
+            threadId,
+            payload: { status: "rolled_back" },
+          });
+          yield* Deferred.await(rollbackEventProcessed).pipe(
+            Effect.timeoutOrElse({
+              duration: "3 seconds",
+              orElse: () => Effect.die("rollback invalidation event timed out"),
+            }),
+          );
+          // Status & summary both report clean empty state and SQLite row is deleted after full rollback.
+          const afterFullRollbackStatus = yield* rollover.getStatus(threadId);
+          expect(afterFullRollbackStatus.hasRollingSummary).toBe(false);
+          expect(afterFullRollbackStatus.lastSummarizedRunOrdinal).toBe(0);
+          expect(yield* rollover.getRollingSummary(threadId)).toBeNull();
+          const remainingRows = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM coordinator_rolling_summaries WHERE thread_id = ${threadId}
+          `;
+          expect(remainingRows[0]?.count).toBe(0);
+        }),
+      ).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.runPromise);
   });
 });

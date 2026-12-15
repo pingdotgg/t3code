@@ -1,17 +1,23 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  NonNegativeInt,
   ProjectId,
   ProjectMemoryId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type CoordinatorRolloverTriggerInput,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as CoordinatorRolloverService from "../../../orchestration-v2/CoordinatorRolloverService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../../../persistence/Migrations.ts";
 import * as ProjectContextService from "../../../project/ProjectContextService.ts";
@@ -203,4 +209,281 @@ it.effect("appends, updates, and lists project memories with source tracking via
       expect(libraryListed.result.items[0]?.environmentId).toBe(remoteEnv);
     }),
   ),
+);
+
+it.effect(
+  "enforces target-thread mode ceiling and link ownership before arming coordinator rollover",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fullAccessCoordId = ThreadId.make("thread-coord-full");
+        const localSupervisedCoordId = ThreadId.make("thread-coord-local-supervised");
+        const linkACoordId = ThreadId.make("thread-coord-link-a");
+        const linkBCoordId = ThreadId.make("thread-coord-link-b");
+        const deletedCoordId = ThreadId.make("thread-coord-deleted");
+        const supervisedWorkerId = ThreadId.make("thread-worker-supervised");
+
+        const linkAOrigin = {
+          sessionId: "link-session-a",
+          label: "Remote A",
+          access: "approval-required" as const,
+        };
+        const linkBOrigin = {
+          sessionId: "link-session-b",
+          label: "Remote B",
+          access: "approval-required" as const,
+        };
+
+        const shells = new Map([
+          [
+            fullAccessCoordId,
+            {
+              ...McpToolAccessTestkit.liveThreadShell(fullAccessCoordId, {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              }),
+              projectId: PROJECT_ID,
+              title: "[Coordinator] Full",
+            },
+          ],
+          [
+            localSupervisedCoordId,
+            {
+              ...McpToolAccessTestkit.liveThreadShell(localSupervisedCoordId, {
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+              }),
+              projectId: PROJECT_ID,
+              title: "[Coordinator] Local Supervised",
+            },
+          ],
+          [
+            linkACoordId,
+            {
+              ...McpToolAccessTestkit.liveThreadShell(linkACoordId, {
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+              }),
+              projectId: PROJECT_ID,
+              title: "[Coordinator] Link A",
+              linkOrigin: linkAOrigin,
+            },
+          ],
+          [
+            linkBCoordId,
+            {
+              ...McpToolAccessTestkit.liveThreadShell(linkBCoordId, {
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+              }),
+              projectId: PROJECT_ID,
+              title: "[Coordinator] Link B",
+              linkOrigin: linkBOrigin,
+            },
+          ],
+          [
+            deletedCoordId,
+            {
+              ...McpToolAccessTestkit.liveThreadShell(deletedCoordId, {
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+              }),
+              projectId: PROJECT_ID,
+              title: "[Coordinator] Deleted",
+              deletedAt: DateTime.makeUnsafe("2026-12-15T00:00:00.000Z"),
+            },
+          ],
+          [
+            supervisedWorkerId,
+            {
+              ...McpToolAccessTestkit.liveThreadShell(supervisedWorkerId, {
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+              }),
+              projectId: PROJECT_ID,
+              title: "Worker Supervised",
+            },
+          ],
+        ]);
+
+        const triggerCalls: Array<CoordinatorRolloverTriggerInput> = [];
+        const db = Layer.effectDiscard(runMigrations()).pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        );
+        const projectContext = ProjectContextService.layer.pipe(
+          Layer.provide(db),
+          Layer.provide(NodeCrypto.layer),
+        );
+        const threads = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+          getThreadShell: (threadId: ThreadId) => Effect.succeed(shells.get(threadId) ?? null),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
+        const rollover = Layer.succeed(CoordinatorRolloverService.CoordinatorRolloverService, {
+          triggerRollover: (input: CoordinatorRolloverTriggerInput) =>
+            Effect.sync(() => {
+              triggerCalls.push(input);
+              return {
+                summaryRefreshed: input.refreshSummary ?? true,
+                status: {
+                  threadId: input.threadId,
+                  projectId: PROJECT_ID,
+                  isCoordinator: true,
+                  driver: ProviderDriverKind.make("codex"),
+                  usedTokens: NonNegativeInt.make(10_000),
+                  maxTokens: null,
+                  usedRatio: null,
+                  tokenUsageEstimated: false,
+                  cachedInputTokens: null,
+                  inputTokens: null,
+                  cacheHitRatio: null,
+                  cacheState: "warm" as const,
+                  cacheExpiresAt: null,
+                  cacheTtlMs: null,
+                  lastTurnCompletedAt: null,
+                  hasRollingSummary: true,
+                  summaryUpdatedAt: null,
+                  summarySource: "deterministic" as const,
+                  lastSummarizedRunOrdinal: NonNegativeInt.make(1),
+                  pendingManualRollover: input.armed ?? true,
+                  blockedByBackgroundWork: false,
+                  rolloverRecommended: input.armed ?? true,
+                  rolloverReason: (input.armed ?? true) ? ("manual" as const) : null,
+                  estimatedSeedTokens: null,
+                  effectiveSettings: DEFAULT_SERVER_SETTINGS.coordinatorRollover,
+                },
+              };
+            }),
+        } as unknown as CoordinatorRolloverService.CoordinatorRolloverService["Service"]);
+
+        const env = yield* Layer.build(Layer.mergeAll(projectContext, threads, rollover));
+        const dependencies = Layer.succeedContext(env);
+        const toolkit = yield* ProjectContextToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectContextHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+
+        const callRollover = (
+          scope: McpInvocationContext.McpInvocationScope,
+          input: { readonly threadId?: ThreadId; readonly armed?: boolean },
+        ) =>
+          toolkit.handle("t3_coordinator_rollover", input).pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((items) => items.at(-1)),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provide(dependencies),
+          );
+
+        const narrowerClientScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: ENV_ID,
+          requestNamespace: "client:narrow",
+          thread: undefined,
+          client: {
+            sessionId: "client-narrow",
+            label: "Narrow Client",
+            access: "approval-required",
+            linked: false,
+          },
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const linkedAClientScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: ENV_ID,
+          requestNamespace: "client:link-a",
+          thread: undefined,
+          client: {
+            sessionId: linkAOrigin.sessionId,
+            label: linkAOrigin.label,
+            access: "approval-required",
+            linked: true,
+          },
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const supervisedWorkerScope = scopeFor(
+          supervisedWorkerId,
+          ProviderInstanceId.make("codex"),
+        );
+        const fullAccessSelfScope = scopeFor(fullAccessCoordId, ProviderInstanceId.make("codex"));
+
+        // 1. Narrower MCP client cannot arm rollover on a full-access Coordinator thread.
+        const narrowRes = yield* callRollover(narrowerClientScope, {
+          threadId: fullAccessCoordId,
+          armed: true,
+        });
+        expect(narrowRes?.isFailure).toBe(true);
+        if (narrowRes?.isFailure) {
+          expect("code" in narrowRes.result ? narrowRes.result.code : undefined).toBe(
+            "runtime_mode_escalation_denied",
+          );
+        }
+
+        // 2. Narrower thread caller cannot disarm rollover on a full-access Coordinator thread.
+        const workerRes = yield* callRollover(supervisedWorkerScope, {
+          threadId: fullAccessCoordId,
+          armed: false,
+        });
+        expect(workerRes?.isFailure).toBe(true);
+        if (workerRes?.isFailure) {
+          expect("code" in workerRes.result ? workerRes.result.code : undefined).toBe(
+            "runtime_mode_escalation_denied",
+          );
+        }
+
+        // 3. Fenced linked caller cannot arm rollover on a local thread or another link's thread.
+        const crossLocalRes = yield* callRollover(linkedAClientScope, {
+          threadId: localSupervisedCoordId,
+          armed: true,
+        });
+        expect(crossLocalRes?.isFailure).toBe(true);
+        if (crossLocalRes?.isFailure) {
+          expect("code" in crossLocalRes.result ? crossLocalRes.result.code : undefined).toBe(
+            "capability_denied",
+          );
+        }
+
+        const crossLinkRes = yield* callRollover(linkedAClientScope, {
+          threadId: linkBCoordId,
+          armed: true,
+        });
+        expect(crossLinkRes?.isFailure).toBe(true);
+        if (crossLinkRes?.isFailure) {
+          expect("code" in crossLinkRes.result ? crossLinkRes.result.code : undefined).toBe(
+            "capability_denied",
+          );
+        }
+
+        // 4. Deleted target thread is rejected before calling triggerRollover.
+        const deletedRes = yield* callRollover(narrowerClientScope, {
+          threadId: deletedCoordId,
+          armed: true,
+        });
+        expect(deletedRes?.isFailure).toBe(true);
+        if (deletedRes?.isFailure) {
+          expect("code" in deletedRes.result ? deletedRes.result.code : undefined).toBe(
+            "thread_not_found",
+          );
+        }
+
+        expect(triggerCalls).toHaveLength(0);
+
+        // 5. Fenced linked caller CAN arm rollover on a Coordinator thread owned by the same link.
+        const sameLinkRes = yield* callRollover(linkedAClientScope, {
+          threadId: linkACoordId,
+          armed: true,
+        });
+        expect(sameLinkRes?.isFailure).toBe(false);
+
+        // 6. Full-access Coordinator thread CAN arm rollover on itself without passing threadId.
+        const selfRes = yield* callRollover(fullAccessSelfScope, { armed: true });
+        expect(selfRes?.isFailure).toBe(false);
+
+        expect(triggerCalls.map((call) => call.threadId)).toEqual([
+          linkACoordId,
+          fullAccessCoordId,
+        ]);
+      }),
+    ),
 );

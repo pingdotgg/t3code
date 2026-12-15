@@ -15,6 +15,7 @@ import {
   type CoordinatorRolloverNotice,
   type CoordinatorRolloverTriggerInput,
   type CoordinatorRolloverTriggerResult,
+  type OrchestrationV2Run,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -47,6 +48,7 @@ import {
   extractCompletedTurnPairs,
   formatRolloverNoticeSummary,
   isCoordinatorThread,
+  isRollingSummaryInvalidatedByRollback,
   normalizeGeneratedSummary,
   selectCheapestSummaryModel,
   shouldAutoRefreshRollingSummary,
@@ -265,21 +267,54 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const getRollingSummary: CoordinatorRolloverService["Service"]["getRollingSummary"] = Effect.fn(
-    "CoordinatorRolloverService.getRollingSummary",
-  )(function* (threadId) {
-    const row = yield* findSummaryRow(threadId).pipe(
+  const loadRuns = Effect.fn("CoordinatorRolloverService.loadRuns")(function* (threadId: ThreadId) {
+    return yield* projections.getThreadRecords(threadId, ["runs"]).pipe(
       Effect.mapError(
         (cause) =>
           new CoordinatorRolloverError({
-            operation: "read-summary",
+            operation: "load-thread",
             threadId,
-            message: `Failed to read rolling summary for thread ${threadId}.`,
+            message: `Failed to load runs for thread ${threadId} for coordinator rollover.`,
             cause,
           }),
       ),
     );
-    return Option.isSome(row) ? toSummary(row.value) : null;
+  });
+
+  const readRawRollingSummary = Effect.fn("CoordinatorRolloverService.readRawRollingSummary")(
+    function* (threadId: ThreadId) {
+      const row = yield* findSummaryRow(threadId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CoordinatorRolloverError({
+              operation: "read-summary",
+              threadId,
+              message: `Failed to read rolling summary for thread ${threadId}.`,
+              cause,
+            }),
+        ),
+      );
+      return Option.isSome(row) ? toSummary(row.value) : null;
+    },
+  );
+
+  const deleteSummaryRow = Effect.fn("CoordinatorRolloverService.deleteSummaryRow")(function* (
+    threadId: ThreadId,
+  ) {
+    yield* sql`
+      DELETE FROM coordinator_rolling_summaries
+      WHERE thread_id = ${threadId}
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new CoordinatorRolloverError({
+            operation: "save-summary",
+            threadId,
+            message: `Failed to invalidate rolling summary for thread ${threadId}.`,
+            cause,
+          }),
+      ),
+    );
   });
 
   const saveSummary = Effect.fn("CoordinatorRolloverService.saveSummary")(function* (
@@ -332,27 +367,103 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const setPendingManualRollover = Effect.fn("CoordinatorRolloverService.setPendingManualRollover")(
-    function* (threadId: ThreadId, projectId: ProjectId, armed: boolean) {
-      const existing = yield* getRollingSummary(threadId);
+  const clearStaleSummaryLocked = Effect.fn("CoordinatorRolloverService.clearStaleSummaryLocked")(
+    function* (existing: CoordinatorRollingSummary) {
+      if (!existing.pendingManualRollover) {
+        yield* deleteSummaryRow(existing.threadId);
+        return null;
+      }
       const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-      const next: CoordinatorRollingSummary = existing
-        ? { ...existing, pendingManualRollover: armed, updatedAt: now }
-        : {
-            threadId,
-            projectId,
-            summaryText: "",
-            openItems: [],
-            keyDecisions: [],
-            userPreferences: [],
-            lastSummarizedRunOrdinal: NonNegativeInt.make(0),
-            pendingManualRollover: armed,
-            source: "deterministic",
-            summaryModelSelection: null,
-            updatedAt: now,
-          };
-      yield* saveSummary(next);
-      return next;
+      const cleared: CoordinatorRollingSummary = {
+        threadId: existing.threadId,
+        projectId: existing.projectId,
+        summaryText: "",
+        openItems: [],
+        keyDecisions: [],
+        userPreferences: [],
+        lastSummarizedRunOrdinal: NonNegativeInt.make(0),
+        pendingManualRollover: true,
+        source: "deterministic",
+        summaryModelSelection: null,
+        updatedAt: now,
+      };
+      yield* saveSummary(cleared);
+      return cleared;
+    },
+  );
+
+  const reconcileSummaryForRuns = Effect.fn("CoordinatorRolloverService.reconcileSummaryForRuns")(
+    function* (
+      threadId: ThreadId,
+      runs: ReadonlyArray<OrchestrationV2Run>,
+      preloadedSummary?: CoordinatorRollingSummary | null,
+    ) {
+      const candidate =
+        preloadedSummary !== undefined ? preloadedSummary : yield* readRawRollingSummary(threadId);
+      if (!isRollingSummaryInvalidatedByRollback(candidate, runs)) {
+        return { summary: candidate, invalidated: false };
+      }
+      return yield* withSummaryLock(
+        threadId,
+        Effect.gen(function* () {
+          const current = yield* readRawRollingSummary(threadId);
+          if (!isRollingSummaryInvalidatedByRollback(current, runs) || current === null) {
+            return { summary: current, invalidated: false };
+          }
+          const cleared = yield* clearStaleSummaryLocked(current);
+          return { summary: cleared, invalidated: true };
+        }),
+      );
+    },
+  );
+
+  const getRollingSummary: CoordinatorRolloverService["Service"]["getRollingSummary"] = Effect.fn(
+    "CoordinatorRolloverService.getRollingSummary",
+  )(function* (threadId) {
+    const raw = yield* readRawRollingSummary(threadId);
+    if (raw === null || raw.lastSummarizedRunOrdinal <= 0) {
+      return raw;
+    }
+    const { runs } = yield* loadRuns(threadId);
+    const reconciled = yield* reconcileSummaryForRuns(threadId, runs, raw);
+    return reconciled.summary;
+  });
+
+  const setPendingManualRollover = Effect.fn("CoordinatorRolloverService.setPendingManualRollover")(
+    function* (
+      threadId: ThreadId,
+      projectId: ProjectId,
+      armed: boolean,
+      runs?: ReadonlyArray<OrchestrationV2Run>,
+    ) {
+      return yield* withSummaryLock(
+        threadId,
+        Effect.gen(function* () {
+          const rawExisting = yield* readRawRollingSummary(threadId);
+          const existing =
+            runs !== undefined && isRollingSummaryInvalidatedByRollback(rawExisting, runs)
+              ? null
+              : rawExisting;
+          const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+          const next: CoordinatorRollingSummary = existing
+            ? { ...existing, pendingManualRollover: armed, updatedAt: now }
+            : {
+                threadId,
+                projectId,
+                summaryText: "",
+                openItems: [],
+                keyDecisions: [],
+                userPreferences: [],
+                lastSummarizedRunOrdinal: NonNegativeInt.make(0),
+                pendingManualRollover: armed,
+                source: "deterministic",
+                summaryModelSelection: null,
+                updatedAt: now,
+              };
+          yield* saveSummary(next);
+          return next;
+        }),
+      );
     },
   );
 
@@ -394,12 +505,24 @@ const make = Effect.gen(function* () {
             return { summary: null, refreshed: false };
           }
 
-          const existing = yield* getRollingSummary(threadId);
+          const rawExisting = yield* readRawRollingSummary(threadId);
+          const invalidated = isRollingSummaryInvalidatedByRollback(rawExisting, records.runs);
+          const existing = invalidated ? null : rawExisting;
+          const previousSummary =
+            existing !== null &&
+            (existing.lastSummarizedRunOrdinal > 0 || existing.summaryText.trim().length > 0)
+              ? existing
+              : null;
+          const pendingManualRollover = rawExisting?.pendingManualRollover ?? false;
           const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
-            afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,
+            afterRunOrdinal: previousSummary?.lastSummarizedRunOrdinal ?? 0,
             beforeRunOrdinal: options?.beforeRunOrdinal,
           });
           if (newTurns.length === 0) {
+            if (invalidated && rawExisting !== null) {
+              const cleared = yield* clearStaleSummaryLocked(rawExisting);
+              return { summary: cleared, refreshed: false };
+            }
             return { summary: existing, refreshed: false };
           }
           const latestOrdinal = newTurns.at(-1)!.runOrdinal;
@@ -423,14 +546,14 @@ const make = Effect.gen(function* () {
           let source: "llm" | "deterministic" = "deterministic";
           let usedModel: ModelSelection | null = null;
           let generated = deterministicCoordinatorSummary({
-            previousSummary: existing,
+            previousSummary,
             newTurns,
           });
 
           if (Option.isSome(textGenerationOpt) && summaryModel !== null) {
             const cwd = yield* resolveProjectCwd(projectId);
             const prompt = buildCoordinatorSummaryPrompt({
-              previousSummary: existing,
+              previousSummary,
               newTurns,
               existingMemoryTitles: existingMemories.map((entry) => entry.title),
             });
@@ -468,9 +591,9 @@ const make = Effect.gen(function* () {
             keyDecisions: normalized.keyDecisions,
             userPreferences: normalized.userPreferences,
             lastSummarizedRunOrdinal: NonNegativeInt.make(latestOrdinal),
-            pendingManualRollover: existing?.pendingManualRollover ?? false,
+            pendingManualRollover,
             source,
-            summaryModelSelection: usedModel ?? existing?.summaryModelSelection ?? null,
+            summaryModelSelection: usedModel ?? previousSummary?.summaryModelSelection ?? null,
             updatedAt: now,
           };
           yield* saveSummary(updated);
@@ -550,7 +673,7 @@ const make = Effect.gen(function* () {
     "CoordinatorRolloverService.getStatus",
   )(function* (threadId) {
     const records = yield* loadRecords(threadId);
-    const summary = yield* getRollingSummary(threadId);
+    const { summary } = yield* reconcileSummaryForRuns(threadId, records.runs);
     return yield* computeStatusForRecords(records, summary);
   });
 
@@ -583,6 +706,7 @@ const make = Effect.gen(function* () {
       input.threadId,
       records.thread.projectId,
       armed,
+      records.runs,
     );
     const status = yield* computeStatusForRecords(records, updatedSummary);
     return { status, summaryRefreshed };
@@ -631,10 +755,22 @@ const make = Effect.gen(function* () {
     readonly beforeRunOrdinal?: number | undefined;
   }) {
     const { records } = input;
-    const summary =
+    const rawSummary =
       input.initialSummary !== undefined
         ? input.initialSummary
-        : yield* getRollingSummary(records.thread.id).pipe(Effect.orElseSucceed(() => null));
+        : yield* readRawRollingSummary(records.thread.id).pipe(Effect.orElseSucceed(() => null));
+    const { summary } = yield* reconcileSummaryForRuns(
+      records.thread.id,
+      records.runs,
+      rawSummary,
+    ).pipe(
+      Effect.orElseSucceed(() => ({
+        summary: isRollingSummaryInvalidatedByRollback(rawSummary, records.runs)
+          ? null
+          : rawSummary,
+        invalidated: false,
+      })),
+    );
     const recentTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
       beforeRunOrdinal: input.beforeRunOrdinal,
     });
@@ -652,9 +788,19 @@ const make = Effect.gen(function* () {
       ) {
         latestSummary = refreshed.summary;
       } else {
-        const baseSummary = refreshed?.summary ?? summary;
+        const baseSummary =
+          refreshed?.summary !== null &&
+          refreshed?.summary !== undefined &&
+          !isRollingSummaryInvalidatedByRollback(refreshed.summary, records.runs)
+            ? refreshed.summary
+            : summary;
+        const effectiveBaseSummary =
+          baseSummary !== null &&
+          (baseSummary.lastSummarizedRunOrdinal > 0 || baseSummary.summaryText.trim().length > 0)
+            ? baseSummary
+            : null;
         const missingTurns = recentTurns.filter(
-          (turn) => turn.runOrdinal > (baseSummary?.lastSummarizedRunOrdinal ?? 0),
+          (turn) => turn.runOrdinal > (effectiveBaseSummary?.lastSummarizedRunOrdinal ?? 0),
         );
         if (missingTurns.length > 0) {
           latestSummary = {
@@ -662,14 +808,14 @@ const make = Effect.gen(function* () {
             projectId: records.thread.projectId,
             ...normalizeGeneratedSummary(
               deterministicCoordinatorSummary({
-                previousSummary: baseSummary,
+                previousSummary: effectiveBaseSummary,
                 newTurns: missingTurns,
               }),
             ),
             lastSummarizedRunOrdinal: NonNegativeInt.make(latestTurnOrdinal),
             pendingManualRollover: false,
             source: "deterministic" as const,
-            summaryModelSelection: baseSummary?.summaryModelSelection ?? null,
+            summaryModelSelection: effectiveBaseSummary?.summaryModelSelection ?? null,
             updatedAt: IsoDateTime.make(DateTime.formatIso(yield* DateTime.now)),
           };
         }
@@ -739,18 +885,30 @@ const make = Effect.gen(function* () {
       if (!isCoordinatorThread(threadRecord.thread, providerDisplayName)) {
         return null;
       }
-      const summary = yield* getRollingSummary(input.threadId).pipe(
+      const rawSummary = yield* readRawRollingSummary(input.threadId).pipe(
         Effect.orElseSucceed(() => null),
       );
       const effectiveSettings = resolveCoordinatorRolloverSettings(
         currentSettings,
         threadRecord.thread.projectId,
       );
-      if (!effectiveSettings.enabled && !(summary?.pendingManualRollover ?? false)) {
+      if (!effectiveSettings.enabled && !(rawSummary?.pendingManualRollover ?? false)) {
         return null;
       }
       const records = yield* loadRecords(input.threadId).pipe(Effect.orElseSucceed(() => null));
       if (records === null) return null;
+      const { summary } = yield* reconcileSummaryForRuns(
+        input.threadId,
+        records.runs,
+        rawSummary,
+      ).pipe(
+        Effect.orElseSucceed(() => ({
+          summary: isRollingSummaryInvalidatedByRollback(rawSummary, records.runs)
+            ? null
+            : rawSummary,
+          invalidated: false,
+        })),
+      );
       const status = yield* computeStatusForRecords(records, summary, currentSettings).pipe(
         Effect.orElseSucceed(() => null),
       );
@@ -784,9 +942,12 @@ const make = Effect.gen(function* () {
           afterTokenCount: null,
         });
         if (summary?.pendingManualRollover) {
-          yield* setPendingManualRollover(input.threadId, records.thread.projectId, false).pipe(
-            Effect.ignore,
-          );
+          yield* setPendingManualRollover(
+            input.threadId,
+            records.thread.projectId,
+            false,
+            records.runs,
+          ).pipe(Effect.ignore);
         }
         return {
           freshContext: true as const,
@@ -812,9 +973,12 @@ const make = Effect.gen(function* () {
       });
 
       if (summary?.pendingManualRollover) {
-        yield* setPendingManualRollover(input.threadId, records.thread.projectId, false).pipe(
-          Effect.ignore,
-        );
+        yield* setPendingManualRollover(
+          input.threadId,
+          records.thread.projectId,
+          false,
+          records.runs,
+        ).pipe(Effect.ignore);
       }
 
       return {
@@ -864,8 +1028,15 @@ const make = Effect.gen(function* () {
           .toSorted()
           .at(-1) ?? null;
       const hasNewerCompletedRun = latestCompletedAt !== null && latestCompletedAt > row.createdAt;
+      const hasNewerRolledBackRun = records.runs.some(
+        (run) =>
+          run.status === "rolled_back" &&
+          (input.beforeRunOrdinal === undefined || run.ordinal < input.beforeRunOrdinal) &&
+          run.completedAt !== null &&
+          DateTime.formatIso(run.completedAt) > row.createdAt,
+      );
 
-      if (existingSeed !== null && !hasNewerCompletedRun) {
+      if (existingSeed !== null && !hasNewerCompletedRun && !hasNewerRolledBackRun) {
         return existingSeed;
       }
 
@@ -902,7 +1073,7 @@ const make = Effect.gen(function* () {
       if (!effectiveSettings.enabled) return;
 
       const records = yield* loadRecords(threadId);
-      const existing = yield* getRollingSummary(threadId);
+      const { summary: existing } = yield* reconcileSummaryForRuns(threadId, records.runs);
       const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
         afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,
       });
@@ -918,7 +1089,8 @@ const make = Effect.gen(function* () {
       if (
         !shouldAutoRefreshRollingSummary({
           status,
-          existingSummary: existing,
+          existingSummary:
+            existing !== null && existing.summaryText.trim().length > 0 ? existing : null,
           newTurnCount: newTurns.length,
         })
       ) {
@@ -928,28 +1100,54 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const invalidateSummaryOnRollback = Effect.fn(
+    "CoordinatorRolloverService.invalidateSummaryOnRollback",
+  )(function* (threadId: ThreadId) {
+    const raw = yield* readRawRollingSummary(threadId);
+    if (raw === null || raw.lastSummarizedRunOrdinal <= 0) return;
+    const { runs } = yield* loadRuns(threadId);
+    yield* reconcileSummaryForRuns(threadId, runs, raw);
+  });
+
   const start: CoordinatorRolloverService["Service"]["start"] = Effect.fn(
     "CoordinatorRolloverService.start",
   )(function* () {
     const summarizers = yield* FiberMap.make<ThreadId>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(
-              summarizers,
-              event.threadId,
-              refreshSummaryIfDue(event.threadId).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("coordinator rolling summary background update failed", {
-                    threadId: event.threadId,
-                    cause,
-                  }),
-                ),
-                Effect.asVoid,
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+        if (event.type !== "run.updated") return Effect.void;
+        if (event.payload.status === "completed") {
+          return FiberMap.run(
+            summarizers,
+            event.threadId,
+            refreshSummaryIfDue(event.threadId).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("coordinator rolling summary background update failed", {
+                  threadId: event.threadId,
+                  cause,
+                }),
               ),
-            )
-          : Effect.void,
-      ),
+              Effect.asVoid,
+            ),
+          );
+        }
+        if (event.payload.status === "rolled_back") {
+          return FiberMap.run(
+            summarizers,
+            event.threadId,
+            invalidateSummaryOnRollback(event.threadId).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("coordinator rolling summary rollback invalidation failed", {
+                  threadId: event.threadId,
+                  cause,
+                }),
+              ),
+              Effect.asVoid,
+            ),
+          );
+        }
+        return Effect.void;
+      }),
     );
   });
 

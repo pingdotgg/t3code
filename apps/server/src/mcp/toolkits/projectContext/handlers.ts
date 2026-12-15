@@ -9,7 +9,13 @@ import * as Option from "effect/Option";
 import * as CoordinatorRolloverService from "../../../orchestration-v2/CoordinatorRolloverService.ts";
 import * as ProjectContextService from "../../../project/ProjectContextService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { type Caller, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
+import {
+  type Caller,
+  readCaller,
+  resolveProjectId,
+  threadNotFound,
+  unavailable,
+} from "../../threadAccess.ts";
 import { ProjectContextToolkit } from "./tools.ts";
 
 function deriveMemoryActor(caller: Caller): ProjectMemorySource {
@@ -159,7 +165,8 @@ export const layer = McpToolAccess.toLayer(ProjectContextToolkit, {
       );
     }),
   ),
-  t3_coordinator_rollover: McpToolAccess.writes(
+  t3_coordinator_rollover: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {
         const caller = yield* readCaller();
@@ -169,6 +176,19 @@ export const layer = McpToolAccess.toLayer(ProjectContextToolkit, {
             code: "target_required",
             message: "Pass threadId: this MCP client is not running inside a T3 thread.",
           });
+        }
+        if (targetThreadId !== caller.caller?.id) {
+          const target = yield* caller.threads
+            .getThreadShell(targetThreadId)
+            .pipe(Effect.mapError(unavailable));
+          if (target === null || target.deletedAt !== null) {
+            return yield* threadNotFound(
+              caller.threads,
+              caller.scope,
+              targetThreadId,
+              "The thread was not found.",
+            );
+          }
         }
         const rollover = yield* Effect.serviceOption(
           CoordinatorRolloverService.CoordinatorRolloverService,
@@ -192,6 +212,5 @@ export const layer = McpToolAccess.toLayer(ProjectContextToolkit, {
             ),
           );
       }),
-    { linkedCallers: "allowed" },
   ),
 });
