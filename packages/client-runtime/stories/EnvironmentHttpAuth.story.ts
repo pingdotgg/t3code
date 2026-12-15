@@ -55,6 +55,7 @@ import { fetchEnvironmentShellSnapshot } from "../src/state/shellSnapshotHttp.ts
 import { fetchEnvironmentThreadHistoryPage } from "../src/state/threadHistoryHttp.ts";
 import * as ThreadSnapshotLoader from "../src/state/threadSnapshotHttp.ts";
 import { fetchEnvironmentThreadTranscript } from "../src/state/threadTranscriptHttp.ts";
+import type { FakeHost } from "../testkit/FakeHost.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const encodeBoundedSnapshot = Schema.encodeSync(
@@ -67,6 +68,8 @@ const encodeThreadTranscript = Schema.encodeSync(
 const PREVIOUS_ORIGIN = "https://previous.example.test";
 const CURRENT_ORIGIN = "https://current.example.test";
 const RENEWED_ORIGIN = "https://renewed.example.test";
+const RELAYED_ORIGIN = "https://relayed.example.test";
+const DIRECT_ORIGIN = "https://direct.example.test";
 
 const DIFF = {
   projectId: ProjectId.make("project-1"),
@@ -120,8 +123,9 @@ const THREAD_HISTORY = {
   nextCursor: null,
   hasMoreHistory: false,
 } satisfies OrchestrationV2ThreadHistoryPage;
-
 const MCP_THREAD_ID = ThreadId.make("mcp:3534bc83-1c17-4a1e-9118-601c2766d355");
+const BOUNDED_PATH = `/api/orchestration/threads/${THREAD.projection.thread.id}/bounded`;
+const HISTORY_PATH = `/api/orchestration/threads/${THREAD.projection.thread.id}/history`;
 
 function credentialRejectedResponse(reason = "invalid_credential") {
   return Response.json(
@@ -136,10 +140,7 @@ function credentialRejectedResponse(reason = "invalid_credential") {
 }
 
 function makeStaleRelayPrepared(environmentId: EnvironmentId): PreparedConnection {
-  const target = new RelayConnectionTarget({
-    environmentId,
-    label: "Remote environment",
-  });
+  const target = new RelayConnectionTarget({ environmentId, label: "Remote environment" });
   return {
     environmentId: target.environmentId,
     label: target.label,
@@ -169,25 +170,34 @@ function makeObservedFetchLayer(state: Story.ClientStoryState) {
     fetchCalls.push({ url, credentials: init?.credentials });
     return state.fetchFn(input, init);
   };
-  const httpLayer = Layer.merge(
-    RpcHttp.layerRemoteHttpClient(observedFetch),
-    Layer.succeed(FetchHttpClient.Fetch, observedFetch),
-  );
-  return { fetchCalls, httpLayer };
+  return {
+    fetchCalls,
+    httpLayer: Layer.merge(
+      RpcHttp.layerRemoteHttpClient(observedFetch),
+      Layer.succeed(FetchHttpClient.Fetch, observedFetch),
+    ),
+  };
 }
 
 function extractDpopToken(authorizationHeader: string | undefined): string {
-  expect(authorizationHeader).toBeDefined();
   expect(authorizationHeader?.startsWith("DPoP ")).toBe(true);
   return authorizationHeader!.slice("DPoP ".length);
 }
 
-function nextRequestOrSettled(requests: Queue.Queue<number>, load: Fiber.Fiber<unknown, unknown>) {
-  return Effect.raceFirst(
+const nextRequestOrSettled = (requests: Queue.Queue<number>, load: Fiber.Fiber<unknown, unknown>) =>
+  Effect.raceFirst(
     Queue.take(requests).pipe(Effect.as("sent" as const)),
     Fiber.await(load).pipe(Effect.as("settled" as const)),
   );
-}
+
+const yieldTurns = (turns = 6) =>
+  Effect.forEach(Array.from({ length: turns }), () => Effect.yieldNow, { discard: true });
+
+const descriptorCount = (fakeHost: FakeHost) =>
+  fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment").length;
+
+const requestsByPath = (fakeHost: FakeHost, pathname: string, fromIndex = 0) =>
+  fakeHost.httpRequests.slice(fromIndex).filter((r) => r.pathname === pathname);
 
 type RuntimeHttpInput = ReturnType<typeof makeRuntimeAuthInput>;
 
@@ -241,7 +251,7 @@ const LOADERS: ReadonlyArray<{
   {
     name: "bounded thread snapshot",
     method: "GET",
-    path: `/api/orchestration/threads/${THREAD.projection.thread.id}/bounded`,
+    path: BOUNDED_PATH,
     response: encodeBoundedSnapshot(BOUNDED_THREAD),
     expected: BOUNDED_THREAD,
     load: (input) =>
@@ -250,7 +260,7 @@ const LOADERS: ReadonlyArray<{
   {
     name: "older thread history",
     method: "GET",
-    path: `/api/orchestration/threads/${THREAD.projection.thread.id}/history`,
+    path: HISTORY_PATH,
     response: THREAD_HISTORY,
     expected: THREAD_HISTORY,
     load: (input) =>
@@ -263,83 +273,10 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("Spec: Authenticated Environment HTTP Requests", () => {
-  it.effect.each(LOADERS)("uses current relay authorization and endpoint for $name", (loader) => {
-    const host = Story.Host.define("env-http-loader", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: `relay-http-loader-${loader.name}`,
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.Host.configure(host, `serve ${loader.path}`, (fakeHost) => {
-        fakeHost.setHttpHandler(loader.path, () => Effect.succeed(Response.json(loader.response)));
-      }),
-      Story.do(`load ${loader.name} through real relay authorization`, (state) =>
-        Effect.gen(function* () {
-          const observed = makeObservedFetchLayer(state);
-          const result = yield* loader
-            .load(makeRuntimeAuthInput(state, stalePrepared))
-            .pipe(Effect.provide(observed.httpLayer));
-
-          expect(result).toEqual(loader.expected);
-
-          const targetRequests = state
-            .host(host)
-            .httpRequests.filter((request) => request.pathname === loader.path);
-          expect(targetRequests).toHaveLength(1);
-          const req = targetRequests[0]!;
-          const url = new URL(req.url);
-          expect(url.origin).toBe(CURRENT_ORIGIN);
-          expect(url.pathname).toBe(loader.path);
-          expect(req.method).toBe(loader.method);
-
-          const issuedToken = extractDpopToken(req.headers.authorization);
-          expect(issuedToken).not.toBe("expired-token");
-          expect(req.headers.dpop).toBeDefined();
-
-          const matchingFetch = observed.fetchCalls.find((call) => call.url === req.url);
-          expect(matchingFetch).toBeDefined();
-          expect(matchingFetch?.credentials).toBeUndefined();
-
-          if (loader.path.startsWith("/api/orchestration/")) {
-            expect(req.headers[ORCHESTRATION_PROTOCOL_HEADER.toLowerCase()]).toBe(
-              ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-            );
-          }
-
-          expect(state.relay.connectCalls).toHaveLength(1);
-          expect(state.relay.connectCalls[0]?.environmentId).toBe(host.environmentId);
-          expect(
-            state.host(host).httpRequests.filter((r) => new URL(r.url).origin === PREVIOUS_ORIGIN),
-          ).toHaveLength(0);
-
-          const matchingProofs = state.dpopSigner.proofs.filter((proof) => proof.url === req.url);
-          expect(matchingProofs).toEqual([
-            { method: loader.method, url: req.url, accessToken: issuedToken },
-          ]);
-
-          if (loader.name === "older thread history") {
-            expect(url.searchParams.get("cursor")).toBe("older-page");
-          }
-          expect(stalePrepared.httpAuthorization).toMatchObject({ accessToken: "expired-token" });
-        }),
-      ),
-    );
-  });
-
   it.effect(
-    "signs the sent URL for a bounded thread snapshot of a thread id that needs encoding",
+    "authorizes all HTTP loaders and percent-encoded MCP thread IDs via current relay",
     () => {
-      const host = Story.Host.define("env-http-mcp-id", {
+      const host = Story.Host.define("env-http-loaders", {
         label: "Remote environment",
         httpBaseUrl: CURRENT_ORIGIN,
         aliasOrigins: [PREVIOUS_ORIGIN],
@@ -348,484 +285,88 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
       const stalePrepared = makeStaleRelayPrepared(host.environmentId);
 
       const story = Story.make({
-        name: "dpop-signs-encoded-mcp-thread-url",
+        name: "relay-http-loaders-and-mcp-encoding",
         initialCloudAccount: { accountId: "account-1" },
         hosts: [host],
       });
 
       return story(
         Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-        Story.Host.configure(
-          host,
-          "serve bounded snapshot for percent-encoded MCP thread id",
-          (h) => {
-            h.setHttpPatternHandler(
-              "bounded-mcp",
-              (pathname) => pathname.endsWith("/bounded"),
-              () => Effect.succeed(Response.json(encodeBoundedSnapshot(BOUNDED_THREAD))),
-            );
-          },
-        ),
-        Story.do("fetch bounded snapshot for MCP thread id and inspect DPoP htu", (state) =>
+        Story.Host.configure(host, "serve all HTTP loader endpoints and MCP bounded route", (h) => {
+          for (const loader of LOADERS) {
+            h.setHttpHandler(loader.path, () => Effect.succeed(Response.json(loader.response)));
+          }
+          h.setHttpPatternHandler(
+            "bounded-mcp",
+            (pathname) => pathname.includes("/mcp%3A") && pathname.endsWith("/bounded"),
+            () => Effect.succeed(Response.json(encodeBoundedSnapshot(BOUNDED_THREAD))),
+          );
+        }),
+        Story.do("run all 6 HTTP loaders and MCP bounded snapshot against relay auth", (state) =>
           Effect.gen(function* () {
+            const fakeHost = state.host(host);
+            const observed = makeObservedFetchLayer(state);
+
+            for (const loader of LOADERS) {
+              const result = yield* loader
+                .load(makeRuntimeAuthInput(state, stalePrepared))
+                .pipe(Effect.provide(observed.httpLayer));
+
+              expect(result).toEqual(loader.expected);
+              const targetRequests = requestsByPath(fakeHost, loader.path);
+              expect(targetRequests).toHaveLength(1);
+              const req = targetRequests[0]!;
+              const url = new URL(req.url);
+              expect(url.origin).toBe(CURRENT_ORIGIN);
+              expect(url.pathname).toBe(loader.path);
+              expect(req.method).toBe(loader.method);
+
+              const issuedToken = extractDpopToken(req.headers.authorization);
+              expect(issuedToken).not.toBe("expired-token");
+              expect(req.headers.dpop).toBeDefined();
+              expect(observed.fetchCalls.find((c) => c.url === req.url)).toMatchObject({
+                url: req.url,
+                credentials: undefined,
+              });
+
+              if (loader.path.startsWith("/api/orchestration/")) {
+                expect(req.headers[ORCHESTRATION_PROTOCOL_HEADER.toLowerCase()]).toBe(
+                  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+                );
+              }
+              if (loader.name === "older thread history") {
+                expect(url.searchParams.get("cursor")).toBe("older-page");
+              }
+
+              expect(state.dpopSigner.proofs.filter((p) => p.url === req.url)).toEqual([
+                { method: loader.method, url: req.url, accessToken: issuedToken },
+              ]);
+              expect(stalePrepared.httpAuthorization).toMatchObject({
+                accessToken: "expired-token",
+              });
+            }
+
+            expect(state.relay.connectCalls).toHaveLength(1);
+            expect(state.relay.connectCalls[0]?.environmentId).toBe(host.environmentId);
+            expect(
+              fakeHost.httpRequests.filter((r) => new URL(r.url).origin === PREVIOUS_ORIGIN),
+            ).toHaveLength(0);
+
             yield* fetchEnvironmentBoundedThreadSnapshot({
               ...makeRuntimeAuthInput(state, stalePrepared),
               threadId: MCP_THREAD_ID,
             }).pipe(Effect.provide(state.runtimeLayer()));
 
-            const boundedRequests = state
-              .host(host)
-              .httpRequests.filter((r) => r.pathname.endsWith("/bounded"));
-            expect(boundedRequests).toHaveLength(1);
-            const sent = boundedRequests[0]!.url;
+            const mcpRequests = fakeHost.httpRequests.filter(
+              (r) => r.pathname.includes("/mcp%3A") && r.pathname.endsWith("/bounded"),
+            );
+            expect(mcpRequests).toHaveLength(1);
+            const sent = mcpRequests[0]!.url;
             expect(new URL(sent).pathname).toContain("/mcp%3A3534bc83-");
-            const token = extractDpopToken(boundedRequests[0]!.headers.authorization);
-            const boundedProofs = state.dpopSigner.proofs.filter((p) => p.url === sent);
-            expect(boundedProofs).toEqual([{ method: "GET", url: sent, accessToken: token }]);
-          }),
-        ),
-      );
-    },
-  );
-
-  it.effect("retries a rejected diff once with a new token, endpoint, and proof", () => {
-    const host = Story.Host.define("env-http-diff-retry", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN, RENEWED_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: "diff-401-retries-with-rotated-origin",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.do("reject first diff and rotate relay origin before retry", (state) =>
-        Effect.gen(function* () {
-          let diffAttempt = 0;
-          const fakeHost = state.host(host);
-          fakeHost.setHttpHandler("/api/pull-requests/diff", () =>
-            Effect.sync(() => {
-              diffAttempt += 1;
-              if (diffAttempt === 1) {
-                state.relay.linkHost(fakeHost, { httpBaseUrl: RENEWED_ORIGIN });
-                return credentialRejectedResponse();
-              }
-              return Response.json(DIFF_RESULT);
-            }),
-          );
-
-          const result = yield* PullRequestDiffLoader.fetchEnvironmentPullRequestDiff({
-            ...makeRuntimeAuthInput(state, stalePrepared),
-            diff: DIFF,
-          }).pipe(Effect.provide(state.runtimeLayer()));
-
-          expect(result).toEqual(DIFF_RESULT);
-          expect(state.relay.connectCalls).toHaveLength(2);
-
-          const diffCalls = fakeHost.httpRequests.filter(
-            (r) => r.pathname === "/api/pull-requests/diff",
-          );
-          expect(diffCalls.map((call) => call.url)).toEqual([
-            `${CURRENT_ORIGIN}/api/pull-requests/diff`,
-            `${RENEWED_ORIGIN}/api/pull-requests/diff`,
-          ]);
-
-          const firstToken = extractDpopToken(diffCalls[0]!.headers.authorization);
-          const secondToken = extractDpopToken(diffCalls[1]!.headers.authorization);
-          expect(secondToken).not.toBe(firstToken);
-          expect(diffCalls[0]!.headers.dpop).toBeDefined();
-          expect(diffCalls[1]!.headers.dpop).toBeDefined();
-          expect(diffCalls[1]!.headers.dpop).not.toBe(diffCalls[0]!.headers.dpop);
-
-          const renewedDiffProofs = state.dpopSigner.proofs.filter(
-            (p) => p.url === `${RENEWED_ORIGIN}/api/pull-requests/diff`,
-          );
-          expect(renewedDiffProofs).toEqual([
-            {
-              method: "POST",
-              url: `${RENEWED_ORIGIN}/api/pull-requests/diff`,
-              accessToken: secondToken,
-            },
-          ]);
-          expect(diffCalls[1]!.body).toEqual(diffCalls[0]!.body);
-        }),
-      ),
-    );
-  });
-
-  it.effect("renews credentials captured by the bounded snapshot loader", () => {
-    const host = Story.Host.define("env-http-bounded-loader", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: "bounded-snapshot-loader-renews-on-401",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.Host.configure(host, "reject first bounded snapshot with 401 then succeed", (h) => {
-        let attempt = 0;
-        h.setHttpHandler(`/api/orchestration/threads/${THREAD.projection.thread.id}/bounded`, () =>
-          Effect.sync(() => {
-            attempt += 1;
-            return attempt === 1
-              ? credentialRejectedResponse()
-              : Response.json(encodeBoundedSnapshot(BOUNDED_THREAD));
-          }),
-        );
-      }),
-      Story.do("load via real BoundedThreadSnapshotHttp ThreadSnapshotLoader service", (state) =>
-        Effect.gen(function* () {
-          const loader = Context.get(
-            state.runtimeContext(),
-            ThreadSnapshotLoader.ThreadSnapshotLoader,
-          );
-          const result = yield* loader.load(stalePrepared, THREAD.projection.thread.id);
-
-          expect(result).toEqual({
-            _tag: "present",
-            snapshot: { ...THREAD, latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal },
-            history: {
-              historyCursor: BOUNDED_THREAD.historyCursor,
-              hasMoreHistory: true,
-              latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal,
-            },
-          });
-
-          const boundedCalls = state
-            .host(host)
-            .httpRequests.filter((r) => r.pathname.endsWith("/bounded"));
-          expect(boundedCalls).toHaveLength(2);
-          expect(state.relay.connectCalls).toHaveLength(2);
-          const firstToken = extractDpopToken(boundedCalls[0]!.headers.authorization);
-          const secondToken = extractDpopToken(boundedCalls[1]!.headers.authorization);
-          expect(secondToken).not.toBe(firstToken);
-        }),
-      ),
-    );
-  });
-
-  it.effect("preserves the credential rejection after the one recovery attempt fails", () => {
-    const host = Story.Host.define("env-http-diff-persistent-401", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: "diff-persistent-401-surfaces-credential-rejected",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.Host.configure(host, "always reject diff credentials with 401", (h) => {
-        h.setHttpHandler("/api/pull-requests/diff", () =>
-          Effect.succeed(credentialRejectedResponse()),
-        );
-      }),
-      Story.do("attempt PR diff and assert persistent rejection after single retry", (state) =>
-        Effect.gen(function* () {
-          const error = yield* PullRequestDiffLoader.fetchEnvironmentPullRequestDiff({
-            ...makeRuntimeAuthInput(state, stalePrepared),
-            diff: DIFF,
-          }).pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-
-          expect(error).toMatchObject({
-            _tag: "PullRequestDiffCredentialRejectedError",
-            traceId: "trace-rejected",
-          });
-          expect(
-            state.host(host).httpRequests.filter((r) => r.pathname === "/api/pull-requests/diff"),
-          ).toHaveLength(2);
-          expect(state.relay.connectCalls).toHaveLength(2);
-        }),
-      ),
-    );
-  });
-
-  it.effect.each([
-    {
-      name: "insufficient scope",
-      reply: () =>
-        Response.json(
-          {
-            _tag: "EnvironmentScopeRequiredError",
-            code: "insufficient_scope",
-            requiredScope: "orchestration:read",
-            traceId: "trace-scope",
-          },
-          { status: 403 },
-        ),
-      errorTag: "EnvironmentScopeRequiredError",
-    },
-    {
-      name: "missing credential",
-      reply: () => credentialRejectedResponse("missing_credential"),
-      errorTag: "EnvironmentAuthInvalidError",
-    },
-  ])("does not renew or retry on $name", ({ name, reply, errorTag }) => {
-    const host = Story.Host.define("env-http-no-retry", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: `no-retry-on-${name}`,
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.Host.configure(host, `return ${name} on PR diff`, (h) => {
-        h.setHttpHandler("/api/pull-requests/diff", () => Effect.sync(reply));
-      }),
-      Story.do(`verify immediate failure without renewal for ${name}`, (state) =>
-        Effect.gen(function* () {
-          const error = yield* PullRequestDiffLoader.fetchEnvironmentPullRequestDiff({
-            ...makeRuntimeAuthInput(state, stalePrepared),
-            diff: DIFF,
-          }).pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-
-          expect(error._tag).toBe(errorTag);
-          expect(
-            state.host(host).httpRequests.filter((r) => r.pathname === "/api/pull-requests/diff"),
-          ).toHaveLength(1);
-          expect(state.relay.connectCalls).toHaveLength(1);
-        }),
-      ),
-    );
-  });
-
-  it.effect.each([
-    { direct: true, failure: { credentialFailureReason: "session_revoked" }, retry: false },
-    { direct: true, failure: { dpopFailureReason: "key_mismatch" }, retry: false },
-    { direct: true, failure: { reason: "missing_credential" }, retry: false },
-    { direct: true, failure: { credentialFailureReason: "session_expired" }, retry: true },
-    { direct: false, failure: { credentialFailureReason: "session_revoked" }, retry: true },
-    { direct: false, failure: { dpopFailureReason: "key_mismatch" }, retry: true },
-  ] as const)(
-    "preserves HTTP auth diagnosis or renews once: direct=$direct, failure=$failure",
-    ({ direct, failure, retry }) => {
-      const host = Story.Host.define("env-http-dpop-matrix", {
-        label: "Remote environment",
-        httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
-        dpopEnabled: true,
-      });
-
-      const rejection = {
-        _tag: "EnvironmentAuthInvalidError",
-        code: "auth_invalid",
-        reason: "invalid_credential",
-        traceId: "trace-rejected",
-        ...failure,
-      };
-
-      const story = Story.make({
-        name: `dpop-401-matrix-direct-${String(direct)}`,
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [host],
-      });
-
-      return story(
-        direct
-          ? Story.Client.pair(host)
-          : Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-        direct ? Story.Client.awaitConnected(host, { minGeneration: 1 }) : false,
-        Story.do("run shell snapshot under real direct or relay DPoP auth", (state) =>
-          Effect.gen(function* () {
-            const fakeHost = state.host(host);
-            let shellAttempt = 0;
-            fakeHost.setHttpHandler("/api/orchestration/shell", () =>
-              Effect.sync(() => {
-                shellAttempt += 1;
-                return shellAttempt === 1
-                  ? Response.json(rejection, { status: 401 })
-                  : Response.json(SHELL);
-              }),
-            );
-            if (direct && !retry) {
-              // If the runtime mistakenly attempted direct renewal, /oauth/token would overwrite the diagnosis.
-              fakeHost.setTokenExchangeBehavior({ status: 401, reason: "invalid_credential" });
-            }
-
-            const tokenExchangesBefore = fakeHost.httpRequests.filter(
-              (r) => r.pathname === "/oauth/token",
-            ).length;
-            const prepared = direct
-              ? (yield* state.currentPrepared(host.environmentId))!
-              : makeStaleRelayPrepared(host.environmentId);
-
-            if (direct) {
-              expect(prepared.httpAuthorization?._tag).toBe("Dpop");
-              expect(
-                prepared.httpAuthorization?._tag === "Dpop" &&
-                  prepared.httpAuthorization.directConnection !== undefined,
-              ).toBe(true);
-            }
-
-            const result = yield* fetchEnvironmentShellSnapshot(
-              makeRuntimeAuthInput(state, prepared),
-            ).pipe(Effect.provide(state.runtimeLayer()), Effect.result);
-
-            expect(result).toMatchObject(
-              retry ? { _tag: "Success", success: SHELL } : { _tag: "Failure", failure: rejection },
-            );
-
-            const shellCalls = fakeHost.httpRequests.filter(
-              (r) => r.pathname === "/api/orchestration/shell",
-            );
-            expect(shellCalls).toHaveLength(retry ? 2 : 1);
-
-            const tokenExchangesAfter =
-              fakeHost.httpRequests.filter((r) => r.pathname === "/oauth/token").length -
-              tokenExchangesBefore;
-            if (direct) {
-              expect(state.relay.connectCalls).toHaveLength(0);
-              expect(tokenExchangesAfter).toBe(retry ? 1 : 0);
-            } else {
-              expect(state.relay.connectCalls).toHaveLength(2);
-              expect(tokenExchangesAfter).toBe(2);
-            }
-
-            if (retry) {
-              const firstToken = extractDpopToken(shellCalls[0]!.headers.authorization);
-              const secondToken = extractDpopToken(shellCalls[1]!.headers.authorization);
-              expect(secondToken).not.toBe(firstToken);
-            }
-          }),
-        ),
-      );
-    },
-  );
-
-  it.effect("recovers a session's unauthenticated 200 response before checking permissions", () => {
-    const host = Story.Host.define("env-http-session-recover", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: "session-unauthenticated-200-recovers",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.Host.configure(host, "return unauthenticated 200 first then authenticated", (h) => {
-        let attempt = 0;
-        h.setHttpHandler("/api/auth/session", () =>
-          Effect.sync(() => {
-            attempt += 1;
-            return Response.json(attempt === 1 ? UNAUTHENTICATED_SESSION : SESSION);
-          }),
-        );
-      }),
-      Story.do("fetch session state and verify DPoP renewal on unauthenticated 200", (state) =>
-        Effect.gen(function* () {
-          const result = yield* fetchEnvironmentSessionState(
-            makeRuntimeAuthInput(state, stalePrepared),
-          ).pipe(Effect.provide(state.runtimeLayer()));
-
-          expect(result).toEqual(SESSION);
-          expect(state.relay.connectCalls).toHaveLength(2);
-
-          const sessionCalls = state
-            .host(host)
-            .httpRequests.filter((r) => r.pathname === "/api/auth/session");
-          expect(sessionCalls).toHaveLength(2);
-          const firstToken = extractDpopToken(sessionCalls[0]!.headers.authorization);
-          const secondToken = extractDpopToken(sessionCalls[1]!.headers.authorization);
-          expect(secondToken).not.toBe(firstToken);
-        }),
-      ),
-    );
-  });
-
-  it.effect(
-    "waits longer for session permissions after the environment is too slow to answer",
-    () => {
-      const host = Story.Host.define("env-http-session-slow", {
-        label: "Remote environment",
-        httpBaseUrl: CURRENT_ORIGIN,
-      });
-
-      const story = Story.make({
-        name: "session-timeout-doubles-and-retries",
-        hosts: [host],
-      });
-
-      return story(
-        Story.do("stall first session attempt and answer second after 1500ms", (state) =>
-          Effect.gen(function* () {
-            const requests = yield* Queue.unbounded<number>();
-            const allowSecondReply = yield* Deferred.make<void>();
-            let attempt = 0;
-            state.host(host).setHttpHandler("/api/auth/session", () =>
-              Effect.gen(function* () {
-                const current = ++attempt;
-                yield* Queue.offer(requests, current);
-                if (current === 1) {
-                  return yield* Effect.never;
-                }
-                yield* Deferred.await(allowSecondReply);
-                return Response.json(SESSION);
-              }),
-            );
-
-            const bearerPrepared: PreparedConnection = {
-              ...makeStaleRelayPrepared(host.environmentId),
-              httpBaseUrl: CURRENT_ORIGIN,
-              httpAuthorization: { _tag: "Bearer", token: "bearer-token" },
-            };
-
-            const load = yield* fetchEnvironmentSessionState({
-              prepared: bearerPrepared,
-              signer: Option.none(),
-              timeoutMs: 1_000,
-            }).pipe(
-              Effect.provide(state.runtimeLayer()),
-              Effect.forkChild({ startImmediately: true }),
-            );
-
-            yield* Queue.take(requests);
-            yield* TestClock.adjust("1 second");
-            expect(yield* nextRequestOrSettled(requests, load)).toBe("sent");
-            yield* TestClock.adjust("1500 millis");
-            yield* Deferred.succeed(allowSecondReply, undefined);
-
-            expect(yield* Fiber.await(load)).toStrictEqual(Exit.succeed(SESSION));
-            const sessionCalls = state
-              .host(host)
-              .httpRequests.filter((r) => r.pathname === "/api/auth/session");
-            expect(sessionCalls).toHaveLength(2);
-            expect(sessionCalls[0]!.aborted).toBe(true);
-            expect(sessionCalls[1]!.aborted).toBe(false);
+            const token = extractDpopToken(mcpRequests[0]!.headers.authorization);
+            expect(state.dpopSigner.proofs.filter((p) => p.url === sent)).toEqual([
+              { method: "GET", url: sent, accessToken: token },
+            ]);
           }),
         ),
       );
@@ -833,162 +374,251 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
   );
 
   it.effect(
-    "waits for an older history page that takes longer than a few seconds to arrive",
+    "renews on 401 with origin rotation, skips non-renewable errors, and enforces direct vs relay DPoP 401 matrix",
     () => {
-      const host = Story.Host.define("env-http-history-slow", {
+      const relayHost = Story.Host.define("env-http-relay-401", {
         label: "Remote environment",
         httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
+        aliasOrigins: [PREVIOUS_ORIGIN, RENEWED_ORIGIN],
         dpopEnabled: true,
       });
-      const stalePrepared = makeStaleRelayPrepared(host.environmentId);
+      const directHost = Story.Host.define("env-http-direct-401", {
+        label: "Direct DPoP environment",
+        httpBaseUrl: DIRECT_ORIGIN,
+        dpopEnabled: true,
+      });
+      const staleRelayPrepared = makeStaleRelayPrepared(relayHost.environmentId);
 
       const story = Story.make({
-        name: "older-history-page-waits-over-20s",
+        name: "dpop-401-renewal-rotation-and-diagnosis-matrix",
         initialCloudAccount: { accountId: "account-1" },
-        hosts: [host],
+        hosts: [relayHost, directHost],
       });
 
       return story(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-        Story.do("delay history page past 20s and assert it completes without timeout", (state) =>
-          Effect.gen(function* () {
-            const requests = yield* Queue.unbounded<number>();
-            const allowReply = yield* Deferred.make<void>();
-            let attempt = 0;
-            state
-              .host(host)
-              .setHttpHandler(
-                `/api/orchestration/threads/${THREAD.projection.thread.id}/history`,
-                () =>
-                  Effect.gen(function* () {
-                    yield* Queue.offer(requests, ++attempt);
-                    yield* Deferred.await(allowReply);
-                    return Response.json(THREAD_HISTORY);
-                  }),
+        Story.Relay.linkHost(relayHost, { httpBaseUrl: CURRENT_ORIGIN }),
+        Story.Client.pair(directHost),
+        Story.Client.awaitConnected(directHost, { minGeneration: 1 }),
+        Story.do(
+          "rotate origin on relay 401, renew ThreadSnapshotLoader, and handle persistent/non-renewable errors",
+          (state) =>
+            Effect.gen(function* () {
+              const fakeRelay = state.host(relayHost);
+              const runDiff = () =>
+                PullRequestDiffLoader.fetchEnvironmentPullRequestDiff({
+                  ...makeRuntimeAuthInput(state, staleRelayPrepared),
+                  diff: DIFF,
+                }).pipe(Effect.provide(state.runtimeLayer()));
+
+              let diffAttempt = 0;
+              fakeRelay.setHttpHandler("/api/pull-requests/diff", () =>
+                Effect.sync(() => {
+                  diffAttempt += 1;
+                  if (diffAttempt === 1) {
+                    state.relay.linkHost(fakeRelay, { httpBaseUrl: RENEWED_ORIGIN });
+                    return credentialRejectedResponse();
+                  }
+                  return Response.json(DIFF_RESULT);
+                }),
               );
 
-            const load = yield* fetchEnvironmentThreadHistoryPage({
-              ...makeRuntimeAuthInput(state, stalePrepared),
-              threadId: THREAD.projection.thread.id,
-              cursor: "older-page",
-            }).pipe(
-              Effect.provide(state.runtimeLayer()),
-              Effect.forkChild({ startImmediately: true }),
-            );
+              const diffResult = yield* runDiff();
 
-            yield* Queue.take(requests);
-            yield* TestClock.adjust("20 seconds");
-            yield* Deferred.succeed(allowReply, undefined);
+              expect(diffResult).toEqual(DIFF_RESULT);
+              expect(state.relay.connectCalls).toHaveLength(2);
+              const rotatedCalls = requestsByPath(fakeRelay, "/api/pull-requests/diff");
+              expect(rotatedCalls.map((c) => c.url)).toEqual([
+                `${CURRENT_ORIGIN}/api/pull-requests/diff`,
+                `${RENEWED_ORIGIN}/api/pull-requests/diff`,
+              ]);
+              const [firstDiff, secondDiff] = rotatedCalls;
+              const secondDiffToken = extractDpopToken(secondDiff!.headers.authorization);
+              expect(secondDiffToken).not.toBe(extractDpopToken(firstDiff!.headers.authorization));
+              expect(firstDiff!.headers.dpop).toBeDefined();
+              expect(secondDiff!.headers.dpop).toBeDefined();
+              expect(secondDiff!.headers.dpop).not.toBe(firstDiff!.headers.dpop);
+              expect(secondDiff!.body).toEqual(firstDiff!.body);
+              expect(
+                state.dpopSigner.proofs.filter(
+                  (p) => p.url === `${RENEWED_ORIGIN}/api/pull-requests/diff`,
+                ),
+              ).toEqual([
+                {
+                  method: "POST",
+                  url: `${RENEWED_ORIGIN}/api/pull-requests/diff`,
+                  accessToken: secondDiffToken,
+                },
+              ]);
 
-            expect(yield* Fiber.await(load)).toStrictEqual(Exit.succeed(THREAD_HISTORY));
-            const historyCalls = state
-              .host(host)
-              .httpRequests.filter((r) => r.pathname.endsWith("/history"));
-            expect(historyCalls).toHaveLength(1);
-            expect(historyCalls[0]!.aborted).toBe(false);
-          }),
+              let boundedAttempt = 0;
+              fakeRelay.setHttpHandler(BOUNDED_PATH, () =>
+                Effect.sync(() =>
+                  ++boundedAttempt === 1
+                    ? credentialRejectedResponse()
+                    : Response.json(encodeBoundedSnapshot(BOUNDED_THREAD)),
+                ),
+              );
+              const connectsBeforeLoader = state.relay.connectCalls.length;
+              const loaderResult = yield* Context.get(
+                state.runtimeContext(),
+                ThreadSnapshotLoader.ThreadSnapshotLoader,
+              ).load(staleRelayPrepared, THREAD.projection.thread.id);
+
+              expect(loaderResult).toEqual({
+                _tag: "present",
+                snapshot: {
+                  ...THREAD,
+                  latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal,
+                },
+                history: {
+                  historyCursor: BOUNDED_THREAD.historyCursor,
+                  hasMoreHistory: true,
+                  latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal,
+                },
+              });
+              const boundedCalls = requestsByPath(fakeRelay, BOUNDED_PATH);
+              expect(boundedCalls).toHaveLength(2);
+              expect(state.relay.connectCalls.length - connectsBeforeLoader).toBe(1);
+              expect(extractDpopToken(boundedCalls[1]!.headers.authorization)).not.toBe(
+                extractDpopToken(boundedCalls[0]!.headers.authorization),
+              );
+
+              const diffBeforePersistent = fakeRelay.httpRequests.length;
+              const connectsBeforePersistent = state.relay.connectCalls.length;
+              fakeRelay.setHttpHandler("/api/pull-requests/diff", () =>
+                Effect.succeed(credentialRejectedResponse()),
+              );
+              const persistentErr = yield* runDiff().pipe(Effect.flip);
+
+              expect(persistentErr).toMatchObject({
+                _tag: "PullRequestDiffCredentialRejectedError",
+                traceId: "trace-rejected",
+              });
+              expect(
+                requestsByPath(fakeRelay, "/api/pull-requests/diff", diffBeforePersistent),
+              ).toHaveLength(2);
+              expect(state.relay.connectCalls.length - connectsBeforePersistent).toBe(1);
+
+              const nonRenewable = [
+                {
+                  reply: () =>
+                    Response.json(
+                      {
+                        _tag: "EnvironmentScopeRequiredError",
+                        code: "insufficient_scope",
+                        requiredScope: "orchestration:read",
+                        traceId: "trace-scope",
+                      },
+                      { status: 403 },
+                    ),
+                  errorTag: "EnvironmentScopeRequiredError",
+                },
+                {
+                  reply: () => credentialRejectedResponse("missing_credential"),
+                  errorTag: "EnvironmentAuthInvalidError",
+                },
+              ] as const;
+
+              for (const { reply, errorTag } of nonRenewable) {
+                const reqStart = fakeRelay.httpRequests.length;
+                const connectStart = state.relay.connectCalls.length;
+                fakeRelay.setHttpHandler("/api/pull-requests/diff", () => Effect.sync(reply));
+
+                const err = yield* runDiff().pipe(Effect.flip);
+
+                expect(err._tag).toBe(errorTag);
+                expect(requestsByPath(fakeRelay, "/api/pull-requests/diff", reqStart)).toHaveLength(
+                  1,
+                );
+                expect(state.relay.connectCalls.length - connectStart).toBe(0);
+              }
+            }),
         ),
-      );
-    },
-  );
-
-  it.effect("reports persistent session rejection instead of showing missing permissions", () => {
-    const host = Story.Host.define("env-http-session-reject", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: "session-persistent-unauthenticated-200",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.Host.configure(host, "always answer unauthenticated 200 on session", (h) => {
-        h.setHttpHandler("/api/auth/session", () =>
-          Effect.succeed(Response.json(UNAUTHENTICATED_SESSION)),
-        );
-      }),
-      Story.do("fetch session state and assert persistent rejection", (state) =>
-        Effect.gen(function* () {
-          const error = yield* fetchEnvironmentSessionState(
-            makeRuntimeAuthInput(state, stalePrepared),
-          ).pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-
-          expect(error).toMatchObject({
-            _tag: "RemoteEnvironmentAuthFetchError",
-            message: "The environment rejected the renewed session authorization.",
-          });
-          expect(
-            state.host(host).httpRequests.filter((r) => r.pathname === "/api/auth/session"),
-          ).toHaveLength(2);
-          expect(state.relay.connectCalls).toHaveLength(2);
-
-          const rejectedLookup = AsyncResult.failure<AuthSessionState, typeof error>(
-            Cause.fail(error),
-          );
-          expect(sessionDeniesScope(rejectedLookup, "orchestration:read")).toBe(true);
-        }),
-      ),
-    );
-  });
-
-  it.effect.each([
-    { name: "cookie", authorization: null },
-    { name: "bearer", authorization: { _tag: "Bearer", token: "bearer-token" } },
-  ] satisfies ReadonlyArray<{ name: string; authorization: PreparedHttpAuthorization | null }>)(
-    "leaves $name sessions unchanged without relay services",
-    ({ name, authorization }) => {
-      const host = Story.Host.define("env-http-non-relay", {
-        label: "Remote environment",
-        httpBaseUrl: CURRENT_ORIGIN,
-      });
-
-      const story = Story.make({
-        name: `non-relay-session-${name}`,
-        hosts: [host],
-      });
-
-      return story(
-        Story.Host.configure(host, "return unauthenticated session payload", (h) => {
-          h.setHttpHandler("/api/auth/session", () =>
-            Effect.succeed(Response.json(UNAUTHENTICATED_SESSION)),
-          );
-        }),
-        Story.do(`verify ${name} session sends expected credentials and skips relay`, (state) =>
+        Story.do("verify direct vs relay DPoP 401 diagnosis matrix", (state) =>
           Effect.gen(function* () {
-            const observed = makeObservedFetchLayer(state);
-            const prepared: PreparedConnection = {
-              ...makeStaleRelayPrepared(host.environmentId),
-              httpBaseUrl: CURRENT_ORIGIN,
-              httpAuthorization: authorization,
-            };
+            const matrix = [
+              {
+                direct: true,
+                failure: { credentialFailureReason: "session_revoked" },
+                retry: false,
+              },
+              { direct: true, failure: { dpopFailureReason: "key_mismatch" }, retry: false },
+              { direct: true, failure: { reason: "missing_credential" }, retry: false },
+              {
+                direct: true,
+                failure: { credentialFailureReason: "session_expired" },
+                retry: true,
+              },
+              {
+                direct: false,
+                failure: { credentialFailureReason: "session_revoked" },
+                retry: true,
+              },
+              { direct: false, failure: { dpopFailureReason: "key_mismatch" }, retry: true },
+            ] as const;
 
-            const result = yield* fetchEnvironmentSessionState({
-              prepared,
-              signer: Option.none(),
-            }).pipe(Effect.provide(observed.httpLayer));
+            for (const { direct, failure, retry } of matrix) {
+              const fakeHost = state.host(direct ? directHost : relayHost);
+              const rejection = {
+                _tag: "EnvironmentAuthInvalidError",
+                code: "auth_invalid",
+                reason: "invalid_credential",
+                traceId: "trace-rejected",
+                ...failure,
+              };
+              let attempt = 0;
+              fakeHost.setHttpHandler("/api/orchestration/shell", () =>
+                Effect.sync(() =>
+                  ++attempt === 1
+                    ? Response.json(rejection, { status: 401 })
+                    : Response.json(SHELL),
+                ),
+              );
+              if (direct) {
+                // Fail /oauth/token on non-retried direct errors so a mistaken renewal would overwrite the diagnosis.
+                fakeHost.setTokenExchangeBehavior(
+                  retry ? null : { status: 401, reason: "invalid_credential" },
+                );
+              }
 
-            expect(result).toEqual(UNAUTHENTICATED_SESSION);
-            const sessionCalls = state
-              .host(host)
-              .httpRequests.filter((r) => r.pathname === "/api/auth/session");
-            expect(sessionCalls).toHaveLength(1);
-            expect(state.relay.connectCalls).toHaveLength(0);
-            expect(state.dpopSigner.proofs).toHaveLength(0);
-            expect(sessionCalls[0]!.headers.authorization).toBe(
-              authorization === null ? undefined : "Bearer bearer-token",
-            );
-            expect(observed.fetchCalls).toHaveLength(1);
-            expect(observed.fetchCalls[0]!.credentials).toBe(
-              authorization === null ? "include" : undefined,
-            );
+              const reqStart = fakeHost.httpRequests.length;
+              const connectStart = state.relay.connectCalls.length;
+              const prepared = direct
+                ? (yield* state.currentPrepared(directHost.environmentId))!
+                : staleRelayPrepared;
+              if (direct) {
+                expect(prepared.httpAuthorization?._tag).toBe("Dpop");
+                expect(
+                  prepared.httpAuthorization?._tag === "Dpop" &&
+                    prepared.httpAuthorization.directConnection !== undefined,
+                ).toBe(true);
+              }
+
+              const result = yield* fetchEnvironmentShellSnapshot(
+                makeRuntimeAuthInput(state, prepared),
+              ).pipe(Effect.provide(state.runtimeLayer()), Effect.result);
+
+              expect(result).toMatchObject(
+                retry
+                  ? { _tag: "Success", success: SHELL }
+                  : { _tag: "Failure", failure: rejection },
+              );
+              const shellCalls = requestsByPath(fakeHost, "/api/orchestration/shell", reqStart);
+              expect(shellCalls).toHaveLength(retry ? 2 : 1);
+              const tokenExchanges = requestsByPath(fakeHost, "/oauth/token", reqStart).length;
+              if (direct) {
+                expect(state.relay.connectCalls.length - connectStart).toBe(0);
+                expect(tokenExchanges).toBe(retry ? 1 : 0);
+              } else {
+                expect(state.relay.connectCalls.length - connectStart).toBe(1);
+                expect(tokenExchanges).toBe(1);
+              }
+              if (retry) {
+                expect(extractDpopToken(shellCalls[1]!.headers.authorization)).not.toBe(
+                  extractDpopToken(shellCalls[0]!.headers.authorization),
+                );
+              }
+            }
           }),
         ),
       );
@@ -996,9 +626,9 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
   );
 
   it.effect(
-    "falls back to the bare ticket path for relay media streams on a host without the audience route",
+    "handles session 200 recovery/rejection, timeouts, cookie/bearer skip, media ticket fallback, and renewal failure",
     () => {
-      const host = Story.Host.define("env-http-media-ticket", {
+      const host = Story.Host.define("env-http-session-and-fallbacks", {
         label: "Remote environment",
         httpBaseUrl: CURRENT_ORIGIN,
         aliasOrigins: [PREVIOUS_ORIGIN],
@@ -1007,182 +637,403 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
       const stalePrepared = makeStaleRelayPrepared(host.environmentId);
 
       const story = Story.make({
-        name: "media-ws-ticket-audience-fallback",
+        name: "session-200-timeouts-skip-media-ticket-and-renewal-failure",
         initialCloudAccount: { accountId: "account-1" },
         hosts: [host],
       });
 
       return story(
         Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-        Story.Host.configure(host, "answer 404 on /websocket-ticket/media", (h) => {
-          h.setHttpHandler("/api/auth/websocket-ticket/media", () =>
-            Effect.succeed(Response.json({ message: "Not Found" }, { status: 404 })),
-          );
-        }),
-        Story.do("resolveDeviceHubAccess falls back with fresh DPoP proof", (state) =>
+        Story.do("skip relay for cookie/bearer and fall back on media WS ticket 404", (state) =>
           Effect.gen(function* () {
+            const fakeHost = state.host(host);
+            fakeHost.setHttpHandler("/api/auth/session", () =>
+              Effect.succeed(Response.json(UNAUTHENTICATED_SESSION)),
+            );
+
+            const nonRelayCases: ReadonlyArray<{
+              readonly authorization: PreparedHttpAuthorization | null;
+              readonly expectedAuth: string | undefined;
+              readonly expectedCredentials: RequestCredentials | undefined;
+            }> = [
+              { authorization: null, expectedAuth: undefined, expectedCredentials: "include" },
+              {
+                authorization: { _tag: "Bearer", token: "bearer-token" },
+                expectedAuth: "Bearer bearer-token",
+                expectedCredentials: undefined,
+              },
+            ];
+
+            for (const { authorization, expectedAuth, expectedCredentials } of nonRelayCases) {
+              const observed = makeObservedFetchLayer(state);
+              const reqStart = fakeHost.httpRequests.length;
+              const prepared: PreparedConnection = {
+                ...stalePrepared,
+                httpBaseUrl: CURRENT_ORIGIN,
+                httpAuthorization: authorization,
+              };
+              const res = yield* fetchEnvironmentSessionState({
+                prepared,
+                signer: Option.none(),
+              }).pipe(Effect.provide(observed.httpLayer));
+
+              expect(res).toEqual(UNAUTHENTICATED_SESSION);
+              const sessionCalls = requestsByPath(fakeHost, "/api/auth/session", reqStart);
+              expect(sessionCalls).toHaveLength(1);
+              expect(sessionCalls[0]!.headers.authorization).toBe(expectedAuth);
+              expect(observed.fetchCalls).toHaveLength(1);
+              expect(observed.fetchCalls[0]!.credentials).toBe(expectedCredentials);
+              expect(state.relay.connectCalls).toHaveLength(0);
+              expect(state.dpopSigner.proofs).toHaveLength(0);
+            }
+
+            fakeHost.setHttpHandler("/api/auth/websocket-ticket/media", () =>
+              Effect.succeed(Response.json({ message: "Not Found" }, { status: 404 })),
+            );
             const access = yield* resolveDeviceHubAccess({
               prepared: stalePrepared,
               hubBasePath: "/api/preview-stream",
             }).pipe(Effect.provide(state.runtimeLayer()));
 
             expect(access.query).toEqual({ wsTicket: "ws-ticket-1" });
-            const ticketCalls = state
-              .host(host)
-              .httpRequests.filter((r) => r.pathname.startsWith("/api/auth/websocket-ticket"));
-            expect(ticketCalls.map((call) => call.url)).toEqual([
+            const ticketCalls = fakeHost.httpRequests.filter((r) =>
+              r.pathname.startsWith("/api/auth/websocket-ticket"),
+            );
+            expect(ticketCalls.map((c) => c.url)).toEqual([
               `${CURRENT_ORIGIN}/api/auth/websocket-ticket/media`,
               `${CURRENT_ORIGIN}/api/auth/websocket-ticket`,
             ]);
             expect(ticketCalls[0]!.headers.dpop).toBeDefined();
             expect(ticketCalls[1]!.headers.dpop).toBeDefined();
             expect(ticketCalls[1]!.headers.dpop).not.toBe(ticketCalls[0]!.headers.dpop);
-
-            const token = extractDpopToken(ticketCalls[0]!.headers.authorization);
-            const ticketProofs = state.dpopSigner.proofs.filter((proof) =>
-              proof.url.startsWith(`${CURRENT_ORIGIN}/api/auth/websocket-ticket`),
-            );
-            expect(ticketProofs).toEqual([
+            const ticketToken = extractDpopToken(ticketCalls[0]!.headers.authorization);
+            expect(
+              state.dpopSigner.proofs.filter((p) =>
+                p.url.startsWith(`${CURRENT_ORIGIN}/api/auth/websocket-ticket`),
+              ),
+            ).toEqual([
               {
                 method: "POST",
                 url: `${CURRENT_ORIGIN}/api/auth/websocket-ticket/media`,
-                accessToken: token,
+                accessToken: ticketToken,
               },
               {
                 method: "POST",
                 url: `${CURRENT_ORIGIN}/api/auth/websocket-ticket`,
-                accessToken: token,
+                accessToken: ticketToken,
               },
             ]);
             expect(state.relay.connectCalls).toHaveLength(1);
           }),
         ),
+        Story.do(
+          "recover or fail on unauthenticated 200 session, honor timeouts, and short-circuit renewal failure",
+          (state) =>
+            Effect.gen(function* () {
+              const fakeHost = state.host(host);
+              const runRelaySession = () =>
+                fetchEnvironmentSessionState(makeRuntimeAuthInput(state, stalePrepared)).pipe(
+                  Effect.provide(state.runtimeLayer()),
+                );
+
+              let recoverAttempt = 0;
+              const recoverReqStart = fakeHost.httpRequests.length;
+              const recoverConnectStart = state.relay.connectCalls.length;
+              fakeHost.setHttpHandler("/api/auth/session", () =>
+                Effect.sync(() =>
+                  Response.json(++recoverAttempt === 1 ? UNAUTHENTICATED_SESSION : SESSION),
+                ),
+              );
+              const recovered = yield* runRelaySession();
+
+              expect(recovered).toEqual(SESSION);
+              const recoverCalls = requestsByPath(fakeHost, "/api/auth/session", recoverReqStart);
+              expect(recoverCalls).toHaveLength(2);
+              expect(state.relay.connectCalls.length - recoverConnectStart).toBe(1);
+              expect(extractDpopToken(recoverCalls[1]!.headers.authorization)).not.toBe(
+                extractDpopToken(recoverCalls[0]!.headers.authorization),
+              );
+
+              const rejectReqStart = fakeHost.httpRequests.length;
+              const rejectConnectStart = state.relay.connectCalls.length;
+              fakeHost.setHttpHandler("/api/auth/session", () =>
+                Effect.succeed(Response.json(UNAUTHENTICATED_SESSION)),
+              );
+              const rejectedErr = yield* runRelaySession().pipe(Effect.flip);
+
+              expect(rejectedErr).toMatchObject({
+                _tag: "RemoteEnvironmentAuthFetchError",
+                message: "The environment rejected the renewed session authorization.",
+              });
+              expect(requestsByPath(fakeHost, "/api/auth/session", rejectReqStart)).toHaveLength(2);
+              expect(state.relay.connectCalls.length - rejectConnectStart).toBe(1);
+              expect(
+                sessionDeniesScope(
+                  AsyncResult.failure<AuthSessionState, typeof rejectedErr>(
+                    Cause.fail(rejectedErr),
+                  ),
+                  "orchestration:read",
+                ),
+              ).toBe(true);
+
+              const sessionRequests = yield* Queue.unbounded<number>();
+              const allowSecondSession = yield* Deferred.make<void>();
+              const slowSessionStart = fakeHost.httpRequests.length;
+              let slowAttempt = 0;
+              fakeHost.setHttpHandler("/api/auth/session", () =>
+                Effect.gen(function* () {
+                  const current = ++slowAttempt;
+                  yield* Queue.offer(sessionRequests, current);
+                  if (current === 1) return yield* Effect.never;
+                  yield* Deferred.await(allowSecondSession);
+                  return Response.json(SESSION);
+                }),
+              );
+              const slowSession = yield* fetchEnvironmentSessionState({
+                prepared: {
+                  ...stalePrepared,
+                  httpBaseUrl: CURRENT_ORIGIN,
+                  httpAuthorization: { _tag: "Bearer", token: "bearer-token" },
+                },
+                signer: Option.none(),
+                timeoutMs: 1_000,
+              }).pipe(
+                Effect.provide(state.runtimeLayer()),
+                Effect.forkChild({ startImmediately: true }),
+              );
+
+              yield* Queue.take(sessionRequests);
+              yield* TestClock.adjust("1 second");
+              expect(yield* nextRequestOrSettled(sessionRequests, slowSession)).toBe("sent");
+              yield* TestClock.adjust("1500 millis");
+              yield* Deferred.succeed(allowSecondSession, undefined);
+              expect(yield* Fiber.await(slowSession)).toStrictEqual(Exit.succeed(SESSION));
+              expect(
+                requestsByPath(fakeHost, "/api/auth/session", slowSessionStart).map(
+                  (r) => r.aborted,
+                ),
+              ).toEqual([true, false]);
+
+              const historyRequests = yield* Queue.unbounded<number>();
+              const allowHistory = yield* Deferred.make<void>();
+              let historyAttempt = 0;
+              fakeHost.setHttpHandler(HISTORY_PATH, () =>
+                Effect.gen(function* () {
+                  yield* Queue.offer(historyRequests, ++historyAttempt);
+                  yield* Deferred.await(allowHistory);
+                  return Response.json(THREAD_HISTORY);
+                }),
+              );
+              const slowHistory = yield* fetchEnvironmentThreadHistoryPage({
+                ...makeRuntimeAuthInput(state, stalePrepared),
+                threadId: THREAD.projection.thread.id,
+                cursor: "older-page",
+              }).pipe(
+                Effect.provide(state.runtimeLayer()),
+                Effect.forkChild({ startImmediately: true }),
+              );
+              yield* Queue.take(historyRequests);
+              yield* TestClock.adjust("20 seconds");
+              yield* Deferred.succeed(allowHistory, undefined);
+              expect(yield* Fiber.await(slowHistory)).toStrictEqual(Exit.succeed(THREAD_HISTORY));
+              const historyCalls = requestsByPath(fakeHost, HISTORY_PATH);
+              expect(historyCalls).toHaveLength(1);
+              expect(historyCalls[0]!.aborted).toBe(false);
+
+              state.storage.dpopTokens.delete(host.environmentId);
+              state.relay.environments.get(host.environmentId)!.connectFault = {
+                kind: "unavailable",
+                status: 503,
+              };
+              const httpBeforeUnavailable = fakeHost.httpRequests.length;
+              const proofsBeforeUnavailable = state.dpopSigner.proofs.length;
+              const unavailableErr = yield* runRelaySession().pipe(Effect.flip);
+
+              expect(unavailableErr).toMatchObject({
+                _tag: "RemoteEnvironmentAuthFetchError",
+                message: "Could not authorize the environment request.",
+                cause: { _tag: "ConnectionTransientError" },
+              });
+              expect(fakeHost.httpRequests.length).toBe(httpBeforeUnavailable);
+              expect(
+                state.dpopSigner.proofs
+                  .slice(proofsBeforeUnavailable)
+                  .filter(
+                    (proof) =>
+                      new URL(proof.url).origin === CURRENT_ORIGIN ||
+                      new URL(proof.url).origin === PREVIOUS_ORIGIN,
+                  ),
+              ).toEqual([]);
+              state.relay.environments.get(host.environmentId)!.connectFault = null;
+            }),
+        ),
       );
     },
   );
 
-  it.effect("reports renewal failure without sending the expired prepared token", () => {
-    const host = Story.Host.define("env-http-relay-unavailable", {
-      label: "Remote environment",
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
-    const stalePrepared = makeStaleRelayPrepared(host.environmentId);
-
-    const story = Story.make({
-      name: "relay-renewal-failure-short-circuits",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [host],
-    });
-
-    return story(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-      Story.do("fail relay connect with 503 and verify zero requests reach host", (state) =>
-        Effect.gen(function* () {
-          state.relay.environments.get(host.environmentId)!.connectFault = {
-            kind: "unavailable",
-            status: 503,
-          };
-
-          const error = yield* fetchEnvironmentSessionState(
-            makeRuntimeAuthInput(state, stalePrepared),
-          ).pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-
-          expect(error).toMatchObject({
-            _tag: "RemoteEnvironmentAuthFetchError",
-            message: "Could not authorize the environment request.",
-            cause: {
-              _tag: "ConnectionTransientError",
-            },
-          });
-          expect(state.host(host).httpRequests).toEqual([]);
-          expect(
-            state.dpopSigner.proofs.filter(
-              (proof) =>
-                new URL(proof.url).origin === CURRENT_ORIGIN ||
-                new URL(proof.url).origin === PREVIOUS_ORIGIN,
-            ),
-          ).toEqual([]);
-        }),
-      ),
-    );
-  });
-
   it.effect(
-    "checks the HTTP origin on transport failure, not on HTTP 500, and bounds detached registry lookups",
+    "enforces checkHttpOrigin discipline and bounds detached EnvironmentRegistry lookups at 5s",
     () => {
-      const host = Story.Host.define("env-http-origin-bearer", {
+      const bearerHost = Story.Host.define("env-http-origin-bearer", {
         label: "Bearer host",
         httpBaseUrl: CURRENT_ORIGIN,
       });
+      const relayHost = Story.Host.define("env-http-origin-relay", {
+        label: "Relay host",
+        httpBaseUrl: RELAYED_ORIGIN,
+        dpopEnabled: true,
+      });
+      const directHost = Story.Host.define("env-http-origin-direct", {
+        label: "Direct DPoP host",
+        httpBaseUrl: DIRECT_ORIGIN,
+        dpopEnabled: true,
+      });
 
       const story = Story.make({
-        name: "http-origin-check-bearer-and-registry-bound",
-        hosts: [host],
+        name: "http-origin-check-discipline-and-registry-lease-bound",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [bearerHost, relayHost, directHost],
       });
 
       return story(
-        Story.Client.registerBearer(host),
-        Story.Client.awaitConnected(host, { minGeneration: 1 }),
-        Story.do("HTTP 500 does not trigger checkHttpOrigin; transport failure does", (state) =>
-          Effect.gen(function* () {
-            const fakeHost = state.host(host);
-            const prepared = (yield* state.currentPrepared(host.environmentId))!;
-            const descriptorCount = () =>
-              fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment")
-                .length;
-
-            const baselineChecks = descriptorCount();
-
-            fakeHost.setHttpHandler("/api/auth/session", () =>
-              Effect.succeed(Response.json({ message: "boom" }, { status: 500 })),
-            );
-            const err500 = yield* state
-              .registry()
-              .run(
-                host.environmentId,
-                fetchEnvironmentSessionState({
-                  prepared,
-                  signer: Option.none(),
-                  timeoutMs: 1_000,
-                }),
-              )
-              .pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-            expect(err500._tag).toBe("RemoteEnvironmentAuthUndeclaredStatusError");
-            for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-            expect(descriptorCount()).toBe(baselineChecks);
-
-            fakeHost.setHttpHandler("/api/auth/session", undefined);
-            fakeHost.endpointBehavior().httpNetworkError = true;
-            const errNet = yield* state
-              .registry()
-              .run(
-                host.environmentId,
-                fetchEnvironmentSessionState({
-                  prepared,
-                  signer: Option.none(),
-                  timeoutMs: 1_000,
-                }),
-              )
-              .pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-            expect(errNet._tag).toBe("RemoteEnvironmentAuthFetchError");
-            for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-            fakeHost.endpointBehavior().httpNetworkError = false;
-            expect(descriptorCount()).toBe(baselineChecks + 1);
-          }),
-        ),
-        // Move past supervisor's 5s HTTP_ORIGIN_CHECK_COOLDOWN_MS before testing detached registry lookups.
-        Story.advance("6 seconds"),
+        Story.Client.registerBearer(bearerHost),
+        Story.Client.awaitConnected(bearerHost, { minGeneration: 1 }),
+        Story.Relay.linkHost(relayHost, { httpBaseUrl: RELAYED_ORIGIN }),
+        Story.Client.registerRelay(relayHost),
+        Story.Client.awaitConnected(relayHost, { minGeneration: 1 }),
+        Story.Client.pair(directHost),
+        Story.Client.awaitConnected(directHost, { minGeneration: 1 }),
         Story.do(
-          "blocked real EnvironmentRegistry lease lock does not delay timeout and bounds detached lookup at 5s",
+          "check origin on transport error only, never on HTTP 500 or stalled/failed DPoP renewal",
           (state) =>
             Effect.gen(function* () {
-              const fakeHost = state.host(host);
-              const prepared = (yield* state.currentPrepared(host.environmentId))!;
-              const descriptorCount = () =>
-                fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment")
-                  .length;
+              const fakeBearer = state.host(bearerHost);
+              const bearerPrepared = (yield* state.currentPrepared(bearerHost.environmentId))!;
+              const runBearerSession = () =>
+                state
+                  .registry()
+                  .run(
+                    bearerHost.environmentId,
+                    fetchEnvironmentSessionState({
+                      prepared: bearerPrepared,
+                      signer: Option.none(),
+                      timeoutMs: 1_000,
+                    }),
+                  )
+                  .pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
+              const runConnectedSession = (environmentId: EnvironmentId) =>
+                state
+                  .registry()
+                  .run(
+                    environmentId,
+                    executeConnectedEnvironmentHttpRequest({
+                      method: "GET",
+                      url: (urls) => urls.session(),
+                      timeoutMs: 1_000,
+                      group: "auth",
+                      request: ({ client, headers }) => client.session({ headers }),
+                    }),
+                  )
+                  .pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
+              const expectNoOriginCheckOrReconnect = Effect.fn("expectNoOriginCheckOrReconnect")(
+                function* (ref: Story.HostRef, baselineDescriptors: number) {
+                  yield* yieldTurns();
+                  expect(descriptorCount(state.host(ref))).toBe(baselineDescriptors);
+                  expect((yield* state.currentState(ref.environmentId))?.generation).toBe(1);
+                },
+              );
+
+              const bearerChecks = descriptorCount(fakeBearer);
+              fakeBearer.setHttpHandler("/api/auth/session", () =>
+                Effect.succeed(Response.json({ message: "boom" }, { status: 500 })),
+              );
+              expect((yield* runBearerSession())._tag).toBe(
+                "RemoteEnvironmentAuthUndeclaredStatusError",
+              );
+              yield* yieldTurns();
+              expect(descriptorCount(fakeBearer)).toBe(bearerChecks);
+
+              fakeBearer.setHttpHandler("/api/auth/session", undefined);
+              fakeBearer.endpointBehavior().httpNetworkError = true;
+              expect((yield* runBearerSession())._tag).toBe("RemoteEnvironmentAuthFetchError");
+              yield* yieldTurns();
+              fakeBearer.endpointBehavior().httpNetworkError = false;
+              expect(descriptorCount(fakeBearer)).toBe(bearerChecks + 1);
+
+              const fakeRelay = state.host(relayHost);
+              state.storage.dpopTokens.delete(relayHost.environmentId);
+              const relayStall = yield* Deferred.make<void>();
+              state.relay.environments.get(relayHost.environmentId)!.connectFault = {
+                kind: "gate",
+                gate: relayStall,
+              };
+              const relayDescriptors = descriptorCount(fakeRelay);
+              const relaySessions = requestsByPath(fakeRelay, "/api/auth/session").length;
+              const relayFiber = yield* runConnectedSession(relayHost.environmentId).pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
+              yield* TestClock.adjust("1 second");
+              expect((yield* Fiber.join(relayFiber))._tag).toBe(
+                "RemoteEnvironmentAuthTimeoutError",
+              );
+              yield* expectNoOriginCheckOrReconnect(relayHost, relayDescriptors);
+              expect(requestsByPath(fakeRelay, "/api/auth/session").length).toBe(relaySessions);
+              state.relay.environments.get(relayHost.environmentId)!.connectFault = null;
+              yield* Deferred.succeed(relayStall, undefined);
+
+              const fakeDirect = state.host(directHost);
+              const directPrepared = (yield* state.currentPrepared(directHost.environmentId))!;
+              expect(directPrepared.httpAuthorization?._tag).toBe("Dpop");
+              const directAuth =
+                directPrepared.httpAuthorization?._tag === "Dpop"
+                  ? directPrepared.httpAuthorization
+                  : undefined;
+              expect(directAuth?.directConnection).toBeDefined();
+              state.storage.credentials.set(
+                directAuth!.directConnection!.connectionId,
+                new DpopConnectionCredential({
+                  accessToken: directAuth!.accessToken,
+                  expiresAtEpochMs: 0,
+                }),
+              );
+              const directDescriptors = descriptorCount(fakeDirect);
+
+              fakeDirect.setTokenExchangeBehavior({ status: 401, reason: "invalid_credential" });
+              expect(yield* runConnectedSession(directHost.environmentId)).toMatchObject({
+                _tag: "RemoteEnvironmentAuthFetchError",
+                cause: { _tag: "ConnectionBlockedError", reason: "authentication" },
+              });
+              yield* expectNoOriginCheckOrReconnect(directHost, directDescriptors);
+
+              fakeDirect.setTokenExchangeBehavior({ networkError: true });
+              expect(yield* runConnectedSession(directHost.environmentId)).toMatchObject({
+                _tag: "RemoteEnvironmentAuthFetchError",
+                cause: { _tag: "ConnectionTransientError" },
+              });
+              yield* expectNoOriginCheckOrReconnect(directHost, directDescriptors);
+
+              const directStall = yield* Deferred.make<void>();
+              fakeDirect.setTokenExchangeBehavior({ gate: directStall });
+              const directFiber = yield* runConnectedSession(directHost.environmentId).pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
+              yield* TestClock.adjust("1 second");
+              expect((yield* Fiber.join(directFiber))._tag).toBe(
+                "RemoteEnvironmentAuthTimeoutError",
+              );
+              yield* expectNoOriginCheckOrReconnect(directHost, directDescriptors);
+              fakeDirect.setTokenExchangeBehavior(null);
+              yield* Deferred.succeed(directStall, undefined);
+            }),
+        ),
+        // Clear the supervisor's 5s HTTP_ORIGIN_CHECK_COOLDOWN_MS before testing detached lease lookups.
+        Story.advance("6 seconds"),
+        Story.do(
+          "bound detached EnvironmentRegistry lease lock at 5s (<5s control vs >=5s timeout)",
+          (state) =>
+            Effect.gen(function* () {
+              const fakeBearer = state.host(bearerHost);
+              const prepared = (yield* state.currentPrepared(bearerHost.environmentId))!;
 
               const holdRealRegistryLock = Effect.fn("holdRealRegistryLock")(function* () {
                 const lockEntered = yield* Deferred.make<void>();
@@ -1199,273 +1050,73 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
                       ),
                     ),
                   );
-
-                const connectionId = `bearer:${host.environmentId}:${CURRENT_ORIGIN}`;
+                const connectionId = `bearer:${bearerHost.environmentId}:${CURRENT_ORIGIN}`;
                 const holder = yield* state
                   .registry()
                   .register(
                     new BearerConnectionRegistration({
                       target: new BearerConnectionTarget({
-                        environmentId: host.environmentId,
-                        label: fakeHost.descriptor.label,
+                        environmentId: bearerHost.environmentId,
+                        label: fakeBearer.descriptor.label,
                         connectionId,
                       }),
                       profile: new BearerConnectionProfile({
                         connectionId,
-                        environmentId: host.environmentId,
-                        label: fakeHost.descriptor.label,
+                        environmentId: bearerHost.environmentId,
+                        label: fakeBearer.descriptor.label,
                         httpBaseUrl: CURRENT_ORIGIN,
-                        wsBaseUrl: fakeHost.wsBaseUrl,
+                        wsBaseUrl: fakeBearer.wsBaseUrl,
                       }),
                       credential: new BearerConnectionCredential({ token: "bearer-token-1" }),
                     }),
                   )
                   .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-
                 yield* Deferred.await(lockEntered);
-                const release = Effect.fn("release")(function* () {
+                return Effect.fn("release")(function* () {
                   state.storage.beforeRegister = undefined;
                   yield* Deferred.succeed(releaseLock, undefined);
                   yield* Fiber.await(holder);
                 });
-                return { release };
               });
 
-              // 1. Control: releasing the lease lock before 5s lets the detached lookup reach checkHttpOrigin.
-              const checksBeforeControl = descriptorCount();
-              const controlLock = yield* holdRealRegistryLock();
-              fakeHost.endpointBehavior().httpSilent = true;
-              const controlTimeoutFiber = yield* executeAuthenticatedEnvironmentHttpRequest({
-                prepared,
-                signer: Option.none(),
-                method: "GET",
-                url: (urls) => urls.session(),
-                timeoutMs: 1_000,
-                group: "auth",
-                request: ({ client, headers }) => client.session({ headers }),
-              }).pipe(
-                Effect.provide(state.runtimeLayer()),
-                Effect.flip,
-                Effect.forkChild({ startImmediately: true }),
-              );
-              yield* TestClock.adjust("1 second");
-              const controlTimeout = yield* Fiber.join(controlTimeoutFiber);
-              expect(controlTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-              fakeHost.endpointBehavior().httpSilent = false;
-              yield* controlLock.release();
-              for (let i = 0; i < 8; i += 1) yield* Effect.yieldNow;
-              expect(descriptorCount()).toBe(checksBeforeControl + 1);
-
-              // Advance past the 5s supervisor cooldown before verifying the bounded timeout.
-              yield* TestClock.adjust("6 seconds");
-              for (let i = 0; i < 4; i += 1) yield* Effect.yieldNow;
-
-              // 2. Bounded: holding the lease lock past 5s interrupts the detached lookup before release.
-              const checksBeforeBounded = descriptorCount();
-              const boundedLock = yield* holdRealRegistryLock();
-              fakeHost.endpointBehavior().httpSilent = true;
-              const boundedTimeoutFiber = yield* executeAuthenticatedEnvironmentHttpRequest({
-                prepared,
-                signer: Option.none(),
-                method: "GET",
-                url: (urls) => urls.session(),
-                timeoutMs: 1_000,
-                group: "auth",
-                request: ({ client, headers }) => client.session({ headers }),
-              }).pipe(
-                Effect.provide(state.runtimeLayer()),
-                Effect.flip,
-                Effect.forkChild({ startImmediately: true }),
-              );
-              yield* TestClock.adjust("1 second");
-              const boundedTimeout = yield* Fiber.join(boundedTimeoutFiber);
-              expect(boundedTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-              fakeHost.endpointBehavior().httpSilent = false;
-
-              yield* TestClock.adjust("5 seconds");
-              for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-              yield* boundedLock.release();
-              for (let i = 0; i < 8; i += 1) yield* Effect.yieldNow;
-              expect(descriptorCount()).toBe(checksBeforeBounded);
-            }),
-        ),
-      );
-    },
-  );
-
-  it.effect(
-    "does not check the HTTP origin when a stalled relay DPoP renewal hits the outer timeout",
-    () => {
-      const host = Story.Host.define("env-http-origin-relay-stalled", {
-        label: "Relay host",
-        httpBaseUrl: CURRENT_ORIGIN,
-        dpopEnabled: true,
-      });
-
-      const story = Story.make({
-        name: "stalled-relay-renewal-skips-origin-check",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [host],
-      });
-
-      return story(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-        Story.Client.registerRelay(host),
-        Story.Client.awaitConnected(host, { minGeneration: 1 }),
-        Story.do("stall relay renewal and verify outer timeout never checks origin", (state) =>
-          Effect.gen(function* () {
-            const fakeHost = state.host(host);
-            const descriptorCount = () =>
-              fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment")
-                .length;
-            const sessionCount = () =>
-              fakeHost.httpRequests.filter((r) => r.pathname === "/api/auth/session").length;
-
-            // Expire cached relay token so authorizeDpopHttp must contact the stalled relay.
-            state.storage.dpopTokens.delete(host.environmentId);
-            const stallGate = yield* Deferred.make<void>();
-            state.relay.environments.get(host.environmentId)!.connectFault = {
-              kind: "gate",
-              gate: stallGate,
-            };
-
-            const baselineDescriptors = descriptorCount();
-            const baselineSessions = sessionCount();
-
-            const renewalFiber = yield* state
-              .registry()
-              .run(
-                host.environmentId,
-                executeConnectedEnvironmentHttpRequest({
+              const triggerBearerTimeout = Effect.fn("triggerBearerTimeout")(function* () {
+                fakeBearer.endpointBehavior().httpSilent = true;
+                const fiber = yield* executeAuthenticatedEnvironmentHttpRequest({
+                  prepared,
+                  signer: Option.none(),
                   method: "GET",
                   url: (urls) => urls.session(),
                   timeoutMs: 1_000,
                   group: "auth",
                   request: ({ client, headers }) => client.session({ headers }),
-                }),
-              )
-              .pipe(
-                Effect.provide(state.runtimeLayer()),
-                Effect.flip,
-                Effect.forkChild({ startImmediately: true }),
-              );
-
-            yield* TestClock.adjust("1 second");
-            const renewalTimeout = yield* Fiber.join(renewalFiber);
-            expect(renewalTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-
-            for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-            expect(sessionCount()).toBe(baselineSessions);
-            expect(descriptorCount()).toBe(baselineDescriptors);
-            expect((yield* state.currentState(host.environmentId))?.generation).toBe(1);
-
-            state.relay.environments.get(host.environmentId)!.connectFault = null;
-            yield* Deferred.succeed(stallGate, undefined);
-          }),
-        ),
-      );
-    },
-  );
-
-  it.effect(
-    "does not check the HTTP origin or replace the socket when direct DPoP renewal fails",
-    () => {
-      const host = Story.Host.define("env-http-origin-direct-renewal", {
-        label: "Direct DPoP host",
-        httpBaseUrl: CURRENT_ORIGIN,
-        dpopEnabled: true,
-      });
-
-      const story = Story.make({
-        name: "direct-dpop-renewal-failures-skip-origin-check",
-        hosts: [host],
-      });
-
-      return story(
-        Story.Client.pair(host),
-        Story.Client.awaitConnected(host, { minGeneration: 1 }),
-        Story.do(
-          "direct DPoP renewal auth block, network failure, and timeout never trigger checkHttpOrigin",
-          (state) =>
-            Effect.gen(function* () {
-              const fakeHost = state.host(host);
-              const prepared = (yield* state.currentPrepared(host.environmentId))!;
-              expect(prepared.httpAuthorization?._tag).toBe("Dpop");
-              const directConnection =
-                prepared.httpAuthorization?._tag === "Dpop"
-                  ? prepared.httpAuthorization.directConnection
-                  : undefined;
-              expect(directConnection).toBeDefined();
-
-              // Force authorizeDirectDpopHttp to renew against /oauth/token.
-              state.storage.credentials.set(
-                directConnection!.connectionId,
-                new DpopConnectionCredential({
-                  accessToken:
-                    prepared.httpAuthorization?._tag === "Dpop"
-                      ? prepared.httpAuthorization.accessToken
-                      : "expired-direct-token",
-                  expiresAtEpochMs: 0,
-                }),
-              );
-
-              const descriptorCount = () =>
-                fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment")
-                  .length;
-              const baselineDescriptors = descriptorCount();
-
-              const runSession = () =>
-                state
-                  .registry()
-                  .run(
-                    host.environmentId,
-                    executeConnectedEnvironmentHttpRequest({
-                      method: "GET",
-                      url: (urls) => urls.session(),
-                      timeoutMs: 1_000,
-                      group: "auth",
-                      request: ({ client, headers }) => client.session({ headers }),
-                    }),
-                  )
-                  .pipe(Effect.provide(state.runtimeLayer()), Effect.flip);
-
-              // 1. Direct renewal blocked with 401.
-              fakeHost.setTokenExchangeBehavior({ status: 401, reason: "invalid_credential" });
-              const blockedErr = yield* runSession();
-              expect(blockedErr).toMatchObject({
-                _tag: "RemoteEnvironmentAuthFetchError",
-                cause: { _tag: "ConnectionBlockedError", reason: "authentication" },
+                }).pipe(
+                  Effect.provide(state.runtimeLayer()),
+                  Effect.flip,
+                  Effect.forkChild({ startImmediately: true }),
+                );
+                yield* TestClock.adjust("1 second");
+                expect((yield* Fiber.join(fiber))._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+                fakeBearer.endpointBehavior().httpSilent = false;
               });
-              for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-              expect(descriptorCount()).toBe(baselineDescriptors);
-              expect((yield* state.currentState(host.environmentId))?.generation).toBe(1);
 
-              // 2. Direct renewal fails with transient network error.
-              fakeHost.setTokenExchangeBehavior({ networkError: true });
-              const networkErr = yield* runSession();
-              expect(networkErr).toMatchObject({
-                _tag: "RemoteEnvironmentAuthFetchError",
-                cause: { _tag: "ConnectionTransientError" },
-              });
-              for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-              expect(descriptorCount()).toBe(baselineDescriptors);
-              expect((yield* state.currentState(host.environmentId))?.generation).toBe(1);
+              const checksBeforeControl = descriptorCount(fakeBearer);
+              const releaseControl = yield* holdRealRegistryLock();
+              yield* triggerBearerTimeout();
+              yield* releaseControl();
+              yield* yieldTurns(8);
+              expect(descriptorCount(fakeBearer)).toBe(checksBeforeControl + 1);
 
-              // 3. Direct renewal stalls until outer timeout.
-              const stallGate = yield* Deferred.make<void>();
-              fakeHost.setTokenExchangeBehavior({ gate: stallGate });
-              const timeoutFiber = yield* runSession().pipe(
-                Effect.forkChild({ startImmediately: true }),
-              );
-              yield* TestClock.adjust("1 second");
-              const timeoutErr = yield* Fiber.join(timeoutFiber);
-              expect(timeoutErr._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-              for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
-              expect(descriptorCount()).toBe(baselineDescriptors);
-              expect((yield* state.currentState(host.environmentId))?.generation).toBe(1);
+              yield* TestClock.adjust("6 seconds");
+              yield* yieldTurns(4);
 
-              fakeHost.setTokenExchangeBehavior(null);
-              yield* Deferred.succeed(stallGate, undefined);
+              const checksBeforeBounded = descriptorCount(fakeBearer);
+              const releaseBounded = yield* holdRealRegistryLock();
+              yield* triggerBearerTimeout();
+              yield* TestClock.adjust("5 seconds");
+              yield* yieldTurns(6);
+              yield* releaseBounded();
+              yield* yieldTurns(8);
+              expect(descriptorCount(fakeBearer)).toBe(checksBeforeBounded);
             }),
         ),
       );

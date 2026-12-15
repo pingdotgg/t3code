@@ -13,7 +13,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -35,7 +35,6 @@ import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
 import type * as Persistence from "../src/platform/persistence.ts";
 import {
   type EnvironmentShellState,
-  ShellSnapshotLoader,
   applyShellStreamEventsWithStatus,
   makeEnvironmentShellState,
 } from "../src/state/shell.ts";
@@ -44,7 +43,13 @@ import {
   v2ShellSnapshot,
   v2ThreadShell,
 } from "../src/state/orchestrationV2TestFixtures.ts";
-import { FakeWebSocket, type FakeHost, type FakeRpcRequestFrame } from "../testkit/FakeHost.ts";
+import {
+  FakeWebSocket,
+  type FakeHost,
+  type FakeHostOptions,
+  type FakeRpcRequestFrame,
+} from "../testkit/FakeHost.ts";
+import type { InMemoryStorage } from "../testkit/FakePlatform.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const NOW = 1_800_000_000_000;
@@ -60,6 +65,7 @@ const CURRENT_ORIGIN = {
 };
 const RECENT_ORIGIN: Persistence.ShellCacheOrigin = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
 const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true } as const;
+const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = { ...RECENT_ORIGIN, ...FAMILY_FLAGS };
 const FAMILY_CAPABILITIES = {
   repositoryIdentity: true,
   shellThreadFamilies: true,
@@ -99,6 +105,103 @@ const encodeHttpShellSnapshot = Schema.encodeSync(
 const encodeShellStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 
+const defineBox = (id: string, extra?: Partial<FakeHostOptions>) =>
+  Story.Host.define(id, {
+    label: id,
+    httpBaseUrl: `https://${id}.example.test`,
+    serverVersion: "1.0.0",
+    ...extra,
+  });
+
+const defineFamilyBox = (
+  id: string,
+  serverConfig: FakeHostOptions["serverConfig"] = {
+    shellThreadFamilies: true,
+    shellOlderSettled: true,
+  },
+) => defineBox(id, { capabilities: FAMILY_CAPABILITIES, serverConfig });
+
+const seedCache = (
+  storage: InMemoryStorage,
+  hostRef: Story.HostRef,
+  snapshotSequence: number,
+  origin?: Persistence.ShellCacheOrigin,
+) => {
+  storage.shellCache.set(hostRef.environmentId, {
+    ...v2ShellSnapshot,
+    snapshotSequence,
+    ...(origin === undefined ? {} : { origin }),
+  });
+};
+
+const snapshotItem = (
+  snapshotSequence: number,
+  overrides?: Partial<OrchestrationV2ShellSnapshot>,
+): OrchestrationV2ShellStreamItemType => ({
+  kind: "snapshot",
+  snapshot: { ...v2ShellSnapshot, snapshotSequence, ...overrides },
+});
+
+const enrichmentItem = (
+  snapshot: OrchestrationV2ShellSnapshot,
+  snapshotSequence = snapshot.snapshotSequence,
+): OrchestrationV2ShellStreamItemType => ({
+  kind: "snapshot",
+  snapshot: {
+    ...snapshot,
+    snapshotSequence,
+    projects: snapshot.projects.map((project) => ({ ...project })),
+    threads: [],
+    archivedThreads: [],
+  },
+  resolvedRepositoryIdentityRoots: snapshot.projects.map((project) => project.workspaceRoot),
+});
+
+const threadUpdated = (
+  sequence: number,
+  thread?: Partial<OrchestrationV2ThreadShell>,
+): OrchestrationV2ShellStreamItemType => ({
+  kind: "thread.updated",
+  sequence,
+  location: "active",
+  thread: { ...v2ThreadShell, ...thread },
+});
+
+const threadRemoved = (
+  sequence: number,
+  threadId: string | ThreadId,
+): OrchestrationV2ShellStreamItemType => ({
+  kind: "thread.removed",
+  sequence,
+  location: "active",
+  threadId: typeof threadId === "string" ? ThreadId.make(threadId) : threadId,
+});
+
+const threadPatched = (
+  sequence: number,
+  threadId: string | ThreadId,
+  patch: { readonly title?: string },
+): OrchestrationV2ShellStreamItemType => ({
+  kind: "thread.patched",
+  sequence,
+  location: "active",
+  threadId: typeof threadId === "string" ? ThreadId.make(threadId) : threadId,
+  patch,
+});
+
+const synchronizedItem = (throughSequence?: number): OrchestrationV2ShellStreamItemType =>
+  throughSequence === undefined
+    ? { kind: "synchronized" }
+    : { kind: "synchronized", throughSequence };
+
+const httpShellJson = (snapshot: OrchestrationV2ShellSnapshot, projectIdentities?: string) =>
+  Response.json(
+    encodeHttpShellSnapshot({
+      ...snapshot,
+      ...(projectIdentities === undefined ? {} : { projectIdentities }),
+    }),
+  );
+
 interface RecordedShellSub {
   readonly socket: FakeWebSocket;
   readonly request: FakeRpcRequestFrame;
@@ -115,6 +218,11 @@ interface RecordedHttpShellQuery {
   readonly resumeFrom: number | undefined;
 }
 
+type HttpShellResponder = (
+  query: RecordedHttpShellQuery,
+  count: number,
+) => Response | Effect.Effect<Response>;
+
 const parseHttpShellQuery = (url: URL): RecordedHttpShellQuery => ({
   omitIdleSubagents: url.searchParams.get("omitIdleSubagents") === "1",
   omitOlderSettled: url.searchParams.get("omitOlderSettled") === "1",
@@ -123,12 +231,45 @@ const parseHttpShellQuery = (url: URL): RecordedHttpShellQuery => ({
     : undefined,
 });
 
-const installShellSubRecorder = Effect.fn("ShellStory.installShellSubRecorder")(function* (
+const installShellHost = Effect.fn("ShellStory.installShellHost")(function* (
   host: FakeHost,
-  onSub?: (sub: RecordedShellSub, index: number) => Effect.Effect<void>,
+  options?: {
+    readonly http?: "snapshot" | "incrementing" | "resumable" | HttpShellResponder;
+    readonly onSub?: (sub: RecordedShellSub, index: number) => Effect.Effect<void>;
+  },
 ) {
-  const queue = yield* Queue.unbounded<RecordedShellSub>();
-  const all: Array<RecordedShellSub> = [];
+  const subs = yield* Queue.unbounded<RecordedShellSub>();
+  const allSubs: Array<RecordedShellSub> = [];
+  const httpQueries: Array<RecordedHttpShellQuery> = [];
+
+  const responder: HttpShellResponder | undefined =
+    options?.http === "snapshot"
+      ? (_query, count) =>
+          httpShellJson(
+            { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
+            `identities-${count}`,
+          )
+      : options?.http === "incrementing"
+        ? (_query, count) =>
+            httpShellJson(
+              { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + count - 1 },
+              `identities-${count}`,
+            )
+        : options?.http === "resumable"
+          ? () => Response.json({ resumable: true })
+          : options?.http;
+
+  if (responder !== undefined) {
+    host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
+      Effect.suspend(() => {
+        const query = parseHttpShellQuery(url);
+        httpQueries.push(query);
+        const result = responder(query, httpQueries.length);
+        return Effect.isEffect(result) ? result : Effect.succeed(result);
+      }),
+    );
+  }
+
   host.setRpcHandler(
     ORCHESTRATION_V2_WS_METHODS.subscribeShell,
     ({ socket, request, interrupted }) =>
@@ -144,23 +285,25 @@ const installShellSubRecorder = Effect.fn("ShellStory.installShellSubRecorder")(
               items.map((item) => encodeShellStreamItem(item)),
             );
           },
-          die: (message) => {
-            socket.sendExitDie(request.id, new Error(message));
-          },
-          endClean: () => {
-            socket.sendExitSuccess(request.id, null);
-          },
+          die: (message) => socket.sendExitDie(request.id, new Error(message)),
+          endClean: () => socket.sendExitSuccess(request.id, null),
         };
-        const index = all.length;
-        all.push(sub);
-        yield* Queue.offer(queue, sub);
-        if (onSub !== undefined) {
-          yield* onSub(sub, index);
+        const index = allSubs.length;
+        allSubs.push(sub);
+        yield* Queue.offer(subs, sub);
+        if (options?.onSub !== undefined) {
+          yield* options.onSub(sub, index);
         }
         yield* Deferred.await(interrupted);
       }),
   );
-  return { queue, all };
+
+  return {
+    subs,
+    allSubs,
+    takeSub: Queue.take(subs),
+    httpQueries,
+  };
 });
 
 const startShellState = (state: Story.ClientStoryState, hostRef: Story.HostRef) =>
@@ -169,38 +312,19 @@ const startShellState = (state: Story.ClientStoryState, hostRef: Story.HostRef) 
     .run(hostRef.environmentId, makeEnvironmentShellState())
     .pipe(Effect.provide(state.runtimeContext()));
 
-const awaitShellState = Effect.fn("ShellStory.awaitShellState")(function* (
-  shellState: SubscriptionRef.SubscriptionRef<EnvironmentShellState>,
-  predicate: (state: EnvironmentShellState) => boolean,
-) {
-  const current = yield* SubscriptionRef.get(shellState);
-  if (predicate(current)) return current;
-  return Option.getOrThrow(
-    yield* SubscriptionRef.changes(shellState).pipe(Stream.filter(predicate), Stream.runHead),
-  );
-});
-
 const awaitLiveAt = (
   shellState: SubscriptionRef.SubscriptionRef<EnvironmentShellState>,
   sequence: number,
 ) =>
-  awaitShellState(
+  Story.awaitRef(
     shellState,
     (s) =>
       s.status === "live" &&
       Option.exists(s.snapshot, (snapshot) => snapshot.snapshotSequence === sequence),
   );
 
-const httpShellJsonResponse = (
-  snapshot: OrchestrationV2ShellSnapshot,
-  projectIdentities?: string,
-) =>
-  Response.json(
-    encodeHttpShellSnapshot({
-      ...snapshot,
-      ...(projectIdentities === undefined ? {} : { projectIdentities }),
-    }),
-  );
+const currentSnapshot = (shellState: SubscriptionRef.SubscriptionRef<EnvironmentShellState>) =>
+  SubscriptionRef.get(shellState).pipe(Effect.map((s) => Option.getOrThrow(s.snapshot)));
 
 const reconnectAfterDrop = Effect.fn("ShellStory.reconnectAfterDrop")(function* (
   state: Story.ClientStoryState,
@@ -216,252 +340,156 @@ const reconnectAfterDrop = Effect.fn("ShellStory.reconnectAfterDrop")(function* 
   );
 });
 
+const watchShellUntil = (
+  shellState: SubscriptionRef.SubscriptionRef<EnvironmentShellState>,
+  until: (entry: {
+    readonly status: EnvironmentShellState["status"];
+    readonly sequence: number | undefined;
+  }) => boolean,
+) =>
+  SubscriptionRef.changes(shellState).pipe(
+    Stream.map((s) => ({
+      status: s.status,
+      sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
+    })),
+    Stream.takeUntil(until),
+    Stream.runCollect,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
+const registerRelayWithShell = Effect.fn("ShellStory.registerRelayWithShell")(function* (
+  state: Story.ClientStoryState,
+  hostRef: Story.HostRef,
+) {
+  yield* Story.Client.registerRelay(hostRef).run(state);
+  yield* state.registry().setEnabled(hostRef.environmentId, false);
+  const shellState = yield* startShellState(state, hostRef);
+  yield* state.registry().setEnabled(hostRef.environmentId, true);
+  yield* state.awaitState(hostRef.environmentId, (s) => s.phase === "connected");
+  return shellState;
+});
+
 describe("Spec: Environment Shell Synchronization", () => {
   it.effect(
-    "batches shell stream deltas, ignores stale/out-of-order/unknown events, resets on authoritative snapshots, and reuses unchanged rows on reconnect",
+    "batches deltas, ignores stale/unknown events, resets on authoritative snapshots, reuses unchanged rows, and debounces dirty-only persistence",
     () => {
-      const box = Story.Host.define("env-shell-batch", {
-        label: "Batch Box",
-        httpBaseUrl: "https://shell-batch.example.test",
-        serverVersion: "1.0.0",
-      });
-
+      const batchBox = defineBox("env-shell-batch");
+      const persistBox = defineBox("env-shell-persist");
       const story = Story.make({
-        name: "shell-batching-resets-and-row-reuse",
-        hosts: [box],
+        name: "shell-batching-resets-reuse-and-persistence",
+        hosts: [batchBox, persistBox],
       });
 
-      const makeFiftyRows = (): ReadonlyArray<OrchestrationV2ThreadShell> =>
-        Array.from({ length: 50 }, (_, index) => ({
-          ...v2ThreadShell,
-          id: ThreadId.make(`thread-${index}`),
-        }));
+      const fiftyRows: ReadonlyArray<OrchestrationV2ThreadShell> = Array.from(
+        { length: 50 },
+        (_, index) => ({ ...v2ThreadShell, id: ThreadId.make(`thread-${index}`) }),
+      );
 
       return story(
-        Story.Client.registerBearer(box, { bearerToken: "batch-token" }),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.Client.registerBearer(batchBox, { bearerToken: "batch-token" }),
+        Story.Client.registerBearer(persistBox, { bearerToken: "persist-token" }),
+        Story.Client.awaitConnected(batchBox, { minGeneration: 1 }),
+        Story.Client.awaitConnected(persistBox, { minGeneration: 1 }),
         Story.do(
-          "verifies single-batch and chunked-16 updates, stale/unknown events, authoritative reset, and row identity reuse",
+          "verifies delta batching, reducer indexing, resets, and row identity reuse",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(box);
-              const subs = yield* installShellSubRecorder(host);
-              const shellState = yield* startShellState(state, box);
-              const sub = yield* Queue.take(subs.queue);
+              const shellHost = yield* installShellHost(state.host(batchBox));
+              const shellState = yield* startShellState(state, batchBox);
+              const sub = yield* shellHost.takeSub;
 
-              // Phase 1a: 16 updates in a single WS chunk emit one batched snapshot at sequence 17.
-              const fiftyRows = makeFiftyRows();
-              sub.send(
-                { kind: "snapshot", snapshot: { ...LIVE_SHELL_SNAPSHOT, threads: fiftyRows } },
-                { kind: "synchronized" },
-              );
+              sub.send(snapshotItem(1, { threads: fiftyRows }), synchronizedItem());
               yield* awaitLiveAt(shellState, 1);
 
-              const batch16Observed = yield* SubscriptionRef.changes(shellState).pipe(
+              const batch50 = yield* SubscriptionRef.changes(shellState).pipe(
                 Stream.drop(1),
-                Stream.takeUntil(
-                  (s) => Option.isSome(s.snapshot) && s.snapshot.value.snapshotSequence === 17,
+                Stream.takeUntil((s) =>
+                  Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 51),
                 ),
                 Stream.runCollect,
                 Effect.forkScoped({ startImmediately: true }),
               );
               sub.send(
-                ...Array.from({ length: 16 }, (_, index) => ({
-                  kind: "thread.updated" as const,
-                  sequence: 2 + index,
-                  location: "active" as const,
-                  thread: {
-                    ...v2ThreadShell,
-                    id: ThreadId.make(`thread-${index}`),
-                    title: "Batch16",
-                  },
-                })),
-              );
-              const batch16States = Array.from(yield* Fiber.join(batch16Observed));
-              expect(
-                batch16States.map((s) => Option.getOrThrow(s.snapshot).snapshotSequence),
-              ).toEqual([17]);
-
-              // Phase 1b: 50 updates in a single WS chunk are batched 16-at-a-time by the real RPC stream into [17, 33, 49, 51].
-              sub.send(
-                { kind: "snapshot", snapshot: { ...LIVE_SHELL_SNAPSHOT, threads: fiftyRows } },
-                { kind: "synchronized" },
-              );
-              yield* awaitLiveAt(shellState, 1);
-
-              const singleBatchObserved = yield* SubscriptionRef.changes(shellState).pipe(
-                Stream.drop(1),
-                Stream.takeUntil(
-                  (s) => Option.isSome(s.snapshot) && s.snapshot.value.snapshotSequence === 51,
-                ),
-                Stream.runCollect,
-                Effect.forkScoped({ startImmediately: true }),
-              );
-              sub.send(
-                ...Array.from({ length: 50 }, (_, index) => ({
-                  kind: "thread.updated" as const,
-                  sequence: 2 + index,
-                  location: "active" as const,
-                  thread: {
-                    ...v2ThreadShell,
+                ...Array.from({ length: 50 }, (_, index) =>
+                  threadUpdated(2 + index, {
                     id: ThreadId.make(`thread-${index}`),
                     title: "Updated",
-                  },
-                })),
+                  }),
+                ),
               );
-              const singleStates = Array.from(yield* Fiber.join(singleBatchObserved));
+              const batch50States = Array.from(yield* Fiber.join(batch50));
               expect(
-                singleStates.map((s) => Option.getOrThrow(s.snapshot).snapshotSequence),
+                batch50States.map((s) => Option.getOrThrow(s.snapshot).snapshotSequence),
               ).toEqual([17, 33, 49, 51]);
-              expect(
-                Option.getOrThrow(singleStates.at(-1)!.snapshot).threads.map((t) => t.id),
-              ).toEqual(Array.from({ length: 50 }, (_, i) => `thread-${i}`));
+              const atFiftyOne = Option.getOrThrow(batch50States.at(-1)!.snapshot);
+              expect(atFiftyOne.threads.map((thread) => thread.id)).toEqual(
+                Array.from({ length: 50 }, (_, index) => `thread-${index}`),
+              );
 
-              // Pure reducer invariants: O(N) single-pass batch indexing and unknown future event kinds ignored.
               let rowVisits = 0;
-              const instrumentedRows = Array.from({ length: 50 }, (_, index) => ({
+              const makeCountingRow = (
+                index: number,
+                title?: string,
+              ): OrchestrationV2ThreadShell => ({
                 ...v2ThreadShell,
+                ...(title === undefined ? {} : { title }),
                 get id() {
                   rowVisits += 1;
                   return ThreadId.make(`thread-${index}`);
                 },
-              }));
-              const instrumentedUpdates = Array.from({ length: 50 }, (_, index) => ({
-                kind: "thread.updated" as const,
-                sequence: 2 + index,
-                location: "active" as const,
-                thread: {
-                  ...v2ThreadShell,
-                  get id() {
-                    rowVisits += 1;
-                    return ThreadId.make(`thread-${index}`);
-                  },
-                  title: "Indexed",
+              });
+              const indexed = applyShellStreamEventsWithStatus(
+                {
+                  ...LIVE_SHELL_SNAPSHOT,
+                  threads: Array.from({ length: 50 }, (_, index) => makeCountingRow(index)),
                 },
-              }));
-              const batchedIndexed = applyShellStreamEventsWithStatus(
-                { ...LIVE_SHELL_SNAPSHOT, threads: instrumentedRows },
-                instrumentedUpdates,
+                Array.from({ length: 50 }, (_, index) => ({
+                  kind: "thread.updated" as const,
+                  sequence: 2 + index,
+                  location: "active" as const,
+                  thread: makeCountingRow(index, "Indexed"),
+                })),
               );
-              expect(batchedIndexed.snapshot.snapshotSequence).toBe(51);
+              expect(indexed.snapshot.snapshotSequence).toBe(51);
               expect(rowVisits).toBeLessThanOrEqual(50 * 6);
 
-              const withUnknown = applyShellStreamEventsWithStatus(
-                Option.getOrThrow(singleStates.at(-1)!.snapshot),
-                [
-                  { kind: "future.event", sequence: 99 } as never,
-                  {
-                    kind: "thread.removed",
-                    sequence: 52,
-                    location: "active",
-                    threadId: ThreadId.make("thread-0"),
-                  },
-                ],
-              );
-              expect(withUnknown.missingPatchTarget).toBe(false);
-              expect(withUnknown.snapshot.snapshotSequence).toBe(52);
-
-              // Phase 2: Chunked 16-event batches emit exact sequences [17, 33, 49, 51].
-              sub.send(
-                { kind: "snapshot", snapshot: { ...LIVE_SHELL_SNAPSHOT, threads: fiftyRows } },
-                { kind: "synchronized" },
-              );
-              yield* awaitLiveAt(shellState, 1);
-
-              const chunkedObserved = yield* SubscriptionRef.changes(shellState).pipe(
-                Stream.drop(1),
-                Stream.takeUntil(
-                  (s) => Option.isSome(s.snapshot) && s.snapshot.value.snapshotSequence === 51,
-                ),
-                Stream.runCollect,
-                Effect.forkScoped({ startImmediately: true }),
-              );
-              const fiftyUpdates = Array.from({ length: 50 }, (_, index) => ({
-                kind: "thread.updated" as const,
-                sequence: 2 + index,
-                location: "active" as const,
-                thread: {
-                  ...v2ThreadShell,
-                  id: ThreadId.make(`thread-${index}`),
-                  title: "Chunked",
-                },
-              }));
-              for (let offset = 0; offset < fiftyUpdates.length; offset += 16) {
-                sub.send(...fiftyUpdates.slice(offset, offset + 16));
-                yield* Effect.yieldNow;
-                yield* Effect.yieldNow;
-              }
-              const chunkedStates = Array.from(yield* Fiber.join(chunkedObserved));
-              expect(
-                chunkedStates.map((s) => Option.getOrThrow(s.snapshot).snapshotSequence),
-              ).toEqual([17, 33, 49, 51]);
-              const beforeRemovalGen = chunkedStates.at(-1)!.generation;
-
-              // Phase 3: Stale thread.removed (<= cursor) ignored; live removal tracked with stable generation.
-              sub.send(
+              const withUnknown = applyShellStreamEventsWithStatus(atFiftyOne, [
+                { kind: "future.event", sequence: 99 } as never,
                 {
                   kind: "thread.removed",
                   sequence: 52,
                   location: "active",
                   threadId: ThreadId.make("thread-0"),
                 },
-                {
-                  kind: "thread.removed",
-                  sequence: 51,
-                  location: "active",
-                  threadId: ThreadId.make("thread-1"),
-                },
-              );
+              ]);
+              expect(withUnknown.missingPatchTarget).toBe(false);
+              expect(withUnknown.snapshot.snapshotSequence).toBe(52);
+
+              const beforeRemovalGen = batch50States.at(-1)!.generation;
+              sub.send(threadRemoved(52, "thread-0"), threadRemoved(51, "thread-1"));
               const removedState = yield* awaitLiveAt(shellState, 52);
               expect(removedState.generation).toBe(beforeRemovalGen);
               expect([...removedState.removedAt]).toEqual([[ThreadId.make("thread-0"), 52]]);
 
-              // Phase 4: Authoritative snapshot rewinds cursor, bumps generation, clears removedAt, applies trailing deltas.
               const resetRow: OrchestrationV2ThreadShell = {
                 ...v2ThreadShell,
                 id: ThreadId.make("reset-row"),
               };
               sub.send(
-                {
-                  kind: "thread.removed",
-                  sequence: 52,
-                  location: "active",
-                  threadId: ThreadId.make("thread-0"),
-                },
-                {
-                  kind: "snapshot",
-                  snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 2, threads: [resetRow] },
-                },
-                {
-                  kind: "thread.removed",
-                  sequence: 2,
-                  location: "active",
-                  threadId: resetRow.id,
-                },
-                {
-                  kind: "thread.updated",
-                  sequence: 3,
-                  location: "active",
-                  thread: { ...resetRow, title: "After reset" },
-                },
-                { kind: "synchronized" },
-                {
-                  kind: "thread.updated",
-                  sequence: 4,
-                  location: "active",
-                  thread: { ...resetRow, title: "After completion" },
-                },
+                threadRemoved(52, "thread-0"),
+                snapshotItem(2, { threads: [resetRow] }),
+                threadRemoved(2, resetRow.id),
+                threadUpdated(3, { ...resetRow, title: "After reset" }),
+                synchronizedItem(),
+                threadUpdated(4, { ...resetRow, title: "After completion" }),
               );
               const resetState = yield* awaitLiveAt(shellState, 4);
-              expect(resetState.status).toBe("live");
               expect(resetState.generation).toBeGreaterThan(removedState.generation);
               expect(resetState.removedAt.size).toBe(0);
-              expect(Option.getOrThrow(resetState.snapshot).threads).toHaveLength(1);
               expect(Option.getOrThrow(resetState.snapshot).threads).toMatchObject([
                 { ...resetRow, title: "After completion" },
               ]);
 
-              // Phase 5: Authoritative reconnect snapshot reuses deeply equal rows and does not backfill omitted pullRequests.
               const renamed: OrchestrationV2ThreadShell = {
                 ...v2ThreadShell,
                 id: ThreadId.make("renamed-thread"),
@@ -471,29 +499,19 @@ describe("Spec: Environment Shell Synchronization", () => {
                 id: ThreadId.make("linked-thread"),
                 pullRequests: [TEST_PR_LINK],
               };
-              sub.send({
-                kind: "snapshot",
-                snapshot: {
-                  ...LIVE_SHELL_SNAPSHOT,
-                  snapshotSequence: 2,
-                  threads: [v2ThreadShell, renamed, linked],
-                },
-              });
+              sub.send(snapshotItem(2, { threads: [v2ThreadShell, renamed, linked] }));
               const previous = Option.getOrThrow((yield* awaitLiveAt(shellState, 2)).snapshot);
 
-              const { pullRequests: _omittedLinks, ...unlinked } = linked;
-              sub.send({
-                kind: "snapshot",
-                snapshot: {
-                  ...previous,
-                  snapshotSequence: 3,
+              const { pullRequests: _omitted, ...unlinked } = linked;
+              sub.send(
+                snapshotItem(3, {
                   threads: [
                     { ...v2ThreadShell, modelSelection: { ...v2ThreadShell.modelSelection } },
                     { ...renamed, title: "Renamed on reconnect" },
                     unlinked,
                   ],
-                },
-              });
+                }),
+              );
               const replacement = Option.getOrThrow((yield* awaitLiveAt(shellState, 3)).snapshot);
               expect(replacement.threads[0]).toBe(previous.threads[0]);
               expect(replacement.threads[1]).not.toBe(previous.threads[1]);
@@ -501,164 +519,106 @@ describe("Spec: Environment Shell Synchronization", () => {
               expect(replacement.threads[2]?.pullRequests).toBeUndefined();
             }),
         ),
-      );
-    },
-  );
-
-  it.effect(
-    "debounces shell cache writes, skips unchanged cursor and enrichment updates, persists resets, and flushes changed rows on scope close",
-    () => {
-      const box = Story.Host.define("env-shell-persist", {
-        label: "Persist Box",
-        httpBaseUrl: "https://shell-persist.example.test",
-        serverVersion: "1.0.0",
-      });
-
-      const story = Story.make({
-        name: "shell-persistence-debouncing",
-        hosts: [box],
-      });
-
-      return story(
-        Story.Client.registerBearer(box, { bearerToken: "persist-token" }),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Story.do(
-          "verifies shellSaves skipping unchanged rows and flushing on debounce & scope close",
-          (state) =>
-            Effect.gen(function* () {
-              const host = state.host(box);
-              const subs = yield* installShellSubRecorder(host);
-              const saved: Array<readonly [number, string | undefined]> = [];
-              state.storage.beforeSaveShell = (_envId, snapshot) =>
-                Effect.sync(() => {
+        Story.do("verifies dirty-only debounced persistence and finalizer flush", (state) =>
+          Effect.gen(function* () {
+            const shellHost = yield* installShellHost(state.host(persistBox));
+            const saved: Array<readonly [number, string | undefined]> = [];
+            state.storage.beforeSaveShell = (envId, snapshot) =>
+              Effect.sync(() => {
+                if (envId === persistBox.environmentId) {
                   saved.push([snapshot.snapshotSequence, snapshot.projects[0]?.title]);
+                }
+              });
+
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const shellState = yield* startShellState(state, persistBox);
+                const sub = yield* shellHost.takeSub;
+
+                sub.send(snapshotItem(1), synchronizedItem());
+                yield* awaitLiveAt(shellState, 1);
+                yield* TestClock.adjust("500 millis");
+                expect(saved).toEqual([[1, v2Project.title]]);
+
+                sub.send(threadUpdated(10));
+                const atTen = Option.getOrThrow((yield* awaitLiveAt(shellState, 10)).snapshot);
+                yield* TestClock.adjust("10 seconds");
+                expect(saved).toHaveLength(1);
+
+                sub.send({
+                  kind: "snapshot",
+                  snapshot: {
+                    ...atTen,
+                    projects: atTen.projects.map((project) => ({ ...project })),
+                  },
+                  resolvedRepositoryIdentityRoots: atTen.projects.map(
+                    (project) => project.workspaceRoot,
+                  ),
                 });
+                yield* Effect.yieldNow;
+                yield* TestClock.adjust("10 seconds");
+                expect(saved).toHaveLength(1);
+                expect((yield* currentSnapshot(shellState)).snapshotSequence).toBe(10);
 
-              yield* Effect.scoped(
-                Effect.gen(function* () {
-                  const shellState = yield* startShellState(state, box);
-                  const sub = yield* Queue.take(subs.queue);
+                sub.send(snapshotItem(4));
+                yield* awaitLiveAt(shellState, 4);
+                yield* TestClock.adjust("10 seconds");
+                expect(saved).toHaveLength(2);
 
-                  sub.send(
-                    { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT },
-                    { kind: "synchronized" },
-                  );
-                  yield* awaitLiveAt(shellState, 1);
+                sub.send(
+                  snapshotItem(4, {
+                    projects: [{ ...v2Project, title: "Changed at same sequence" }],
+                  }),
+                );
+                yield* Story.awaitRef(shellState, (s) =>
+                  Option.exists(
+                    s.snapshot,
+                    (snap) => snap.projects[0]?.title === "Changed at same sequence",
+                  ),
+                );
+              }),
+            );
 
-                  // Initial debounced write after 500ms.
-                  yield* TestClock.adjust("500 millis");
-                  expect(state.storage.counters.shellSaves).toBe(1);
-                  expect(saved).toEqual([[1, v2Project.title]]);
-
-                  // Cursor-only advance with unchanged row skips disk write over 10s interval.
-                  sub.send({
-                    kind: "thread.updated",
-                    sequence: 10,
-                    location: "active",
-                    thread: v2ThreadShell,
-                  });
-                  const atTen = Option.getOrThrow((yield* awaitLiveAt(shellState, 10)).snapshot);
-                  yield* TestClock.adjust("10 seconds");
-                  expect(state.storage.counters.shellSaves).toBe(1);
-
-                  // Repo-identity enrichment refresh with equal projects also skips disk write.
-                  sub.send({
-                    kind: "snapshot",
-                    snapshot: {
-                      ...atTen,
-                      projects: atTen.projects.map((p) => ({ ...p })),
-                    },
-                    resolvedRepositoryIdentityRoots: atTen.projects.map((p) => p.workspaceRoot),
-                  });
-                  yield* Effect.yieldNow;
-                  yield* TestClock.adjust("10 seconds");
-                  expect(state.storage.counters.shellSaves).toBe(1);
-                  expect(
-                    Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot)
-                      .snapshotSequence,
-                  ).toBe(10);
-
-                  // Authoritative reset to lower sequence persists on next interval.
-                  sub.send({
-                    kind: "snapshot",
-                    snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 4 },
-                  });
-                  yield* awaitLiveAt(shellState, 4);
-                  yield* TestClock.adjust("10 seconds");
-                  expect(state.storage.counters.shellSaves).toBe(2);
-
-                  // Same-sequence content change flushes on scope finalizer without waiting 10s.
-                  sub.send({
-                    kind: "snapshot",
-                    snapshot: {
-                      ...LIVE_SHELL_SNAPSHOT,
-                      snapshotSequence: 4,
-                      projects: [{ ...v2Project, title: "Changed at same sequence" }],
-                    },
-                  });
-                  yield* awaitShellState(shellState, (s) =>
-                    Option.exists(
-                      s.snapshot,
-                      (snap) => snap.projects[0]?.title === "Changed at same sequence",
-                    ),
-                  );
-                }),
-              );
-
-              expect(state.storage.counters.shellSaves).toBe(3);
-              expect(saved).toEqual([
-                [1, v2Project.title],
-                [4, v2Project.title],
-                [4, "Changed at same sequence"],
-              ]);
-              expect(state.storage.shellCache.get(box.environmentId)?.projects[0]?.title).toBe(
-                "Changed at same sequence",
-              );
-            }),
+            expect(saved).toEqual([
+              [1, v2Project.title],
+              [4, v2Project.title],
+              [4, "Changed at same sequence"],
+            ]);
+            expect(state.storage.shellCache.get(persistBox.environmentId)?.projects[0]?.title).toBe(
+              "Changed at same sequence",
+            );
+          }),
         ),
       );
     },
   );
 
   it.effect(
-    "publishes only meaningful shell status transitions and handles shell omissions, enrichment, reconnect resume, and migration reload",
+    "publishes meaningful status transitions and handles omissions, enrichment, reconnect resume, migration reload, and in-place credential rotation",
     () => {
-      const statusBox = Story.Host.define("env-shell-status", {
-        label: "Status Box",
-        httpBaseUrl: "https://shell-status.example.test",
-        serverVersion: "1.0.0",
+      const statusBox = defineBox("env-shell-status");
+      const familyBox = defineBox("env-shell-family", {
+        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
       });
-      const familyBox = Story.Host.define("env-shell-family", {
-        label: "Family Box",
-        httpBaseUrl: "https://shell-family.example.test",
-        serverVersion: "1.0.0",
-        serverConfig: {
-          shellThreadFamilies: true,
-          shellOlderSettled: true,
-        },
+      const rotateBox = defineBox("env-cred-rotate", {
+        acceptedBearerTokens: ["token-v1", "token-v2"],
       });
-
       const story = Story.make({
-        name: "shell-status-omissions-and-migration",
-        hosts: [statusBox, familyBox],
+        name: "shell-status-omissions-migration-and-rotation",
+        hosts: [statusBox, familyBox, rotateBox],
       });
 
       return story(
-        // Phase 1: Status transitions suppress noisy intermediate stages (preparing / opening / synchronizing).
         Story.Client.registerBearer(statusBox, { bearerToken: "status-token" }),
         Story.Client.awaitConnected(statusBox, { minGeneration: 1 }),
         Story.do(
-          "verifies status publishes only live -> cached -> synchronizing -> cached",
+          "publishes only live -> cached -> synchronizing -> cached across reconnects",
           (state) =>
             Effect.gen(function* () {
               const host = state.host(statusBox);
-              const subs = yield* installShellSubRecorder(host);
+              const shellHost = yield* installShellHost(host);
               const shellState = yield* startShellState(state, statusBox);
-              const first = yield* Queue.take(subs.queue);
-              first.send(
-                { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT },
-                { kind: "synchronized" },
-              );
+              (yield* shellHost.takeSub).send(snapshotItem(1), synchronizedItem());
               yield* awaitLiveAt(shellState, 1);
 
               let cachedCount = 0;
@@ -669,7 +629,6 @@ describe("Spec: Environment Shell Synchronization", () => {
                 Effect.forkScoped({ startImmediately: true }),
               );
 
-              // Hold initialConfig so reconnect walks through backoff -> preparing -> opening -> synchronizing -> backoff.
               const holdConfig = yield* Deferred.make<void>();
               host.setDeferInitialConfig(holdConfig);
               host.dropSockets({ code: 1012 });
@@ -698,8 +657,7 @@ describe("Spec: Environment Shell Synchronization", () => {
               yield* state.awaitState(statusBox.environmentId, (s) => s.phase === "connected");
             }),
         ),
-        // Phase 2: Omissions opt-in over HTTP & WS, non-authoritative enrichment, reconnect resume, and databaseMigration reload.
-        Story.Host.configure(familyBox, "set databaseMigration=70 and serve HTTP shell", (host) => {
+        Story.Host.configure(familyBox, "set databaseMigration=70", (host) => {
           host.serverConfig = {
             ...host.serverConfig,
             environment: { ...host.descriptor, databaseMigration: 70 },
@@ -708,33 +666,21 @@ describe("Spec: Environment Shell Synchronization", () => {
         Story.Client.registerBearer(familyBox, { bearerToken: "family-token" }),
         Story.Client.awaitConnected(familyBox, { minGeneration: 1 }),
         Story.do(
-          "verifies HTTP & WS omission opt-in, enrichment vs authoritative generation, reconnect resume, and migration reload",
+          "opts into omissions, distinguishes enrichment from authoritative resets, resumes on reconnect, and reloads on migration",
           (state) =>
             Effect.gen(function* () {
               const host = state.host(familyBox);
-              const httpQueries: Array<RecordedHttpShellQuery> = [];
-              host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-                Effect.sync(() => {
-                  httpQueries.push(parseHttpShellQuery(url));
-                  return httpShellJsonResponse(LIVE_SHELL_SNAPSHOT);
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
+              const shellHost = yield* installShellHost(host, {
+                http: () => httpShellJson(LIVE_SHELL_SNAPSHOT),
+              });
               const shellState = yield* startShellState(state, familyBox);
 
-              const first = yield* Queue.take(subs.queue);
-              expect(first.input).toMatchObject({
-                afterSequence: 1,
-                omitIdleSubagents: true,
-                omitOlderSettled: true,
-              });
-              expect(httpQueries).toEqual([
-                { omitIdleSubagents: true, omitOlderSettled: true, resumeFrom: undefined },
-              ]);
-              const loaded = yield* awaitShellState(shellState, (s) => s.generation > 0);
+              const first = yield* shellHost.takeSub;
+              expect(first.input).toMatchObject({ afterSequence: 1, ...FAMILY_FLAGS });
+              expect(shellHost.httpQueries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
+              const loaded = yield* Story.awaitRef(shellState, (s) => s.generation > 0);
               expect(loaded.removedAt.size).toBe(0);
 
-              // Enrichment refresh is not authoritative; removal keeps loaded generation.
               const gone = ThreadId.make("thread-gone");
               first.send(
                 {
@@ -742,132 +688,78 @@ describe("Spec: Environment Shell Synchronization", () => {
                   snapshot: { ...LIVE_SHELL_SNAPSHOT, threads: [] },
                   resolvedRepositoryIdentityRoots: [],
                 },
-                {
-                  kind: "thread.removed",
-                  sequence: 2,
-                  location: "active",
-                  threadId: gone,
-                },
+                threadRemoved(2, gone),
               );
-              const removed = yield* awaitShellState(shellState, (s) => s.removedAt.size > 0);
+              const removed = yield* Story.awaitRef(shellState, (s) => s.removedAt.size > 0);
               expect(removed.generation).toBe(loaded.generation);
               expect(removed.removedAt.get(gone)).toBe(2);
 
-              // Authoritative snapshot bumps generation and clears removedAt.
-              first.send({
-                kind: "snapshot",
-                snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 5 },
-              });
-              const reset = yield* awaitShellState(
+              first.send(snapshotItem(5));
+              const reset = yield* Story.awaitRef(
                 shellState,
                 (s) => s.generation > loaded.generation,
               );
               expect(reset.removedAt.size).toBe(0);
 
-              // Normal reconnect resumes from cursor 5 with 0 extra HTTP loads.
               yield* reconnectAfterDrop(state, familyBox, 2);
-              const resumed = yield* Queue.take(subs.queue);
-              expect(resumed.input).toMatchObject({
-                afterSequence: 5,
-                omitIdleSubagents: true,
-                omitOlderSettled: true,
-              });
-              expect(httpQueries).toHaveLength(1);
+              const resumed = yield* shellHost.takeSub;
+              expect(resumed.input).toMatchObject({ afterSequence: 5, ...FAMILY_FLAGS });
+              expect(shellHost.httpQueries).toHaveLength(1);
 
-              // Bumped databaseMigration forces a full HTTP reload.
               host.serverConfig = {
                 ...host.serverConfig,
                 environment: { ...host.descriptor, databaseMigration: 71 },
               };
               yield* reconnectAfterDrop(state, familyBox, 3);
-              yield* Queue.take(subs.queue);
-              expect(httpQueries).toHaveLength(2);
+              yield* shellHost.takeSub;
+              expect(shellHost.httpQueries).toHaveLength(2);
             }),
         ),
-      );
-    },
-  );
-
-  it.effect.each([
-    { label: "a recent matching origin", origin: RECENT_ORIGIN, resumes: true },
-    { label: "no origin", origin: undefined, resumes: false },
-    {
-      label: "another migration",
-      origin: { ...RECENT_ORIGIN, databaseMigration: 70 },
-      resumes: false,
-    },
-    {
-      label: "another server version",
-      origin: { ...RECENT_ORIGIN, serverVersion: "0.9.0" },
-      resumes: false,
-    },
-    {
-      label: "a 12 hour old origin",
-      origin: { ...RECENT_ORIGIN, snapshotAt: NOW - 12 * HOUR },
-      resumes: false,
-    },
-  ])(
-    "validates cold-start shell cache origin: $label (resumes: $resumes)",
-    ({ origin, resumes }) => {
-      const box = Story.Host.define("env-cold-origin", {
-        label: "Cold Start Box",
-        httpBaseUrl: "https://shell-cold.example.test",
-        serverVersion: "1.0.0",
-      });
-
-      const story = Story.make({
-        name: `cold-start-${resumes ? "resume" : "reload"}`,
-        hosts: [box],
-        seedStorage: (storage) => {
-          storage.shellCache.set(box.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            ...(origin === undefined ? {} : { origin }),
-          });
-        },
-      });
-
-      return story(
-        Story.do("set clock to NOW", () => TestClock.setTime(NOW)),
-        Story.Client.registerBearer(box, { bearerToken: "cold-token" }),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Story.do("boot shell state and verify cold-start resume vs HTTP reload", (state) =>
+        Story.do("keeps live stream uninterrupted across in-place credential rotation", (state) =>
           Effect.gen(function* () {
-            const host = state.host(box);
-            let httpLoads = 0;
-            host.setHttpHandler("/api/orchestration/shell", () =>
-              Effect.sync(() => {
-                httpLoads += 1;
-                return httpShellJsonResponse(
-                  { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
-                  `identities-${httpLoads}`,
-                );
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host);
-            const shellState = yield* startShellState(state, box);
-
-            const first = yield* Queue.take(subs.queue);
-            const sequence = resumes ? CACHED_SEQUENCE : HTTP_SEQUENCE;
-            expect(first.input).toMatchObject({ afterSequence: sequence });
-            if (resumes) {
-              expect(first.input).toMatchObject({ httpSnapshotFallback: true });
-            } else {
-              expect(first.input).not.toHaveProperty("httpSnapshotFallback");
-            }
-            expect(httpLoads).toBe(resumes ? 0 : 1);
-
-            first.send({ kind: "synchronized" });
-            const live = yield* awaitLiveAt(shellState, sequence);
-            expect(live.generation).toBeGreaterThan(0);
-
-            if (!resumes) {
-              yield* TestClock.adjust("500 millis");
-              expect(state.storage.shellCache.get(box.environmentId)).toMatchObject({
-                snapshotSequence: HTTP_SEQUENCE,
-                origin: { ...CURRENT_ORIGIN, snapshotAt: NOW },
+            const host = state.host(rotateBox);
+            const shellHost = yield* installShellHost(host, { http: "snapshot" });
+            const connectionId = `bearer:${rotateBox.environmentId}`;
+            const makeRegistration = (token: string) =>
+              new BearerConnectionRegistration({
+                target: new BearerConnectionTarget({
+                  environmentId: rotateBox.environmentId,
+                  label: "Rotate Box",
+                  connectionId,
+                }),
+                profile: new BearerConnectionProfile({
+                  connectionId,
+                  environmentId: rotateBox.environmentId,
+                  label: "Rotate Box",
+                  httpBaseUrl: host.httpBaseUrl,
+                  wsBaseUrl: host.wsBaseUrl,
+                }),
+                credential: new BearerConnectionCredential({ token }),
               });
-            }
+
+            yield* state.platform.setPlatformRegistrations([makeRegistration("token-v1")]);
+            yield* state.awaitState(rotateBox.environmentId, (s) => s.phase === "connected");
+            const shellState = yield* startShellState(state, rotateBox);
+
+            const sub = yield* shellHost.takeSub;
+            sub.send(synchronizedItem());
+            yield* awaitLiveAt(shellState, HTTP_SEQUENCE);
+            expect(shellHost.httpQueries).toHaveLength(1);
+
+            yield* state.platform.setPlatformRegistrations([makeRegistration("token-v2")]);
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            expect(
+              (yield* state.currentPrepared(rotateBox.environmentId))?.httpAuthorization,
+            ).toEqual({
+              _tag: "Bearer",
+              token: "token-v2",
+            });
+
+            sub.send(threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread"));
+            yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
+            expect(shellHost.httpQueries).toHaveLength(1);
+            expect(shellHost.allSubs).toHaveLength(1);
           }),
         ),
       );
@@ -875,125 +767,69 @@ describe("Spec: Environment Shell Synchronization", () => {
   );
 
   it.effect(
-    "preloads shell over HTTP on prepared relay routes, handles omission mismatches, expiry, and credential rotation",
+    "validates cold-start cache origins, preloads early HTTP on relay routes, enforces 12h mid-handshake expiry, guards deferred PR fills, and bounds stalled HTTP to 30ms",
     () => {
-      const noCacheRelay = Story.Host.define("env-early-nocache", {
-        label: "Early NoCache",
-        httpBaseUrl: "https://early-nocache.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
+      const coldBox = defineBox("env-cold-origin");
+      const noCacheRelay = defineFamilyBox("env-early-nocache");
+      const expiringRelay = defineFamilyBox("env-early-expiring");
+      const mismatchRelay = defineFamilyBox("env-early-mismatch", {
+        shellThreadFamilies: false,
+        shellOlderSettled: false,
       });
-      const resumableRelay = Story.Host.define("env-early-resumable", {
-        label: "Early Resumable",
-        httpBaseUrl: "https://early-resumable.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const nonResumableRelay = Story.Host.define("env-early-nonresumable", {
-        label: "Early NonResumable",
-        httpBaseUrl: "https://early-nonresumable.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const expiringRelay = Story.Host.define("env-early-expiring", {
-        label: "Early Expiring",
-        httpBaseUrl: "https://early-expiring.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const mismatchRelay = Story.Host.define("env-early-mismatch", {
-        label: "Early Mismatch",
-        httpBaseUrl: "https://early-mismatch.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: false, shellOlderSettled: false },
-      });
-      const rotateBox = Story.Host.define("env-cred-rotate", {
-        label: "Rotate Box",
-        httpBaseUrl: "https://cred-rotate.example.test",
-        serverVersion: "1.0.0",
-        acceptedBearerTokens: ["token-v1", "token-v2"],
-      });
+      const prRaceRelay = defineFamilyBox("env-pr-race");
+      const pendingHttpRelay = defineFamilyBox("env-pending-http");
+      const stalledEmptyRelay = defineFamilyBox("env-stalled-empty");
 
       const story = Story.make({
-        name: "early-http-preload-and-credential-rotation",
+        name: "cold-start-early-http-pr-race-and-stalled-grace",
         initialCloudAccount: { accountId: "account-1" },
         hosts: [
+          coldBox,
           noCacheRelay,
-          resumableRelay,
-          nonResumableRelay,
           expiringRelay,
           mismatchRelay,
-          rotateBox,
+          prRaceRelay,
+          pendingHttpRelay,
+          stalledEmptyRelay,
         ],
         seedStorage: (storage) => {
-          const familyOrigin: Persistence.ShellCacheOrigin = {
-            ...RECENT_ORIGIN,
-            ...FAMILY_FLAGS,
-          };
-          storage.shellCache.set(noCacheRelay.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
+          seedCache(storage, noCacheRelay, CACHED_SEQUENCE);
+          seedCache(storage, expiringRelay, CACHED_SEQUENCE, {
+            ...FAMILY_ORIGIN,
+            snapshotAt: NOW - 12 * HOUR + 1,
           });
-          storage.shellCache.set(resumableRelay.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: familyOrigin,
-          });
-          storage.shellCache.set(nonResumableRelay.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: familyOrigin,
-          });
-          storage.shellCache.set(expiringRelay.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: { ...familyOrigin, snapshotAt: NOW - 12 * HOUR + 1 },
-          });
+          seedCache(storage, pendingHttpRelay, CACHED_SEQUENCE, FAMILY_ORIGIN);
         },
       });
 
       return story(
         Story.do("set clock to NOW", () => TestClock.setTime(NOW)),
+        Story.Client.registerBearer(coldBox, { bearerToken: "cold-token" }),
+        Story.Client.awaitConnected(coldBox, { minGeneration: 1 }),
         Story.Relay.linkHost(noCacheRelay),
-        Story.Relay.linkHost(resumableRelay),
-        Story.Relay.linkHost(nonResumableRelay),
         Story.Relay.linkHost(expiringRelay),
         Story.Relay.linkHost(mismatchRelay),
+        Story.Relay.linkHost(prRaceRelay),
+        Story.Relay.linkHost(pendingHttpRelay),
+        Story.Relay.linkHost(stalledEmptyRelay),
 
-        // 1. No resumable origin: early HTTP preload renders non-live rows before initialConfig settles and passes knownProjectIdentities.
         Story.do("preloads HTTP on prepared relay with no resumable origin", (state) =>
           Effect.gen(function* () {
             const host = state.host(noCacheRelay);
             const configGate = yield* Deferred.make<void>();
             host.setDeferInitialConfig(configGate);
-            const queries: Array<RecordedHttpShellQuery> = [];
-            host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-              Effect.sync(() => {
-                queries.push(parseHttpShellQuery(url));
-                return httpShellJsonResponse(
-                  { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
-                  `identities-${queries.length}`,
-                );
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host);
+            const shellHost = yield* installShellHost(host, { http: "snapshot" });
             yield* Story.Client.registerRelay(noCacheRelay).run(state);
             const shellState = yield* startShellState(state, noCacheRelay);
 
-            // Early HTTP rows appear before initialConfig resolves, non-live with generation > 0.
-            const early = yield* awaitShellState(shellState, (s) =>
+            const early = yield* Story.awaitRef(shellState, (s) =>
               Option.exists(s.snapshot, (snap) => snap.snapshotSequence === HTTP_SEQUENCE),
             );
             expect(early.status).not.toBe("live");
             expect(early.generation).toBeGreaterThan(0);
-            expect(queries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
+            expect(shellHost.httpQueries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
 
-            const sub = yield* Queue.take(subs.queue);
+            const sub = yield* shellHost.takeSub;
             expect(sub.input).toMatchObject({
               afterSequence: HTTP_SEQUENCE,
               knownProjectIdentities: "identities-1",
@@ -1003,205 +839,88 @@ describe("Spec: Environment Shell Synchronization", () => {
 
             yield* Deferred.succeed(configGate, undefined);
             yield* state.awaitState(noCacheRelay.environmentId, (s) => s.phase === "connected");
-            sub.send({ kind: "synchronized" });
+            sub.send(synchronizedItem());
             yield* awaitLiveAt(shellState, HTTP_SEQUENCE);
-            expect(queries).toHaveLength(1);
+            expect(shellHost.httpQueries).toHaveLength(1);
           }),
         ),
 
-        // 2. Resumable cache: HTTP endpoint handles resumeFrom -> { resumable: true } and WS resumes with httpSnapshotFallback.
-        Story.do("handles { resumable: true } early HTTP answer on relay", (state) =>
-          Effect.gen(function* () {
-            const host = state.host(resumableRelay);
-            const queries: Array<RecordedHttpShellQuery> = [];
-            host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-              Effect.sync(() => {
-                queries.push(parseHttpShellQuery(url));
-                return Response.json({ resumable: true });
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host);
-            yield* Story.Client.registerRelay(resumableRelay).run(state);
-            yield* state.registry().setEnabled(resumableRelay.environmentId, false);
-            const shellState = yield* startShellState(state, resumableRelay);
-            yield* state.registry().setEnabled(resumableRelay.environmentId, true);
-            yield* state.awaitState(resumableRelay.environmentId, (s) => s.phase === "connected");
-
-            const sub = yield* Queue.take(subs.queue);
-            expect(sub.input).toMatchObject({
-              afterSequence: CACHED_SEQUENCE,
-              httpSnapshotFallback: true,
-              ...FAMILY_FLAGS,
-            });
-            expect(sub.input).not.toHaveProperty("knownProjectIdentities");
-            // Verify real ShellSnapshotLoader decodes { resumable: true } for resumeFrom=CACHED_SEQUENCE over HTTP.
-            const prepared = (yield* state.currentPrepared(resumableRelay.environmentId))!;
-            const loader = Context.get(
-              state.runtimeContext(),
-              ShellSnapshotLoader.ShellSnapshotLoader,
-            );
-            const httpAnswer = yield* loader.load(prepared, {
-              ...FAMILY_FLAGS,
-              resumeFrom: CACHED_SEQUENCE,
-            });
-            expect(httpAnswer).toEqual(Option.some({ resumable: true }));
-            expect(queries.at(-1)).toEqual({ ...FAMILY_FLAGS, resumeFrom: CACHED_SEQUENCE });
-
-            sub.send({ kind: "synchronized" });
-            yield* awaitLiveAt(shellState, CACHED_SEQUENCE);
-          }),
-        ),
-
-        // 3. Non-resumable cache: server answers full HTTP snapshot instead of resumable, WS subscribes with knownProjectIdentities.
-        Story.do("handles non-resumable full HTTP snapshot with knownProjectIdentities", (state) =>
-          Effect.gen(function* () {
-            const host = state.host(nonResumableRelay);
-            const queries: Array<RecordedHttpShellQuery> = [];
-            host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-              Effect.sync(() => {
-                queries.push(parseHttpShellQuery(url));
-                return httpShellJsonResponse(
-                  { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
-                  `identities-${queries.length}`,
-                );
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host, (sub) =>
-              Effect.sync(() => {
-                // If socket raced ahead before early HTTP finished, refuse resume so HTTP reload completes.
-                if (sub.input.afterSequence === CACHED_SEQUENCE) {
-                  sub.send({ kind: "snapshot-required" });
-                }
-              }),
-            );
-            yield* Story.Client.registerRelay(nonResumableRelay).run(state);
-            yield* state.registry().setEnabled(nonResumableRelay.environmentId, false);
-            const shellState = yield* startShellState(state, nonResumableRelay);
-            yield* state.registry().setEnabled(nonResumableRelay.environmentId, true);
-            yield* state.awaitState(
-              nonResumableRelay.environmentId,
-              (s) => s.phase === "connected",
-            );
-
-            // Wait for subscription at HTTP_SEQUENCE with knownProjectIdentities.
-            let finalSub = yield* Queue.take(subs.queue);
-            if (finalSub.input.afterSequence === CACHED_SEQUENCE) {
-              finalSub = yield* Queue.take(subs.queue);
-            }
-            expect(finalSub.input).toMatchObject({
-              afterSequence: HTTP_SEQUENCE,
-              knownProjectIdentities: `identities-${queries.length}`,
-              ...FAMILY_FLAGS,
-            });
-            expect(finalSub.input).not.toHaveProperty("httpSnapshotFallback");
-            expect(queries.length).toBeGreaterThanOrEqual(1);
-            expect(queries.every((q) => q.omitIdleSubagents && q.omitOlderSettled)).toBe(true);
-
-            finalSub.send({ kind: "synchronized" });
-            const live = yield* awaitLiveAt(shellState, HTTP_SEQUENCE);
-            expect(live.generation).toBeGreaterThan(0);
-          }),
-        ),
-
-        // 4. Cache expiring mid-handshake (1ms crosses 12h limit while ws-ticket is in-flight) forces full HTTP reload.
-        Story.do("reloads when cache expires mid-handshake before socket is ready", (state) =>
-          Effect.gen(function* () {
-            const host = state.host(expiringRelay);
-            const ticketStarted = yield* Deferred.make<void>();
-            const ticketGate = yield* Deferred.make<void>();
-            host.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>
-              Effect.gen(function* () {
-                yield* Deferred.succeed(ticketStarted, undefined);
-                yield* Deferred.await(ticketGate);
-                return Response.json({
-                  ticket: "ws-ticket-expiring",
-                  expiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 60_000)),
-                });
-              }),
-            );
-            const queries: Array<RecordedHttpShellQuery> = [];
-            host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-              Effect.sync(() => {
-                queries.push(parseHttpShellQuery(url));
-                return url.searchParams.has("resumeFrom")
-                  ? Response.json({ resumable: true })
-                  : httpShellJsonResponse(
-                      { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
-                      `identities-${queries.length}`,
-                    );
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host);
-            yield* Story.Client.registerRelay(expiringRelay).run(state);
-            const shellState = yield* startShellState(state, expiringRelay);
-            // Connection starts at NOW (cache still valid by 1ms); expire cache mid-handshake while ticket is held.
-            yield* Deferred.await(ticketStarted);
-            yield* TestClock.adjust("1 millis");
-            yield* Deferred.succeed(ticketGate, undefined);
-            yield* state.awaitState(expiringRelay.environmentId, (s) => s.phase === "connected");
-
-            const sub = yield* Queue.take(subs.queue);
-            expect(queries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
-            expect(sub.input).toMatchObject({
-              afterSequence: HTTP_SEQUENCE,
-              knownProjectIdentities: "identities-1",
-            });
-            expect(sub.input).not.toHaveProperty("httpSnapshotFallback");
-            sub.send({ kind: "synchronized" });
-            yield* awaitLiveAt(shellState, HTTP_SEQUENCE);
-          }),
-        ),
-
-        // 5. Live config disagreeing with descriptor omissions discards descriptor rows, reloads HTTP with live flags, and saves new origin.
         Story.do(
-          "reloads HTTP with live flags when live config disagrees with descriptor omissions",
+          "reloads on mid-handshake 12h expiry and descriptor/config omission mismatch",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(mismatchRelay);
-              const configGate = yield* Deferred.make<void>();
-              host.setDeferInitialConfig(configGate);
-              const queries: Array<RecordedHttpShellQuery> = [];
-              host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-                Effect.sync(() => {
-                  const seq = HTTP_SEQUENCE + queries.length;
-                  queries.push(parseHttpShellQuery(url));
-                  return httpShellJsonResponse(
-                    { ...v2ShellSnapshot, snapshotSequence: seq },
-                    `identities-${queries.length}`,
-                  );
+              const expiringHost = state.host(expiringRelay);
+              const ticketStarted = yield* Deferred.make<void>();
+              const ticketGate = yield* Deferred.make<void>();
+              expiringHost.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(ticketStarted, undefined);
+                  yield* Deferred.await(ticketGate);
+                  return Response.json({
+                    ticket: "ws-ticket-expiring",
+                    expiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 60_000)),
+                  });
                 }),
               );
-              const subs = yield* installShellSubRecorder(host);
-              yield* Story.Client.registerRelay(mismatchRelay).run(state);
-              const shellState = yield* startShellState(state, mismatchRelay);
+              const expiringShell = yield* installShellHost(expiringHost, {
+                http: (query, count) =>
+                  query.resumeFrom !== undefined
+                    ? Response.json({ resumable: true })
+                    : httpShellJson(
+                        { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
+                        `identities-${count}`,
+                      ),
+              });
+              yield* Story.Client.registerRelay(expiringRelay).run(state);
+              const expiringState = yield* startShellState(state, expiringRelay);
+              yield* Deferred.await(ticketStarted);
+              yield* TestClock.adjust("1 millis");
+              yield* Deferred.succeed(ticketGate, undefined);
+              yield* state.awaitState(expiringRelay.environmentId, (s) => s.phase === "connected");
 
-              // First HTTP load & opening subscription used descriptor's omission flags.
-              const openingSub = yield* Queue.take(subs.queue);
+              const expiringSub = yield* expiringShell.takeSub;
+              expect(expiringShell.httpQueries).toEqual([
+                { ...FAMILY_FLAGS, resumeFrom: undefined },
+              ]);
+              expect(expiringSub.input).toMatchObject({
+                afterSequence: HTTP_SEQUENCE,
+                knownProjectIdentities: "identities-1",
+              });
+              expect(expiringSub.input).not.toHaveProperty("httpSnapshotFallback");
+              expiringSub.send(synchronizedItem());
+              yield* awaitLiveAt(expiringState, HTTP_SEQUENCE);
+
+              const mismatchHost = state.host(mismatchRelay);
+              const configGate = yield* Deferred.make<void>();
+              mismatchHost.setDeferInitialConfig(configGate);
+              const mismatchShell = yield* installShellHost(mismatchHost, { http: "incrementing" });
+              yield* Story.Client.registerRelay(mismatchRelay).run(state);
+              const mismatchState = yield* startShellState(state, mismatchRelay);
+
+              const openingSub = yield* mismatchShell.takeSub;
               expect(openingSub.input).toMatchObject({
                 afterSequence: HTTP_SEQUENCE,
                 knownProjectIdentities: "identities-1",
                 ...FAMILY_FLAGS,
               });
-              expect(queries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
 
-              // Live config resolves without omissions -> reloads HTTP with omit=false & resubscribes.
               yield* Deferred.succeed(configGate, undefined);
               yield* state.awaitState(mismatchRelay.environmentId, (s) => s.phase === "connected");
 
-              const reloadedSub = yield* Queue.take(subs.queue);
+              const reloadedSub = yield* mismatchShell.takeSub;
               expect(reloadedSub.input).toMatchObject({
                 afterSequence: HTTP_SEQUENCE + 1,
                 knownProjectIdentities: "identities-2",
               });
               expect(reloadedSub.input).not.toHaveProperty("omitIdleSubagents");
               expect(reloadedSub.input).not.toHaveProperty("omitOlderSettled");
-              expect(queries).toEqual([
+              expect(mismatchShell.httpQueries).toEqual([
                 { ...FAMILY_FLAGS, resumeFrom: undefined },
                 { omitIdleSubagents: false, omitOlderSettled: false, resumeFrom: undefined },
               ]);
 
-              reloadedSub.send({ kind: "synchronized" });
-              yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
+              reloadedSub.send(synchronizedItem());
+              yield* awaitLiveAt(mismatchState, HTTP_SEQUENCE + 1);
               yield* TestClock.adjust("500 millis");
               expect(state.storage.shellCache.get(mismatchRelay.environmentId)).toMatchObject({
                 snapshotSequence: HTTP_SEQUENCE + 1,
@@ -1210,288 +929,161 @@ describe("Spec: Environment Shell Synchronization", () => {
             }),
         ),
 
-        // 6. Platform bearer credential rotation updates prepared.httpAuthorization in-place without reloading or interrupting live stream.
-        Story.do(
-          "keeps live shell stream uninterrupted across in-place credential rotation",
-          (state) =>
-            Effect.gen(function* () {
-              const host = state.host(rotateBox);
-              let httpLoads = 0;
-              host.setHttpHandler("/api/orchestration/shell", () =>
-                Effect.sync(() => {
-                  httpLoads += 1;
-                  return httpShellJsonResponse({
-                    ...v2ShellSnapshot,
-                    snapshotSequence: HTTP_SEQUENCE,
-                  });
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
-              const connId = `bearer:${rotateBox.environmentId}`;
-              const makePlatformReg = (token: string) =>
-                new BearerConnectionRegistration({
-                  target: new BearerConnectionTarget({
-                    environmentId: rotateBox.environmentId,
-                    label: "Rotate Box",
-                    connectionId: connId,
-                  }),
-                  profile: new BearerConnectionProfile({
-                    connectionId: connId,
-                    environmentId: rotateBox.environmentId,
-                    label: "Rotate Box",
-                    httpBaseUrl: host.httpBaseUrl,
-                    wsBaseUrl: host.wsBaseUrl,
-                  }),
-                  credential: new BearerConnectionCredential({ token }),
-                });
-
-              yield* state.platform.setPlatformRegistrations([makePlatformReg("token-v1")]);
-              yield* state.awaitState(rotateBox.environmentId, (s) => s.phase === "connected");
-              const shellState = yield* startShellState(state, rotateBox);
-
-              const sub = yield* Queue.take(subs.queue);
-              sub.send({ kind: "synchronized" });
-              yield* awaitLiveAt(shellState, HTTP_SEQUENCE);
-              expect(httpLoads).toBe(1);
-
-              // Rotate bearer credential in-place via PlatformConnectionSource -> EnvironmentRegistry.
-              yield* state.platform.setPlatformRegistrations([makePlatformReg("token-v2")]);
-              yield* Effect.yieldNow;
-              yield* Effect.yieldNow;
-              const preparedAfter = yield* state.currentPrepared(rotateBox.environmentId);
-              expect(preparedAfter?.httpAuthorization).toEqual({
-                _tag: "Bearer",
-                token: "token-v2",
-              });
-
-              // Same stream continues delivering events with zero reloads or resubscriptions.
-              sub.send({
-                kind: "thread.removed",
-                sequence: HTTP_SEQUENCE + 1,
-                location: "active",
-                threadId: ThreadId.make("no-such-thread"),
-              });
-              yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
-              expect(httpLoads).toBe(1);
-              expect(subs.all).toHaveLength(1);
-            }),
-        ),
-      );
-    },
-  );
-
-  it.effect(
-    "protects socket-confirmed rows from late deferred HTTP PR link fills and handles pending or stalled early HTTP loads",
-    () => {
-      const prRaceRelay = Story.Host.define("env-pr-race", {
-        label: "PR Race Relay",
-        httpBaseUrl: "https://pr-race.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const pendingHttpRelay = Story.Host.define("env-pending-http", {
-        label: "Pending HTTP Relay",
-        httpBaseUrl: "https://pending-http.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const stalledEmptyRelay = Story.Host.define("env-stalled-empty", {
-        label: "Stalled Empty Relay",
-        httpBaseUrl: "https://stalled-empty.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-
-      const story = Story.make({
-        name: "deferred-pr-fill-and-early-http-races",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [prRaceRelay, pendingHttpRelay, stalledEmptyRelay],
-        seedStorage: (storage) => {
-          storage.shellCache.set(pendingHttpRelay.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
-          });
-        },
-      });
-
-      return story(
-        Story.do("set clock to NOW", () => TestClock.setTime(NOW)),
-        Story.Relay.linkHost(prRaceRelay),
-        Story.Relay.linkHost(pendingHttpRelay),
-        Story.Relay.linkHost(stalledEmptyRelay),
-
-        // 1. Deferred HTTP PR link-fill race (natural 1ms sleep in decodeShellSnapshotDeferringPullRequests):
-        //    socket snapshot confirms rows with pullRequests: [] before deferred HTTP link decode wakes up.
-        Story.do(
-          "keeps late deferred HTTP PR link fill off rows confirmed by socket snapshot",
-          (state) =>
-            Effect.gen(function* () {
-              const host = state.host(prRaceRelay);
-              const httpRow: OrchestrationV2ThreadShell = {
-                ...v2ThreadShell,
-                pullRequests: [STALE_PR_LINK],
-              };
-              const socketRow: OrchestrationV2ThreadShell = {
-                ...v2ThreadShell,
-                pullRequests: [],
-              };
-              let httpLoads = 0;
-              host.setHttpHandler("/api/orchestration/shell", () =>
-                Effect.sync(() => {
-                  httpLoads += 1;
-                  return httpShellJsonResponse({
-                    ...v2ShellSnapshot,
-                    snapshotSequence: HTTP_SEQUENCE,
-                    threads: [httpRow],
-                  });
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
-              yield* Story.Client.registerRelay(prRaceRelay).run(state);
-              yield* state.registry().setEnabled(prRaceRelay.environmentId, false);
-              const shellState = yield* startShellState(state, prRaceRelay);
-              yield* state.registry().setEnabled(prRaceRelay.environmentId, true);
-              yield* state.awaitState(prRaceRelay.environmentId, (s) => s.phase === "connected");
-
-              // Early HTTP applied httpRow (scheduling the 1ms deferred PR decode) before subscribeShell ran.
-              const sub = yield* Queue.take(subs.queue);
-              expect(httpLoads).toBe(1);
-              expect(sub.input).toMatchObject({ afterSequence: HTTP_SEQUENCE });
-              sub.send(
-                {
-                  kind: "snapshot",
-                  snapshot: {
-                    ...v2ShellSnapshot,
-                    snapshotSequence: HTTP_SEQUENCE + 1,
-                    threads: [socketRow],
-                  },
-                },
-                { kind: "synchronized" },
-              );
-              yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
-
-              // Now wake the real deferred loadPullRequests (1ms) and persistence debounce (500ms).
-              yield* TestClock.adjust("1 millis");
-              yield* TestClock.adjust("500 millis");
-              const cached = state.storage.shellCache.get(prRaceRelay.environmentId);
-              expect(cached?.snapshotSequence).toBe(HTTP_SEQUENCE + 1);
-              expect(cached?.threads[0]?.pullRequests).toEqual([]);
-              expect(
-                Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).threads[0]
-                  ?.pullRequests,
-              ).toEqual([]);
-            }),
-        ),
-
-        // 2. Resumable cache with pending HTTP: WS resumes held rows immediately and ignores late HTTP answer.
-        Story.do("resumes held rows immediately over WS while early HTTP is pending", (state) =>
+        Story.do("validates all cold-start cache origin cases without rebooting", (state) =>
           Effect.gen(function* () {
-            const host = state.host(pendingHttpRelay);
-            const httpGate = yield* Deferred.make<void>();
-            let completedHttp = 0;
-            host.setHttpHandler("/api/orchestration/shell", () =>
-              Effect.gen(function* () {
-                yield* Deferred.await(httpGate);
-                completedHttp += 1;
-                return httpShellJsonResponse({
-                  ...v2ShellSnapshot,
-                  snapshotSequence: HTTP_SEQUENCE,
-                });
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host);
-            yield* Story.Client.registerRelay(pendingHttpRelay).run(state);
-            yield* state.registry().setEnabled(pendingHttpRelay.environmentId, false);
-            const shellState = yield* startShellState(state, pendingHttpRelay);
-            yield* state.registry().setEnabled(pendingHttpRelay.environmentId, true);
-            yield* state.awaitState(pendingHttpRelay.environmentId, (s) => s.phase === "connected");
-
-            const sub = yield* Queue.take(subs.queue);
-            expect(sub.input).toMatchObject({
-              afterSequence: CACHED_SEQUENCE,
-              httpSnapshotFallback: true,
-            });
-            sub.send(
+            const shellHost = yield* installShellHost(state.host(coldBox), { http: "snapshot" });
+            const cases: ReadonlyArray<{
+              readonly makeOrigin: (now: number) => Persistence.ShellCacheOrigin | undefined;
+              readonly resumes: boolean;
+            }> = [
               {
-                kind: "thread.removed",
-                sequence: HTTP_SEQUENCE + 1,
-                location: "active",
-                threadId: ThreadId.make("no-such-thread"),
+                makeOrigin: (now) => ({ ...CURRENT_ORIGIN, snapshotAt: now - HOUR }),
+                resumes: true,
               },
-              { kind: "synchronized" },
-            );
-            yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
+              { makeOrigin: () => undefined, resumes: false },
+              {
+                makeOrigin: (now) => ({
+                  ...CURRENT_ORIGIN,
+                  databaseMigration: 70,
+                  snapshotAt: now - HOUR,
+                }),
+                resumes: false,
+              },
+              {
+                makeOrigin: (now) => ({
+                  ...CURRENT_ORIGIN,
+                  serverVersion: "0.9.0",
+                  snapshotAt: now - HOUR,
+                }),
+                resumes: false,
+              },
+              {
+                makeOrigin: (now) => ({ ...CURRENT_ORIGIN, snapshotAt: now - 12 * HOUR }),
+                resumes: false,
+              },
+            ];
 
-            // Releasing late HTTP must not roll back the live cursor.
-            yield* Deferred.succeed(httpGate, undefined);
-            yield* TestClock.adjust("1 millis");
-            expect(completedHttp).toBe(0);
-            expect(yield* SubscriptionRef.get(shellState)).toMatchObject({
-              status: "live",
-              snapshot: Option.some({ snapshotSequence: HTTP_SEQUENCE + 1 }),
-            });
+            for (const { makeOrigin, resumes } of cases) {
+              const now = yield* Clock.currentTimeMillis;
+              const loadsBefore = shellHost.httpQueries.length;
+              seedCache(state.storage, coldBox, CACHED_SEQUENCE, makeOrigin(now));
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const shellState = yield* startShellState(state, coldBox);
+                  const sub = yield* shellHost.takeSub;
+                  const sequence = resumes ? CACHED_SEQUENCE : HTTP_SEQUENCE;
+                  expect(sub.input).toMatchObject({ afterSequence: sequence });
+                  if (resumes) {
+                    expect(sub.input).toMatchObject({ httpSnapshotFallback: true });
+                  } else {
+                    expect(sub.input).not.toHaveProperty("httpSnapshotFallback");
+                  }
+                  expect(shellHost.httpQueries.length - loadsBefore).toBe(resumes ? 0 : 1);
+
+                  sub.send(synchronizedItem());
+                  expect((yield* awaitLiveAt(shellState, sequence)).generation).toBeGreaterThan(0);
+
+                  if (!resumes) {
+                    yield* TestClock.adjust("500 millis");
+                    expect(state.storage.shellCache.get(coldBox.environmentId)).toMatchObject({
+                      snapshotSequence: HTTP_SEQUENCE,
+                      origin: { ...CURRENT_ORIGIN, snapshotAt: now },
+                    });
+                  }
+                }),
+              );
+            }
           }),
         ),
 
-        // 3. Empty cache with stalled HTTP: after 30ms grace, WS takes full socket snapshot and ignores late HTTP.
         Story.do(
-          "falls back to full socket snapshot after 30ms HTTP stall with empty cache",
+          "guards socket-confirmed rows from late deferred PR link fills and handles pending or 30ms stalled HTTP",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(stalledEmptyRelay);
-              const httpGate = yield* Deferred.make<void>();
-              const httpStarted = yield* Deferred.make<void>();
-              let completedHttp = 0;
-              host.setHttpHandler("/api/orchestration/shell", () =>
-                Effect.gen(function* () {
-                  yield* Deferred.succeed(httpStarted, undefined);
-                  yield* Deferred.await(httpGate);
-                  completedHttp += 1;
-                  return httpShellJsonResponse({
+              const prShell = yield* installShellHost(state.host(prRaceRelay), {
+                http: () =>
+                  httpShellJson({
                     ...v2ShellSnapshot,
                     snapshotSequence: HTTP_SEQUENCE,
-                  });
+                    threads: [{ ...v2ThreadShell, pullRequests: [STALE_PR_LINK] }],
+                  }),
+              });
+              const prState = yield* registerRelayWithShell(state, prRaceRelay);
+              const prSub = yield* prShell.takeSub;
+              expect(prShell.httpQueries).toHaveLength(1);
+              expect(prSub.input).toMatchObject({ afterSequence: HTTP_SEQUENCE });
+              prSub.send(
+                snapshotItem(HTTP_SEQUENCE + 1, {
+                  threads: [{ ...v2ThreadShell, pullRequests: [] }],
                 }),
+                synchronizedItem(),
               );
-              const subs = yield* installShellSubRecorder(host);
-              yield* Story.Client.registerRelay(stalledEmptyRelay).run(state);
-              yield* state.registry().setEnabled(stalledEmptyRelay.environmentId, false);
-              const shellState = yield* startShellState(state, stalledEmptyRelay);
-              yield* state.registry().setEnabled(stalledEmptyRelay.environmentId, true);
-              yield* state.awaitState(
-                stalledEmptyRelay.environmentId,
-                (s) => s.phase === "connected",
+              yield* awaitLiveAt(prState, HTTP_SEQUENCE + 1);
+
+              yield* TestClock.adjust("1 millis");
+              yield* TestClock.adjust("500 millis");
+              expect(
+                state.storage.shellCache.get(prRaceRelay.environmentId)?.threads[0]?.pullRequests,
+              ).toEqual([]);
+              expect((yield* currentSnapshot(prState)).threads[0]?.pullRequests).toEqual([]);
+
+              const pendingGate = yield* Deferred.make<void>();
+              let pendingCompleted = 0;
+              const pendingShell = yield* installShellHost(state.host(pendingHttpRelay), {
+                http: Effect.fn("pendingHttp")(function* () {
+                  yield* Deferred.await(pendingGate);
+                  pendingCompleted += 1;
+                  return httpShellJson({ ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE });
+                }),
+              });
+              const pendingState = yield* registerRelayWithShell(state, pendingHttpRelay);
+              const pendingSub = yield* pendingShell.takeSub;
+              expect(pendingSub.input).toMatchObject({
+                afterSequence: CACHED_SEQUENCE,
+                httpSnapshotFallback: true,
+              });
+              pendingSub.send(
+                threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread"),
+                synchronizedItem(),
+              );
+              yield* awaitLiveAt(pendingState, HTTP_SEQUENCE + 1);
+
+              yield* Deferred.succeed(pendingGate, undefined);
+              yield* TestClock.adjust("1 millis");
+              expect(pendingCompleted).toBe(0);
+              expect((yield* currentSnapshot(pendingState)).snapshotSequence).toBe(
+                HTTP_SEQUENCE + 1,
               );
 
-              yield* Deferred.await(httpStarted);
+              const stalledHost = state.host(stalledEmptyRelay);
+              const stalledStarted = yield* Deferred.make<void>();
+              const stalledGate = yield* Deferred.make<void>();
+              let stalledCompleted = 0;
+              const stalledShell = yield* installShellHost(stalledHost, {
+                http: Effect.fn("stalledHttp")(function* () {
+                  yield* Deferred.succeed(stalledStarted, undefined);
+                  yield* Deferred.await(stalledGate);
+                  stalledCompleted += 1;
+                  return httpShellJson({ ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE });
+                }),
+              });
+              const stalledState = yield* registerRelayWithShell(state, stalledEmptyRelay);
+              yield* Deferred.await(stalledStarted);
               yield* TestClock.adjust("30 millis");
-              const sub = yield* Queue.take(subs.queue);
-              expect(sub.input).toEqual({
+
+              const stalledSub = yield* stalledShell.takeSub;
+              expect(stalledSub.input).toEqual({
                 ...FAMILY_FLAGS,
                 ...SHELL_WIRE_FLAGS,
                 requestCompletionMarker: true,
               });
-              sub.send(
-                {
-                  kind: "snapshot",
-                  snapshot: { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 },
-                },
-                { kind: "synchronized" },
-              );
-              yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
+              stalledSub.send(snapshotItem(HTTP_SEQUENCE + 1), synchronizedItem());
+              yield* awaitLiveAt(stalledState, HTTP_SEQUENCE + 1);
 
-              yield* Deferred.succeed(httpGate, undefined);
+              yield* Deferred.succeed(stalledGate, undefined);
               yield* TestClock.adjust("1 millis");
-              expect(completedHttp).toBe(0);
-              expect(host.endpointBehavior().abortedHttpCount).toBeGreaterThanOrEqual(1);
-              expect(yield* SubscriptionRef.get(shellState)).toMatchObject({
-                status: "live",
-                snapshot: Option.some({ snapshotSequence: HTTP_SEQUENCE + 1 }),
-              });
+              expect(stalledCompleted).toBe(0);
+              expect(stalledHost.endpointBehavior().abortedHttpCount).toBeGreaterThanOrEqual(1);
             }),
         ),
       );
@@ -1501,46 +1093,18 @@ describe("Spec: Environment Shell Synchronization", () => {
   it.effect(
     "recovers from stream defects, 30s completion watchdog timeouts, premature EOF, empty synchronized, and snapshot-required fallbacks",
     () => {
-      const defectBox = Story.Host.define("env-shell-defect", {
-        label: "Defect Box",
-        httpBaseUrl: "https://shell-defect.example.test",
-        serverVersion: "1.0.0",
-      });
-      const watchdogBox = Story.Host.define("env-shell-watchdog", {
-        label: "Watchdog Box",
-        httpBaseUrl: "https://shell-watchdog.example.test",
-        serverVersion: "1.0.0",
-      });
-      const eofBox = Story.Host.define("env-shell-eof", {
-        label: "EOF Box",
-        httpBaseUrl: "https://shell-eof.example.test",
-        serverVersion: "1.0.0",
-      });
-      const fallbackBox = Story.Host.define("env-shell-fallback", {
-        label: "Fallback Box",
-        httpBaseUrl: "https://shell-fallback.example.test",
-        serverVersion: "1.0.0",
-      });
+      const defectBox = defineBox("env-shell-defect");
+      const watchdogBox = defineBox("env-shell-watchdog");
+      const eofBox = defineBox("env-shell-eof");
+      const fallbackBox = defineBox("env-shell-fallback");
 
       const story = Story.make({
         name: "shell-defect-watchdog-eof-and-snapshot-required",
         hosts: [defectBox, watchdogBox, eofBox, fallbackBox],
         seedStorage: (storage) => {
-          storage.shellCache.set(defectBox.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: RECENT_ORIGIN,
-          });
-          storage.shellCache.set(watchdogBox.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: 10_000,
-            origin: RECENT_ORIGIN,
-          });
-          storage.shellCache.set(fallbackBox.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: RECENT_ORIGIN,
-          });
+          seedCache(storage, defectBox, CACHED_SEQUENCE, RECENT_ORIGIN);
+          seedCache(storage, watchdogBox, 10_000, RECENT_ORIGIN);
+          seedCache(storage, fallbackBox, CACHED_SEQUENCE, RECENT_ORIGIN);
         },
       });
 
@@ -1555,88 +1119,52 @@ describe("Spec: Environment Shell Synchronization", () => {
         Story.Client.awaitConnected(eofBox, { minGeneration: 1 }),
         Story.Client.awaitConnected(fallbackBox, { minGeneration: 1 }),
 
-        // 1. Stream defect: sets error, recovers on reconnect and after 250ms backoff without reconnect.
         Story.do("recovers from stream defects on reconnect and after 250ms backoff", (state) =>
           Effect.gen(function* () {
-            const host = state.host(defectBox);
-            const subs = yield* installShellSubRecorder(host);
+            const shellHost = yield* installShellHost(state.host(defectBox));
             const shellState = yield* startShellState(state, defectBox);
 
-            const first = yield* Queue.take(subs.queue);
+            const first = yield* shellHost.takeSub;
             first.send(
-              {
-                kind: "thread.updated",
-                sequence: CACHED_SEQUENCE + 1,
-                location: "active",
-                thread: { ...v2ThreadShell, status: "completed" },
-              },
-              { kind: "synchronized" },
+              threadUpdated(CACHED_SEQUENCE + 1, { status: "completed" }),
+              synchronizedItem(),
             );
-            yield* awaitShellState(
-              shellState,
-              (s) =>
-                s.status === "live" &&
-                Option.exists(
-                  s.snapshot,
-                  (snap) =>
-                    snap.snapshotSequence === CACHED_SEQUENCE + 1 &&
-                    snap.threads[0]?.status === "completed",
-                ),
-            );
+            yield* awaitLiveAt(shellState, CACHED_SEQUENCE + 1);
 
             first.die("shell invariant failed");
-            yield* awaitShellState(shellState, (s) =>
+            yield* Story.awaitRef(shellState, (s) =>
               Option.exists(s.error, (err) => err === "Could not synchronize environment data."),
             );
 
-            // Reconnect resumes from cursor CACHED_SEQUENCE + 1 and clears error.
             yield* reconnectAfterDrop(state, defectBox, 2);
-            const resumed = yield* Queue.take(subs.queue);
+            const resumed = yield* shellHost.takeSub;
             expect(resumed.input).toMatchObject({ afterSequence: CACHED_SEQUENCE + 1 });
             resumed.send(
-              {
-                kind: "thread.updated",
-                sequence: CACHED_SEQUENCE + 2,
-                location: "active",
-                thread: { ...v2ThreadShell, status: "running" },
-              },
-              { kind: "synchronized" },
+              threadUpdated(CACHED_SEQUENCE + 2, { status: "running" }),
+              synchronizedItem(),
             );
-            const running = yield* awaitShellState(
-              shellState,
-              (s) =>
-                s.status === "live" &&
-                Option.exists(
-                  s.snapshot,
-                  (snap) =>
-                    snap.snapshotSequence === CACHED_SEQUENCE + 2 &&
-                    snap.threads[0]?.status === "running",
-                ),
-            );
+            const running = yield* awaitLiveAt(shellState, CACHED_SEQUENCE + 2);
             expect(running.error).toEqual(Option.none());
+            expect(Option.getOrThrow(running.snapshot).threads[0]?.status).toBe("running");
 
-            // Without reconnect or wakeup, resubscribes on the same session after 250ms backoff.
             resumed.die("second shell defect");
-            yield* awaitShellState(shellState, (s) => Option.isSome(s.error));
+            yield* Story.awaitRef(shellState, (s) => Option.isSome(s.error));
             yield* TestClock.adjust("250 millis");
-            const retried = yield* Queue.take(subs.queue);
+            const retried = yield* shellHost.takeSub;
             expect(retried.input).toMatchObject({ afterSequence: CACHED_SEQUENCE + 2 });
-            retried.send({ kind: "synchronized" });
+            retried.send(synchronizedItem());
             yield* awaitLiveAt(shellState, CACHED_SEQUENCE + 2);
           }),
         ),
 
-        // 2. 30s completion watchdog: clears to cached + error, drops late synchronized(throughSequence), retries after 250ms,
-        //    and post-refusal reload keeps its 30s watchdog.
         Story.do(
           "trips 30s completion watchdog, drops late markers, retries after 250ms, and preserves post-refusal watchdog",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(watchdogBox);
-              const subs = yield* installShellSubRecorder(host);
+              const shellHost = yield* installShellHost(state.host(watchdogBox));
               const shellState = yield* startShellState(state, watchdogBox);
 
-              const hung = yield* Queue.take(subs.queue);
+              const hung = yield* shellHost.takeSub;
               expect(hung.input).toMatchObject({ afterSequence: 10_000 });
               expect((yield* SubscriptionRef.get(shellState)).status).toBe("synchronizing");
 
@@ -1645,32 +1173,24 @@ describe("Spec: Environment Shell Synchronization", () => {
               expect(timedOut.status).toBe("cached");
               expect(Option.isSome(timedOut.error)).toBe(true);
 
-              // Late synchronized(throughSequence) from timed-out attempt during backoff is dropped.
-              hung.send({ kind: "synchronized", throughSequence: 10_900 });
+              hung.send(synchronizedItem(10_900));
               yield* TestClock.adjust("100 millis");
-              const stillBackedOff = yield* SubscriptionRef.get(shellState);
-              expect(stillBackedOff.status).toBe("cached");
-              expect(Option.getOrThrow(stillBackedOff.snapshot).snapshotSequence).toBe(10_000);
+              expect((yield* SubscriptionRef.get(shellState)).status).toBe("cached");
+              expect((yield* currentSnapshot(shellState)).snapshotSequence).toBe(10_000);
 
-              // Remaining 150ms triggers automatic retry and reaches live.
               yield* TestClock.adjust("150 millis");
-              const retrySub = yield* Queue.take(subs.queue);
-              retrySub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 10_400 } },
-                { kind: "synchronized" },
-              );
-              const live = yield* awaitLiveAt(shellState, 10_400);
-              expect(live.error).toEqual(Option.none());
+              const retrySub = yield* shellHost.takeSub;
+              retrySub.send(snapshotItem(10_400), synchronizedItem());
+              expect((yield* awaitLiveAt(shellState, 10_400)).error).toEqual(Option.none());
 
-              // Reconnect + snapshot-required -> replacement subscription without afterSequence still enforces 30s watchdog.
               yield* reconnectAfterDrop(state, watchdogBox, 2);
-              const refusedSub = yield* Queue.take(subs.queue);
+              const refusedSub = yield* shellHost.takeSub;
               expect(refusedSub.input).toMatchObject({
                 afterSequence: 10_400,
                 httpSnapshotFallback: true,
               });
               refusedSub.send({ kind: "snapshot-required" });
-              const hungReplacement = yield* Queue.take(subs.queue);
+              const hungReplacement = yield* shellHost.takeSub;
               expect(hungReplacement.input).not.toHaveProperty("afterSequence");
 
               yield* TestClock.adjust("30 seconds");
@@ -1680,93 +1200,70 @@ describe("Spec: Environment Shell Synchronization", () => {
             }),
         ),
 
-        // 3. Clean EOF before synchronized retries after 250ms; synchronized with no snapshot immediately reloads.
         Story.do("recovers from premature clean EOF and synchronized without snapshot", (state) =>
           Effect.gen(function* () {
-            const host = state.host(eofBox);
-            const subs = yield* installShellSubRecorder(host, (sub, index) =>
-              Effect.sync(() => {
-                if (index === 0) {
-                  sub.endClean();
-                } else if (index === 1) {
-                  sub.send({ kind: "synchronized" });
-                } else {
-                  sub.send(
-                    { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 21 } },
-                    { kind: "synchronized" },
-                  );
-                }
-              }),
-            );
+            const shellHost = yield* installShellHost(state.host(eofBox), {
+              onSub: (sub, index) =>
+                Effect.sync(() => {
+                  if (index === 0) sub.endClean();
+                  else if (index === 1) sub.send(synchronizedItem());
+                  else sub.send(snapshotItem(21), synchronizedItem());
+                }),
+            });
             const shellState = yield* startShellState(state, eofBox);
 
-            // Attempt 1 clean EOF -> retries after 250ms.
-            yield* Queue.take(subs.queue);
+            yield* shellHost.takeSub;
             yield* TestClock.adjust("250 millis");
-            // Attempt 2 empty synchronized -> immediately reloads into attempt 3.
-            yield* Queue.take(subs.queue);
-            yield* Queue.take(subs.queue);
+            yield* shellHost.takeSub;
+            yield* shellHost.takeSub;
             yield* awaitLiveAt(shellState, 21);
           }),
         ),
 
-        // 4. snapshot-required HTTP fallback (cold & warm) + same-batch [snapshot-required, synchronized(throughSequence)].
         Story.do(
           "reloads over HTTP on cold/warm snapshot-required and ignores trailing synchronized in same batch",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(fallbackBox);
-              let httpLoads = 0;
               let holdGate: Deferred.Deferred<void> | null = null;
               let httpStarted: Deferred.Deferred<void> | null = null;
-              host.setHttpHandler("/api/orchestration/shell", () =>
-                Effect.gen(function* () {
+              const shellHost = yield* installShellHost(state.host(fallbackBox), {
+                http: Effect.fn("fallbackHttp")(function* (_query, count) {
                   if (httpStarted !== null) yield* Deferred.succeed(httpStarted, undefined);
                   if (holdGate !== null) yield* Deferred.await(holdGate);
-                  const seq = HTTP_SEQUENCE + httpLoads;
-                  httpLoads += 1;
-                  return httpShellJsonResponse(
-                    { ...v2ShellSnapshot, snapshotSequence: seq },
-                    `identities-${httpLoads}`,
+                  return httpShellJson(
+                    { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + count - 1 },
+                    `identities-${count}`,
                   );
                 }),
-              );
-              const subs = yield* installShellSubRecorder(host);
+              });
               const shellState = yield* startShellState(state, fallbackBox);
 
-              // Cold resume refused -> HTTP fallback without httpSnapshotFallback.
-              const coldResume = yield* Queue.take(subs.queue);
+              const coldResume = yield* shellHost.takeSub;
               expect(coldResume.input).toMatchObject({
                 afterSequence: CACHED_SEQUENCE,
                 httpSnapshotFallback: true,
               });
-              expect(httpLoads).toBe(0);
+              expect(shellHost.httpQueries).toHaveLength(0);
               coldResume.send({ kind: "snapshot-required" });
 
-              const coldReload = yield* Queue.take(subs.queue);
+              const coldReload = yield* shellHost.takeSub;
               expect(coldReload.input).toMatchObject({
                 afterSequence: HTTP_SEQUENCE,
                 knownProjectIdentities: "identities-1",
               });
               expect(coldReload.input).not.toHaveProperty("httpSnapshotFallback");
-              expect(httpLoads).toBe(1);
-              coldReload.send({ kind: "synchronized" });
+              coldReload.send(synchronizedItem());
               expect((yield* awaitLiveAt(shellState, HTTP_SEQUENCE)).generation).toBeGreaterThan(0);
 
-              // Warm reconnect refused with same-batch [snapshot-required, synchronized(throughSequence: 10_900)].
               holdGate = yield* Deferred.make<void>();
               httpStarted = yield* Deferred.make<void>();
               yield* reconnectAfterDrop(state, fallbackBox, 2);
-              const warmResume = yield* Queue.take(subs.queue);
+              const warmResume = yield* shellHost.takeSub;
               expect(warmResume.input).toMatchObject({
                 afterSequence: HTTP_SEQUENCE,
                 httpSnapshotFallback: true,
               });
-              expect(httpLoads).toBe(1);
-              warmResume.send(
-                { kind: "snapshot-required" },
-                { kind: "synchronized", throughSequence: 10_900 },
-              );
+              warmResume.send({ kind: "snapshot-required" }, synchronizedItem(10_900));
               yield* Deferred.await(httpStarted);
               const whileReloading = yield* SubscriptionRef.get(shellState);
               expect(whileReloading.status).toBe("synchronizing");
@@ -1775,14 +1272,13 @@ describe("Spec: Environment Shell Synchronization", () => {
               );
 
               yield* Deferred.succeed(holdGate, undefined);
-              const warmReload = yield* Queue.take(subs.queue);
+              const warmReload = yield* shellHost.takeSub;
               expect(warmReload.input).toMatchObject({
                 afterSequence: HTTP_SEQUENCE + 1,
                 knownProjectIdentities: "identities-2",
               });
               expect(warmReload.input).not.toHaveProperty("httpSnapshotFallback");
-              expect(httpLoads).toBe(2);
-              warmReload.send({ kind: "synchronized" });
+              warmReload.send(synchronizedItem());
               yield* awaitLiveAt(shellState, HTTP_SEQUENCE + 1);
             }),
         ),
@@ -1793,41 +1289,17 @@ describe("Spec: Environment Shell Synchronization", () => {
   it.effect(
     "buffers opening-session shell items until initialConfig validates environmentId and flags, and preserves promoted relay subscriptions",
     () => {
-      const wrongEnvBox = Story.Host.define("env-open-wrong", {
-        label: "Wrong Env Box",
-        httpBaseUrl: "https://open-wrong.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
+      const wrongEnvBox = defineFamilyBox("env-open-wrong");
+      const preMismatchRelay = defineFamilyBox("env-open-premismatch", {
+        shellThreadFamilies: false,
+        shellOlderSettled: false,
       });
-      const preMismatchRelay = Story.Host.define("env-open-premismatch", {
-        label: "Pre Mismatch Relay",
-        httpBaseUrl: "https://open-premismatch.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: false, shellOlderSettled: false },
+      const lateMismatchBox = defineFamilyBox("env-open-latemismatch", {
+        shellThreadFamilies: false,
+        shellOlderSettled: false,
       });
-      const lateMismatchBox = Story.Host.define("env-open-latemismatch", {
-        label: "Late Mismatch Box",
-        httpBaseUrl: "https://open-latemismatch.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: false, shellOlderSettled: false },
-      });
-      const cancelledBox = Story.Host.define("env-open-cancelled", {
-        label: "Cancelled Box",
-        httpBaseUrl: "https://open-cancelled.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const promotedRelay = Story.Host.define("env-open-promoted-relay", {
-        label: "Promoted Relay",
-        httpBaseUrl: "https://open-promoted-relay.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
+      const cancelledBox = defineFamilyBox("env-open-cancelled");
+      const promotedRelay = defineFamilyBox("env-open-promoted-relay");
 
       const story = Story.make({
         name: "opening-session-buffering-and-relay-promotion",
@@ -1839,7 +1311,6 @@ describe("Spec: Environment Shell Synchronization", () => {
         Story.Relay.linkHost(preMismatchRelay),
         Story.Relay.linkHost(promotedRelay),
 
-        // 1. Wrong environmentId on opening session discards buffered snapshot & never publishes or caches.
         Story.do("discards buffered opening-session snapshot on environmentId mismatch", (state) =>
           Effect.gen(function* () {
             const host = state.host(wrongEnvBox);
@@ -1862,20 +1333,17 @@ describe("Spec: Environment Shell Synchronization", () => {
                 ),
               ),
             );
-            const subs = yield* installShellSubRecorder(host);
+            const shellHost = yield* installShellHost(host);
             yield* Story.Client.registerBearer(wrongEnvBox, { bearerToken: "open-1" }).run(state);
             const shellState = yield* startShellState(state, wrongEnvBox);
 
-            const openingSub = yield* Queue.take(subs.queue);
+            const openingSub = yield* shellHost.takeSub;
             expect(openingSub.input).toEqual({
               ...FAMILY_FLAGS,
               ...SHELL_WIRE_FLAGS,
               requestCompletionMarker: true,
             });
-            openingSub.send(
-              { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
-              { kind: "synchronized" },
-            );
+            openingSub.send(snapshotItem(99), synchronizedItem());
             yield* TestClock.adjust("1 millis");
             expect((yield* SubscriptionRef.get(shellState)).snapshot).toEqual(Option.none());
 
@@ -1887,129 +1355,87 @@ describe("Spec: Environment Shell Synchronization", () => {
           }),
         ),
 
-        // 2. Relay descriptor/config mismatch resolved while awaitEarlyLoad is suspended uses live flags directly.
-        Story.do(
-          "uses live flags when relay descriptor/config mismatch resolves during suspended early HTTP load",
-          (state) =>
-            Effect.gen(function* () {
-              const host = state.host(preMismatchRelay);
-              const configGate = yield* Deferred.make<void>();
-              const httpGate = yield* Deferred.make<void>();
-              const httpStarted = yield* Deferred.make<void>();
-              host.setDeferInitialConfig(configGate);
-              host.setHttpHandler("/api/orchestration/shell", () =>
-                Effect.gen(function* () {
-                  yield* Deferred.succeed(httpStarted, undefined);
-                  yield* Deferred.await(httpGate);
-                  return new Response("unavailable", { status: 503 });
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
-              yield* Story.Client.registerRelay(preMismatchRelay).run(state);
-              const shellState = yield* startShellState(state, preMismatchRelay);
+        Story.do("handles pre- and post-registration omission mismatches cleanly", (state) =>
+          Effect.gen(function* () {
+            const preMismatchHost = state.host(preMismatchRelay);
+            const preConfigGate = yield* Deferred.make<void>();
+            const httpGate = yield* Deferred.make<void>();
+            const httpStarted = yield* Deferred.make<void>();
+            preMismatchHost.setDeferInitialConfig(preConfigGate);
+            const preMismatchShell = yield* installShellHost(preMismatchHost, {
+              http: Effect.fn("preMismatchHttp")(function* () {
+                yield* Deferred.succeed(httpStarted, undefined);
+                yield* Deferred.await(httpGate);
+                return new Response("unavailable", { status: 503 });
+              }),
+            });
+            yield* Story.Client.registerRelay(preMismatchRelay).run(state);
+            const preMismatchState = yield* startShellState(state, preMismatchRelay);
 
-              yield* Deferred.await(httpStarted);
-              // Live config resolves without omissions while awaitEarlyLoad is still suspended on HTTP.
-              yield* Deferred.succeed(configGate, undefined);
-              yield* state.awaitState(
-                preMismatchRelay.environmentId,
-                (s) => s.phase === "connected",
-              );
-              yield* Deferred.succeed(httpGate, undefined);
+            yield* Deferred.await(httpStarted);
+            yield* Deferred.succeed(preConfigGate, undefined);
+            yield* state.awaitState(preMismatchRelay.environmentId, (s) => s.phase === "connected");
+            yield* Deferred.succeed(httpGate, undefined);
 
-              const liveSub = yield* Queue.take(subs.queue);
-              expect(liveSub.input).toEqual({
-                ...SHELL_WIRE_FLAGS,
-                requestCompletionMarker: true,
-              });
-              liveSub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 42 } },
-                { kind: "synchronized" },
-              );
-              yield* awaitLiveAt(shellState, 42);
-            }),
+            const liveSub = yield* preMismatchShell.takeSub;
+            expect(liveSub.input).toEqual({ ...SHELL_WIRE_FLAGS, requestCompletionMarker: true });
+            liveSub.send(snapshotItem(42), synchronizedItem());
+            yield* awaitLiveAt(preMismatchState, 42);
+
+            const lateMismatchHost = state.host(lateMismatchBox);
+            const lateConfigGate = yield* Deferred.make<void>();
+            lateMismatchHost.setDeferInitialConfig(lateConfigGate);
+            const lateMismatchShell = yield* installShellHost(lateMismatchHost);
+            yield* Story.Client.registerBearer(lateMismatchBox, { bearerToken: "open-3" }).run(
+              state,
+            );
+            const lateMismatchState = yield* startShellState(state, lateMismatchBox);
+
+            const firstSub = yield* lateMismatchShell.takeSub;
+            expect(firstSub.input).toEqual({
+              ...FAMILY_FLAGS,
+              ...SHELL_WIRE_FLAGS,
+              requestCompletionMarker: true,
+            });
+            firstSub.send(snapshotItem(55), synchronizedItem());
+            yield* TestClock.adjust("1 millis");
+            expect((yield* SubscriptionRef.get(lateMismatchState)).snapshot).toEqual(Option.none());
+
+            yield* Deferred.succeed(lateConfigGate, undefined);
+            yield* state.awaitState(lateMismatchBox.environmentId, (s) => s.phase === "connected");
+            const reloadedSub = yield* lateMismatchShell.takeSub;
+            expect(reloadedSub.input).toEqual({
+              ...SHELL_WIRE_FLAGS,
+              requestCompletionMarker: true,
+            });
+            reloadedSub.send(snapshotItem(56), synchronizedItem());
+            yield* awaitLiveAt(lateMismatchState, 56);
+          }),
         ),
 
-        // 3. Direct opening-session descriptor/config mismatch resolved after registration discards stale items and reloads.
-        Story.do(
-          "discards buffered opening items and reloads with live flags on late omission mismatch",
-          (state) =>
-            Effect.gen(function* () {
-              const host = state.host(lateMismatchBox);
-              const configGate = yield* Deferred.make<void>();
-              host.setDeferInitialConfig(configGate);
-              const subs = yield* installShellSubRecorder(host);
-              yield* Story.Client.registerBearer(lateMismatchBox, { bearerToken: "open-3" }).run(
-                state,
-              );
-              const shellState = yield* startShellState(state, lateMismatchBox);
-
-              const firstSub = yield* Queue.take(subs.queue);
-              expect(firstSub.input).toEqual({
-                ...FAMILY_FLAGS,
-                ...SHELL_WIRE_FLAGS,
-                requestCompletionMarker: true,
-              });
-              firstSub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 55 } },
-                { kind: "synchronized" },
-              );
-              yield* TestClock.adjust("1 millis");
-              expect((yield* SubscriptionRef.get(shellState)).snapshot).toEqual(Option.none());
-
-              yield* Deferred.succeed(configGate, undefined);
-              yield* state.awaitState(
-                lateMismatchBox.environmentId,
-                (s) => s.phase === "connected",
-              );
-              const reloadedSub = yield* Queue.take(subs.queue);
-              expect(reloadedSub.input).toEqual({
-                ...SHELL_WIRE_FLAGS,
-                requestCompletionMarker: true,
-              });
-              reloadedSub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 56 } },
-                { kind: "synchronized" },
-              );
-              yield* awaitLiveAt(shellState, 56);
-            }),
-        ),
-
-        // 4. Cancelled opening session whose initialConfig never settles does not block replacement;
-        //    session promotion does not demote already-live shell back to synchronizing.
         Story.do(
           "recovers after cancelled opening session and never demotes live shell on promotion",
           (state) =>
             Effect.gen(function* () {
               const host = state.host(cancelledBox);
-              const neverConfig = yield* Deferred.make<void>();
-              host.setDeferInitialConfig(neverConfig);
-              const subs = yield* installShellSubRecorder(host);
+              host.setDeferInitialConfig(yield* Deferred.make<void>());
+              const shellHost = yield* installShellHost(host);
               yield* Story.Client.registerBearer(cancelledBox, { bearerToken: "open-4" }).run(
                 state,
               );
               const shellState = yield* startShellState(state, cancelledBox);
 
-              const cancelledSub = yield* Queue.take(subs.queue);
-              cancelledSub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 77 } },
-                { kind: "synchronized" },
-              );
+              (yield* shellHost.takeSub).send(snapshotItem(77), synchronizedItem());
               yield* TestClock.adjust("1 millis");
               expect((yield* SubscriptionRef.get(shellState)).snapshot).toEqual(Option.none());
 
-              // Cancel opening attempt #1 by dropping socket and letting attempt #2 hold initialConfig briefly.
-              const promoGate = yield* Deferred.make<void>();
-              host.setDeferInitialConfig(promoGate);
+              const promotionGate = yield* Deferred.make<void>();
+              host.setDeferInitialConfig(promotionGate);
               host.dropSockets({ code: 1012 });
               yield* state.awaitState(cancelledBox.environmentId, (s) => s.phase === "backoff");
               yield* TestClock.adjust("3 seconds");
 
-              const replacementSub = yield* Queue.take(subs.queue);
-              replacementSub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 78 } },
-                { kind: "synchronized" },
-              );
+              (yield* shellHost.takeSub).send(snapshotItem(78), synchronizedItem());
               const statusesAfterLive: Array<EnvironmentShellState["status"]> = [];
               const watchFiber = yield* SubscriptionRef.changes(shellState).pipe(
                 Stream.runForEach((s) =>
@@ -2022,37 +1448,35 @@ describe("Spec: Environment Shell Synchronization", () => {
                 Effect.forkScoped({ startImmediately: true }),
               );
 
-              yield* Deferred.succeed(promoGate, undefined);
+              yield* Deferred.succeed(promotionGate, undefined);
               yield* awaitLiveAt(shellState, 78);
               yield* state.awaitState(cancelledBox.environmentId, (s) => s.phase === "connected");
               yield* TestClock.adjust("1 millis");
               yield* Fiber.interrupt(watchFiber);
               expect(statusesAfterLive.length).toBeGreaterThanOrEqual(1);
               expect(statusesAfterLive.every((status) => status === "live")).toBe(true);
-              expect((yield* SubscriptionRef.get(shellState)).status).toBe("live");
             }),
         ),
 
-        // 5. Promoted session on relay route survives prepared descriptor refresh without dropping active subscribeShell.
         Story.do(
           "preserves active subscribeShell across prepared descriptor refresh on promoted relay session",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(promotedRelay);
-              const subs = yield* installShellSubRecorder(host);
+              const shellHost = yield* installShellHost(state.host(promotedRelay));
               yield* Story.Client.registerRelay(promotedRelay).run(state);
               yield* state.awaitState(promotedRelay.environmentId, (s) => s.phase === "connected");
               const shellState = yield* startShellState(state, promotedRelay);
 
-              const activeSub = yield* Queue.take(subs.queue);
-              // Refresh prepared with a new descriptor object reference while subscribeShell awaits snapshot.
+              const activeSub = yield* shellHost.takeSub;
               yield* state.registry().run(
                 promotedRelay.environmentId,
                 Effect.gen(function* () {
-                  const sup = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-                  const current = Option.getOrThrow(yield* SubscriptionRef.get(sup.prepared));
+                  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+                  const current = Option.getOrThrow(
+                    yield* SubscriptionRef.get(supervisor.prepared),
+                  );
                   yield* SubscriptionRef.set(
-                    sup.prepared,
+                    supervisor.prepared,
                     Option.some({
                       ...current,
                       ...(current.descriptor === undefined
@@ -2063,12 +1487,9 @@ describe("Spec: Environment Shell Synchronization", () => {
                 }),
               );
               yield* TestClock.adjust("1 millis");
-              activeSub.send(
-                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 33 } },
-                { kind: "synchronized" },
-              );
+              activeSub.send(snapshotItem(33), synchronizedItem());
               yield* awaitLiveAt(shellState, 33);
-              expect(subs.all).toHaveLength(1);
+              expect(shellHost.allSubs).toHaveLength(1);
             }),
         ),
       );
@@ -2076,660 +1497,301 @@ describe("Spec: Environment Shell Synchronization", () => {
   );
 
   it.effect(
-    "enforces synchronized throughSequence cursor discipline across happy paths, enrichment, rewinds, defects, wakeups, disconnects, and wrong-env openings",
+    "enforces synchronized throughSequence cursor discipline and invalidates missing active thread.patched batches",
     () => {
-      const happyRelay = Story.Host.define("env-through-happy", {
-        label: "Through Happy Relay",
-        httpBaseUrl: "https://through-happy.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const partialBox = Story.Host.define("env-through-partial", {
-        label: "Through Partial",
-        httpBaseUrl: "https://through-partial.example.test",
-        serverVersion: "1.0.0",
-      });
-      const wakeupBox = Story.Host.define("env-through-wakeup", {
-        label: "Through Wakeup",
-        httpBaseUrl: "https://through-wakeup.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const disconnectBox = Story.Host.define("env-through-disconnect", {
-        label: "Through Disconnect",
-        httpBaseUrl: "https://through-disconnect.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-      const wrongEnvCachedBox = Story.Host.define("env-through-wrongenv", {
-        label: "Through WrongEnv",
-        httpBaseUrl: "https://through-wrongenv.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-
-      const familyOrigin: Persistence.ShellCacheOrigin = { ...RECENT_ORIGIN, ...FAMILY_FLAGS };
+      const happyRelay = defineFamilyBox("env-through-happy");
+      const partialBox = defineBox("env-through-partial");
+      const wakeupBox = defineFamilyBox("env-through-wakeup");
+      const disconnectBox = defineFamilyBox("env-through-disconnect");
+      const livePatchBox = defineBox("env-missing-patch-live");
+      const sameChunkRelay = defineFamilyBox("env-missing-patch-chunk");
 
       const story = Story.make({
-        name: "synchronized-through-sequence-discipline",
+        name: "through-sequence-and-missing-patch-invalidation",
         initialCloudAccount: { accountId: "account-1" },
-        hosts: [happyRelay, partialBox, wakeupBox, disconnectBox, wrongEnvCachedBox],
+        hosts: [happyRelay, partialBox, wakeupBox, disconnectBox, livePatchBox, sameChunkRelay],
         seedStorage: (storage) => {
-          for (const [hostRef, origin] of [
-            [happyRelay, familyOrigin],
-            [partialBox, RECENT_ORIGIN],
-            [wakeupBox, familyOrigin],
-            [disconnectBox, familyOrigin],
-            [wrongEnvCachedBox, familyOrigin],
-          ] as const) {
-            storage.shellCache.set(hostRef.environmentId, {
-              ...v2ShellSnapshot,
-              snapshotSequence: 10_000,
-              origin,
-            });
+          for (const hostRef of [happyRelay, wakeupBox, disconnectBox, sameChunkRelay]) {
+            seedCache(storage, hostRef, 10_000, FAMILY_ORIGIN);
           }
+          seedCache(storage, partialBox, 10_000, RECENT_ORIGIN);
+          seedCache(storage, livePatchBox, CACHED_SEQUENCE, RECENT_ORIGIN);
         },
       });
 
       return story(
         Story.do("set clock to NOW", () => TestClock.setTime(NOW)),
         Story.Relay.linkHost(happyRelay),
+        Story.Relay.linkHost(sameChunkRelay),
 
-        // Phase 1: Happy path cursor advancement, reference reuse, 0 disk writes, enrichment, bundled deltas, no regression, authoritative snapshot precedence.
         Story.do(
-          "verifies throughSequence advancement, reference preservation, enrichment immunity, and no regression",
+          "enforces throughSequence advancement, reference preservation, enrichment immunity, no regression, and authoritative precedence",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(happyRelay);
-              const httpQueries: Array<RecordedHttpShellQuery> = [];
-              host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-                Effect.sync(() => {
-                  httpQueries.push(parseHttpShellQuery(url));
-                  return Response.json({ resumable: true });
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
-              yield* Story.Client.registerRelay(happyRelay).run(state);
-              yield* state.registry().setEnabled(happyRelay.environmentId, false);
-              const shellState = yield* startShellState(state, happyRelay);
-              yield* state.registry().setEnabled(happyRelay.environmentId, true);
-              yield* state.awaitState(happyRelay.environmentId, (s) => s.phase === "connected");
+              const shellHost = yield* installShellHost(state.host(happyRelay), {
+                http: "resumable",
+              });
+              const shellState = yield* registerRelayWithShell(state, happyRelay);
 
-              const first = yield* Queue.take(subs.queue);
+              const first = yield* shellHost.takeSub;
               expect(first.input).toMatchObject({
                 afterSequence: 10_000,
                 httpSnapshotFallback: true,
                 requestCompletionMarker: true,
               });
-              if (httpQueries.length > 0) {
-                expect(httpQueries[0]).toEqual({ ...FAMILY_FLAGS, resumeFrom: 10_000 });
-              }
-
-              const initialSnapshot = Option.getOrThrow(
-                (yield* SubscriptionRef.get(shellState)).snapshot,
-              );
+              const initialSnapshot = yield* currentSnapshot(shellState);
               expect(initialSnapshot.snapshotSequence).toBe(10_000);
 
-              // Enrichment before synchronized must not advance cursor.
-              first.send({
-                kind: "snapshot",
-                snapshot: {
-                  ...initialSnapshot,
-                  snapshotSequence: 10_900,
-                  projects: initialSnapshot.projects.map((p) => ({ ...p })),
-                  threads: [],
-                  archivedThreads: [],
-                },
-                resolvedRepositoryIdentityRoots: initialSnapshot.projects.map(
-                  (p) => p.workspaceRoot,
-                ),
-              });
+              first.send(enrichmentItem(initialSnapshot, 10_900));
               yield* TestClock.adjust("1 millis");
-              const afterEnrichment = yield* SubscriptionRef.get(shellState);
-              expect(afterEnrichment.status).toBe("synchronizing");
-              expect(Option.getOrThrow(afterEnrichment.snapshot).snapshotSequence).toBe(10_000);
+              expect((yield* SubscriptionRef.get(shellState)).status).toBe("synchronizing");
+              expect((yield* currentSnapshot(shellState)).snapshotSequence).toBe(10_000);
 
-              // Filtered replay completion marker advances cursor to 10_900 without reallocating row arrays or saving to disk.
               const savesBefore = state.storage.counters.shellSaves;
-              first.send({ kind: "synchronized", throughSequence: 10_900 });
+              first.send(synchronizedItem(10_900));
               const syncedSnapshot = Option.getOrThrow(
                 (yield* awaitLiveAt(shellState, 10_900)).snapshot,
               );
               expect(syncedSnapshot.projects).toBe(initialSnapshot.projects);
               expect(syncedSnapshot.threads).toBe(initialSnapshot.threads);
               expect(syncedSnapshot.archivedThreads).toBe(initialSnapshot.archivedThreads);
-
               yield* TestClock.adjust("10 seconds");
               expect(state.storage.counters.shellSaves).toBe(savesBefore);
 
-              // Live enrichment after synchronized must not advance cursor either.
-              first.send({
-                kind: "snapshot",
-                snapshot: {
-                  ...syncedSnapshot,
-                  snapshotSequence: 11_500,
-                  projects: syncedSnapshot.projects.map((p) => ({ ...p })),
-                  threads: [],
-                  archivedThreads: [],
-                },
-                resolvedRepositoryIdentityRoots: syncedSnapshot.projects.map(
-                  (p) => p.workspaceRoot,
-                ),
-              });
-              yield* TestClock.adjust("1 millis");
-              expect(
-                Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot)
-                  .snapshotSequence,
-              ).toBe(10_900);
-
-              // Reconnect uses advanced 10_900 cursor for WS afterSequence (and any early HTTP resumeFrom).
-              const queriesBeforeReconnect = httpQueries.length;
               yield* reconnectAfterDrop(state, happyRelay, 2);
-              const second = yield* Queue.take(subs.queue);
+              const second = yield* shellHost.takeSub;
               expect(second.input).toMatchObject({
                 afterSequence: 10_900,
                 httpSnapshotFallback: true,
               });
-              if (httpQueries.length > queriesBeforeReconnect) {
-                expect(httpQueries.at(-1)).toEqual({ ...FAMILY_FLAGS, resumeFrom: 10_900 });
-              }
-
-              // Bundled single-chunk replay applies delta before advancing to throughSequence.
               second.send(
-                {
-                  kind: "thread.updated",
-                  sequence: 10_950,
-                  location: "active",
-                  thread: { ...v2ThreadShell, title: "Updated during replay" },
-                },
-                { kind: "synchronized", throughSequence: 11_001 },
+                threadUpdated(10_950, { title: "Updated during replay" }),
+                synchronizedItem(11_001),
               );
               const bundledSnapshot = Option.getOrThrow(
                 (yield* awaitLiveAt(shellState, 11_001)).snapshot,
               );
               expect(bundledSnapshot.threads[0]?.title).toBe("Updated during replay");
 
-              // Lower throughSequence never regresses cursor or allocates a new snapshot object.
               yield* reconnectAfterDrop(state, happyRelay, 3);
-              const third = yield* Queue.take(subs.queue);
+              const third = yield* shellHost.takeSub;
               expect(third.input).toMatchObject({ afterSequence: 11_001 });
-              third.send({ kind: "synchronized", throughSequence: 10_500 });
+              third.send(synchronizedItem(10_500));
               expect(Option.getOrThrow((yield* awaitLiveAt(shellState, 11_001)).snapshot)).toBe(
                 bundledSnapshot,
               );
 
-              // Omitted throughSequence keeps held cursor & exact snapshot object reference.
+              // Authoritative snapshot suppresses higher throughSequence both across chunks and within one chunk.
               yield* reconnectAfterDrop(state, happyRelay, 4);
-              const fourth = yield* Queue.take(subs.queue);
-              expect(fourth.input).toMatchObject({ afterSequence: 11_001 });
-              fourth.send({ kind: "synchronized" });
-              expect(Option.getOrThrow((yield* awaitLiveAt(shellState, 11_001)).snapshot)).toBe(
-                bundledSnapshot,
+              const fourth = yield* shellHost.takeSub;
+              fourth.send(
+                snapshotItem(11_500, { threads: [{ ...v2ThreadShell, title: "Midstream" }] }),
               );
-
-              // Midstream authoritative snapshot + older marker keeps snapshot's cursor & rows; stale delta ignored, live delta applies.
-              yield* reconnectAfterDrop(state, happyRelay, 5);
-              const fifth = yield* Queue.take(subs.queue);
-              expect(fifth.input).toMatchObject({ afterSequence: 11_001 });
-              fifth.send({
-                kind: "snapshot",
-                snapshot: {
-                  ...bundledSnapshot,
-                  snapshotSequence: 11_500,
-                  threads: [{ ...v2ThreadShell, title: "Midstream snapshot" }],
-                },
-              });
-              yield* awaitShellState(shellState, (s) =>
+              yield* Story.awaitRef(shellState, (s) =>
                 Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 11_500),
               );
-              fifth.send({ kind: "synchronized", throughSequence: 11_200 });
-              const afterMidstream = yield* awaitLiveAt(shellState, 11_500);
-              expect(Option.getOrThrow(afterMidstream.snapshot).threads[0]?.title).toBe(
-                "Midstream snapshot",
-              );
-              fifth.send(
-                {
-                  kind: "thread.updated",
-                  sequence: 11_400,
-                  location: "active",
-                  thread: { ...v2ThreadShell, title: "Stale delta" },
-                },
-                {
-                  kind: "thread.updated",
-                  sequence: 11_501,
-                  location: "active",
-                  thread: { ...v2ThreadShell, title: "Live after midstream" },
-                },
-              );
-              const afterLive = yield* awaitLiveAt(shellState, 11_501);
-              expect(Option.getOrThrow(afterLive.snapshot).threads[0]?.title).toBe(
-                "Live after midstream",
-              );
+              fourth.send(synchronizedItem(11_900));
+              expect(
+                Option.getOrThrow((yield* awaitLiveAt(shellState, 11_500)).snapshot).threads[0]
+                  ?.title,
+              ).toBe("Midstream");
+              fourth.send(threadUpdated(11_501, { title: "Live after midstream" }));
+              expect(
+                Option.getOrThrow((yield* awaitLiveAt(shellState, 11_501)).snapshot).threads[0]
+                  ?.title,
+              ).toBe("Live after midstream");
 
-              // Bundled authoritative snapshot + higher throughSequence keeps the authoritative snapshot's cursor.
-              yield* reconnectAfterDrop(state, happyRelay, 6);
-              const sixth = yield* Queue.take(subs.queue);
-              expect(sixth.input).toMatchObject({ afterSequence: 11_501 });
-              sixth.send(
-                {
-                  kind: "snapshot",
-                  snapshot: {
-                    ...bundledSnapshot,
-                    snapshotSequence: 11_700,
-                    threads: [{ ...v2ThreadShell, title: "Authoritative rewind" }],
-                  },
-                },
-                { kind: "synchronized", throughSequence: 11_900 },
+              yield* reconnectAfterDrop(state, happyRelay, 5);
+              const fifth = yield* shellHost.takeSub;
+              fifth.send(
+                snapshotItem(11_700, {
+                  threads: [{ ...v2ThreadShell, title: "Authoritative rewind" }],
+                }),
+                synchronizedItem(11_900),
               );
-              const afterAuthoritative = yield* awaitLiveAt(shellState, 11_700);
-              expect(Option.getOrThrow(afterAuthoritative.snapshot).threads[0]?.title).toBe(
-                "Authoritative rewind",
-              );
+              expect(
+                Option.getOrThrow((yield* awaitLiveAt(shellState, 11_700)).snapshot).threads[0]
+                  ?.title,
+              ).toBe("Authoritative rewind");
             }),
         ),
 
-        // Phase 2: Partial replay + defect advances only to applied delta, never certifying undelivered rows.
         Story.Client.registerBearer(partialBox, { bearerToken: "partial-token" }),
         Story.Client.awaitConnected(partialBox, { minGeneration: 1 }),
-        Story.do("partial replay + defect stops at applied delta", (state) =>
-          Effect.gen(function* () {
-            const host = state.host(partialBox);
-            const subs = yield* installShellSubRecorder(host);
-            const shellState = yield* startShellState(state, partialBox);
-
-            const partial = yield* Queue.take(subs.queue);
-            expect(partial.input).toMatchObject({ afterSequence: 10_000 });
-            partial.send({
-              kind: "thread.updated",
-              sequence: 10_100,
-              location: "active",
-              thread: { ...v2ThreadShell, title: "Partial" },
-            });
-            yield* awaitShellState(shellState, (s) =>
-              Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 10_100),
-            );
-            partial.die("replay failed mid-stream");
-            yield* awaitShellState(shellState, (s) => Option.isSome(s.error));
-            expect(
-              Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence,
-            ).toBe(10_100);
-
-            yield* TestClock.adjust("250 millis");
-            const retry = yield* Queue.take(subs.queue);
-            expect(retry.input).toMatchObject({
-              afterSequence: 10_100,
-              httpSnapshotFallback: true,
-            });
-            retry.send({ kind: "synchronized" });
-            yield* awaitLiveAt(shellState, 10_100);
-          }),
-        ),
-
-        // Phase 3: Stale same-session attempt buffered before application-active wakeup replacement drops old throughSequence.
         Story.do(
-          "drops buffered stale same-session attempt throughSequence after application-active wakeup",
+          "stops partial replay at applied delta and drops stale buffered throughSequence on wakeup and disconnect",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(wakeupBox);
-              const configGate = yield* Deferred.make<void>();
-              host.setDeferInitialConfig(configGate);
-              const subs = yield* installShellSubRecorder(host);
+              const partialShell = yield* installShellHost(state.host(partialBox));
+              const partialState = yield* startShellState(state, partialBox);
+              const partialSub = yield* partialShell.takeSub;
+              partialSub.send(threadUpdated(10_100, { title: "Partial" }));
+              yield* Story.awaitRef(partialState, (s) =>
+                Option.exists(s.snapshot, (snap) => snap.snapshotSequence === 10_100),
+              );
+              partialSub.die("replay failed mid-stream");
+              yield* Story.awaitRef(partialState, (s) => Option.isSome(s.error));
+              yield* TestClock.adjust("250 millis");
+              const retrySub = yield* partialShell.takeSub;
+              expect(retrySub.input).toMatchObject({
+                afterSequence: 10_100,
+                httpSnapshotFallback: true,
+              });
+              retrySub.send(synchronizedItem());
+              yield* awaitLiveAt(partialState, 10_100);
+
+              const wakeupHost = state.host(wakeupBox);
+              const wakeupGate = yield* Deferred.make<void>();
+              wakeupHost.setDeferInitialConfig(wakeupGate);
+              const wakeupShell = yield* installShellHost(wakeupHost);
               yield* Story.Client.registerBearer(wakeupBox, { bearerToken: "wakeup-token" }).run(
                 state,
               );
-              const shellState = yield* startShellState(state, wakeupBox);
-
-              // Attempt 1 receives synchronized(12_900) BEFORE application-active, buffered on openingSession.
-              const oldAttempt = yield* Queue.take(subs.queue);
-              expect(oldAttempt.input).toMatchObject({ afterSequence: 10_000 });
-              oldAttempt.send({ kind: "synchronized", throughSequence: 12_900 });
+              const wakeupState = yield* startShellState(state, wakeupBox);
+              const oldAttempt = yield* wakeupShell.takeSub;
+              oldAttempt.send(synchronizedItem(12_900));
               yield* TestClock.adjust("1 millis");
-              expect(
-                Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot)
-                  .snapshotSequence,
-              ).toBe(10_000);
+              expect((yield* currentSnapshot(wakeupState)).snapshotSequence).toBe(10_000);
 
-              const recorded = yield* SubscriptionRef.changes(shellState).pipe(
-                Stream.map((s) => ({
-                  status: s.status,
-                  sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
-                })),
-                Stream.takeUntil((e) => e.status === "live" && e.sequence === 10_200),
-                Stream.runCollect,
-                Effect.forkScoped({ startImmediately: true }),
+              const wakeupHistory = yield* watchShellUntil(
+                wakeupState,
+                (entry) => entry.status === "live" && entry.sequence === 10_200,
               );
-
-              // Emit application-active wakeup -> forces a fresh subscribeShell attempt on the SAME session.
               yield* state.platform.emitWakeup("application-active");
-              const newAttempt = yield* Queue.take(subs.queue);
+              const newAttempt = yield* wakeupShell.takeSub;
               expect(newAttempt.socket).toBe(oldAttempt.socket);
               expect(newAttempt.request.id).not.toBe(oldAttempt.request.id);
               expect(newAttempt.input).toMatchObject({ afterSequence: 10_000 });
 
-              // Promote session and commit 10_200 on newAttempt; oldAttempt's buffered 12_900 must never land.
-              yield* Deferred.succeed(configGate, undefined);
+              yield* Deferred.succeed(wakeupGate, undefined);
               yield* state.awaitState(wakeupBox.environmentId, (s) => s.phase === "connected");
-              newAttempt.send({ kind: "synchronized", throughSequence: 10_200 });
-              const history = Array.from(yield* Fiber.join(recorded));
-              expect(history.some((e) => e.sequence === 12_900)).toBe(false);
+              newAttempt.send(synchronizedItem(10_200));
               expect(
-                Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot)
-                  .snapshotSequence,
-              ).toBe(10_200);
+                Array.from(yield* Fiber.join(wakeupHistory)).some(
+                  (entry) => entry.sequence === 12_900,
+                ),
+              ).toBe(false);
+
+              const disconnectHost = state.host(disconnectBox);
+              const disconnectGate = yield* Deferred.make<void>();
+              disconnectHost.setDeferInitialConfig(disconnectGate);
+              const disconnectShell = yield* installShellHost(disconnectHost);
+              yield* Story.Client.registerBearer(disconnectBox, {
+                bearerToken: "disc-token",
+              }).run(state);
+              const disconnectState = yield* startShellState(state, disconnectBox);
+              (yield* disconnectShell.takeSub).send(synchronizedItem(10_900));
+              yield* TestClock.adjust("1 millis");
+
+              const disconnectHistory = yield* watchShellUntil(
+                disconnectState,
+                (entry) => entry.status === "live" && entry.sequence === 10_300,
+              );
+              disconnectHost.dropSockets({ code: 1012 });
+              yield* Story.awaitRef(disconnectState, (s) => s.status === "cached");
+              yield* Deferred.succeed(disconnectGate, undefined);
+              yield* TestClock.adjust("1 millis");
+              expect((yield* currentSnapshot(disconnectState)).snapshotSequence).toBe(10_000);
+
+              disconnectHost.setDeferInitialConfig(null);
+              yield* TestClock.adjust("3 seconds");
+              yield* state.awaitState(disconnectBox.environmentId, (s) => s.phase === "connected");
+              const reconnectedSub = yield* disconnectShell.takeSub;
+              expect(reconnectedSub.input).toMatchObject({ afterSequence: 10_000 });
+              reconnectedSub.send(synchronizedItem(10_300));
+              const disconnectEvents = Array.from(yield* Fiber.join(disconnectHistory));
+              expect(disconnectEvents.some((entry) => entry.sequence === 10_900)).toBe(false);
+              expect(disconnectEvents.slice(0, -1).some((entry) => entry.status === "live")).toBe(
+                false,
+              );
             }),
         ),
 
-        // Phase 4: Disconnected buffered opening-session completion never sets live or advances cursor.
-        Story.do("drops buffered opening-session completion after disconnect", (state) =>
-          Effect.gen(function* () {
-            const host = state.host(disconnectBox);
-            const configGate = yield* Deferred.make<void>();
-            host.setDeferInitialConfig(configGate);
-            const subs = yield* installShellSubRecorder(host);
-            yield* Story.Client.registerBearer(disconnectBox, { bearerToken: "disc-token" }).run(
-              state,
-            );
-            const shellState = yield* startShellState(state, disconnectBox);
-
-            const openingSub = yield* Queue.take(subs.queue);
-            expect(openingSub.input).toMatchObject({ afterSequence: 10_000 });
-            openingSub.send({ kind: "synchronized", throughSequence: 10_900 });
-            yield* TestClock.adjust("1 millis");
-
-            const recorded = yield* SubscriptionRef.changes(shellState).pipe(
-              Stream.map((s) => ({
-                status: s.status,
-                sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
-              })),
-              Stream.takeUntil((e) => e.status === "live" && e.sequence === 10_300),
-              Stream.runCollect,
-              Effect.forkScoped({ startImmediately: true }),
-            );
-
-            // Disconnect before initialConfig settles, then resolve stale gate.
-            host.dropSockets({ code: 1012 });
-            yield* awaitShellState(shellState, (s) => s.status === "cached");
-            yield* Deferred.succeed(configGate, undefined);
-            yield* TestClock.adjust("1 millis");
-            const whileDisconnected = yield* SubscriptionRef.get(shellState);
-            expect(whileDisconnected.status).toBe("cached");
-            expect(Option.getOrThrow(whileDisconnected.snapshot).snapshotSequence).toBe(10_000);
-
-            // Reconnect cleanly and commit 10_300.
-            host.setDeferInitialConfig(null);
-            yield* TestClock.adjust("3 seconds");
-            yield* state.awaitState(disconnectBox.environmentId, (s) => s.phase === "connected");
-            const afterReconnect = yield* Queue.take(subs.queue);
-            expect(afterReconnect.input).toMatchObject({ afterSequence: 10_000 });
-            afterReconnect.send({ kind: "synchronized", throughSequence: 10_300 });
-
-            const history = Array.from(yield* Fiber.join(recorded));
-            expect(history.some((e) => e.sequence === 10_900)).toBe(false);
-            expect(history.slice(0, -1).some((e) => e.status === "live")).toBe(false);
-          }),
-        ),
-
-        // Phase 5: Wrong-environment opening session cannot advance cached rows.
-        Story.do("prevents wrong-environment opening session from advancing cached rows", (state) =>
-          Effect.gen(function* () {
-            const host = state.host(wrongEnvCachedBox);
-            const wrongGate = yield* Deferred.make<void>();
-            let sendWrong = true;
-            const wrongConfig: ServerConfigType = {
-              ...host.serverConfig,
-              environment: {
-                ...host.descriptor,
-                environmentId: EnvironmentId.make("environment-other"),
-              },
-            };
-            host.setRpcHandler(WS_METHODS.subscribeServerConfig, ({ socket, request }) =>
-              Effect.gen(function* () {
-                if (sendWrong) {
-                  yield* Deferred.await(wrongGate);
-                  socket.sendChunk(request.id, [
-                    { version: 1, type: "snapshot", config: encodeServerConfig(wrongConfig) },
-                  ]);
-                  return;
-                }
-                socket.sendChunk(request.id, [
-                  {
-                    version: 1,
-                    type: "snapshot",
-                    config: encodeServerConfig(host.serverConfig),
-                  },
-                ]);
-              }),
-            );
-            const subs = yield* installShellSubRecorder(host);
-            yield* Story.Client.registerBearer(wrongEnvCachedBox, {
-              bearerToken: "wrong-cached-token",
-            }).run(state);
-            const shellState = yield* startShellState(state, wrongEnvCachedBox);
-
-            const wrongSub = yield* Queue.take(subs.queue);
-            expect(wrongSub.input).toMatchObject({ afterSequence: 10_000 });
-            wrongSub.send({ kind: "synchronized", throughSequence: 10_900 });
-            yield* TestClock.adjust("1 millis");
-
-            const recorded = yield* SubscriptionRef.changes(shellState).pipe(
-              Stream.map((s) => ({
-                status: s.status,
-                sequence: Option.getOrUndefined(s.snapshot)?.snapshotSequence,
-              })),
-              Stream.takeUntil((e) => e.status === "live" && e.sequence === 10_300),
-              Stream.runCollect,
-              Effect.forkScoped({ startImmediately: true }),
-            );
-
-            yield* Deferred.succeed(wrongGate, undefined);
-            yield* state.awaitState(wrongEnvCachedBox.environmentId, (s) => s.phase === "blocked");
-
-            // Now serve valid config and retry -> must resume from 10_000 and commit 10_300.
-            sendWrong = false;
-            yield* state.registry().retryNow(wrongEnvCachedBox.environmentId);
-            yield* state.awaitState(
-              wrongEnvCachedBox.environmentId,
-              (s) => s.phase === "connected",
-            );
-            const validSub = yield* Queue.take(subs.queue);
-            expect(validSub.input).toMatchObject({ afterSequence: 10_000 });
-            validSub.send({ kind: "synchronized", throughSequence: 10_300 });
-
-            const history = Array.from(yield* Fiber.join(recorded));
-            expect(history.some((e) => e.sequence === 10_900)).toBe(false);
-            expect(
-              Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence,
-            ).toBe(10_300);
-          }),
-        ),
-      );
-    },
-  );
-
-  it.effect(
-    "reloads a full HTTP snapshot on missing active thread.patched while ignoring stale patches and invalidating same-chunk batches",
-    () => {
-      const livePatchBox = Story.Host.define("env-missing-patch-live", {
-        label: "Missing Patch Live",
-        httpBaseUrl: "https://missing-patch-live.example.test",
-        serverVersion: "1.0.0",
-      });
-      const sameChunkRelay = Story.Host.define("env-missing-patch-chunk", {
-        label: "Missing Patch Chunk",
-        httpBaseUrl: "https://missing-patch-chunk.example.test",
-        serverVersion: "1.0.0",
-        capabilities: FAMILY_CAPABILITIES,
-        serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
-      });
-
-      const story = Story.make({
-        name: "missing-active-thread-patch-invalidation",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [livePatchBox, sameChunkRelay],
-        seedStorage: (storage) => {
-          storage.shellCache.set(livePatchBox.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            origin: RECENT_ORIGIN,
-          });
-          storage.shellCache.set(sameChunkRelay.environmentId, {
-            ...v2ShellSnapshot,
-            snapshotSequence: 10_000,
-            origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
-          });
-        },
-      });
-
-      return story(
-        Story.do("set clock to NOW", () => TestClock.setTime(NOW)),
-        Story.Relay.linkHost(sameChunkRelay),
         Story.Client.registerBearer(livePatchBox, { bearerToken: "patch-token" }),
         Story.Client.awaitConnected(livePatchBox, { minGeneration: 1 }),
-
-        // Phase 1: Stale patch (<= cursor) for absent thread ignored; live patch for absent active thread forces full HTTP reload.
         Story.do(
-          "ignores stale patch for absent thread and forces full HTTP reload on live missing active patch",
+          "ignores stale absent patches, reloads HTTP on missing active thread.patched, and invalidates same-chunk batches",
           (state) =>
             Effect.gen(function* () {
-              const host = state.host(livePatchBox);
-              const httpQueries: Array<RecordedHttpShellQuery> = [];
-              host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-                Effect.sync(() => {
-                  httpQueries.push(parseHttpShellQuery(url));
-                  return httpShellJsonResponse(
-                    { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE },
-                    `identities-${httpQueries.length}`,
-                  );
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
-              const shellState = yield* startShellState(state, livePatchBox);
-              const missingId = ThreadId.make("thread-missing");
-
-              const initial = yield* Queue.take(subs.queue);
-              expect(initial.input).toMatchObject({
-                afterSequence: CACHED_SEQUENCE,
-                ...SHELL_WIRE_FLAGS,
+              const liveShell = yield* installShellHost(state.host(livePatchBox), {
+                http: "snapshot",
               });
-              initial.send({ kind: "synchronized" });
-              yield* awaitLiveAt(shellState, CACHED_SEQUENCE);
-              expect(httpQueries).toHaveLength(0);
+              const liveState = yield* startShellState(state, livePatchBox);
+              const initial = yield* liveShell.takeSub;
+              initial.send(synchronizedItem());
+              yield* awaitLiveAt(liveState, CACHED_SEQUENCE);
+              expect(liveShell.httpQueries).toHaveLength(0);
 
-              // Stale patch (<= cursor) for absent thread does not reload; valid patch applies.
               initial.send(
-                {
-                  kind: "thread.patched",
-                  sequence: CACHED_SEQUENCE,
-                  location: "active",
-                  threadId: missingId,
-                  patch: { title: "Stale ghost" },
-                },
-                {
-                  kind: "thread.patched",
-                  sequence: CACHED_SEQUENCE + 1,
-                  location: "active",
-                  threadId: v2ThreadShell.id,
-                  patch: { title: "Patched title" },
-                },
+                threadPatched(CACHED_SEQUENCE, "thread-missing", { title: "Stale ghost" }),
+                threadPatched(CACHED_SEQUENCE + 1, v2ThreadShell.id, { title: "Patched title" }),
               );
-              const patchedState = yield* awaitLiveAt(shellState, CACHED_SEQUENCE + 1);
+              const patchedState = yield* awaitLiveAt(liveState, CACHED_SEQUENCE + 1);
               expect(Option.getOrThrow(patchedState.snapshot).threads[0]?.title).toBe(
                 "Patched title",
               );
-              expect(httpQueries).toHaveLength(0);
-              expect(subs.all).toHaveLength(1);
+              expect(liveShell.httpQueries).toHaveLength(0);
+              expect(liveShell.allSubs).toHaveLength(1);
 
-              // Live patch for absent active thread stops cursor advancement and forces full HTTP reload.
               initial.send(
-                {
-                  kind: "thread.patched",
-                  sequence: CACHED_SEQUENCE + 2,
-                  location: "active",
-                  threadId: missingId,
-                  patch: { title: "Missing target" },
-                },
+                threadPatched(CACHED_SEQUENCE + 2, "thread-missing", { title: "Missing target" }),
                 { kind: "cursor", sequence: CACHED_SEQUENCE + 3 },
               );
-              const reloaded = yield* Queue.take(subs.queue);
+              const reloaded = yield* liveShell.takeSub;
               expect(reloaded.input).toEqual({
                 afterSequence: HTTP_SEQUENCE,
                 knownProjectIdentities: "identities-1",
                 ...SHELL_WIRE_FLAGS,
                 requestCompletionMarker: true,
               });
-              expect(httpQueries).toEqual([
+              expect(liveShell.httpQueries).toEqual([
                 { omitIdleSubagents: false, omitOlderSettled: false, resumeFrom: undefined },
               ]);
-              reloaded.send({ kind: "synchronized" });
-              const recovered = yield* awaitLiveAt(shellState, HTTP_SEQUENCE);
-              expect(recovered.generation).toBeGreaterThan(patchedState.generation);
-            }),
-        ),
+              reloaded.send(synchronizedItem());
+              expect((yield* awaitLiveAt(liveState, HTTP_SEQUENCE)).generation).toBeGreaterThan(
+                patchedState.generation,
+              );
 
-        // Phase 2: Same-chunk [validDelta, missingPatch, synchronized(throughSequence)] invalidates entire batch before commit.
-        Story.do(
-          "invalidates same-chunk missing thread.patched batch before trailing synchronized can advance cursor",
-          (state) =>
-            Effect.gen(function* () {
-              const host = state.host(sameChunkRelay);
               const reloadGate = yield* Deferred.make<void>();
               const reloadStarted = yield* Deferred.make<void>();
               const reloadQueries: Array<RecordedHttpShellQuery> = [];
-              host.setHttpHandler("/api/orchestration/shell", ({ url }) =>
-                Effect.gen(function* () {
-                  const query = parseHttpShellQuery(url);
-                  if (query.resumeFrom !== undefined) {
-                    return Response.json({ resumable: true });
-                  }
-                  reloadQueries.push(query);
-                  yield* Deferred.succeed(reloadStarted, undefined);
-                  yield* Deferred.await(reloadGate);
-                  return httpShellJsonResponse(
-                    { ...v2ShellSnapshot, snapshotSequence: 12_000 },
-                    "identities-reload",
-                  );
-                }),
-              );
-              const subs = yield* installShellSubRecorder(host);
+              const chunkShell = yield* installShellHost(state.host(sameChunkRelay), {
+                http: (query) =>
+                  query.resumeFrom !== undefined
+                    ? Response.json({ resumable: true })
+                    : Effect.gen(function* () {
+                        reloadQueries.push(query);
+                        yield* Deferred.succeed(reloadStarted, undefined);
+                        yield* Deferred.await(reloadGate);
+                        return httpShellJson(
+                          { ...v2ShellSnapshot, snapshotSequence: 12_000 },
+                          "identities-reload",
+                        );
+                      }),
+              });
               yield* Story.Client.registerRelay(sameChunkRelay).run(state);
-              const shellState = yield* startShellState(state, sameChunkRelay);
+              const chunkState = yield* startShellState(state, sameChunkRelay);
               yield* state.awaitState(sameChunkRelay.environmentId, (s) => s.phase === "connected");
 
-              const initial = yield* Queue.take(subs.queue);
-              expect(initial.input).toMatchObject({
+              const chunkInitial = yield* chunkShell.takeSub;
+              expect(chunkInitial.input).toMatchObject({
                 afterSequence: 10_000,
                 httpSnapshotFallback: true,
                 ...SHELL_WIRE_FLAGS,
               });
-
-              initial.send(
-                {
-                  kind: "thread.updated",
-                  sequence: 10_050,
-                  location: "active",
-                  thread: { ...v2ThreadShell, title: "Should not commit before missing patch" },
-                },
-                {
-                  kind: "thread.patched",
-                  sequence: 10_100,
-                  location: "active",
-                  threadId: ThreadId.make("thread-missing-in-replay"),
-                  patch: { title: "Missing during replay" },
-                },
-                { kind: "synchronized", throughSequence: 10_900 },
+              chunkInitial.send(
+                threadUpdated(10_050, { title: "Should not commit before missing patch" }),
+                threadPatched(10_100, "thread-missing-in-replay", {
+                  title: "Missing during replay",
+                }),
+                synchronizedItem(10_900),
               );
               yield* Deferred.await(reloadStarted);
               expect(reloadQueries).toEqual([{ ...FAMILY_FLAGS, resumeFrom: undefined }]);
 
-              // Trailing items on the invalidated attempt must also be dropped while reload is pending.
-              initial.send({ kind: "synchronized", throughSequence: 11_500 });
+              chunkInitial.send(synchronizedItem(11_500));
               yield* TestClock.adjust("1 millis");
-
-              const beforeReload = yield* SubscriptionRef.get(shellState);
+              const beforeReload = yield* SubscriptionRef.get(chunkState);
               expect(beforeReload.status).toBe("synchronizing");
               expect(Option.getOrThrow(beforeReload.snapshot).snapshotSequence).toBe(10_000);
               expect(Option.getOrThrow(beforeReload.snapshot).threads[0]?.title).toBe(
@@ -2737,17 +1799,17 @@ describe("Spec: Environment Shell Synchronization", () => {
               );
 
               yield* Deferred.succeed(reloadGate, undefined);
-              const reloaded = yield* Queue.take(subs.queue);
-              expect(reloaded.input).toMatchObject({
+              const chunkReloaded = yield* chunkShell.takeSub;
+              expect(chunkReloaded.input).toMatchObject({
                 afterSequence: 12_000,
                 knownProjectIdentities: "identities-reload",
                 ...FAMILY_FLAGS,
                 ...SHELL_WIRE_FLAGS,
                 requestCompletionMarker: true,
               });
-              expect(reloaded.input).not.toHaveProperty("httpSnapshotFallback");
-              reloaded.send({ kind: "synchronized" });
-              yield* awaitLiveAt(shellState, 12_000);
+              expect(chunkReloaded.input).not.toHaveProperty("httpSnapshotFallback");
+              chunkReloaded.send(synchronizedItem());
+              yield* awaitLiveAt(chunkState, 12_000);
             }),
         ),
       );

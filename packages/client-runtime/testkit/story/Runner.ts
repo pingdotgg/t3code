@@ -14,7 +14,7 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 
 export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepError>()(
   "ClientStoryStepError",
@@ -530,3 +530,56 @@ export const settle = (turns = 6): StoryStep => ({
       }
     }),
 });
+
+export const atomRegistry = (options?: Parameters<typeof AtomRegistry.make>[0]) =>
+  Effect.acquireRelease(
+    Effect.sync(() => AtomRegistry.make(options)),
+    (registry) => Effect.sync(() => registry.dispose()),
+  );
+
+export const awaitAtom = <A>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<A>,
+  predicate: (value: A) => boolean,
+): Effect.Effect<A> =>
+  Effect.suspend(() => {
+    const current = registry.get(atom);
+    if (predicate(current)) return Effect.succeed(current);
+    return AtomRegistry.toStream(registry, atom).pipe(
+      Stream.filter(predicate),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  });
+
+export const awaitAtomSettled = <A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+): Effect.Effect<AsyncResult.AsyncResult<A, E>> =>
+  awaitAtom(registry, atom, (result) => !AsyncResult.isInitial(result) && !result.waiting);
+
+export const awaitAtomSuccess = <A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  predicate?: (value: A) => boolean,
+): Effect.Effect<A> =>
+  awaitAtom(
+    registry,
+    atom,
+    (result) =>
+      AsyncResult.isSuccess(result) &&
+      !result.waiting &&
+      (predicate === undefined || predicate(result.value)),
+  ).pipe(Effect.map((result) => AsyncResult.getOrThrow(result)));
+
+export const awaitRef = <A>(
+  ref: SubscriptionRef.SubscriptionRef<A>,
+  predicate: (value: A) => boolean,
+): Effect.Effect<A> =>
+  Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(ref);
+    if (predicate(current)) return current;
+    return Option.getOrThrow(
+      yield* SubscriptionRef.changes(ref).pipe(Stream.filter(predicate), Stream.runHead),
+    );
+  });
