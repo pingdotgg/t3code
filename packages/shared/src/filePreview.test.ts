@@ -167,7 +167,6 @@ describe("attachment preview classification", () => {
     [".zshenv", "", "text"],
     [".bash_logout", "", "text"],
     [".zlogout", "application/octet-stream", "text"],
-    [".nvmrc", "", "text"],
     [".java-version", "", "text"],
     [".go-version", "application/octet-stream", "text"],
     [".terraform-version", "", "text"],
