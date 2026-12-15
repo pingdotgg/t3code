@@ -29,6 +29,7 @@ import {
   USAGE_CONTRACT_VERSION,
   UsageSummary,
   type UsageSummaryInput,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -71,7 +72,12 @@ import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { workflowRunRefreshKey } from "../workflows.ts";
+import {
+  allWorkflowRunNodes,
+  groupWorkflowRuns,
+  type WorkflowRunNode,
+  workflowRunRefreshKey,
+} from "../workflows.ts";
 import {
   currentSession,
   isRpcClientError,
@@ -269,6 +275,12 @@ const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
 const EMPTY_SERVER_UPDATE_STATE_ATOM = Atom.make<ServerUpdateState>(IDLE_SERVER_UPDATE_STATE).pipe(
   Atom.withLabel("environment-data:server:update-state:empty"),
 );
+/** A run about an item, with the environment that ran it. */
+export interface WorkflowRunAboutRow {
+  readonly environmentId: EnvironmentId;
+  readonly node: WorkflowRunNode;
+}
+
 export const serverUpdateStateAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<ServerUpdateState>(IDLE_SERVER_UPDATE_STATE).pipe(
     // An update keeps running after the screen showing it closes.
@@ -1980,6 +1992,31 @@ export function createServerEnvironmentAtoms<R, E>(
     },
   });
 
+  // Read when an item's view opens: the live list holds only the newest runs of every subject.
+  const workflowRunsAbout = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:workflows:about",
+    tag: WS_METHODS.workflowsAbout,
+  });
+  // Runs are keyed by the item, not a project, so any machine's automations may have touched it.
+  const workflowRunsAboutEverywhereFamily = Atom.family((key: string) => {
+    const { environmentIds, input } = JSON.parse(key) as {
+      readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      readonly input: WorkflowRunsAboutInput;
+    };
+    return Atom.make((get): ReadonlyArray<WorkflowRunAboutRow> =>
+      environmentIds.flatMap((environmentId) => {
+        const about = AsyncResult.getOrElse(
+          get(workflowRunsAbout({ environmentId, input })),
+          () => null,
+        );
+        if (about === null) return [];
+        return allWorkflowRunNodes(groupWorkflowRuns([], about.runs, about.questions)).map(
+          (node) => ({ environmentId, node }),
+        );
+      }),
+    ).pipe(Atom.withLabel("environment-data:server:workflows:about-everywhere"));
+  });
+
   return {
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
@@ -2199,11 +2236,11 @@ export function createServerEnvironmentAtoms<R, E>(
       },
       isFinal: (detail) => detail.run.endedAt !== null,
     }),
-    // Read when an item's view opens: the live list holds only the newest runs of every subject.
-    workflowRunsAbout: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:workflows:about",
-      tag: WS_METHODS.workflowsAbout,
-    }),
+    workflowRunsAbout,
+    workflowRunsAboutEverywhere: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      input: WorkflowRunsAboutInput,
+    ) => workflowRunsAboutEverywhereFamily(JSON.stringify({ environmentIds, input })),
     // Read again whenever the server loads the files or finds them wrong, which `revision` says.
     workflowDefinition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:definition",

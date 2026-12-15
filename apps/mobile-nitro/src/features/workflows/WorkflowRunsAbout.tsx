@@ -1,12 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  allWorkflowRunNodes,
-  groupWorkflowRuns,
-  readWorkflowQuestion,
-  workflowRunState,
-} from "@t3tools/client-runtime/workflows";
+import { readWorkflowQuestion, workflowRunState } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -20,16 +14,22 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { WorkflowChip, workflowToneColor } from "./WorkflowStepCard.tsx";
 
-const NO_RUNS = Atom.make(
-  AsyncResult.initial<{
-    readonly runs: [];
-    readonly questions: [];
-  }>(),
-);
+const workflowServers = (
+  presentations: ReadonlyMap<
+    EnvironmentId,
+    {
+      readonly serverConfig?: { readonly settings: { readonly workflowsEnabled?: boolean } } | null;
+    }
+  >,
+): string =>
+  JSON.stringify(
+    [...presentations]
+      .filter(([, presentation]) => presentation.serverConfig?.settings.workflowsEnabled === true)
+      .map(([environmentId]) => environmentId),
+  );
 
-/** apps/mobile's WorkflowRunsAbout: the runs whose subject is `item`; hidden while there are none. */
+/** apps/mobile's WorkflowRunsAbout: the runs about `item` on any server; hidden while there are none. */
 export function WorkflowRunsAbout(props: {
-  readonly environmentId: EnvironmentId;
   readonly item: WorkflowRunsAboutInput;
   /** The size of the screen's other section headings, so the runs read like one of them. */
   readonly headingSize: number;
@@ -40,22 +40,15 @@ export function WorkflowRunsAbout(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const enabled = useAtomValue(
-    environmentPresentations.presentationsAtom,
-    (presentations) =>
-      presentations.get(props.environmentId)?.serverConfig?.settings.workflowsEnabled === true,
+  // Selected as text so a presentations push that changes no server keeps the same query.
+  const servers = useAtomValue(environmentPresentations.presentationsAtom, workflowServers);
+  const rows = useAtomValue(
+    serverEnvironment.workflowRunsAboutEverywhere(
+      JSON.parse(servers) as ReadonlyArray<EnvironmentId>,
+      props.item,
+    ),
   );
-  const aboutResult = useAtomValue(
-    enabled
-      ? serverEnvironment.workflowRunsAbout({
-          environmentId: props.environmentId,
-          input: props.item,
-        })
-      : NO_RUNS,
-  );
-  const about = AsyncResult.getOrElse(aboutResult, () => null);
-  if (about === null || about.runs.length === 0) return null;
-  const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.runs, about.questions));
+  if (rows.length === 0) return null;
   return (
     <View
       layout={{
@@ -68,15 +61,15 @@ export function WorkflowRunsAbout(props: {
       <Text fontSize={props.headingSize} fontWeight="semibold" color={theme.foreground}>
         {m(msg("Workflow runs"))}
       </Text>
-      {nodes.map((node) => {
+      {rows.map(({ environmentId, node }) => {
         const state = workflowRunState(node, m);
         const question = node.questions[0];
         return (
           <Pressable
-            key={node.run.runId}
+            key={`${environmentId}:${node.run.runId}`}
             onPress={() =>
               navigation.push("WorkflowRun", {
-                environmentId: props.environmentId,
+                environmentId,
                 runId: node.run.runId,
                 title: node.run.workflow,
               })
