@@ -17,6 +17,7 @@ import {
 } from "../shared/workFilter";
 import { WorkFiltersMenu } from "../shared/WorkFiltersMenu";
 import { WorkItemHead, WorkItemRow } from "../shared/WorkItemRow";
+import { WorkSortMenu } from "../shared/WorkSortMenu";
 import type { WorkSort, WorkSortKey } from "../shared/workSort";
 import { PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
 
@@ -74,26 +75,42 @@ export function WorkSidebar({
 }
 
 /** What the closed left side would say: which filter is on, and what was searched for. */
-function ListBar({ rows, filter, query, kinds, onFilter, onQuery, onKinds }: ListChoices) {
+function ListBar({
+  rows,
+  filter,
+  query,
+  kinds,
+  sort,
+  onFilter,
+  onQuery,
+  onKinds,
+  onSort,
+}: ListChoices) {
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-      <div className="w-44">
-        <WorkFilterSelect rows={rows} kinds={kinds} value={filter} onChange={onFilter} />
+    // As wide as the list below, so Sort shows exactly while the column headings are hidden.
+    <div className="@container/bar shrink-0 border-b">
+      <div className="flex items-center gap-2 px-3 py-2 @max-lg/bar:flex-wrap">
+        <div className="w-44">
+          <WorkFilterSelect rows={rows} kinds={kinds} value={filter} onChange={onFilter} />
+        </div>
+        <div className="@lg/bar:hidden">
+          <WorkSortMenu sort={sort} onSort={onSort} />
+        </div>
+        <WorkFiltersMenu kinds={kinds} onKinds={onKinds} size="sm" />
+        {query.trim() ? (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            className="min-w-0 shrink"
+            aria-label={`Clear the search for ${query.trim()}`}
+            onClick={() => onQuery("")}
+          >
+            <SearchIcon />
+            <span className="min-w-0 truncate">{query.trim()}</span>
+            <XIcon />
+          </Button>
+        ) : null}
       </div>
-      <WorkFiltersMenu kinds={kinds} onKinds={onKinds} size="sm" />
-      {query.trim() ? (
-        <Button
-          size="sm"
-          variant="ghost-muted"
-          className="min-w-0 shrink"
-          aria-label={`Clear the search for ${query.trim()}`}
-          onClick={() => onQuery("")}
-        >
-          <SearchIcon />
-          <span className="min-w-0 truncate">{query.trim()}</span>
-          <XIcon />
-        </Button>
-      ) : null}
     </div>
   );
 }
