@@ -9,10 +9,11 @@ import {
 } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
 import {
   absoluteFilePathMatches,
+  inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
@@ -399,7 +400,10 @@ function transformNativeMarkdown(
       }
     }
   }
-  const linkProseFiles = fileLink !== undefined && absoluteFilePathMatches(markdown).length > 0;
+  // The host's drive path capability is in which inline code pattern the caller chose.
+  const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  const linkProseFiles =
+    fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
   if (!linkFiles && !linkProseFiles && !breakTables) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
@@ -435,9 +439,10 @@ function transformNativeMarkdown(
     ) {
       const start = node.position.start.offset;
       const raw = source.slice(start, node.position.end.offset);
-      for (const { index, path } of absoluteFilePathMatches(raw)) {
-        // Source offsets stay valid for paths whose own text needs no Markdown decoding.
-        if (raw !== node.value && /[\\&]/.test(path)) continue;
+      for (const { index, path } of absoluteFilePathMatches(raw, drivePaths)) {
+        // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
+        // path's `\` is a separator, never an escape.
+        if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
         const escaped = path.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
