@@ -1,7 +1,9 @@
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
+  BOT_SUPERVISION_LANE_ERROR_LABEL,
   compareBotSupervisionLanes,
   formatBotSupervisionLaneHeadline,
+  hasBotSupervisionLaneError,
   hasQueueDockContent,
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
@@ -235,6 +237,11 @@ export function BotQueueDock({
                   >
                     {lane.targetTitle}
                   </span>
+                  {hasBotSupervisionLaneError(lane) ? (
+                    <span className="shrink-0 text-2xs font-medium text-warning-foreground">
+                      {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
+                    </span>
+                  ) : null}
                   <Button
                     size="xs"
                     variant="ghost"

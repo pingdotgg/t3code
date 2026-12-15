@@ -1,25 +1,32 @@
 import {
+  EnvironmentId,
   NonNegativeInt,
   ProjectId,
   ThreadId,
   type BotRouterInboxItem,
   type BotRouterInboxItemKind,
+  type BotRouterOverviewSnapshot,
   type BotSupervisionLaneSummary,
   type IsoDateTime,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
+  BOT_SUPERVISION_LANE_ERROR_LABEL,
   BOT_SUPERVISION_VIEWS,
   compareBotSupervisionLanes,
   formatBotInboxSubject,
   formatBotSupervisionLaneHeadline,
+  hasBotSupervisionLaneError,
   hasQueueDockContent,
   parseBotInstructionBullets,
   parseBotMemoryEntries,
   partitionBotRouterInboxItems,
   rankBotRouterInboxItems,
+  reconcileBotRouterOverviewWithShells,
+  reconcileBotSupervisionLanesWithShells,
   resolveBotHeaderBadgeState,
   resolveBotInboxPrimaryKind,
   resolveBotSupervisionLaneHeadline,
@@ -27,6 +34,7 @@ import {
   summarizeBotSupervisionLanes,
   upsertSettledReceipt,
   visibleSettledReceipts,
+  type BotSupervisionLiveShell,
 } from "./botInbox.ts";
 
 const CREATED_AT = "2026-08-20T00:00:00.000Z" as IsoDateTime;
@@ -481,5 +489,241 @@ describe("bot supervision lane state", () => {
     expect(formatBotSupervisionLaneHeadline({ state: "idle", count: 4 })).toBe(
       "4 supervised tasks",
     );
+  });
+
+  it("never marks a known non-failed target as failed because its lane failed", () => {
+    expect(BOT_SUPERVISION_LANE_ERROR_LABEL).toBe("Lane error");
+    for (const targetStatus of ["completed", "running", "idle"] as const) {
+      const lane = laneSummary({ targetStatus, laneStatus: "failed" });
+      expect(hasBotSupervisionLaneError(lane)).toBe(true);
+      expect(resolveBotSupervisionLaneState(lane)).not.toBe("failed");
+    }
+    expect(
+      hasBotSupervisionLaneError(laneSummary({ targetStatus: "failed", laneStatus: null })),
+    ).toBe(false);
+    expect(hasBotSupervisionLaneError(laneSummary({ laneStatus: "failed" }))).toBe(false);
+    expect(resolveBotSupervisionLaneState(laneSummary({ targetStatus: "failed" }))).toBe("failed");
+    expect(resolveBotSupervisionLaneState(laneSummary({ laneStatus: "failed" }))).toBe("failed");
+    expect(
+      resolveBotSupervisionLaneState(
+        laneSummary({ targetStatus: "completed", laneStatus: "running" }),
+      ),
+    ).toBe("running");
+    expect(resolveBotSupervisionLaneState(laneSummary({ targetStatus: "idle" }))).toBe("idle");
+
+    const laneError = laneSummary({
+      targetThreadId: ThreadId.make("thread:error"),
+      targetStatus: "completed",
+      laneStatus: "failed",
+    });
+    const clean = laneSummary({
+      targetThreadId: ThreadId.make("thread:clean"),
+      targetStatus: "completed",
+      laneStatus: "completed",
+    });
+    expect([clean, laneError].toSorted(compareBotSupervisionLanes)).toEqual([laneError, clean]);
+  });
+});
+
+const liveShell = (input: {
+  readonly environmentId?: EnvironmentId;
+  readonly id: string;
+  readonly title?: string;
+  readonly archivedAt?: string | null;
+  readonly deletedAt?: string | null;
+  readonly settledOverride?: "settled" | "active" | null;
+  readonly settledAt?: string | null;
+  readonly status?: OrchestrationV2ThreadShell["status"];
+  readonly activityRunStatus?: OrchestrationV2ThreadShell["activityRunStatus"];
+  readonly pendingBackgroundTasks?: ReadonlyArray<unknown>;
+  readonly hasPendingApprovals?: boolean;
+  readonly hasPendingUserInput?: boolean;
+}): BotSupervisionLiveShell => ({
+  environmentId: input.environmentId ?? EnvironmentId.make("env:1"),
+  id: ThreadId.make(input.id),
+  title: input.title ?? input.id,
+  archivedAt: input.archivedAt ?? null,
+  deletedAt: input.deletedAt ?? null,
+  settledOverride: input.settledOverride ?? null,
+  settledAt: input.settledAt ?? null,
+  hasPendingApprovals: input.hasPendingApprovals ?? false,
+  hasPendingUserInput: input.hasPendingUserInput ?? false,
+  source: {
+    status: input.status ?? "idle",
+    activityRunStatus: input.activityRunStatus,
+    pendingBackgroundTasks: input.pendingBackgroundTasks ?? [],
+  } as never,
+});
+
+describe("bot supervision lane shell reconciliation", () => {
+  const ENV = EnvironmentId.make("env:1");
+
+  it("recovers failed -> running -> completed from live shells and clears lane errors", () => {
+    const lane = laneSummary({
+      targetStatus: "failed",
+      laneStatus: "failed",
+      targetHasPendingApprovals: false,
+    });
+    const targetId = "thread:target";
+    const laneId = "bot:lane:thread:target";
+
+    const targetRunning = reconcileBotSupervisionLanesWithShells([lane], ENV, [
+      liveShell({ id: targetId, title: "Recovered", status: "running" }),
+      liveShell({ id: laneId, status: "failed" }),
+    ]);
+    expect(targetRunning).toHaveLength(1);
+    expect(targetRunning[0]).toMatchObject({
+      targetTitle: "Recovered",
+      targetStatus: "running",
+      laneStatus: "failed",
+      laneExists: true,
+    });
+    expect(hasBotSupervisionLaneError(targetRunning[0]!)).toBe(true);
+    expect(resolveBotSupervisionLaneState(targetRunning[0]!)).toBe("running");
+
+    const running = reconcileBotSupervisionLanesWithShells([targetRunning[0]!], ENV, [
+      liveShell({ id: targetId, title: "Recovered", status: "running" }),
+      liveShell({ id: laneId, status: "failed", activityRunStatus: "running" }),
+    ]);
+    expect(running[0]).toMatchObject({
+      targetStatus: "running",
+      laneStatus: "running",
+      laneExists: true,
+    });
+    expect(hasBotSupervisionLaneError(running[0]!)).toBe(false);
+    expect(resolveBotSupervisionLaneState(running[0]!)).toBe("running");
+
+    const completed = reconcileBotSupervisionLanesWithShells([running[0]!], ENV, [
+      liveShell({ id: targetId, title: "Recovered", status: "completed" }),
+      liveShell({ id: laneId, status: "completed", activityRunStatus: null }),
+    ]);
+    expect(completed[0]).toMatchObject({
+      targetStatus: "completed",
+      laneStatus: "completed",
+    });
+    expect(hasBotSupervisionLaneError(completed[0]!)).toBe(false);
+    expect(resolveBotSupervisionLaneState(completed[0]!)).toBe("idle");
+  });
+
+  it("preserves the lanes and overview references when live shells match existing fields", () => {
+    const lane = laneSummary({
+      targetThreadId: ThreadId.make("thread:stable"),
+      laneThreadId: ThreadId.make("bot:lane:thread:stable"),
+      targetTitle: "Stable",
+      targetStatus: "running",
+      targetHasPendingApprovals: false,
+      targetHasPendingUserInput: false,
+      laneStatus: "running",
+      laneExists: true,
+    });
+    const lanes = [lane];
+    const shells = [
+      liveShell({
+        id: "thread:stable",
+        title: "Stable",
+        status: "running",
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      }),
+      liveShell({ id: "bot:lane:thread:stable", status: "running" }),
+    ];
+    const overview: BotRouterOverviewSnapshot = {
+      enabled: true,
+      botThreadId: null,
+      routerContextTokens: null,
+      routerContextWindowTokens: null,
+      totalBypassedEventCount: NonNegativeInt.make(0),
+      totalEscalatedEventCount: NonNegativeInt.make(0),
+      inboxItems: [],
+      lanes,
+      updatedAt: CREATED_AT,
+    };
+
+    expect(reconcileBotSupervisionLanesWithShells(lanes, ENV, shells)).toBe(lanes);
+    expect(reconcileBotRouterOverviewWithShells(overview, ENV, shells)).toBe(overview);
+    expect(reconcileBotRouterOverviewWithShells(null, ENV, shells)).toBeNull();
+  });
+
+  it("drops settled, archived, and deleted targets and recovers a deleted lane", () => {
+    const lanes = [
+      laneSummary({ targetThreadId: ThreadId.make("thread:settled") }),
+      laneSummary({ targetThreadId: ThreadId.make("thread:archived") }),
+      laneSummary({ targetThreadId: ThreadId.make("thread:deleted") }),
+      laneSummary({
+        targetThreadId: ThreadId.make("thread:live"),
+        targetStatus: "failed",
+        laneStatus: "failed",
+      }),
+    ];
+    const reconciled = reconcileBotSupervisionLanesWithShells(lanes, ENV, [
+      liveShell({ id: "thread:settled", settledOverride: "settled" }),
+      liveShell({ id: "thread:archived", archivedAt: "2026-01-01T00:00:00.000Z" }),
+      liveShell({ id: "thread:deleted", deletedAt: "2026-01-01T00:00:00.000Z" }),
+      liveShell({ id: "thread:live", status: "completed" }),
+      liveShell({
+        id: "bot:lane:thread:target",
+        deletedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ]);
+    expect(reconciled.map((lane) => lane.targetThreadId)).toEqual([ThreadId.make("thread:live")]);
+    expect(reconciled[0]).toMatchObject({
+      targetStatus: "completed",
+      laneExists: false,
+      laneStatus: null,
+    });
+  });
+
+  it("keeps entries without matching shells, derives pending flags, and isolates environments", () => {
+    const missing = laneSummary({
+      targetThreadId: ThreadId.make("thread:missing"),
+      laneThreadId: ThreadId.make("bot:lane:thread:missing"),
+      targetStatus: "failed",
+    });
+    const envLane = laneSummary({
+      targetThreadId: ThreadId.make("thread:env"),
+      laneThreadId: ThreadId.make("bot:lane:thread:env"),
+      targetStatus: "failed",
+    });
+    const pending = laneSummary({
+      targetThreadId: ThreadId.make("thread:pending"),
+      laneThreadId: ThreadId.make("bot:lane:thread:pending"),
+    });
+    const shells: ReadonlyArray<BotSupervisionLiveShell> = [
+      liveShell({
+        id: "thread:env",
+        title: "Other env",
+        environmentId: EnvironmentId.make("env:2"),
+      }),
+      liveShell({
+        id: "bot:lane:thread:env",
+        environmentId: EnvironmentId.make("env:2"),
+      }),
+      liveShell({
+        id: "thread:pending",
+        title: "Waiting",
+        status: "completed",
+        hasPendingApprovals: true,
+        hasPendingUserInput: true,
+        pendingBackgroundTasks: [{ taskId: "sub:1", kind: "subagent" }],
+      }),
+    ];
+    const reconciled = reconcileBotSupervisionLanesWithShells(
+      [missing, envLane, pending],
+      ENV,
+      shells,
+    );
+    expect(reconciled).toHaveLength(3);
+    expect(reconciled[0]).toBe(missing);
+    expect(reconciled[1]).toBe(envLane);
+    expect(reconciled[2]).toMatchObject({
+      targetTitle: "Waiting",
+      targetStatus: "waiting",
+      targetHasPendingApprovals: true,
+      targetHasPendingUserInput: true,
+    });
+
+    const lanes = [missing];
+    expect(reconcileBotSupervisionLanesWithShells(lanes, ENV, [])).toBe(lanes);
+    expect(reconcileBotSupervisionLanesWithShells([], ENV, shells)).toEqual([]);
   });
 });

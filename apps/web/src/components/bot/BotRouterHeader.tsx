@@ -1,6 +1,8 @@
 import {
+  BOT_SUPERVISION_LANE_ERROR_LABEL,
   compareBotSupervisionLanes,
   formatBotSupervisionLaneHeadline,
+  hasBotSupervisionLaneError,
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
 } from "@t3tools/client-runtime/bot-inbox";
@@ -55,9 +57,14 @@ function ActiveLanesPill({
               aria-hidden
               className={cn("size-1.5 shrink-0 rounded-full", botLaneDotClass(lane))}
             />
-            <span data-privacy="title" className="min-w-0 truncate">
+            <span data-privacy="title" className="min-w-0 flex-1 truncate">
               {lane.targetTitle}
             </span>
+            {hasBotSupervisionLaneError(lane) ? (
+              <span className="shrink-0 text-2xs font-medium text-warning-foreground">
+                {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
+              </span>
+            ) : null}
           </MenuItem>
         ))}
       </MenuPopup>

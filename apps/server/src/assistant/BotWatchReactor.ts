@@ -388,6 +388,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
 
   const failureWakeCounts = new Map<ThreadId, number>();
+  const failureCircuitEscalated = new Set<ThreadId>();
   const laneCompletionWakeCounts = new Map<ThreadId, number>();
   const laneCycleLimitEscalated = new Set<ThreadId>();
   const activeLaneCompletionTokens = new Map<ThreadId, Set<object>>();
@@ -1062,7 +1063,21 @@ const make = Effect.gen(function* () {
       return;
     }
     if (event.type === "thread.run_settled" && event.outcome === "completed") {
-      failureWakeCounts.delete(event.threadId);
+      const hadFailureWakes = failureWakeCounts.delete(event.threadId);
+      const hadFailureCircuit = failureCircuitEscalated.delete(event.threadId);
+      if (
+        (hadFailureWakes || hadFailureCircuit) &&
+        !isBotLaneThreadId(event.threadId) &&
+        Option.isSome(laneService)
+      ) {
+        yield* laneService.value
+          .resolveInboxItems({
+            targetThreadId: event.threadId,
+            kinds: ["watchdog_circuit_open"],
+            dedupeKeyPrefixes: [`${String(event.threadId)}\0watchdog_circuit_open\0`],
+          })
+          .pipe(Effect.ignore);
+      }
     }
 
     // The watchdog observes every terminal run, including the Bot's own, so it can recover
@@ -1075,6 +1090,12 @@ const make = Effect.gen(function* () {
     // decision it cannot make itself (a question/approval) or a finished watched PR reaches
     // the router, and it is reported against the thread the lane supervises.
     if (isBotLaneThreadId(event.threadId)) {
+      if (event.type === "thread.run_settled" && Option.isSome(laneService)) {
+        const targetThreadId = botLaneTargetThreadId(event.threadId);
+        if (targetThreadId !== null) {
+          yield* laneService.value.syncLaneModels(targetThreadId).pipe(Effect.ignore);
+        }
+      }
       const laneMilestoneReady =
         event.type === "pr.watch_wake" && event.watchEnded && event.outcome === "completed";
       const laneNeedsInput =
@@ -1245,6 +1266,7 @@ const make = Effect.gen(function* () {
           return;
         }
         if (nextCount === ESCALATION_FAILURE_WAKE) {
+          failureCircuitEscalated.add(thread.id);
           yield* lane
             .recordEscalation({
               kind: "watchdog_circuit_open",
@@ -1422,6 +1444,7 @@ const make = Effect.gen(function* () {
     if (event.type === "thread.archived" || event.type === "thread.deleted") {
       if (!isBotLaneThreadId(event.threadId)) {
         failureWakeCounts.delete(event.threadId);
+        failureCircuitEscalated.delete(event.threadId);
         resetLaneCompletionWakeCount(event.threadId);
         heldCompletedRunMilestones.delete(event.threadId);
         yield* cancelStaleQueuedCompletedWakes({ targetThreadId: event.threadId });

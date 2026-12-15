@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { BOT_SUPERVISION_VIEWS, type BotSupervisionView } from "@t3tools/client-runtime/bot-inbox";
+import {
+  BOT_SUPERVISION_LANE_ERROR_LABEL,
+  BOT_SUPERVISION_VIEWS,
+  hasBotSupervisionLaneError,
+  reconcileBotRouterOverviewWithShells,
+  type BotSupervisionView,
+} from "@t3tools/client-runtime/bot-inbox";
 import {
   botLedgerItemDisplayStatus,
   partitionBotLedgerItems,
@@ -206,7 +212,11 @@ export function BotSupervisionScreen({
     [includeHistory, ledgerItems, nowMs],
   );
 
-  const overview = overviewQuery.data;
+  const overview = reconcileBotRouterOverviewWithShells(
+    overviewQuery.data,
+    environmentId,
+    threadShells,
+  );
   const watchdog = watchdogQuery.data;
   const lanes = overview?.lanes ?? [];
   const targets = rankMobileWatchdogTargets(watchdog?.targets ?? []);
@@ -798,6 +808,7 @@ function LaneSummaryRow({
   readonly onOpenThread: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   // Reading the lane contract hits the filesystem, so only fetch it once the row is expanded.
   const [showContract, setShowContract] = useState(false);
   const laneQuery = useEnvironmentQuery(
@@ -821,6 +832,11 @@ function LaneSummaryRow({
         >
           {lane.targetTitle}
         </Text>
+        {hasBotSupervisionLaneError(lane) ? (
+          <Text className="shrink-0 text-2xs font-t3-medium text-warning-foreground">
+            {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
+          </Text>
+        ) : null}
         <Text className="text-xs text-foreground-muted tabular-nums">
           {lane.bypassedEventCount}
         </Text>

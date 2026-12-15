@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { reconcileBotRouterOverviewWithShells } from "@t3tools/client-runtime/bot-inbox";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -12,7 +13,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import type { TaskListPlan } from "../../session-logic";
-import { useServerConfigs } from "../../state/entities";
+import { useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsBlocks } from "../chat/ThreadDetailsBlocks";
@@ -69,9 +70,15 @@ function StandaloneBotInboxSection({ environmentId }: { readonly environmentId: 
   const overviewQuery = useEnvironmentQuery(
     serverEnvironment.botRouterOverview({ environmentId, input: {} }),
   );
+  const threadShells = useQuietThreadShells();
+  const reconciledOverview = reconcileBotRouterOverviewWithShells(
+    overviewQuery.data,
+    environmentId,
+    threadShells,
+  );
   const inbox = useBotInboxActions({
     environmentId,
-    overview: overviewQuery.data,
+    overview: reconciledOverview,
     onRefresh: () => overviewQuery.refresh(),
   });
   return (
