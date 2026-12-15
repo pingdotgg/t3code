@@ -124,20 +124,26 @@ export class ShowUploadedDraftImages extends Command.Service<ShowUploadedDraftIm
 export class PlayUploadedVideo extends Command.Service<PlayUploadedVideo>()(
   "t3/ComposerPlayUploadedVideo",
   {
-    args: { attachmentId: Schema.String, name: Schema.String, mimeType: Schema.String },
+    args: {
+      attachmentId: Schema.String,
+      name: Schema.String,
+      mimeType: Schema.String,
+      /** False only fetches the URL, as a voice note chip plays it in place. */
+      open: Schema.optional(Schema.Boolean),
+    },
     success: Schema.Union([ComposerMessage, Component.Noop]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* Effect.serviceOption(ThreadApi.ThreadApi);
-      return ({ attachmentId, name, mimeType }) =>
+      return ({ attachmentId, name, mimeType, open = true }) =>
         Option.isNone(api)
           ? Effect.succeed(Component.noop)
           : api.value.assetUrl({ _tag: "attachment", attachmentId, fileName: name, mimeType }).pipe(
               Effect.match({
                 onSuccess: (url) =>
-                  ComposerMessage.ReceivedLocalPreview({ id: attachmentId, url, open: true }),
+                  ComposerMessage.ReceivedLocalPreview({ id: attachmentId, url, open }),
                 onFailure: () => Component.noop,
               }),
             );

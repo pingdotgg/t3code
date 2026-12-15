@@ -5,6 +5,7 @@ import {
   mediaReferenceFileName,
 } from "@t3tools/client-runtime/media-reference";
 import { videoMimeType } from "@t3tools/shared/video";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
@@ -1761,12 +1762,29 @@ function renderUserMessage(
               !mediaAboveText && mediaBlock,
               audio.length > 0 &&
                 h.div.class("flex max-w-full flex-col gap-1", audioOnly ? "" : "mb-2").children(
-                  audio.map((file) =>
-                    AttachmentImage(h, {
+                  audio.map((file) => {
+                    // apps/web's voice note: a recording plays with its waveform and time left.
+                    const seconds = voiceMessageDuration(file);
+                    return AttachmentImage(h, {
                       key: `audio:${file.attachmentId}`,
-                      props: { ...file, guestShareId: props.guestShareId, media: "audio" },
-                    }),
-                  ),
+                      props: {
+                        ...file,
+                        guestShareId: props.guestShareId,
+                        media: "audio",
+                        ...(seconds === null
+                          ? {}
+                          : { voice: { seconds, variant: audioOnly ? "bubble" : "chip" } }),
+                      },
+                      onEmit: (event) =>
+                        event._tag === "RequestedOpen"
+                          ? TimelineRowMessage.PressedAttachment({
+                              attachmentId: file.attachmentId,
+                              name: file.name,
+                              download: false,
+                            })
+                          : undefined,
+                    });
+                  }),
                 ),
               fileCardsOnly && h.div.class("flex flex-col items-end gap-1").children(fileCards()),
               !fileCardsOnly &&

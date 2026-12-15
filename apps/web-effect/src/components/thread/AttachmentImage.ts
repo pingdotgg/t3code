@@ -14,11 +14,21 @@ import { ImageRef } from "../../domain/thread/timeline.ts";
 import { attachmentUrl, ExpandImages, guestAttachmentUrl } from "./attachmentCommands.ts";
 import { SnapShotDetails } from "./SnapShotDetails.ts";
 import { DecodeImageFallback, decodableImageKind } from "../files/imageDecode.ts";
+import { VoiceNote } from "../media/VoiceNote.ts";
 
 const AttachmentImageMessage = UiSchema.TaggedEnum({
   SucceededResolveImage: { url: Schema.String },
   FailedResolveImage: {},
   Pressed: {},
+  RequestedVoiceOpen: {},
+  RequestedVoiceRemove: {},
+});
+
+export const AttachmentImageEvents = UiSchema.TaggedEnum({
+  /** A voice note's time was pressed: its message opens the file preview. */
+  RequestedOpen: {},
+  /** A queued message's voice note was discarded. */
+  RequestedRemove: {},
 });
 
 class ResolveImage extends Command.Service<ResolveImage>()("t3/thread/ResolveImage", {
@@ -61,9 +71,17 @@ export const AttachmentImage = Html.component({
     gallery: Schema.optional(Schema.Array(ImageRef)),
     /** The lightbox's `attachTo`: shown from this thread's timeline. */
     attachTo: Schema.optional(ThreadId),
+    /** A recorded voice note's length: it plays as apps/web's voice note, `bubble` alone. */
+    voice: Schema.optional(
+      Schema.Struct({
+        seconds: Schema.Number,
+        variant: Schema.Literals(["chip", "bubble", "draft"]),
+      }),
+    ),
   }),
   model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
   message: AttachmentImageMessage,
+  events: AttachmentImageEvents,
   reads: { i18n: I18n },
 })
   .make({
@@ -79,6 +97,8 @@ export const AttachmentImage = Html.component({
     update: {
       SucceededResolveImage: ($, { url }) => $.evolve({ url }),
       FailedResolveImage: ($) => $.evolve({ url: null, failed: true }),
+      RequestedVoiceOpen: ($) => $.emit(AttachmentImageEvents.RequestedOpen()),
+      RequestedVoiceRemove: ($) => $.emit(AttachmentImageEvents.RequestedRemove()),
       Pressed: ($) => {
         const gallery = $.props.gallery ?? [$.props];
         return $.run(
@@ -96,7 +116,27 @@ export const AttachmentImage = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const { name, media = "image", fit } = h.props;
+      const { name, media = "image", fit, voice } = h.props;
+      if (media === "audio" && voice !== undefined) {
+        return VoiceNote(h, {
+          key: "voice",
+          props: {
+            src: model.url ?? "",
+            name,
+            seconds: voice.seconds,
+            variant: voice.variant,
+            openable: "true",
+            unavailable: model.failed ? "true" : "false",
+            locale: h.reads.i18n.locale,
+          },
+          onEmit: (event) =>
+            event._tag === "RequestedVoiceOpen"
+              ? AttachmentImageMessage.RequestedVoiceOpen()
+              : event._tag === "RequestedVoiceRemove"
+                ? AttachmentImageMessage.RequestedVoiceRemove()
+                : undefined,
+        });
+      }
       if (model.url === null) {
         return model.failed
           ? h.span

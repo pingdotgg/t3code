@@ -52,7 +52,7 @@ import {
   VoiceMicrophoneEntry,
   type ProviderRuntimeModeLimit,
 } from "@t3tools/contracts";
-import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel, voiceMessageDuration } from "@t3tools/shared/speech";
 import { appendCodexArtifactTemplateUsePrompt } from "@t3tools/shared/codexArtifactTemplates";
 import {
   collectComposerContextReferences,
@@ -362,6 +362,7 @@ import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.t
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RAW_AUDIO_HINT_TOAST_ID, recordingFile } from "./composer/voiceRawAudio.ts";
+import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import {
   contextDetailsLabel,
   ContextDetailsPopover,
@@ -1832,6 +1833,8 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PressedMention({ path: event.path });
     case "PressedAttachment":
       return ComposerMessage.PressedAttachmentChip({ contextId: event.contextId });
+    case "RequestedVoiceSource":
+      return ComposerMessage.RequestedVoiceChipSource({ contextId: event.contextId });
     case "PressedContextDetails":
       return ComposerMessage.PressedContextDetails({
         contextId: event.contextId,
@@ -2217,6 +2220,17 @@ const DOCUMENT_COMMANDS: ReadonlySet<string> = new Set([
   ...DRAFT_PARENT_COMMANDS,
 ]);
 
+/** apps/web names a recording "Voice" and plays it in its chip. */
+const voiceRecord = (
+  file: { readonly name: string; readonly mimeType: string; readonly sizeBytes: number },
+  locale: string | undefined,
+) => {
+  const seconds = voiceMessageDuration(file);
+  return seconds === null
+    ? {}
+    : { voiceSeconds: seconds, title: messagesFor(locale)(msg("Voice")) };
+};
+
 const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "composer";
 
 /**
@@ -2249,6 +2263,7 @@ export const promptEditorRecords = (
       null,
     size: formatAttachmentSize(record.sizeBytes, messagesFor(locale), locale),
     video: videoMimeType(record) !== null,
+    ...voiceRecord(record, locale),
   })),
   ...model.pending.flatMap((entry) =>
     entry.replaces.map((contextId) => ({
@@ -2257,6 +2272,14 @@ export const promptEditorRecords = (
       previewUrl: entry.previewUrl,
       size: formatAttachmentSize(entry.file.size, messagesFor(locale), locale),
       video: videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !== null,
+      ...voiceRecord(
+        {
+          name: entry.file.name,
+          mimeType: entry.file.type,
+          sizeBytes: entry.file.size,
+        },
+        locale,
+      ),
       upload: entry.status,
       uploadError: entry.error,
     })),
@@ -4032,6 +4055,25 @@ function ReplacedAttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, 
     .children(
       existing.map((attachment) => {
         const url = previews[attachment.id];
+        const seconds = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
+        // apps/web plays a queued voice note in place, with its own discard.
+        if (seconds !== null) {
+          return AttachmentImage(h, {
+            key: attachment.id,
+            props: {
+              attachmentId: attachment.id,
+              name: attachment.name,
+              sizeBytes: attachment.sizeBytes,
+              guestShareId: null,
+              media: "audio",
+              voice: { seconds, variant: "draft" },
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedOpen"
+                ? ComposerMessage.PressedAttachmentFile({ id: attachment.id })
+                : ComposerMessage.RemovedReplacedAttachment({ id: attachment.id }),
+          });
+        }
         return h.div
           .key(attachment.id)
           .class(
@@ -5492,10 +5534,16 @@ const intake = (
           ? [ReadDraftImage.make({ id: entry.id, file: entry.file })]
           : [],
       ),
-      // apps/web's image and video tiles show the picture, or a first frame, from the start.
+      // apps/web's image and video tiles show the picture, or a first frame, from the start, and a
+      // voice note plays from its local copy.
       ...accepted.flatMap((entry) =>
         (entry.type === "image" && entry.annotation === null && !isHeicImageFile(entry.file)) ||
-        videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !== null
+        videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !== null ||
+        voiceMessageDuration({
+          name: entry.file.name,
+          mimeType: entry.file.type,
+          sizeBytes: entry.file.size,
+        }) !== null
           ? [MakeLocalPreview.make({ id: entry.id, file: entry.file, open: false })]
           : [],
       ),
@@ -9174,6 +9222,21 @@ export const ComposerNoDeps = ComposerDef.make({
     HoveredThreadChip: ($, { contextId, anchorId }) =>
       $.evolve({ threadCard: { contextId, anchorId } }),
     LeftThreadChip: ($) => $.evolve({ threadCard: null }),
+    RequestedVoiceChipSource: ($, { contextId }) => {
+      const attachment = [...$.model.attachments, ...($.model.replacing?.existing ?? [])].find(
+        (candidate) => attachmentContextId(candidate) === contextId,
+      );
+      return attachment === undefined || $.model.previews[attachment.id] !== undefined
+        ? $.model
+        : $.run(
+            PlayUploadedVideo.make({
+              attachmentId: attachment.id,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              open: false,
+            }),
+          );
+    },
     PressedAttachmentChip: ($, { contextId }) => {
       // A rewound message's file, still uploading or failed, opens from its staged copy.
       const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));

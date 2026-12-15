@@ -225,3 +225,47 @@ it.live(
       assert.strictEqual(events.at(-1), "LeftThread");
     }),
 );
+
+it("a recording's chip is apps/web's voice note, which discards itself and keeps playing on redraw", () => {
+  const events: Array<ChipEvent> = [];
+  const removed: Array<number> = [];
+  let previewUrl: string | null = null;
+  const context: ChipContext = {
+    state: () => ({
+      skills: [],
+      models: [],
+      records: [
+        { contextId: "file-1", title: "Voice", previewUrl, size: "56 KB", voiceSeconds: 1.75 },
+      ],
+      locale: undefined,
+    }),
+    emit: (event) => events.push(event),
+    citationStart: () => null,
+    removeChip: (pos) => removed.push(pos),
+    isEditable: () => true,
+    views: new Set(),
+  };
+  const node = {
+    type: { name: "composer-context-reference" },
+    attrs: { kind: "file", contextId: "file-1", label: "Voice" },
+    nodeSize: 1,
+  };
+  const props = { node, getPos: () => 4 } as unknown as NodeViewRendererProps;
+  const dom = chipView(props, context).dom;
+  if (!(dom instanceof HTMLElement)) throw new Error("chip view without an element");
+  const note = dom.querySelector("t3-voice-note");
+  if (note === null) throw new Error("no voice note");
+  assert.strictEqual(note.getAttribute("seconds"), "1.75");
+  assert.strictEqual(note.getAttribute("variant"), "draft");
+  // An upload without a local copy asks for its URL once in view.
+  note.dispatchEvent(new CustomEvent("requestedvoicesource"));
+  assert.deepStrictEqual(events, [{ _tag: "RequestedVoiceSource", contextId: "file-1" }]);
+  previewUrl = "blob:http://localhost/voice";
+  for (const view of context.views) view.refresh();
+  assert.strictEqual(dom.querySelector("t3-voice-note"), note);
+  assert.strictEqual(note.getAttribute("src"), previewUrl);
+  note.dispatchEvent(new CustomEvent("requestedvoiceopen"));
+  assert.deepStrictEqual(events.at(-1), { _tag: "PressedAttachment", contextId: "file-1" });
+  note.dispatchEvent(new CustomEvent("requestedvoiceremove"));
+  assert.deepStrictEqual(removed, [4]);
+});

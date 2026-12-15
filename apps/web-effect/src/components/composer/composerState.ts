@@ -1035,6 +1035,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedAttachmentFile: { id: Schema.String },
   /** An attachment's chip in the prompt pressed, by its context id. */
   PressedAttachmentChip: { contextId: Schema.String },
+  /** A voice note chip came into view with no URL to play: its upload's is minted. */
+  RequestedVoiceChipSource: { contextId: Schema.String },
   /** A staged file's object URL, made to preview or play it. */
   ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
   ClosedAttachmentPreview: {},

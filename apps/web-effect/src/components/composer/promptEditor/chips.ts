@@ -30,6 +30,7 @@ import {
 } from "lucide";
 
 import { messagesFor } from "../../../i18n/messages.ts";
+import { VOICE_NOTE_TAG } from "../../media/VoiceNote.ts";
 import { middleTruncateName } from "../../../lib/attachmentName.ts";
 import { LINUX_PATH, MACHINE_LUCIDE_ICONS } from "../../../lib/machineGlyphs.ts";
 import { citationPath } from "../../../lib/markdown/citations.ts";
@@ -61,6 +62,8 @@ export interface PromptEditorRecord {
   readonly previewUrl: string | null;
   /** An attachment's formatted size; its chip opens it. */
   readonly size?: string | null | undefined;
+  /** A recorded voice note's length: its chip is apps/web's voice note player. */
+  readonly voiceSeconds?: number | undefined;
   readonly video?: boolean | undefined;
   /** A staged file's upload, while it has not landed; a failed one says why. */
   readonly upload?: "uploading" | "failed" | undefined;
@@ -102,6 +105,8 @@ export type ChipEvent =
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
   | { readonly _tag: "PressedAttachment"; readonly contextId: string }
+  /** A voice note without a local copy came into view: its upload's URL is minted. */
+  | { readonly _tag: "RequestedVoiceSource"; readonly contextId: string }
   | {
       readonly _tag: "PressedContextDetails";
       readonly contextId: string;
@@ -278,6 +283,8 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
   const box = document.createElement("span");
   box.className = CHIP_NODE;
   dom.append(box);
+  // A voice note's player, kept across redraws so a note that is playing keeps playing.
+  let voice: HTMLElement | null = null;
   const drawByName: Record<string, (current: ProseMirrorNode) => HTMLElement> = {
     "composer-mention": drawMention,
     "composer-skill": drawSkill,
@@ -385,6 +392,14 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       return drawDetails(record.details, kind, contextId, label, m, record.quote === true);
     // apps/web's ImageChipButton and FileChip: an attachment's chip is its name in the text's own
     // color, and opens it.
+    if (
+      record?.voiceSeconds !== undefined &&
+      kind === "file" &&
+      record.upload !== "failed" &&
+      record.reattach !== true
+    ) {
+      return drawVoice(record, record.voiceSeconds, contextId);
+    }
     const opens = record !== undefined && size !== null && (kind === "image" || kind === "file");
     if (opens) return drawAttachment(record, kind, contextId, label, size, m);
     const chip = chipShell("span", record ? kind : "unresolved");
@@ -506,6 +521,37 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
     removableWhileReadOnly(chip);
     return chip;
+  }
+
+  // apps/web's FileContextChip for a recording: the voice note player, which discards its chip.
+  function drawVoice(record: PromptEditorRecord, seconds: number, contextId: string): HTMLElement {
+    if (voice === null) {
+      voice = document.createElement(VOICE_NOTE_TAG);
+      voice.addEventListener("requestedvoiceopen", () =>
+        context.emit({ _tag: "PressedAttachment", contextId }),
+      );
+      voice.addEventListener("requestedvoicesource", (event) => {
+        if (event.currentTarget instanceof Element && !event.currentTarget.getAttribute("src")) {
+          context.emit({ _tag: "RequestedVoiceSource", contextId });
+        }
+      });
+      voice.addEventListener("requestedvoiceremove", () => {
+        const pos = getPos();
+        if (pos !== undefined) context.removeChip(pos, node.nodeSize);
+      });
+    }
+    const attributes = {
+      src: record.previewUrl ?? "",
+      name: record.title ?? "",
+      seconds: String(seconds),
+      variant: "draft",
+      openable: "true",
+      locale: context.state().locale ?? "",
+    };
+    for (const [name, value] of Object.entries(attributes)) {
+      if (voice.getAttribute(name) !== value) voice.setAttribute(name, value);
+    }
+    return voice;
   }
 
   // apps/web's PullRequestChip: its state's colour and glyph; a press opens the pull request and

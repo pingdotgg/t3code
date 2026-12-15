@@ -172,6 +172,7 @@ export type PromptEditorEvent =
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
   | { readonly _tag: "PressedAttachment"; readonly contextId: string }
+  | { readonly _tag: "RequestedVoiceSource"; readonly contextId: string }
   | {
       readonly _tag: "PressedContextDetails";
       readonly contextId: string;
