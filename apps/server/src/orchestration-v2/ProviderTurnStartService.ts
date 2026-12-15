@@ -80,6 +80,7 @@ import {
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
+  scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
@@ -986,19 +987,21 @@ export const layer: Layer.Layer<
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
-      const keptAcceptedRunsAfter = (ordinal: number) => {
-        const deliveredRunIds = new Set(
+      let deliveredRuns: ReadonlySet<RunId> | undefined;
+      const deliveredRunIds = () =>
+        (deliveredRuns ??= new Set(
           projection.attempts
             .filter((attempt) => deliveredAttemptIds.has(attempt.id))
             .map((attempt) => attempt.runId),
-        );
+        ));
+      const keptAcceptedRunsAfter = (ordinal: number) => {
         return projection.runs.filter(
           (source) =>
             source.providerThreadId === run.providerThreadId &&
             source.ordinal > ordinal &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
-            (source.status === "completed" || deliveredRunIds.has(source.id)),
+            (source.status === "completed" || deliveredRunIds().has(source.id)),
         );
       };
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
@@ -1759,6 +1762,70 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+      // A scheduled side session can leave the last visible answer outside the conversation we resume.
+      const followUp = resumeSource ?? run;
+      // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+      const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
+      let firstSend = followUp;
+      let previous = earlierRuns.pop();
+      while (
+        previous !== undefined &&
+        previous.ordinal === firstSend.ordinal - 1 &&
+        previous.status === "failed" &&
+        !previous.freshContext &&
+        previous.providerThreadId === providerThread.id &&
+        !deliveredRunIds().has(previous.id)
+      ) {
+        firstSend = previous;
+        previous = earlierRuns.pop();
+      }
+      const eligibleReply = (reply: typeof message) =>
+        reply.createdBy === "user" &&
+        reply.scheduledTaskId === undefined &&
+        reply.notification === undefined &&
+        !reply.context?.records.some((record) => record.kind === "response") &&
+        !isSlashCommandMessage(reply);
+      let scheduledContext = "";
+      if (
+        previous?.freshContext === true &&
+        previous.ordinal === firstSend.ordinal - 1 &&
+        previous.status === "completed" &&
+        previous.providerThreadId !== providerThread.id &&
+        previous.completedAt !== null &&
+        DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
+        !run.freshContext &&
+        !followUp.freshContext &&
+        (!manualResume ||
+          (unsentResumeMessage !== undefined && !deliveredRunIds().has(followUp.id))) &&
+        attempt.reason !== "steering_restart" &&
+        eligibleReply(providerMessage)
+      ) {
+        // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
+        const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+          turnItemRunIds: [previous.id],
+          turnItemTypes: ["user_message", "assistant_message"],
+        });
+        const original =
+          firstSend === followUp
+            ? providerMessage
+            : yield* projectionStore.getRunMessage(threadId, firstSend.id);
+        if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
+          const answer = turnItems.findLast(
+            (item) =>
+              item.type === "assistant_message" &&
+              item.providerThreadId === previous.providerThreadId,
+          );
+          if (
+            answer?.type === "assistant_message" &&
+            answer.status === "completed" &&
+            !answer.streaming &&
+            answer.phase !== "commentary" &&
+            answer.phase !== "partial_answer"
+          ) {
+            scheduledContext = scheduledResponseContext(answer.text);
+          }
+        }
+      }
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -1796,7 +1863,7 @@ export const layer: Layer.Layer<
                 { subagentRunIds: stoppedRunIds },
               )).subagents,
             });
-      const restartNote = [
+      const turnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -1805,6 +1872,7 @@ export const layer: Layer.Layer<
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+        scheduledContext,
       ]
         .filter((part) => part !== "")
         .join("\n\n");
@@ -1960,7 +2028,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2741,7 +2809,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
-        restartNote !== "" ||
+        turnContext !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3025,7 +3093,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
