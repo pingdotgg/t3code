@@ -1003,6 +1003,10 @@ const threadListCommand = Command.make("list", {
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
+  allProjects: Flag.Boolean("all-projects").pipe(
+    Flag.withDescription("List every project's threads instead of this directory's project."),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List a project's threads, newest first."),
@@ -1010,13 +1014,18 @@ const threadListCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
+        const project = flags.allProjects ? null : yield* resolveProject(tools, flags.project);
         const threads: Array<OrchestratorMcpThreadListItem> = [];
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+            {
+              ...(project === null ? {} : { projectId: project.id }),
+              includeSubagents: true,
+              limit: 100,
+              cursor,
+            },
             OrchestratorMcpThreadListResult,
           );
           threads.push(

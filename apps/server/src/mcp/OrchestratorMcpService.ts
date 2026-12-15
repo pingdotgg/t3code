@@ -1696,14 +1696,11 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : assertLiveCaller(scope, parent);
 
-  const assertLiveCallerForOtherProject = (
+  // Schedule writes need a live caller in any project; the target project never matters.
+  const assertLiveCallerForScheduleChange = (
     scope: McpInvocationScope,
     parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined,
-    projectId: ProjectId,
-  ) =>
-    parent === undefined || projectId === parent.thread.projectId
-      ? Effect.void
-      : assertLiveCaller(scope, parent);
+  ) => (parent === undefined ? Effect.void : assertLiveCaller(scope, parent));
 
   const assertLiveCaller = (
     scope: McpInvocationScope,
@@ -2697,7 +2694,7 @@ const make = Effect.gen(function* () {
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
-      yield* assertLiveCallerForOtherProject(scope, parent, projectId);
+      yield* assertLiveCallerForScheduleChange(scope, parent);
       const project = yield* requireProject(projectId);
       const bindToCurrentThread =
         input.bindToCurrentThread ??
@@ -2770,9 +2767,9 @@ const make = Effect.gen(function* () {
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
     }),
     listScheduledTasks: Effect.fn("OrchestratorMcpService.listScheduledTasks")(
-      function* (scope, input) {
-        const { parent } = yield* loadCaller(scope, []);
-        const projectId = input.projectId ?? parent?.thread.projectId;
+      function* (_scope, input) {
+        // Omitting projectId lists every project; the caller's project never scopes the list.
+        const projectId = input.projectId;
         const { tasks } = yield* scheduledTasks
           .list()
           .pipe(
@@ -2800,7 +2797,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
-        yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* assertLiveCallerForScheduleChange(scope, parent);
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)
@@ -2879,7 +2876,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
-        yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* assertLiveCallerForScheduleChange(scope, parent);
         yield* scheduledTasks
           .delete({ id: existing.id })
           .pipe(
