@@ -987,7 +987,6 @@ export const layer: Layer.Layer<
                         Effect.map(
                           (item) => item?.status === "pending" || item?.status === "completed",
                         ),
-                        Effect.orElseSucceed(() => false),
                       ),
                   }),
                   guardPendingRequestCancellations,
