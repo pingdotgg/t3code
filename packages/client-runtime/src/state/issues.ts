@@ -149,7 +149,6 @@ export function mergeIssueListPage(
   const byKey = new Map<string, IssueListEntry>();
   for (const entry of held) byKey.set(issueEntryKey(entry), entry);
   for (const entry of page) byKey.set(issueEntryKey(entry), entry);
-  if (byKey.size < 2) return [...byKey.values()];
   return Array.from(byKey.values(), (entry) => ({
     entry,
     updatedAt: Date.parse(entry.updatedAt),
