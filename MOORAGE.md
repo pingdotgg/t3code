@@ -26,6 +26,9 @@ fork's file.
 
 ## Where the fork's changes live
 
+A pull request that adds or changes a feature adds or updates its line in
+[FEATURES.md](./FEATURES.md), in the same pull request.
+
 - `packages/shared/src/productName.ts`: the product name, the one place to rename the app.
 - `apps/web/vite/productName.ts`: a build step that shows that name wherever upstream's web app says
   "T3 Code" (and "T3 thread", "T3 server" and similar), including the translations, the page title
