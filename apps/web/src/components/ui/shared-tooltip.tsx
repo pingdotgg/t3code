@@ -7,6 +7,7 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentProps,
   type FocusEvent,
   type PointerEvent,
   type ReactElement,
@@ -25,6 +26,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  type TooltipVariant,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 } from "./tooltip";
@@ -42,8 +44,9 @@ interface SharedTooltipContent {
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
+  readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly holdPositionOnExit?: boolean;
-  readonly variant?: "default" | "glass" | "code";
+  readonly variant?: TooltipVariant;
   readonly className?: string;
 }
 
@@ -116,6 +119,9 @@ function createPositionAnchor(anchor: HTMLElement) {
     },
     freeze() {
       frozen = true;
+    },
+    resume() {
+      frozen = false;
     },
   };
 }
@@ -206,6 +212,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (guard.anchor === anchor) {
           stopSafePolygon();
           clearTimer();
+          current.current?.positionAnchor?.resume();
           onHover();
           return;
         }
@@ -246,6 +253,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const isOwnActive = active?.anchor === anchor && active.open;
         const isOwnPending = pending.current?.anchor === anchor;
         if (isOwnActive && popupRef.current) {
+          // A sidebar badge can move when the pointer enters its popup and the row loses hover.
+          active.positionAnchor?.freeze();
           const floating = popupRef.current;
           const ancestor = findHoveredAncestor(event.relatedTarget);
           const guard: SafePolygonGuard = {
@@ -256,6 +265,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           safePolygon.current = guard;
           const tracker = trackSafePolygon({
             reference: anchor,
+            referenceRect: active.positionAnchor?.getBoundingClientRect(),
             floating,
             side: resolvePopupSide(floating, active.side ?? "top"),
             origin: { x: event.clientX, y: event.clientY },
@@ -309,6 +319,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           active.side === content.side &&
           active.align === content.align &&
           active.sideOffset === content.sideOffset &&
+          active.collisionAvoidance === content.collisionAvoidance &&
           active.variant === content.variant &&
           active.className === content.className
         ) {
@@ -379,6 +390,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             side={state.side ?? "top"}
             align={state.align ?? "center"}
             sideOffset={state.sideOffset ?? 4}
+            collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
             className={cn("pointer-events-auto", state.className)}
@@ -494,8 +506,9 @@ export function withSharedTooltip<Props>(
     : cloneElement(element, merged as Partial<Props>, children);
 }
 
-// A disabled control gets no pointer events, so its tooltip is unreachable anyway; treating it as a
-// disabled trigger also closes a tooltip that was open when the control became disabled.
+// A disabled control usually gets no pointer events, so treating it as an inactive trigger also
+// closes a tooltip that was open when it became disabled. Callers whose disabled item keeps
+// pointer events (e.g. a disabled-reason tooltip) can opt in with `disabled={false}`.
 function renderedDisabled(element: ReactElement): boolean {
   const props = element.props as { disabled?: unknown; render?: unknown };
   if (props.disabled === true) return true;
@@ -510,10 +523,11 @@ export function SharedTooltipTrigger({
   side = "top",
   align,
   sideOffset,
+  collisionAvoidance,
   holdPositionOnExit = false,
   variant,
   className,
-  disabled = false,
+  disabled,
 }: {
   render: ReactElement;
   children?: ReactNode;
@@ -521,17 +535,19 @@ export function SharedTooltipTrigger({
   side?: SharedTooltipContent["side"];
   align?: SharedTooltipContent["align"];
   sideOffset?: SharedTooltipContent["sideOffset"];
+  collisionAvoidance?: SharedTooltipContent["collisionAvoidance"];
   holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
   disabled?: boolean | undefined;
 }) {
-  const inactive = disabled === true || renderedDisabled(render);
+  const inactive = disabled ?? renderedDisabled(render);
   const tooltip = useSharedTooltip(
     {
       render: () => label,
       contentKey: label,
       side,
+      collisionAvoidance,
       holdPositionOnExit,
       ...(align ? { align } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
@@ -546,6 +562,7 @@ export function SharedTooltipTrigger({
       <TooltipTrigger render={render}>{children}</TooltipTrigger>
       <TooltipPopup
         side={side}
+        collisionAvoidance={collisionAvoidance}
         {...(align ? { align } : {})}
         {...(sideOffset === undefined ? {} : { sideOffset })}
         {...(variant ? { variant } : {})}

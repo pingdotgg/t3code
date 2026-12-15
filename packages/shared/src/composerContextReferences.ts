@@ -15,7 +15,8 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
+import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
+import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
@@ -78,11 +79,15 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  let end = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
-  const before = normalized.charCodeAt(end - 1);
-  const after = normalized.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-  const cleaned = normalized.slice(0, end);
+  if (normalized.length <= COMPOSER_CONTEXT_LABEL_MAX_CHARS) return normalized || kind;
+  // The contract limit counts UTF-16 units, so find the last code point that fits.
+  const characters = Array.from(normalized);
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= COMPOSER_CONTEXT_LABEL_MAX_CHARS; end++) {
+    units += characters[end]!.length;
+  }
+  end = graphemeCutIndex(characters, end);
+  const cleaned = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return cleaned.length > 0 ? cleaned : kind;
 }
 
@@ -130,7 +135,7 @@ export function threadLinkContextReferences(
         const known = title(ref);
         return known === undefined ? [] : [threadContextRecord(ref, known)];
       })[0] ??
-      threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+      threadContextRecord(candidates[0]!, (label && threadLinkLabelText(label).trim()) || "Thread");
     // Threads on two machines can share an id, as an imported provider session does.
     const owner = `${found.environmentId}/${found.threadId}`;
     let chipId = found.contextId;
@@ -228,13 +233,20 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
-  const fences = codeRanges(text);
+  const firstTicks = text.indexOf("```");
+  const firstTildes = text.indexOf("~~~");
+  let fences: ReturnType<typeof codeRanges> | undefined;
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
     const end = start + match[0].length;
-    while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
-    if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    // A closed fence must open before the link ends and close after it starts.
+    // Links are ordered, so a missing closer rules out every later link too.
+    if ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) {
+      fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
+      while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
+      if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    }
     const parsed = parseComposerContextHref(match[3]!);
     if (!parsed) continue;
     occurrences.push({

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -23,6 +23,29 @@ function TimelineAction({ shared }: { shared: boolean }) {
     </Tooltip>
   );
 }
+
+it("allows pointer selection in a path tooltip opened by a direct trigger", async () => {
+  const path = "/tmp/reports/quarterly-summary.png";
+  await using screen = await render(
+    <div className="p-20">
+      <Tooltip>
+        <TooltipTrigger>Quarterly summary</TooltipTrigger>
+        <TooltipPopup variant="path">{path}</TooltipPopup>
+      </Tooltip>
+    </div>,
+  );
+
+  await userEvent.hover(screen.getByRole("button", { name: "Quarterly summary" }));
+  const filename = page.getByText("quarterly-summary.png", { exact: true });
+  await expect.element(filename).toBeVisible();
+  const popup = filename.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  await userEvent.tripleClick(popup);
+  expect(window.getSelection()?.toString()).toBe(path);
+  await expect.element(filename).toBeVisible();
+
+  await commands.resetPointer();
+  await expect.element(filename).not.toBeInTheDocument();
+});
 
 it.each([
   { shared: false, focus: "mouse", keptOpen: false },
@@ -88,4 +111,63 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
 
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
+});
+
+it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="group flex w-80 justify-end p-2">
+        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
+        <SharedTooltipTrigger
+          label="Linked pull request"
+          side="right"
+          align="start"
+          sideOffset={0}
+          holdPositionOnExit
+          render={<button type="button" className="group-hover:mr-24" />}
+        >
+          Badge
+        </SharedTooltipTrigger>
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Badge" });
+  await userEvent.hover(trigger);
+  const label = page.getByText("Linked pull request");
+  await expect.element(label).toBeVisible();
+  const popup = label.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const triggerLeft = trigger.element().getBoundingClientRect().left;
+  await vi.waitFor(() =>
+    expect(popup.getBoundingClientRect().left).toBeCloseTo(
+      trigger.element().getBoundingClientRect().right,
+      0,
+    ),
+  );
+  const popupLeft = popup.getBoundingClientRect().left;
+
+  await userEvent.hover(popup);
+  await vi.waitFor(() =>
+    expect(trigger.element().getBoundingClientRect().left).toBeGreaterThan(triggerLeft),
+  );
+  await expect.element(label).toBeVisible();
+  await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+  expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
+});
+
+it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="Unavailable on another environment"
+        disabled={false}
+        render={<div role="option" aria-disabled="true" {...({ disabled: true } as object)} />}
+      >
+        Disabled item
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+
+  await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
+  await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
 });

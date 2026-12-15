@@ -1,13 +1,44 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  VcsUnsupportedOperationError,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
 
@@ -75,73 +106,271 @@ describe("assertCheckoutIdle", () => {
     readonly projects?: ReadonlyArray<{
       readonly id: ProjectId;
       readonly workspaceRoot: string;
-      readonly trackedFolders?: ReadonlyArray<{
-        readonly path: string;
-        readonly name: string;
-      }>;
+      readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
     }>;
-    readonly failWorktreeLookup?: boolean;
-  }) =>
-    Layer.mergeAll(
-      NodeServices.layer,
-      Layer.mock(GitWorkflowService.GitWorkflowService)({
-        repositoryRoot: (cwd) =>
-          Effect.succeed(
-            typeof input.repositoryRoot === "function"
-              ? input.repositoryRoot(cwd)
-              : cwd === "/repo/missing"
-                ? null
-                : cwd.startsWith("/repo/child")
-                  ? "/repo/child"
-                  : input.repositoryRoot,
-          ),
-      }),
-      Layer.mock(ProjectService.ProjectService)({
-        snapshot: Effect.succeed({
-          projects: input.projects ?? [
-            { id: projectId, workspaceRoot: "/repo" },
-            { id: nestedProjectId, workspaceRoot: "/repo/packages/app" },
-            { id: childRepositoryProjectId, workspaceRoot: "/repo/child" },
-            {
-              id: trackedProjectId,
-              workspaceRoot: "/workspace",
-              trackedFolders: [{ path: "/repo", name: "repo" }],
+    readonly taskFolder?: { readonly root: string; readonly projectPath: string };
+  }) => {
+    const databaseLayer = Layer.fresh(SqlitePersistence.layerMemory);
+    const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3-shared-guard-",
+    }).pipe(Layer.provide(layerPlatform));
+    const layerServerSettings = ServerSettings.layerTest();
+    const layerVcsDriver = GitVcsDriver.layer.pipe(
+      Layer.provideMerge(VcsProcess.layer),
+      Layer.provideMerge(layerServerConfig),
+      Layer.provideMerge(layerPlatform),
+    );
+    const resolveRoot = (cwd: string) =>
+      typeof input.repositoryRoot === "function"
+        ? input.repositoryRoot(cwd)
+        : cwd === "/repo/missing"
+          ? null
+          : cwd.startsWith("/repo/child")
+            ? "/repo/child"
+            : input.repositoryRoot;
+    const layerVcsRegistry = Layer.effect(
+      VcsDriverRegistry.VcsDriverRegistry,
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.makeVcsDriver;
+        const detect: VcsDriverRegistry.VcsDriverRegistry["Service"]["detect"] = ({ cwd }) => {
+          const rootPath = resolveRoot(cwd);
+          if (rootPath === null) return Effect.succeed(null);
+          return Effect.succeed({
+            kind: "git",
+            repository: {
+              kind: "git",
+              rootPath,
+              metadataPath: null,
+              freshness: {
+                source: "live-local",
+                observedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
+                expiresAt: Option.none(),
+              },
             },
-            {
-              id: trackedNestedProjectId,
-              workspaceRoot: "/workspace-nested",
-              trackedFolders: [{ path: "/repo/packages/lib", name: "lib" }],
-            },
-            {
-              id: missingTrackedProjectId,
-              workspaceRoot: "/workspace-missing",
-              trackedFolders: [{ path: "/repo/missing", name: "missing" }],
-            },
-            { id: otherProjectId, workspaceRoot: "/other" },
-          ],
-        } as never),
-      }),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getShellSnapshot: (options) =>
-          options?.worktreePath !== undefined && input.failWorktreeLookup
-            ? Effect.fail("worktree lookup failed" as never)
-            : Effect.succeed(
-                (() => {
-                  const matching = input.threads.filter(
-                    (candidate) =>
-                      (options?.projectId === undefined ||
-                        candidate.projectId === options.projectId) &&
-                      (options?.worktreePath === undefined ||
-                        candidate.worktreePath === options.worktreePath),
-                  );
-                  return {
-                    threads: matching.filter((candidate) => !candidate.archived),
-                    archivedThreads: matching.filter((candidate) => candidate.archived),
-                  } as never;
-                })(),
+            driver,
+          });
+        };
+        return VcsDriverRegistry.VcsDriverRegistry.of({
+          get: (kind) =>
+            kind === "git"
+              ? Effect.succeed(driver)
+              : Effect.fail(
+                  new VcsUnsupportedOperationError({
+                    operation: "VcsDriverRegistry.get",
+                    kind,
+                    detail: `No ${kind} VCS driver is registered.`,
+                  }),
+                ),
+          detect,
+          resolve: (resolveInput) =>
+            detect(resolveInput).pipe(
+              Effect.filterOrFail(
+                (handle): handle is VcsDriverRegistry.VcsDriverHandle => handle !== null,
+                () =>
+                  new VcsUnsupportedOperationError({
+                    operation: "VcsDriverRegistry.resolve",
+                    kind: "unknown",
+                    detail: `No supported VCS repository was detected at ${resolveInput.cwd}.`,
+                  }),
               ),
+            ),
+        });
+      }),
+    ).pipe(Layer.provide(layerVcsDriver));
+    const layerGitWorkflow = GitWorkflowService.layerGitOnly.pipe(
+      Layer.provide(layerVcsRegistry),
+      Layer.provideMerge(layerVcsDriver),
+    );
+    const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
+      normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
+      resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
+        Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
+    });
+    const layerProjects = RuntimeLayer.layerProjectService.pipe(
+      Layer.provideMerge(ProjectEnrichmentService.layer),
+      Layer.provideMerge(layerWorkspacePaths),
+      Layer.provideMerge(repositoryIdentityResolverTestLayer()),
+      Layer.provideMerge(
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: () => Effect.succeed(null),
+        }),
+      ),
+      Layer.provideMerge(databaseLayer),
+      Layer.provideMerge(layerServerSettings),
+      Layer.provideMerge(layerServerConfig),
+      Layer.provideMerge(layerPlatform),
+    );
+    const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+      { name: "shared-checkout-guard" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false },
+    );
+    const layerThreadManagement = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(layerOrchestrator),
+      Layer.provideMerge(CommandReceiptStore.layer),
+      Layer.provideMerge(databaseLayer),
+      Layer.provideMerge(layerServerSettings),
+      Layer.provideMerge(layerPlatform),
+    );
+    const layerTaskFolders = TaskFolders.layer.pipe(
+      Layer.provideMerge(TaskFolderStore.layer),
+      Layer.provideMerge(LayoutCommandApprovals.layer),
+      Layer.provideMerge(ProjectStore.layer),
+      Layer.provideMerge(ProjectionStore.layer),
+      Layer.provideMerge(ManagedPolicy.layerTest()),
+      Layer.provideMerge(layerGitWorkflow),
+      Layer.provideMerge(layerServerSettings),
+      Layer.provideMerge(layerServerConfig),
+      Layer.provideMerge(databaseLayer),
+      Layer.provideMerge(layerPlatform),
+    );
+
+    const projectsToSeed = input.projects ?? [
+      { id: projectId, workspaceRoot: "/repo" },
+      { id: nestedProjectId, workspaceRoot: "/repo/packages/app" },
+      { id: childRepositoryProjectId, workspaceRoot: "/repo/child" },
+      {
+        id: trackedProjectId,
+        workspaceRoot: "/workspace",
+        trackedFolders: [{ path: "/repo", name: "repo" }],
+      },
+      {
+        id: trackedNestedProjectId,
+        workspaceRoot: "/workspace-nested",
+        trackedFolders: [{ path: "/repo/packages/lib", name: "lib" }],
+      },
+      {
+        id: missingTrackedProjectId,
+        workspaceRoot: "/workspace-missing",
+        trackedFolders: [{ path: "/repo/missing", name: "missing" }],
+      },
+      { id: otherProjectId, workspaceRoot: "/other" },
+    ];
+
+    const seed = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const projectStore = yield* ProjectStore.ProjectStoreV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
+        const nowIso = "2026-08-01T00:00:00.000Z";
+        const now = DateTime.makeUnsafe(nowIso);
+        const instanceId = ProviderInstanceId.make("codex");
+        const modelSelection = { instanceId, model: "gpt-5" };
+
+        for (const [index, project] of projectsToSeed.entries()) {
+          yield* projectStore.apply({
+            sequence: index + 1,
+            eventId: EventId.make(`event:project:${project.id}`),
+            aggregateKind: "project",
+            aggregateId: project.id,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            occurredAt: nowIso,
+            payload: {
+              projectId: project.id,
+              title: project.id,
+              workspaceRoot: project.workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              trackedFolders: project.trackedFolders ?? [],
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+          });
+        }
+
+        for (const candidate of input.threads) {
+          yield* projectionStore.apply({
+            id: EventId.make(`event:thread:${candidate.id}`),
+            type: "thread.created",
+            threadId: candidate.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: candidate.id,
+              projectId: candidate.projectId,
+              title: candidate.title,
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: candidate.worktreePath,
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: candidate.id,
+              },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: candidate.archived ? now : null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+          if (candidate.activityRunStatus !== null) {
+            const runId = RunId.make(`run:${candidate.id}`);
+            yield* projectionStore.apply({
+              id: EventId.make(`event:run:${candidate.id}`),
+              type: "run.created",
+              threadId: candidate.id,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId: candidate.id,
+                ordinal: 1,
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make(`message:${candidate.id}`),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: candidate.activityRunStatus,
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            });
+          }
+        }
+
+        if (input.taskFolder !== undefined) {
+          yield* taskFolderStore.put({
+            root: input.taskFolder.root,
+            projectId,
+            projectRoot: "/shop",
+            anchor: "/",
+            projectPath: input.taskFolder.projectPath,
+            projectIsWorktree: false,
+            repositories: [],
+          });
+        }
       }),
     );
+
+    const services = Layer.mergeAll(
+      layerPlatform,
+      layerGitWorkflow,
+      layerProjects,
+      layerThreadManagement,
+      layerTaskFolders,
+    );
+    return seed.pipe(Layer.provideMerge(services));
+  };
 
   it.effect("refuses a switch from a subdirectory of a busy checkout", () =>
     Effect.gen(function* () {
@@ -151,6 +380,31 @@ describe("assertCheckoutIdle", () => {
       );
       expect(error.detail).toContain("'local running'");
     }),
+  );
+
+  it.effect(
+    "refuses a switch in a repository of a running multi-repository thread's task folder",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* assertCheckoutIdle("test", "/tasks/a/shop/api").pipe(
+          Effect.flip,
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: "/tasks/a/shop/api",
+              projects: [
+                {
+                  id: projectId,
+                  workspaceRoot: "/shop",
+                  trackedFolders: [{ path: "/shop/api", name: "api" }],
+                },
+              ],
+              threads: [thread("working on api", { worktreePath: "/tasks/a/shop" })],
+              taskFolder: { root: "/tasks/a", projectPath: "/tasks/a/shop" },
+            }),
+          ),
+        );
+        expect(error.detail).toContain("'working on api'");
+      }),
   );
 
   it.effect("refuses a switch while a nested project or archived thread is working", () =>

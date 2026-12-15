@@ -1,5 +1,5 @@
 import type { McpServerConfig } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
 
@@ -69,5 +69,41 @@ describe("MCP server form", () => {
       headers: [{ name: "Authorization", value: "", sensitive: true }],
     });
     expect(draftProblem(draft, new Set())).toMatchObject({ field: "variable", reason: "value" });
+  });
+
+  it("accepts a URL that comes from an environment variable", () => {
+    const draft = draftOf("tracker", {
+      type: "http",
+      url: "${MCP_URL:-https://tracker.example/mcp}",
+      headers: [],
+    });
+    expect(draftProblem(draft, new Set())).toBeUndefined();
+    expect(
+      draftProblem({ ...draft, url: "https://mcp.${MCP_DOMAIN}:${MCP_PORT}/mcp" }, new Set()),
+    ).toBeUndefined();
+    expect(
+      draftProblem({ ...draft, url: "https://mcp.1${MCP_DOMAIN}:8${MCP_PORT}/mcp" }, new Set()),
+    ).toBeUndefined();
+    expect(
+      draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
+    ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+
+  it("validates URLs in browsers without URL.canParse", () => {
+    const canParse = vi.spyOn(URL, "canParse").mockImplementation(() => {
+      throw new TypeError("URL.canParse is not a function");
+    });
+    try {
+      const draft = draftOf("tracker", saved.transport);
+      expect(draftProblem(draft, new Set())).toBeUndefined();
+      expect(
+        draftProblem(
+          { ...draft, oauth: { ...draft.oauth, manual: true, issuer: "ftp://issuer.example" } },
+          new Set(),
+        ),
+      ).toMatchObject({ field: "issuer", reason: "invalid" });
+    } finally {
+      canParse.mockRestore();
+    }
   });
 });
