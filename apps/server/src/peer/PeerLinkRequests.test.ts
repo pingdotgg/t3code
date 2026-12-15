@@ -772,7 +772,7 @@ it.effect("a refused pairing code leaves the card open, so a corrected code link
           answer: { type: "link", urls: [b.url], access: "auto", pairingCode: "not-a-real-code" },
         }),
       );
-      expect(refused).toMatchObject({ reason: "code_refused" });
+      expect(refused).toMatchObject({ _tag: "PeerLinkError", reason: "pairing_rejected" });
       expect(refused.message).toContain("unknown, expired, or already used");
       expect(yield* cardOf(a)).toMatchObject({ linkStatus: "pending" });
       expect((yield* outcomeMessages(a)).messages).toHaveLength(0);

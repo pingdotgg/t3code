@@ -529,6 +529,7 @@ const USER_FACING_FAILURE_TAGS = new Set([
   "PeerLinkRequestError",
   "EnvironmentAuthorizationError",
   "PeerPairingCodeError",
+  "PeerLinkError",
 ]);
 
 /**

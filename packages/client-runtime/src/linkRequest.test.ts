@@ -408,6 +408,9 @@ describe("linkRequestFailureMessage", () => {
     expect(
       linkRequestFailureMessage({ _tag: "PeerLinkRequestError", message: "Already answered." }),
     ).toBe("Already answered.");
+    expect(
+      linkRequestFailureMessage({ _tag: "PeerLinkError", message: "The code has expired." }),
+    ).toBe("The code has expired.");
     expect(linkRequestFailureMessage({ _tag: "SchemaError", message: "code=abc" })).toBe(
       "Could not answer the request. Try again.",
     );

@@ -78,7 +78,7 @@ export class PeerLinkRequests extends Context.Service<
      */
     readonly answer: (
       input: PeerLinkRequestAnswerInput,
-    ) => Effect.Effect<void, PeerLinkRequestError>;
+    ) => Effect.Effect<void, PeerLinkRequestError | PeerLinkError>;
   }
 >()("t3/peer/PeerLinkRequests") {}
 
@@ -301,7 +301,7 @@ const make = Effect.gen(function* () {
   /** Links the machine the user picked, or finds the link they chose to keep. */
   const answerOutcome = (
     answer: PeerLinkRequestAnswerInput["answer"],
-  ): Effect.Effect<LinkRequestOutcome, PeerLinkRequestError> => {
+  ): Effect.Effect<LinkRequestOutcome, PeerLinkError> => {
     switch (answer.type) {
       case "decline":
         return Effect.succeed({ linkStatus: "declined" });
@@ -339,16 +339,14 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.map(linkedOutcome),
-            Effect.catch((error) =>
-              // A mistyped or expired code leaves the card open for a corrected one.
-              peerLinkFailureKind(error) === "code_refused"
-                ? Effect.fail(
-                    new PeerLinkRequestError({ reason: "code_refused", detail: error.message }),
-                  )
-                : Effect.succeed<LinkRequestOutcome>({
-                    linkStatus: "failed",
-                    failure: error.message,
-                  }),
+            // A mistyped or expired code fails the answer and leaves the card open for a corrected one.
+            Effect.catchIf(
+              (error) => peerLinkFailureKind(error) !== "code_refused",
+              (error) =>
+                Effect.succeed<LinkRequestOutcome>({
+                  linkStatus: "failed",
+                  failure: error.message,
+                }),
             ),
           );
       }
