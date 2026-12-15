@@ -1497,6 +1497,24 @@ describe("ChatMarkdown copy", () => {
       "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
     );
   });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {
