@@ -24,8 +24,7 @@ export function focusBrowserSurfaceNeighbor(tabId: string, direction: "forward" 
   const slot = document.querySelector<HTMLElement>(
     `[data-browser-surface-slot="${CSS.escape(tabId)}"][tabindex="0"]`,
   );
-  if (!slot) return;
-  const scope = slot.closest('[role="dialog"]') ?? document.body;
+  const scope = slot?.closest('[role="dialog"]') ?? document.body;
   const tabbables = Array.from(scope.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(
     (element) =>
       element !== slot &&
@@ -36,13 +35,20 @@ export function focusBrowserSurfaceNeighbor(tabId: string, direction: "forward" 
   );
   const target =
     direction === "forward"
-      ? (tabbables.find(
-          (element) => slot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ) ?? tabbables[0])
-      : (tabbables.findLast(
-          (element) => slot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING,
-        ) ?? tabbables.at(-1));
-  if (!target) return;
+      ? ((slot
+          ? tabbables.find(
+              (element) => slot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+            )
+          : undefined) ?? tabbables[0])
+      : ((slot
+          ? tabbables.findLast(
+              (element) => slot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING,
+            )
+          : undefined) ?? tabbables.at(-1));
+  if (!target) {
+    document.body.focus();
+    return;
+  }
   lastExitTarget = target;
   target.focus();
 }

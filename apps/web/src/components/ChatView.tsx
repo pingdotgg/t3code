@@ -2610,15 +2610,12 @@ export default function ChatView(props: ChatViewProps) {
       frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
           frame = null;
-          const returningFromEmbeddedPage = takeBrowserSurfaceExitTarget() === doc.activeElement;
+          const exitTarget = takeBrowserSurfaceExitTarget();
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           if (
+            exitTarget !== doc.activeElement &&
             !isInSideChatPane(doc.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(
-              doc.activeElement,
-              doc.getSelection(),
-              returningFromEmbeddedPage,
-            )
+            shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
           ) {
             focusComposerStable();
           }

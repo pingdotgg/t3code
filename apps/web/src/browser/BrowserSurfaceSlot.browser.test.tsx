@@ -73,6 +73,9 @@ it("puts the page in the Tab order where the slot is, not where its layer is", a
   expect(takeBrowserSurfaceExitTarget()).toBeNull();
   focusBrowserSurfaceNeighbor("tab-order", "backward");
   expect(document.activeElement).toBe(page.getByRole("button", { name: "Preview menu" }).element());
+  // Missing slot falls back to a host control instead of leaving focus stranded on an exit span.
+  focusBrowserSurfaceNeighbor("missing-tab", "forward");
+  expect(document.activeElement).toBe(page.getByRole("button", { name: "Preview menu" }).element());
 });
 
 it("keeps the page's Tab neighbors inside the right panel sheet", async () => {

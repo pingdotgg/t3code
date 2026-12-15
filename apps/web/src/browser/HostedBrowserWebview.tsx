@@ -240,16 +240,6 @@ export function HostedBrowserWebview(props: {
         setTabbable(exits, false);
       }
     };
-    // Focus can return to the window with no focusin, as on a click on blank space. Tab out of the
-    // guest focuses an exit synchronously after the window focus, so check once that has run.
-    let windowFocusTimeout: ReturnType<typeof setTimeout> | null = null;
-    const trackWindowFocus = () => {
-      if (windowFocusTimeout !== null) clearTimeout(windowFocusTimeout);
-      windowFocusTimeout = setTimeout(() => {
-        windowFocusTimeout = null;
-        trackHostFocus();
-      }, 0);
-    };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
       if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
@@ -263,13 +253,11 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
     window.addEventListener("blur", trackGuestFocus);
-    window.addEventListener("focus", trackWindowFocus);
     document.addEventListener("focusin", trackHostFocus);
     register();
     return () => {
       disposed = true;
       if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
-      if (windowFocusTimeout !== null) clearTimeout(windowFocusTimeout);
       unsubscribeState();
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
@@ -277,7 +265,6 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestPointerDown);
       window.removeEventListener("blur", trackGuestFocus);
-      window.removeEventListener("focus", trackWindowFocus);
       document.removeEventListener("focusin", trackHostFocus);
     };
   }, [
