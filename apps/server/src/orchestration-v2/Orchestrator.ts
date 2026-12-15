@@ -164,6 +164,7 @@ import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
   readInheritedHandoffItems,
+  readSideChatDigest,
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
@@ -10206,23 +10207,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // first, so the cap truncates them first, then imported and run items.
     const sideChatParentRunIds = [
       // Queued messages have not reached the main thread yet.
-      ...sourceRunsAfterFork.filter((run) => run.status !== "queued").map((run) => run.id),
+      ...sourceRunsAfterFork
+        .filter((run) => run.status !== "queued" && run.status !== "rolled_back")
+        .map((run) => run.id),
       ...(sourceRun === null && sourceProjection?.thread.historyOrigin === "v1_import"
         ? [null]
         : []),
     ];
-    const sideChatParentItems =
+    const sideChatInheritedItems =
+      sideChatWithoutSource && sourceProjection !== null
+        ? yield* readInheritedItems(sourceProjection.thread)
+        : [];
+    const sideChatDigest =
       !sideChatFork || sourceProjection === null
         ? []
-        : [
-            ...(sideChatWithoutSource ? yield* readInheritedItems(sourceProjection.thread) : []),
-            ...(sideChatParentRunIds.length === 0
-              ? []
-              : visibleConversationItems(
-                  sourceProjection,
-                  yield* readHandoffItems(sourceProjection.thread.id, sideChatParentRunIds),
-                )),
-          ];
+        : yield* readSideChatDigest(projectionStore, sourceProjection, sideChatParentRunIds).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
+            ),
+          );
     // The framing note goes in even when the parent has no activity after the fork point.
     const sideChatContextHandoff =
       !sideChatFork || pendingForkTransfer === undefined || sourceProjection === null
@@ -10237,8 +10241,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               fromProviderInstanceId:
                 pendingForkTransfer.sourceProviderInstanceId ?? modelSelection.instanceId,
               toProviderInstanceId: modelSelection.instanceId,
-              coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, sideChatParentItems),
-              parentItems: sideChatParentItems,
+              coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, [
+                ...sideChatInheritedItems,
+                ...sideChatDigest,
+              ]),
+              parentItems: [...sideChatInheritedItems, ...sideChatDigest.map(({ line }) => line)],
               createdAt: now,
             })
             .pipe(mapDispatchError(command));

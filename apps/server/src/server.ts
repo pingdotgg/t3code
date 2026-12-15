@@ -27,6 +27,7 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -1152,13 +1153,28 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
+        // A failed write must stay eligible for the next identical reachability check.
+        let published: typeof state | undefined;
+        const publish = Effect.fn("Server.publishRuntimeState")(
+          function* (next: typeof state) {
+            if (Equal.equals(published, next)) return;
+            yield* ownership.publish(next);
+            published = next;
+          },
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to persist server runtime state", { cause }),
+          ),
+        );
+        yield* publish(state);
+
+        // The CLI can read this machine's public address without creating a client session.
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.tunnelChanges.pipe(
+          Stream.runForEach((connectTunnel) =>
+            publish(connectTunnel ? { ...state, connectTunnel } : state),
+          ),
+          Effect.forkScoped,
+        );
       }),
     );
     const layerTailscaleServe = config.tailscaleServeEnabled

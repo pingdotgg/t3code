@@ -574,15 +574,18 @@ describe("copying a table as CSV", () => {
       [new FakeText("C"), code('"a,b"')],
       [new FakeText("D"), new FakeText("a  b")],
       [new FakeText("E"), code(" a ")],
+      [new FakeText("F"), new FakeText("\u00a0")],
+      [new FakeText("G"), new FakeText("\u00a0a \u00a0\t\r\n\u00a0b\u00a0")],
     ) as unknown as Element;
 
-    // Inline code is verbatim, so B's two spaces survive; prose in D still collapses.
+    // Inline code is verbatim, so B's two spaces survive; prose in D, F and G still collapses.
     // E's edge spaces are quoted so a CSV reader keeps them.
     expect(serializeTableElementToCsv(table)).toBe(
-      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,"""a,b"""\nD,a b\nE," a "',
+      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,"""a,b"""\nD,a b\nE," a "\nF,\nG,a b',
     );
     expect(serializeTableElementForChat(table).text).toMatch(/"a {2}b"/);
     expect(serializeTableElementToHtml(table)).toMatch(/a&nbsp;&nbsp;b/);
+    expect(serializeTableElementToHtml(table)).toMatch(/>&nbsp;a /);
   });
 
   it("keeps each column's left, centre and right alignment in copied Markdown", () => {

@@ -281,6 +281,7 @@ describe("DocumentText", () => {
       const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "survey.ipynb");
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+      const placeholder = "<IPython.core.display.Markdown object>";
       const notebookWithBom =
         "\uFEFF" +
         JSON.stringify({
@@ -302,6 +303,16 @@ describe("DocumentText", () => {
                 {
                   output_type: "display_data",
                   data: { "text/markdown": ["| Region | Tonnes |\n", "| North | 120 |"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": placeholder, "text/markdown": " \0" },
                   metadata: {},
                 },
                 {
@@ -330,15 +341,17 @@ describe("DocumentText", () => {
           ],
         });
       NodeFS.writeFileSync(path, notebookWithBom);
+      NodeFS.writeFileSync(path + ".txt", placeholder);
 
-      const extractedPath = yield* documents.ensure(path);
-      expect(extractedPath).toBe(path + ".txt");
-      const extracted = NodeFS.readFileSync(path + ".txt", "utf8");
+      const sidecar = extractedTextPath(path);
+      expect(yield* documents.ensure(path)).toBe(sidecar);
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
       expect(extracted).toContain("301\n");
       expect(extracted).toContain("100%|##########|\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
       expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
@@ -346,14 +359,14 @@ describe("DocumentText", () => {
       expect(extracted).not.toContain("\u001b");
       expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
 
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
 
       const limitedPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(

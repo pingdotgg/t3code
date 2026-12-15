@@ -4468,6 +4468,8 @@ const layerWsRpc = (
             sourceControlRepositories.lookupRepository(input),
           [WS_METHODS.sourceControlCloneRepository]: (input) =>
             sourceControlRepositories.cloneRepository(input),
+          [WS_METHODS.sourceControlPublishHost]: (input) =>
+            sourceControlRepositories.publishHost(input),
           [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),
           [WS_METHODS.sourceControlSignInWait]: (input) => sourceControlSignIn.wait(input),
           [WS_METHODS.sourceControlSignInCancel]: (input) => sourceControlSignIn.cancel(input),

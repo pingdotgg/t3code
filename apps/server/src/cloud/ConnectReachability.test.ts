@@ -201,6 +201,11 @@ describe("ConnectReachability latest result", () => {
         yield* reachability.check;
         const running = { configured: true, connectorPid: connected.pid };
         expect(Option.isSome(yield* reachability.latest(running))).toBe(true);
+        expect(Option.getOrNull(yield* Stream.runHead(reachability.tunnelChanges))).toEqual({
+          pid: connected.pid,
+          hostname: connected.hostname,
+          unreachable: false,
+        });
         expect(
           Option.isNone(yield* reachability.latest({ configured: true, connectorPid: null })),
         ).toBe(true);

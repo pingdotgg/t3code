@@ -189,6 +189,35 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["test_app.py:12: AssertionError", "test_app.py:12"],
+    ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
+    ["app.py:12: DeprecationWarning: datetime.utcnow() is deprecated", "app.py:12"],
+    ["stubs.pyi:3: note: Revealed type", "stubs.pyi:3"],
+  ])("opens the Python file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a Python file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see app.py:12 for details")).toEqual([]);
+  });
+
+  it.each([
+    ["    math_test.go:12: Add(1, 2) = 4; want 3", "math_test.go:12"],
+    ["10:00:00 main.go:12: listening on :8080", "main.go:12"],
+  ])("opens the Go file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a Go file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
+  });
+
   it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
     "leaves the makefile in %j unlinked",
     (line) => {
