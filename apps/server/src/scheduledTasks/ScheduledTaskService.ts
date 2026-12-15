@@ -267,7 +267,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly last_run_queued: number;
-  readonly pending_outcome_message_id: string | null;
+  readonly pending_outcome_message_id: MessageId | null;
   readonly run_count: number;
   readonly gate_script: string | null;
   readonly webhook_token: string | null;
@@ -653,7 +653,7 @@ export const layer = Layer.effect(
     });
 
     const getRows = (id: ScheduledTaskId) =>
-      sql<ScheduledTaskRow & { readonly pending_outcome_message_id: MessageId | null }>`
+      sql<ScheduledTaskRow>`
       SELECT
         task_id,
         title,
