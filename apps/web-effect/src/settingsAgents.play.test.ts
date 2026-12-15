@@ -249,7 +249,9 @@ it.effect("providers: an installable provider names the machine that runs it, as
       instanceId: ProviderInstanceId.make("claudeAgent"),
     });
     yield* play.expect(Locator.text("Device that runs this provider.")).toExist();
-    yield* play.expect(Locator.text("جهاز المختبر")).toExist();
+    yield* play
+      .expect(Locator.and(Locator.attr("dir", "rtl"), Locator.text("جهاز المختبر")))
+      .toExist();
   }).pipe(
     Effect.provide(
       makeTestLayer(

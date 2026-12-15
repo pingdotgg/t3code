@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { Mount } from "effect/ui";
 import * as Redacted from "effect/Redacted";
@@ -1164,7 +1165,10 @@ export const MachineRow = (
     title: m(msg("Environment")),
     description: m(msg("Device that runs this provider.")),
     control: h.div.class("flex min-w-0 flex-col gap-2 sm:items-end").children(
-      h.span.class("text-muted-foreground [overflow-wrap:anywhere]").children(environmentLabel),
+      h.span
+        .class("text-muted-foreground [overflow-wrap:anywhere]")
+        .attr("dir", textDirection(environmentLabel))
+        .children(environmentLabel),
       offerEnable && !row.enabled
         ? Button(h, {
             variant: "outline",
