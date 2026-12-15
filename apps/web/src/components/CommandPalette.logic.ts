@@ -38,7 +38,7 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import { type ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "../timestampFormat";
@@ -47,6 +47,8 @@ import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
+export const ADD_PROJECT_ENTRY_GROUP = "add-project";
+export const NEW_THREAD_IN_GROUP = "projects";
 
 export function buildLinkedThreadActionItems(
   input: CommandPaletteLinkedThreads & {
@@ -319,6 +321,25 @@ export function reduceCommandPaletteSearchState(
     case "reset":
       return createCommandPaletteSearchState(action.query);
   }
+}
+
+/** Backspace in an empty submenu steps back a level instead of editing. */
+export function isSubmenuBackKey(
+  event: Pick<
+    KeyboardEvent<HTMLInputElement>,
+    "key" | "repeat" | "keyCode" | "ctrlKey" | "shiftKey" | "altKey" | "metaKey" | "nativeEvent"
+  >,
+  search: CommandPaletteSearchState,
+): boolean {
+  return (
+    event.key === "Backspace" &&
+    search.query === "" &&
+    search.views.length > 0 &&
+    !event.repeat &&
+    !(event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) &&
+    !event.nativeEvent.isComposing &&
+    event.keyCode !== 229
+  );
 }
 
 export type CommandPaletteRow =

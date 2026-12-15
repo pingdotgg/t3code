@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
 
-// 20 on 2026-12-13; a stray import() once made it 30. Raise it only for a split you meant.
+// 18 on 2026-12-15; a stray import() once made it 30. Raise it only for a split you meant.
 const maxEagerChunks = 24;
 
 const Manifest = Schema.Record(
