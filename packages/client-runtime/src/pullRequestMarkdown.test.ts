@@ -7,6 +7,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import {
+  isMarkdownVideoEmbed,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -400,6 +401,16 @@ describe("media tables", () => {
       ],
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
+  });
+});
+
+describe("isMarkdownVideoEmbed", () => {
+  it("names a video by the path of a web URL only", () => {
+    expect(isMarkdownVideoEmbed("https://example.com/demo.mp4?raw=1#t=2")).toBe(true);
+    expect(isMarkdownVideoEmbed("//example.com/demo.MOV")).toBe(true);
+    expect(isMarkdownVideoEmbed("https://example.com/shot.png")).toBe(false);
+    expect(isMarkdownVideoEmbed("https://example.com/report?file=demo.mp4")).toBe(false);
+    expect(isMarkdownVideoEmbed("docs/demo.mp4")).toBe(false);
   });
 });
 

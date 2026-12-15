@@ -1,5 +1,6 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
@@ -234,6 +235,14 @@ function attachmentFromLine(
   if (media === undefined) return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
+}
+
+/**
+ * Whether a Markdown image (`![demo](https://example.com/demo.mp4)`) names a video. The web's
+ * image renderer plays these, so the mobile image renderers ask before drawing an image.
+ */
+export function isMarkdownVideoEmbed(url: string): boolean {
+  return /^(?:https?:)?\/\//iu.test(url) && mediaKindFromPath(url) === "video";
 }
 
 export function makePullRequestMediaKindAtom(
