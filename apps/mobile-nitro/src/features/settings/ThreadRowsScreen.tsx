@@ -440,6 +440,7 @@ export function ThreadRowsScreen() {
                       ),
                       searchMatch: undefined,
                       searchQuery: "",
+                      titleQuery: "",
                       rowLayout,
                       selected,
                     },

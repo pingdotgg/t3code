@@ -40,6 +40,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
+  type ThreadFeedCache,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
   isContextCompactionActivityGroup,
@@ -66,7 +67,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -139,7 +140,7 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation } from "./Composer.tsx";
+import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -226,6 +227,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
       return entry.type;
     case "viewed-images":
     case "html-render":
+    case "home-widget":
     case "mcp-app":
       return "embed";
     default:
@@ -295,6 +297,26 @@ const renderers = {
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
 } satisfies ListRenderers<Rows>;
+
+const MAX_RETAINED_FEED_CACHES = 8;
+const threadFeedCaches = new Map<string, ThreadFeedCache>();
+
+/** Reuses a thread's feed cache across reopens, so a recently viewed thread rebuilds incrementally. */
+function acquireThreadFeedCache(threadRef: ScopedThreadRef): ThreadFeedCache {
+  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const existing = threadFeedCaches.get(key);
+  if (existing !== undefined) {
+    threadFeedCaches.delete(key);
+    threadFeedCaches.set(key, existing);
+    return existing;
+  }
+  if (threadFeedCaches.size >= MAX_RETAINED_FEED_CACHES) {
+    threadFeedCaches.delete(threadFeedCaches.keys().next().value!);
+  }
+  const created = createThreadFeedCache();
+  threadFeedCaches.set(key, created);
+  return created;
+}
 
 const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
@@ -452,7 +474,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
-  const [feedCache] = useState(createThreadFeedCache);
+  const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
     createRunFoldExpansionController({
@@ -478,18 +500,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
-          EntryCellType,
-          typeof sameEntryRow
-        >),
-        history: sameHistoryRow,
-        worktreeSetup: sameWorktreeSetupRow,
-        pendingGuest: samePendingGuestRow,
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
+            EntryCellType,
+            typeof sameEntryRow
+          >),
+          history: sameHistoryRow,
+          worktreeSetup: sameWorktreeSetupRow,
+          pendingGuest: samePendingGuestRow,
+        },
+      }),
   );
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
@@ -1522,7 +1545,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     worktreeSetupProps,
   ]);
 
-  const canQuote = hasComposer && canOperate;
+  const quoteLocked = useComposerQuoteLocked(threadRef);
+  const canQuote = hasComposer && canOperate && !quoteLocked;
   useEffect(
     () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
     [navigation],

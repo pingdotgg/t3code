@@ -294,7 +294,7 @@ export default function BinaryViewer(props: {
         entryPath: item.path,
         directory,
         size: item.size,
-        modified: item.modified,
+        modified: slash < 0 ? item.modified : null,
         link: directory ? undefined : item.link,
       });
   }
