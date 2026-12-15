@@ -1,5 +1,5 @@
 import { type ServerProvider } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -17,8 +17,11 @@ export function useProviderUsageBars(snapshot: ServerProvider | undefined): Bars
 }
 
 /** One line per bar: its label and reading, plus when it resets. */
-export function useUsageBarsTooltipLines(bars: Bars | null): readonly string[] {
+export function useUsageBarsTooltipLines(
+  bars: Bars | null,
+): readonly { readonly key: string; readonly text: string }[] {
   const gt = useGT();
+  const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   if (!bars) return [];
@@ -29,9 +32,15 @@ export function useUsageBarsTooltipLines(bars: Bars | null): readonly string[] {
     const reading = showUsed
       ? gt`${{ label }}: ${{ percent }}% used`
       : gt`${{ label }}: ${{ percent }}% left`;
-    if (!bar.resetsAt) return [reading];
-    const resetsAt = formatUpcomingTimestamp(bar.resetsAt, timestampFormat);
-    return [gt`${{ reading }} · resets ${{ resetsAt }}`];
+    if (!bar.resetsAt) return [{ key: bar.kind, text: reading }];
+    const resetsAt = formatUpcomingTimestamp(
+      bar.resetsAt,
+      timestampFormat,
+      undefined,
+      undefined,
+      m,
+    );
+    return [{ key: bar.kind, text: gt`${{ reading }} · resets ${{ resetsAt }}` }];
   });
 }
 

@@ -26,7 +26,11 @@ import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPick
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { ProviderUsageBarsMeter, useProviderUsageBars } from "./ProviderUsageBars";
+import {
+  ProviderUsageBarsMeter,
+  useProviderUsageBars,
+  useUsageBarsTooltipLines,
+} from "./ProviderUsageBars";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
@@ -192,6 +196,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
   const activeUsageBars = useProviderUsageBars(activeEntry?.snapshot);
+  const activeUsageLines = useUsageBarsTooltipLines(activeUsageBars);
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
@@ -295,6 +300,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
+    ...(selectedEntries ? [] : activeUsageLines.map((line) => line.text)),
     shortcutLabel,
   ]
     .filter(Boolean)

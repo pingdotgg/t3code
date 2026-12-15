@@ -2,6 +2,7 @@ import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3to
 import { remainingPercent, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
 
 export interface ProviderUsageBar {
+  readonly kind: "session" | "weekly";
   readonly label: string;
   /** Width of the bar, in the direction the usage setting displays (used or remaining). */
   readonly percent: number;
@@ -13,14 +14,26 @@ export interface ProviderUsageBars {
   readonly weekly: ProviderUsageBar | null;
 }
 
-// A window limited to certain models is not the account-wide reading the bars stand for.
+// Claude's per-model weekly windows ("seven_day_<model>") and Antigravity's per-family buckets
+// ("gemini-5h", "3p-weekly") each cover only part of the account. The bars stand for the whole
+// account, so they skip those and show nothing when no account-wide window exists.
+const SCOPED_WINDOW_ID = /^(seven_day_|gemini-|3p-)/;
+
 function accountWindow(windows: readonly ServerProviderUsageWindow[], kind: "session" | "weekly") {
-  return windows.find((window) => window.kind === kind && window.modelIds === undefined);
+  return windows.find(
+    (window) =>
+      window.kind === kind && window.modelIds === undefined && !SCOPED_WINDOW_ID.test(window.id),
+  );
 }
 
-function toBar(window: ServerProviderUsageWindow | undefined, showUsed: boolean) {
+function toBar(
+  window: ServerProviderUsageWindow | undefined,
+  kind: "session" | "weekly",
+  showUsed: boolean,
+): ProviderUsageBar | null {
   return window
     ? {
+        kind,
         label: window.label,
         percent: usageLimitDisplayPercent(remainingPercent(window), showUsed),
         resetsAt: window.resetsAt,
@@ -33,7 +46,7 @@ export function providerUsageBars(
   showUsed: boolean,
 ): ProviderUsageBars | null {
   if (!limits) return null;
-  const session = toBar(accountWindow(limits.windows, "session"), showUsed);
-  const weekly = toBar(accountWindow(limits.windows, "weekly"), showUsed);
+  const session = toBar(accountWindow(limits.windows, "session"), "session", showUsed);
+  const weekly = toBar(accountWindow(limits.windows, "weekly"), "weekly", showUsed);
   return session || weekly ? { session, weekly } : null;
 }
