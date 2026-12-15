@@ -11,7 +11,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /** The states a sample thread can be in; each maps to the status the sidebar row derives. */
 export type PreviewStatus =
@@ -371,7 +371,7 @@ export function previewThreads(input: {
 }): ReadonlyArray<PreviewThread> {
   const context = {
     ...input,
-    resolve: input.resolve ?? mFallback,
+    resolve: input.resolve ?? mSource,
     projects: previewProjects(input.environmentId),
   };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
