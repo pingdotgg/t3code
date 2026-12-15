@@ -58,6 +58,24 @@ describe("socketFrameParts", () => {
     expect(rejoined).toBe(large);
   });
 
+  it("fills every part when a long ASCII run precedes multi-byte text", () => {
+    const payload = SOCKET_FRAME_PART_BYTES - 1;
+    for (const asciiLength of [payload * 2 + 10, payload * 2]) {
+      const frame = "a".repeat(asciiLength) + "é€😀".repeat(20 * 1024);
+      const parts = splitSocketFrame(frame);
+      const encoder = new TextEncoder();
+      expect(parts[0]).toBe(`\u001e${"a".repeat(payload)}`);
+      expect(parts[1]).toBe(`\u001e${"a".repeat(payload)}`);
+      for (const part of parts.slice(0, -1)) {
+        const size = encoder.encode(part).length;
+        expect(size).toBeLessThanOrEqual(SOCKET_FRAME_PART_BYTES);
+        expect(size).toBeGreaterThan(SOCKET_FRAME_PART_BYTES - 4);
+      }
+      const rejoined = parts.map((part, i) => (i < parts.length - 1 ? part.slice(1) : part));
+      expect(rejoined.join("")).toBe(frame);
+    }
+  });
+
   it.effect(
     "reassembles default 48 KiB, larger, and mixed part sizes while passing binary through",
     () =>
