@@ -54,10 +54,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { prepareMcpIssueLaunch } from "../../issueLaunch.ts";
-import * as IssueLaunchService from "../../../issue/IssueLaunchService.ts";
-import type { IssueLaunchPlan } from "../../../issue/IssueLaunchService.ts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as IssueLaunch from "../../issueLaunch.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -335,22 +332,6 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
 );
 
-/** A new worktree without a named branch takes the issue's; a taken one gets a free suffix. */
-function withIssueBranch(
-  strategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
-  branchName: string | undefined,
-): OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined {
-  if (strategy?.type !== "worktree" || strategy.branch !== undefined || !branchName)
-    return strategy;
-  return { ...strategy, branch: branchName, freeBranchName: true };
-}
-
-/** The issue's reference, which the attached record renders for the agent, then the ask. */
-function issueLaunchText(launch: IssueLaunchPlan, message: string | undefined): string {
-  const ask = message?.trim() ? message : launch.prompt;
-  return `${formatComposerContextReference(launch.record)}\n\n${ask}`;
-}
-
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
   (input, { runtimeMode, interactionMode, linkOrigin }) =>
@@ -409,7 +390,10 @@ const launchesThread = McpToolAccess.startsThreads(
       const issueLaunch =
         input.issue === undefined
           ? undefined
-          : yield* prepareMcpIssueLaunch(input.issue, input.projectId ?? caller?.projectId);
+          : yield* IssueLaunch.prepareMcpIssueLaunch(
+              input.issue,
+              input.projectId ?? caller?.projectId,
+            );
       const projectId =
         input.scratch === true
           ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -602,7 +586,7 @@ const launchesThread = McpToolAccess.startsThreads(
               startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
             }
           : requestedStrategy;
-      const launchStrategy = withIssueBranch(strategy, issueLaunch?.branchName);
+      const launchStrategy = IssueLaunch.withIssueBranch(strategy, issueLaunch?.branchName);
       // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
       if (!replaying && launchStrategy?.type === "worktree")
         yield* ThreadLaunch.ThreadLaunchService.pipe(
@@ -679,13 +663,9 @@ const launchesThread = McpToolAccess.startsThreads(
               initialMessage: {
                 messageId,
                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-                text:
-                  issueLaunch === undefined
-                    ? (input.message ?? "")
-                    : issueLaunchText(issueLaunch, input.message),
                 ...(issueLaunch === undefined
-                  ? {}
-                  : { context: { version: 1 as const, records: [issueLaunch.record] } }),
+                  ? { text: input.message ?? "" }
+                  : IssueLaunch.issueInitialMessage(issueLaunch, input.message)),
                 attachments,
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
               },
@@ -732,20 +712,7 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (issueLaunch !== undefined)
-        yield* IssueLaunchService.IssueLaunchService.pipe(
-          Effect.flatMap((launches) =>
-            launches.linkThread({
-              threadId: thread.id,
-              issue: { ...issueLaunch.link, projectId: thread.projectId },
-              source: "agent",
-            }),
-          ),
-          // The thread runs either way; the person can still link it by hand.
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not link the launched thread to its issue", { cause }),
-          ),
-        );
+      if (issueLaunch !== undefined) yield* IssueLaunch.linkIssueLaunchThread(issueLaunch, thread);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
@@ -763,16 +730,7 @@ const launchesThread = McpToolAccess.startsThreads(
         status: run?.status ?? null,
         ...(issueLaunch === undefined
           ? {}
-          : {
-              issue: {
-                key: issueLaunch.detail.key,
-                displayKey: issueLaunch.detail.displayKey,
-                url: issueLaunch.detail.url,
-                branch:
-                  thread.branch ??
-                  (launchStrategy?.type === "worktree" ? (launchStrategy.branch ?? null) : null),
-              },
-            }),
+          : { issue: IssueLaunch.issueLaunchResult(issueLaunch, thread.branch, launchStrategy) }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.

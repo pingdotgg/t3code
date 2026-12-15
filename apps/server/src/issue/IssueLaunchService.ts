@@ -91,10 +91,14 @@ export interface IssueLaunchPlan {
 export class IssueLaunchService extends Context.Service<
   IssueLaunchService,
   {
-    /** `projectId` is where the work runs when no project is bound to the issue's scope. */
+    /**
+     * `projectId` is where the work runs when no project is bound to the issue's scope. `detail`
+     * is the issue when the caller already read it.
+     */
     readonly prepare: (input: {
       readonly ref: IssueRef;
       readonly projectId?: ProjectId | undefined;
+      readonly detail?: IssueDetail | undefined;
     }) => Effect.Effect<IssueLaunchPlan, IssueError>;
     /** Linking a linked issue is a no-op. */
     readonly linkThread: (input: {
@@ -149,7 +153,7 @@ const make = Effect.gen(function* () {
 
   const prepare: IssueLaunchService["Service"]["prepare"] = Effect.fn("IssueLaunchService.prepare")(
     function* (input) {
-      const detail = yield* issues.detail(input.ref);
+      const detail = input.detail ?? (yield* issues.detail(input.ref));
       const projectId = yield* resolveProject(detail, input.projectId);
       const { issueBranchTemplates } = yield* settings.getSettings.pipe(
         Effect.mapError((cause) => launchError("The server settings could not be read.", cause)),

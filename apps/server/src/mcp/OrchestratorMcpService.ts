@@ -205,6 +205,7 @@ import {
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import type { IssueLaunchPlan } from "../issue/IssueLaunchService.ts";
+import { withIssueBranch } from "./issueLaunch.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { resolveStepIds } from "@t3tools/shared/pipelineStepIds";
@@ -3611,7 +3612,7 @@ const make = Effect.gen(function* () {
         parent !== undefined && parent.thread.projectId === projectId
           ? parent.thread.worktreePath
           : null;
-      const checkoutStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
+      const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
         input.worktree === true
           ? yield* worktreeStrategyFromCheckout({
               project,
@@ -3629,10 +3630,6 @@ const make = Effect.gen(function* () {
                 ...(parent?.thread.branch ? { branch: parent.thread.branch } : {}),
               };
       const { issueLaunch } = input;
-      const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
-        checkoutStrategy.type === "worktree" && issueLaunch && issueLaunch.branchName.length > 0
-          ? { ...checkoutStrategy, branch: issueLaunch.branchName, freeBranchName: true }
-          : checkoutStrategy;
       const { run } = yield* pipelines
         .start(
           {
@@ -3648,7 +3645,7 @@ const make = Effect.gen(function* () {
             pipelineId: pipeline.id,
             projectId,
             input: input.prompt,
-            workspaceStrategy,
+            workspaceStrategy: withIssueBranch(workspaceStrategy, issueLaunch?.branchName),
             creationSource: "mcp",
             ...(issueLaunch === undefined
               ? {}

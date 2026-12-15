@@ -296,7 +296,7 @@ const StartPipelineTool = Tool.make("start_pipeline", {
     prompt: Schema.optional(
       OrchestratorMcpStartPipelineInput.fields.prompt.annotate({
         description:
-          "The pipeline's input: what the first step works on. With `issue`, optional instructions that follow the issue.",
+          "The pipeline's input: what the first step works on. With `issue`, optional instructions for working on it.",
       }),
     ),
     issue: Schema.optional(
