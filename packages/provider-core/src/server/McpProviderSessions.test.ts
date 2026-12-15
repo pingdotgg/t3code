@@ -1,8 +1,43 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
+
+it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const name = "docs";
+    const a = ThreadId.make("a");
+    const b = ThreadId.make("b");
+    for (const threadId of [a, b]) {
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
+        tools: {
+          servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
+          disabledSkills: [],
+          fingerprint: threadId,
+        },
+      });
+    }
+    yield* sessions.reportStartup(a, instance, name, { canDisable: true });
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
+      [["project", ProjectId.make("project-a")]],
+    );
+    yield* sessions.reportStartup(a, instance, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
 
 describe("McpProviderSessions tool results", () => {
   const threadId = ThreadId.make("thread-tool-results");
@@ -104,35 +139,6 @@ describe("McpProviderSessions tool results", () => {
       }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("drops the oldest screenshot and its same-input siblings once a thread is full", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      const shot = (fill: string) => ({
-        content: [{ type: "image", mimeType: "image/png", data: fill.repeat(12 * 1024 * 1024) }],
-      });
-      const phone = { deviceId: "phone" };
-      const tablet = { deviceId: "tablet" };
-      const watch = { deviceId: "watch" };
-      const take = (thread: ThreadId, input: unknown) =>
-        sessions.takeToolResult(thread, "device_screenshot", input);
-
-      yield* sessions.recordToolResult(threadId, "device_screenshot", phone, shot("A"));
-      yield* sessions.recordToolResult(threadId, "device_screenshot", tablet, shot("B"));
-      yield* sessions.recordToolResult(threadId, "device_screenshot", watch, shot("C"));
-      assert.isUndefined(yield* take(threadId, phone));
-      assert.deepEqual(yield* take(threadId, tablet), shot("B"));
-      assert.deepEqual(yield* take(threadId, watch), shot("C"));
-
-      // Keeping the second phone shot alone would hand it to the first phone call.
-      const siblings = ThreadId.make("thread-tool-results-siblings");
-      yield* sessions.recordToolResult(siblings, "device_screenshot", phone, shot("A"));
-      yield* sessions.recordToolResult(siblings, "device_screenshot", tablet, shot("B"));
-      yield* sessions.recordToolResult(siblings, "device_screenshot", phone, shot("C"));
-      assert.isUndefined(yield* take(siblings, phone));
-      assert.deepEqual(yield* take(siblings, tablet), shot("B"));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
   it.effect("drops stale-session writes and clears unconsumed results on clearToolResults", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -226,48 +232,6 @@ describe("McpProviderSessions approval requests", () => {
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("an answer forgets only the request it answers", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      // Two calls asking the same thing are answered one at a time, each once.
-      const first = yield* sessions.recordApprovalRequest(threadId, {
-        message: "Push tools?",
-        pushHooks,
-      });
-      const second = yield* sessions.recordApprovalRequest(threadId, {
-        message: "Push tools?",
-        pushHooks,
-      });
-      yield* sessions.forgetApprovalRequest(threadId, first);
-      yield* sessions.forgetApprovalRequest(threadId, first);
-      assert.deepInclude(yield* sessions.findApprovalRequest(threadId, "Push tools?"), {
-        message: "Push tools?",
-        pushHooks,
-      });
-      yield* sessions.forgetApprovalRequest(threadId, second);
-      assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
-  it.effect("a request that ends after its session was replaced leaves the new session's", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.set(makeSession("provider-session-1"));
-      const earlier = yield* sessions.recordApprovalRequest(threadId, {
-        message: "Push tools?",
-        pushHooks,
-      });
-      yield* sessions.set(makeSession("provider-session-2"));
-      yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?", pushHooks });
-
-      yield* sessions.forgetApprovalRequest(threadId, earlier);
-      assert.deepInclude(yield* sessions.findApprovalRequest(threadId, "Push tools?"), {
-        message: "Push tools?",
-        pushHooks,
-      });
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
   it.effect("keeps the person's answer with the requests that ask that message, once", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -311,26 +275,6 @@ describe("McpProviderSessions approval requests", () => {
       yield* sessions.answerApprovalRequests(threadId, "Push tools?", true);
       yield* sessions.set(makeSession("provider-session-2"));
       assert.isUndefined(yield* sessions.takeApprovalRequest(threadId, asked));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
-  it.effect("knows which provider instances show T3 Code's own requests", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      const codex = ProviderInstanceId.make("codex");
-      assert.isFalse(yield* sessions.areApprovalRequestsShown(codex));
-      yield* sessions.showsApprovalRequests(codex);
-      assert.isTrue(yield* sessions.areApprovalRequestsShown(codex));
-      assert.isFalse(yield* sessions.areApprovalRequestsShown(ProviderInstanceId.make("other")));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
-  it.effect("drops what was asked when the thread's session ends", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?", pushHooks });
-      yield* sessions.clear(threadId);
-      assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 });

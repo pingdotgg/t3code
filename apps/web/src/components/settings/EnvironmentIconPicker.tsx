@@ -6,9 +6,9 @@ import {
   type EnvironmentId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentScope } from "../../state/session";
 import { ENVIRONMENT_MACHINE_KIND_LABELS, EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -22,12 +22,12 @@ import {
   MenuSubTrigger,
 } from "../ui/menu";
 
-export function resolveEnvironmentIconPickerLock(
+function resolveEnvironmentIconPickerLock(
   input: {
     readonly serverConfig: Pick<ServerConfig, "environment"> | null;
     readonly operateAccess: "granted" | "denied" | "pending";
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.serverConfig === null) {
     return resolve(msg("Connect to this environment to change its icon."));
@@ -87,8 +87,8 @@ export function EnvironmentIconMenu({
                 {kind === detected ? (
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {serverConfig?.environment.platform.machine
-                      ? gt("detected", { $context: "machine kind detected automatically" })
-                      : gt("default", { $context: "machine kind used when none is detected" })}
+                      ? gt({ context: "machine kind detected automatically" })`detected`
+                      : gt({ context: "machine kind used when none is detected" })`default`}
                   </span>
                 ) : null}
               </span>

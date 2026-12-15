@@ -11,10 +11,9 @@ import type {
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { type M, getMessages, msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
-import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 import { environmentProjectClonesAtom } from "../state/projectClones";
@@ -35,6 +34,18 @@ export function isDefaultCopiedFile(path: string): boolean {
   return DEFAULT_COPIED_FILE_NAME.test(name);
 }
 
+/**
+ * A complete read decodes a leading UTF-8 BOM away; it is the only way the text can come out
+ * exactly 3 bytes shorter than the bytes read, since decoding is strict.
+ */
+export function withDecodedBom(read: {
+  readonly contents: string;
+  readonly byteLength: number;
+}): string {
+  const missingBytes = read.byteLength - new TextEncoder().encode(read.contents).length;
+  return missingBytes === 3 ? `\uFEFF${read.contents}` : read.contents;
+}
+
 export interface AddProjectToMachineInput {
   readonly source: { readonly environmentId: EnvironmentId; readonly cwd: string };
   /** Where the source project sits below its repository root, or "". */
@@ -47,7 +58,7 @@ export interface AddProjectToMachineInput {
   readonly files: ReadonlyArray<string>;
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
+function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
   const error = squashAtomCommandFailure(result);
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }
@@ -56,7 +67,12 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]):
  * Resolves when the clone finishes, or null once it is removed. A failed or
  * cancelled clone keeps waiting, since the composer offers a retry.
  */
-function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOnFailure: boolean) {
+function waitForClone(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  stopOnFailure: boolean,
+  earlierStart: string | undefined,
+) {
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     const atom = environmentProjectClonesAtom(environmentId);
     let seen = false;
@@ -64,7 +80,9 @@ function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOn
     let unsubscribe: (() => void) | null = null;
     const check = (clones: ReadonlyArray<ProjectCloneSnapshot>) => {
       if (settled) return;
-      const clone = clones.find((candidate) => candidate.projectId === projectId);
+      const clone = clones.find(
+        (candidate) => candidate.projectId === projectId && candidate.startedAt !== earlierStart,
+      );
       if (clone) seen = true;
       const result =
         clone?.phase === "done" || (stopOnFailure && clone && clone.phase !== "running")
@@ -88,7 +106,7 @@ export type ProjectFileCopy =
   | {
       readonly phase: "failed";
       /** A `msg()`, resolved where it is shown so it follows the UI language. */
-      readonly title: string;
+      readonly title: string | Msg;
       readonly failures: ReadonlyArray<string>;
     };
 
@@ -132,15 +150,21 @@ export async function addProjectToMachine(
         }),
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
-      if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
-      if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
-      return { relativePath, contents: result.value.contents };
+      if (result._tag === "Failure")
+        return { relativePath, error: failureMessage(result, await getMessages()) };
+      if (result.value.truncated)
+        return { relativePath, error: (await getMessages())(msg("Too large to copy.")) };
+      return { relativePath, contents: withDecodedBom(result.value) };
     }),
   );
 
   const requestedRef = { environmentId: input.target.environmentId, projectId: input.projectId };
   const requestedKey = scopedProjectKey(requestedRef);
   if (reads.length > 0) setFileCopy(requestedKey, { phase: "copying" });
+  // A reused project's earlier clone can still be listed when the start reply arrives.
+  const earlierClones = appAtomRegistry.get(
+    environmentProjectClonesAtom(input.target.environmentId),
+  );
   const started = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.startProjectClone,
@@ -152,16 +176,18 @@ export async function addProjectToMachine(
         createdAt: new Date().toISOString(),
         remoteUrl: input.remoteUrl,
         destinationPath: input.destinationPath,
+        ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
       },
     },
     { label: "Add project to machine", reportFailure: false },
   );
   if (started._tag === "Failure") {
     setFileCopy(requestedKey, null);
-    throw new Error(failureMessage(started));
+    throw new Error(failureMessage(started, await getMessages()));
   }
   // The server clones for the existing project when one already owns the empty destination.
   const { projectId } = started.value;
+  const earlierStart = earlierClones.find((clone) => clone.projectId === projectId)?.startedAt;
   const targetRef = { environmentId: input.target.environmentId, projectId };
   const copyKey = scopedProjectKey(targetRef);
   if (projectId !== input.projectId) {
@@ -174,10 +200,16 @@ export async function addProjectToMachine(
   if (reads.length === 0 && !options) return projectId;
 
   const finish = async () => {
-    const clone = await waitForClone(input.target.environmentId, projectId, options !== undefined);
+    const clone = await waitForClone(
+      input.target.environmentId,
+      projectId,
+      options !== undefined,
+      earlierStart,
+    );
     if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
-      if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
+      if (options)
+        throw new Error(clone?.error ?? (await getMessages())(msg("Could not start the clone.")));
       return;
     }
     const failed: Array<string> = [];
@@ -202,7 +234,7 @@ export async function addProjectToMachine(
         { label: "Copy file to machine", reportFailure: false },
       );
       if (written._tag === "Failure")
-        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
+        failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }
     setFileCopy(
       copyKey,
@@ -210,10 +242,13 @@ export async function addProjectToMachine(
         ? null
         : {
             phase: "failed",
-            title: msg(
-              "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
-              { count: failed.length, target: input.target.label },
-            ),
+            title: msg`Could not copy ${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} file`,
+                other: part`${{ count: failed.length }} files`,
+              },
+            )} to ${{ target: input.target.label }}`,
             failures: failed,
           },
     );

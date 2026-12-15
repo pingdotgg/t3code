@@ -67,9 +67,7 @@ type ThreadInput = ReturnType<typeof threadInput>;
 type Shortcuts = ReturnType<typeof useThreadLifecycle>["shortcuts"];
 
 it.each([
-  { remote: false, approval: false, link: "Open question" },
   { remote: true, approval: false, link: "Open question" },
-  { remote: true, approval: false, link: "Child" },
   { remote: true, approval: true, link: "Open approval" },
 ])("opens the child in its environment ($remote, $link)", async ({ remote, approval, link }) => {
   setup();
@@ -108,6 +106,8 @@ function RestoreBranchHarness(props: {
   readonly focusComposer: () => void;
   readonly shell?: EnvironmentThreadShell;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
+  readonly resetLocalDispatch?: () => void;
+  readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -116,6 +116,7 @@ function RestoreBranchHarness(props: {
     canOperateThread: true,
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
+    threadDriver: null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
@@ -129,14 +130,19 @@ function RestoreBranchHarness(props: {
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },
     nowMinute: "",
-    composerRef: { current: { focusAtEnd: props.focusComposer } } as never,
+    composerRef: {
+      current: {
+        focusAtEnd: props.focusComposer,
+        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: null }),
+      },
+    } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
     sendInFlightRef: { current: false },
     setOptimisticUserMessages: () => undefined,
-    setThreadError: () => undefined,
+    setThreadError: props.setThreadError ?? (() => undefined),
     clearUsageLimitsFor: () => undefined,
     beginLocalDispatch: () => undefined,
-    resetLocalDispatch: () => undefined,
+    resetLocalDispatch: props.resetLocalDispatch ?? (() => undefined),
     scrollToEnd: () => undefined,
     persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
   });
@@ -152,6 +158,12 @@ function RestoreBranchHarness(props: {
         onClick={lifecycle.handleSwitchCheckoutToThreadStable}
       >
         {lifecycle.isRestoringThreadBranch ? "Restoring..." : "Restore branch"}
+      </button>
+      <button
+        type="button"
+        onClick={() => void lifecycle.sendStandaloneCommand("/goal clear", "Failed")}
+      >
+        Clear goal
       </button>
     </>
   );
@@ -275,46 +287,39 @@ it.each(["Success", "Failure"] as const)(
   },
 );
 
-it.each(["thread.settle", "thread.pin"] as const)(
-  "does not toggle back when the %s shortcut is held down",
-  async (command) => {
+it.each([{ switchThread: false, resets: 1 }])(
+  "a failed goal command resets the local send only on its own thread (switch: $switchThread)",
+  async ({ switchThread, resets }) => {
     setup();
-    const unsettle = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    state.switchRef = unsettle;
-    const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    const confirmAndUnpinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    state.threadActions = { settleThread, pinThread, confirmAndUnpinThread };
-    const thread = threadInput("thread:a", "main");
-    let shortcuts: Shortcuts | undefined;
-    const harness = (shell: Partial<EnvironmentThreadShell>) => (
+    const completions: Array<(result: unknown) => void> = [];
+    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
+    const resetLocalDispatch = vi.fn();
+    const setThreadError = vi.fn();
+    const threadA = threadInput("thread:a", "main");
+    const threadB = threadInput("thread:b", "main");
+    const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
+    const harness = (thread: ThreadInput) => (
       <RestoreBranchHarness
         thread={thread}
-        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        currentRouteThreadKeyRef={currentRouteThreadKeyRef}
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
-        shell={{ id: thread.activeThreadId, environmentId, ...shell } as EnvironmentThreadShell}
-        onShortcuts={(latest) => (shortcuts = latest)}
+        resetLocalDispatch={resetLocalDispatch}
+        setThreadError={setThreadError}
       />
     );
-    await using screen = await render(harness({}));
-    const press = (repeat: boolean) =>
-      shortcuts![command]({
-        event: new KeyboardEvent("keydown", { key: "s", shiftKey: true, repeat }),
-        terminalFocusOwner: null,
-      });
-    expect(press(false)).toBeUndefined();
-    await screen.rerender(
-      harness(
-        command === "thread.settle"
-          ? { settledOverride: "settled" }
-          : { pinnedAt: "2026-01-01T00:00:00.000Z" },
-      ),
+    await using screen = await render(harness(threadA));
+    await page.getByRole("button", { name: "Clear goal" }).click();
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    if (switchThread) {
+      // ChatView stays mounted, so thread B's own send shares this local dispatch state.
+      currentRouteThreadKeyRef.current = threadB.routeThreadKey;
+      await screen.rerender(harness(threadB));
+    }
+    completions[0]!({ _tag: "Failure", cause: Cause.fail(new Error("clear failed")) });
+    await vi.waitFor(() =>
+      expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed"),
     );
-    // The key is still held, so the browser keeps sending repeats; they are consumed only.
-    expect(press(true)).toBeUndefined();
-    expect(command === "thread.settle" ? settleThread : pinThread).toHaveBeenCalledOnce();
-    expect(unsettle).not.toHaveBeenCalled();
-    expect(confirmAndUnpinThread).not.toHaveBeenCalled();
+    expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
   },
 );

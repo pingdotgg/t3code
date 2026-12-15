@@ -10,7 +10,7 @@ VENDOR_DIR="${WEB_DIR}/src/terminal/ghostty/vendor"
 
 GHOSTTY_REVISION="$(tr -d '[:space:]' < "${CANONICAL_VENDOR_DIR}/VERSION")"
 GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/t3code/ghostty-${GHOSTTY_REVISION:0:8}}"
-GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.15.2}"
+GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.0}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
 
 log() {
@@ -29,6 +29,8 @@ require_cmd() {
 ensure_zig() {
   if [[ -n "${GHOSTTY_ZIG}" ]]; then
     [[ -x "${GHOSTTY_ZIG}" ]] || die "GHOSTTY_ZIG is not executable: ${GHOSTTY_ZIG}"
+    # The build runs from the Ghostty checkout, so pin a relative path to the invocation directory.
+    GHOSTTY_ZIG="$(cd "$(dirname "${GHOSTTY_ZIG}")" && pwd)/$(basename "${GHOSTTY_ZIG}")"
     return
   fi
   if command -v zig >/dev/null 2>&1 && [[ "$(zig version)" == "${GHOSTTY_ZIG_VERSION}" ]]; then
@@ -67,7 +69,7 @@ ensure_zig() {
 
 ensure_ghostty_source() {
   require_cmd git
-  if [[ ! -d "${GHOSTTY_SOURCE_DIR}/.git" ]]; then
+  if [[ ! -e "${GHOSTTY_SOURCE_DIR}/.git" ]]; then
     mkdir -p "$(dirname "${GHOSTTY_SOURCE_DIR}")"
     log "cloning Ghostty ${GHOSTTY_REVISION}"
     git clone --filter=blob:none --no-checkout https://github.com/ghostty-org/ghostty.git \
@@ -101,12 +103,15 @@ log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
   # The pinned revision rides along as semver build metadata so the artifact
   # identifies its own provenance through ghostty_build_info(); mobile's
   # VERSION file stays the single source of truth for the pin.
+  # The web terminal never calls the snapshot, search, or color C APIs;
+  # dropping them keeps the download inside the runtime ABI test budget.
   "${GHOSTTY_ZIG}" build \
     -Demit-lib-vt \
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
     -Dstrip=true \
-    -Dlib-version-string="0.1.0-dev+${GHOSTTY_REVISION}" \
+    -Dvt-features=-snapshot,-search,-color \
+    -Dlib-version-string="1.0.2+${GHOSTTY_REVISION}" \
     -p "${build_root}"
 )
 

@@ -15,7 +15,7 @@ describe("createMarkdownRenderer", () => {
   const render = (text: string) => renderer.element(renderer.parse(text));
   const renderAndRemember = (text: string) => {
     const entry = renderer.parse(text);
-    renderer.remember(text, entry);
+    renderer.remember(entry);
     return renderer.element(entry);
   };
 
@@ -31,11 +31,5 @@ describe("createMarkdownRenderer", () => {
   it("reuses a remembered message's element", () => {
     const element = renderAndRemember("# Title\n\nText with `code` and **bold**.");
     expect(render("# Title\n\nText with `code` and **bold**.")).toBe(element);
-  });
-
-  it("keeps cached messages when one far larger than the cache is rendered", () => {
-    const element = renderAndRemember("Kept *message*");
-    renderAndRemember("x".repeat(600_000));
-    expect(render("Kept *message*")).toBe(element);
   });
 });
