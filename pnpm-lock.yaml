@@ -1689,6 +1689,9 @@ importers:
       lucide:
         specifier: 'catalog:'
         version: 0.564.0
+      pdfjs-dist:
+        specifier: 6.4.299
+        version: 6.4.299
       pele:
         specifier: 'catalog:'
         version: 1.8.0

@@ -52,7 +52,7 @@ import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.t
 import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
-import { FontPreview } from "./richPreview.ts";
+import { FontPreview, PdfPage, usesBrowserPdfViewer } from "./richPreview.ts";
 import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 import { focusedClipboard } from "../../lib/ownerWindow.ts";
 import { CancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
@@ -67,6 +67,9 @@ const OpenXmlPreview = Component.lazy("AttachmentOpenXmlPreview", () =>
 );
 const OfficePreview = Component.lazy("AttachmentOfficePreview", () =>
   import("./OfficePreview.ts").then((module) => module.OfficePreview),
+);
+const PdfPreview = Component.lazy("AttachmentPdfPreview", () =>
+  import("./PdfPreview.ts").then((module) => module.PdfPreview),
 );
 const LargeTextPreview = Component.lazy("AttachmentLargeTextPreview", () =>
   import("./LargeTextPreview.ts").then((module) => module.LargeTextPreview),
@@ -639,10 +642,18 @@ export const AttachmentPreviewNoDeps = Html.component({
                     : kind === "font"
                       ? FontPreview(h, { key: `font:${url}`, props: { url } })
                       : kind === "pdf"
-                        ? h.iframe
-                            .attr("src", url)
-                            .attr("title", attachment.name)
-                            .class("min-h-0 flex-1 border-0 bg-background")
+                        ? usesBrowserPdfViewer(isLocalFile)
+                          ? PdfPage(h, attachment.name, url)
+                          : PdfPreview(h, {
+                              fallback,
+                              key: `pdf:${url}`,
+                              props: {
+                                url,
+                                name: attachment.name,
+                                isLocalFile,
+                                keybindings: keybindingsOf(h.queries.config),
+                              },
+                            })
                         : kind === "html"
                           ? // An opaque origin keeps the page away from the app's session and storage.
                             h.iframe

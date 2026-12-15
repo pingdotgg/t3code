@@ -30,7 +30,6 @@ import {
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
-import { isElectron } from "../../lib/desktop.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import { storedJson } from "../../lib/storage.ts";
@@ -122,6 +121,7 @@ import {
   HtmlPage,
   MermaidFilePreview,
   PdfPage,
+  usesBrowserPdfViewer,
   FontPreview,
   isFontPath,
   prefersRendered,
@@ -285,6 +285,9 @@ const OpenXmlPreview = Component.lazy("OpenXmlPreview", () =>
 );
 const OfficePreview = Component.lazy("OfficePreview", () =>
   import("./OfficePreview.ts").then((module) => module.OfficePreview),
+);
+const PdfPreview = Component.lazy("PdfPreview", () =>
+  import("./PdfPreview.ts").then((module) => module.PdfPreview),
 );
 const LargeTextPreview = Component.lazy("LargeTextPreview", () =>
   import("./LargeTextPreview.ts").then((module) => module.LargeTextPreview),
@@ -1299,8 +1302,13 @@ export const FilePreviewNoDeps = Html.component({
     // A file the server would not read as text, shown from its download, as apps/web's.
     const undecodable = file !== null && file.binary && showsUndecodedText(props.relativePath);
     const undecoded = undecodable ? undecodedOf(h.queries.undecoded) : null;
+    // apps/web's isLocalFile: on the environment's own machine a preview has no download limit.
+    const isLocalFile = Option.match(AsyncResult.value(h.queries.remoteOpen), {
+      onNone: () => false,
+      onSome: ({ state }) => state.mode === "local-exec",
+    });
     // The browser's PDF viewer has its own Save.
-    const rendersOwnSave = kind === "pdf" && !isElectron;
+    const rendersOwnSave = kind === "pdf" && usesBrowserPdfViewer(isLocalFile);
     const largeText = isLargeText(props.relativePath, file);
     const tips: Tips<FilePreviewMessage> = {
       openId: model.tooltip,
@@ -1576,11 +1584,6 @@ export const FilePreviewNoDeps = Html.component({
       fileCommentGroupView(h, m, lineNumber, entries),
     );
 
-    // apps/web's isLocalFile: on the environment's own machine a preview has no download limit.
-    const isLocalFile = Option.match(AsyncResult.value(h.queries.remoteOpen), {
-      onNone: () => false,
-      onSome: ({ state }) => state.mode === "local-exec",
-    });
     const mediaOf = (url: string) => {
       const viewer = { url, name: props.relativePath, theme: props.theme, isLocalFile };
       const fallback = () => SurfaceLoading(h, m);
@@ -1631,7 +1634,19 @@ export const FilePreviewNoDeps = Html.component({
             props: { url, name: props.relativePath, kind },
           });
         case "pdf":
-          return PdfPage(h, props.relativePath, url);
+          return usesBrowserPdfViewer(isLocalFile)
+            ? PdfPage(h, props.relativePath, url)
+            : PdfPreview(h, {
+                fallback,
+                key: `pdf:${url}`,
+                props: {
+                  url,
+                  name: props.relativePath,
+                  isLocalFile,
+                  positionKey: JSON.stringify([props.environmentId, props.cwd, props.relativePath]),
+                  keybindings,
+                },
+              });
       }
     };
     const largeTextView = (url: string, preview: FilesApi.WorkspaceFileContents) =>

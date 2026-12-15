@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { storedJson } from "../../lib/storage.ts";
+import { isElectron } from "../../lib/desktop.ts";
 
 // apps/web's table, notebook and font previews, for the file kinds their shared parsers cover.
 
@@ -371,6 +372,19 @@ export const HtmlPage = <M>(h: Html.H<M>, title: string, url: string, positionKe
     .class("min-h-0 w-full flex-1 border-0")
     .style({ backgroundColor: "Canvas" })
     .onMount(MountHtmlPageScroll({ positionKey }));
+
+/**
+ * apps/web's PdfDocumentRevision: the browser's own viewer only for a file on this machine, where
+ * it shows every page; the Electron shell has no PDF plugin and iOS WebKit embeds show only the
+ * first page, so those get the in-app viewer.
+ */
+export const usesBrowserPdfViewer = (isLocalFile: boolean) =>
+  isLocalFile &&
+  !isElectron &&
+  typeof navigator !== "undefined" &&
+  navigator.pdfViewerEnabled &&
+  !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
+  !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 /** apps/web's PdfDocument in a browser: its own viewer, fitted to the width, without the sidebar. */
 export const PdfPage = <M>(h: Html.H<M>, title: string, url: string) =>
