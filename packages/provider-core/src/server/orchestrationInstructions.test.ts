@@ -126,3 +126,41 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });
+
+describe("Moorage Next's Work rules", () => {
+  it("reach the first ACP prompt only when the session holds the Work tools", () => {
+    const first = (hasWorkTools: boolean) =>
+      t3OrchestrationPrompt({
+        prompt: "File a bug for the share link.",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        hasWorkTools,
+        orchestrationDelivered: false,
+        deviceInstructionsDelivered: false,
+        browserInstructionsDelivered: false,
+      });
+    assert.include(first(true), "## Work Items");
+    assert.notInclude(first(false), "## Work Items");
+
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    } as const;
+    assert.include(
+      t3AcpPromptWithInstructions({ prompt: "Hi", state: { ...state, hasWorkTools: true } }),
+      "## Work Items",
+    );
+    // A state kept from before the Work tools is the same as one without them: nothing is resent.
+    assert.equal(
+      t3AcpPromptWithInstructions({
+        prompt: "Hi",
+        state: { ...state, hasWorkTools: false },
+        previousState: state,
+      }),
+      "Hi",
+    );
+  });
+});

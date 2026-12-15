@@ -69,13 +69,14 @@ export const MoorageWorkRisk = Schema.Literals(["unspecified", "low", "medium", 
 
 /**
  * Who did something. `name` null is this server's own person; a copied record keeps the name, and
- * the id and client it had where it was recorded.
+ * the id and client it had where it was recorded. An agent here also keeps the thread it ran in.
  */
 export const MoorageWorkActor = Schema.Struct({
   type: Schema.Literals(["person", "agent"]),
   name: Schema.NullOr(Name),
   id: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
   client: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
+  thread: Schema.optionalKey(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
 });
 export type MoorageWorkActor = typeof MoorageWorkActor.Type;
 

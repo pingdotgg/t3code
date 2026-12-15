@@ -125,6 +125,8 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
+import * as MoorageWorkHandlers from "../moorage/work/agent/handlers.ts";
+import { WorkToolkit as MoorageWorkToolkit } from "../moorage/work/agent/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -1705,6 +1707,8 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  // Moorage Next's Work tools; no T3_MCP_TOOLS copy, so their rows show as plain tool calls.
+  toolkitRegistration(MoorageWorkToolkit, MoorageWorkHandlers.layer),
 );
 
 const enabledWhenFallbackClient = {

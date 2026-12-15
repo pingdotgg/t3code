@@ -122,6 +122,33 @@ fork's file.
   Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
+- Agents work with Work Items through tools of our own in T3 Code's MCP server
+  (`apps/server/src/moorage/work/agent/`): list, read, file a Story or Bug (tied to the agent's
+  thread as filed there), update, note, record a landing, link a pull request, and add an item to
+  the thread. Accept, reject, Done, `put` and `remove` stay with the person: no tool does them,
+  and `WorkStore` refuses them from an agent. Each change keeps the agent and its thread
+  (`MoorageWorkActor.thread`); the name the history shows carries the thread's title, and an
+  agent's update leaves a note that says what it changed. The tools and a short rules text
+  (`packages/provider-core/src/server/moorageWorkInstructions.ts`) reach only a thread whose
+  session holds the MCP capability `work`, which a server gives where its Work storage opened.
+  T3 Code's files hold a line or a few each:
+  - `mcp/McpHttpServer.ts`: the tools in `layerTools`, registered with `toolkitRegistration`, so
+    they need no work-log copy in `T3_MCP_TOOLS` and show as plain tool calls.
+  - `mcp/McpInvocationContext.ts` (the capability) and `orchestration-v2/ProviderSessionManager.ts`
+    (it is given, and a live credential without it is replaced).
+  - The rules: Claude's system prompt append (`ClaudeAdapter.ts`), an additional-context entry of
+    its own for Codex (`CodexAdapter.ts`, `provider/CodexDeveloperInstructions.ts`), and the ACP
+    and OpenCode instructions (`orchestrationInstructions.ts` in `packages/provider-core`, with one
+    line each in the adapters of `provider-acp`, `provider-cursor` and both of `provider-opencode`).
+    Antigravity, Pi and Muse Code get the tools but not the rules text. `package.json` in
+    `provider-core` exports the file. No type or test fails if a merge drops the capability lines
+    in `ProviderSessionManager.ts` or the adapters' lines; check them after a merge.
+  - `provider/agentContextBudget.json` counts the tools. When it conflicts in a merge, take
+    upstream's and set the value its test measures. `ClaudeAdapter.test.ts`,
+    `CodexDeveloperInstructions.test.ts` and `orchestrationInstructions.test.ts` check the rules
+    arrive only with the capability.
+  - `evals/mcp-tool-use/run.ts` lists the tools and sends the rules for a case whose world sets
+    `workAccess`; the cases are in `cases/work.ndjson`.
 - A thread's Work Items show in T3 Code's Linked items, drawn by
   `apps/web/src/moorage/panel/ThreadWorkItems.tsx`. T3 Code's files hold a line or two each:
   `ChatView.tsx` (Linked items is offered when the thread holds an item), `CommandPalette.tsx`

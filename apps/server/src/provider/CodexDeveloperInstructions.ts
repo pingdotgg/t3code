@@ -7,6 +7,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { MOORAGE_WORK_INSTRUCTIONS } from "@t3tools/provider-core/server/moorageWorkInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
@@ -15,6 +16,8 @@ export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
+  /** Moorage Next's Work tools. */
+  readonly work?: boolean;
 }
 
 const normalizeAvailability = (
@@ -60,5 +63,8 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+    ...(availability.work
+      ? { moorage_work: { kind: "application", value: MOORAGE_WORK_INSTRUCTIONS } }
+      : {}),
   };
 }
