@@ -56,6 +56,7 @@ import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.lang.ref.WeakReference
 import java.text.BreakIterator
+import java.util.BitSet
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -638,14 +639,12 @@ private constructor(
         // 2: inline code
         "|`([^`]+)`"
 
-    // Groups 14–17 in INLINE_PATTERN and 8–11 in IMAGE_ALT_RE.
-    private const val AUTOLINK_OR_ENTITY =
+    private const val AUTOLINK =
       "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
-        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
-        // 16: bare URL
-        "|(https?://[^\\s<>()]+)" +
-        // 17: a character reference
-        "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>"
+
+    private const val ENTITY =
+      "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
     private const val INLINE_PATTERN =
       ESCAPE_OR_CODE +
@@ -661,7 +660,10 @@ private constructor(
         // 12/13: emphasis; an underscore inside a word (snake_case) is text
         "|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)" +
         "|(?<![A-Za-z0-9_])_([^_\\n]+)_(?![A-Za-z0-9_])" +
-        AUTOLINK_OR_ENTITY
+        AUTOLINK +
+        // 16: bare URL
+        "|(https?://[^\\s<>()]+)" +
+        ENTITY
 
     private val INLINE_RE = Regex(INLINE_PATTERN)
 
@@ -695,26 +697,44 @@ private constructor(
     }
 
     // The image parser already stopped at the first ]. Retrying links at each [ is quadratic.
-    // Consume escapes and code spans as units so their delimiters stay literal.
-    private fun altRun(marker: Char) = "((?:\\\\.|`[^`]+`|[^$marker\\\\`])++)"
+    private val IMAGE_ALT_RE = Regex(ESCAPE_OR_CODE + "|(\\*+|_+|~~)" + AUTOLINK + ENTITY)
 
-    private val IMAGE_ALT_RE = Regex(
-      ESCAPE_OR_CODE +
-        "|\\*\\*${altRun('*')}\\*\\*" +
-        "|(?<![A-Za-z0-9_])__${altRun('_')}__(?![A-Za-z0-9_])" +
-        "|~~${altRun('~')}~~" +
-        "|(?<!\\*)\\*${altRun('*')}\\*(?!\\*)" +
-        "|(?<![A-Za-z0-9_])_${altRun('_')}_(?![A-Za-z0-9_])" +
-        AUTOLINK_OR_ENTITY,
-    )
+    internal fun imageAltText(alt: String): String {
+      val text = StringBuilder(alt.length)
+      val open = ArrayDeque<Int>()
+      val paired = BitSet()
+      var start = 0
+      for (match in IMAGE_ALT_RE.findAll(alt)) {
+        val range = match.range
+        text.append(alt, start, range.first)
+        start = range.last + 1
+        val groups = match.groups
+        val run = groups[3]?.value
+        if (run == null) {
+          val literal = groups[1]?.value ?: groups[2]?.value ?: groups[4]?.value ?: groups[5]?.value
+          text.append(literal ?: groups[6]?.let { decodeEntity(it.value) } ?: match.value)
+          continue
+        }
 
-    internal fun imageAltText(alt: String): String = IMAGE_ALT_RE.replace(alt) { match ->
-      val groups = match.groups
-      for (index in 3..7) {
-        groups[index]?.let { return@replace imageAltText(it.value) }
+        // Match from the inside out. Escapes and code never enter the stack.
+        val marker = run.first()
+        val before = alt.getOrNull(range.first - 1)
+        val after = alt.getOrNull(start)
+        val canClose = before != null && !before.isWhitespace() && !(marker == '_' && after?.isLetterOrDigit() == true)
+        val canOpen = after != null && !after.isWhitespace() && !(marker == '_' && before?.isLetterOrDigit() == true)
+        var remaining = run.length
+        while (canClose && remaining > 0 && open.isNotEmpty() && text[open.last()] == marker) {
+          paired.set(open.removeLast())
+          remaining--
+        }
+        repeat(remaining) {
+          if (canOpen) open.addLast(text.length)
+          text.append(marker)
+        }
       }
-      groups[1]?.value ?: groups[2]?.value ?: groups[8]?.value ?: groups[9]?.value
-        ?: groups[11]?.let { decodeEntity(it.value) } ?: match.value
+      text.append(alt, start, alt.length)
+      if (paired.isEmpty) return text.toString()
+      return text.filterIndexed { index, _ -> !paired[index] }.toString()
     }
 
     private val CODE_TOKEN_RE = Regex(
