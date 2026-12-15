@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { MoorageWorkThreadTie } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useMessages } from "gt-react";
@@ -10,7 +11,6 @@ import { pullRequestChecksStatePresentation } from "~/components/pullRequest/pul
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
-import { useComposerDraftStore } from "~/composerDraftStore";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentThread } from "~/state/threads";
@@ -19,7 +19,7 @@ import { workOf, type MilestoneView, type WorkRowView } from "../products/model"
 import { useProducts } from "../products/store";
 import { KIND_ICON, STATUS_LOOK } from "../shared/look";
 import { pretend } from "./pretend";
-import { useOpenTiedThread, useTiedThreadRef } from "./threadTies";
+import { useOpenTiedThread } from "./threadTies";
 import { untieThread, useMayChangeWork } from "./workActions";
 import { itemName, projectItem } from "./workItem";
 
@@ -69,24 +69,20 @@ function PlaceRow({
 }
 
 /**
- * A tied thread as this app knows it: listed, a draft not sent yet, or read on its own like the
- * thread's page does, which also tells a deleted one.
+ * A tied thread as the thread list has it, or read on its own like the thread's page does, which
+ * also tells a deleted one.
  */
 function ThreadPlace({ tie, onTakeOff }: NonNullable<Place["thread"]>) {
-  const ref = useTiedThreadRef(tie);
   const openThread = useOpenTiedThread();
-  const shell = useQuietThreadShell(ref);
-  const draft = useComposerDraftStore((store) => store.getDraftThreadByRef(ref));
-  const unlisted = shell === null && draft === null;
+  const shell = useQuietThreadShell(scopeThreadRef(tie.environmentId, tie.threadId));
+  const unlisted = shell === null;
   const detail = useEnvironmentThread(
-    unlisted ? ref.environmentId : null,
-    unlisted ? ref.threadId : null,
+    unlisted ? tie.environmentId : null,
+    unlisted ? tie.threadId : null,
   );
   const deleted = unlisted && detail.status === "deleted";
   const read = Option.getOrNull(Option.map(detail.data, ({ thread }) => thread.title));
-  const title = deleted
-    ? "Deleted thread"
-    : (shell?.title ?? read ?? (draft === null ? "Thread" : "New thread"));
+  const title = deleted ? "Deleted thread" : (shell?.title ?? read ?? "Thread");
   return (
     <PlaceRow
       place={{

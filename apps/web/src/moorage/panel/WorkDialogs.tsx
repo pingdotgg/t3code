@@ -110,14 +110,11 @@ const areaOptions = (areas: ReadonlyArray<string>) => [
 export function DecideDialog({
   row,
   decision,
-  workOnIt = false,
   onClose,
   onDecided,
 }: {
   readonly row: WorkRowView;
   readonly decision: "accept" | "reject" | null;
-  /** The accept comes from Work on it, and its history says so. */
-  readonly workOnIt?: boolean;
   readonly onClose: () => void;
   readonly onDecided?: (() => void) | undefined;
 }) {
@@ -134,7 +131,7 @@ export function DecideDialog({
     if (decision === null) return;
     if (accept && words.trim() === "") return setProblem("Write in your words why you accept it.");
     setSending(true);
-    const result = await decide(row, decision, words, workOnIt);
+    const result = await decide(row, decision, words);
     setSending(false);
     if (result) return setProblem(result.problem);
     close();

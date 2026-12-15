@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon, PlayIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -12,11 +13,11 @@ import { StartDialog, type Pending } from "../pages/StartDialog";
 import { setFirstStart } from "../products/firstStart";
 import type { WorkRowView } from "../products/model";
 import { defaultCheckout, useCheckouts } from "../products/scope";
+import { tieWhenSent } from "../products/store";
 import { itemStatus } from "../shared/look";
-import { pretend } from "./pretend";
 import { useOpenTiedThread } from "./threadTies";
 import { confirmDone, DecideDialog } from "./WorkDialogs";
-import { tieThread, useMayChangeWork } from "./workActions";
+import { decide, useMayChangeWork } from "./workActions";
 import { itemName, linesToAgree, nextStep, type Action } from "./workItem";
 
 const ACTIONS: Record<Action, { readonly label: string; readonly icon: LucideIcon }> = {
@@ -33,46 +34,40 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
   const { handleNewThread } = useHandleNewThread();
   const checkout = defaultCheckout(useCheckouts(row.project), usePrimaryEnvironmentId());
   const [pending, setPending] = useState<Pending | null>(null);
-  const [deciding, setDeciding] = useState<{
-    readonly decision: "accept" | "reject";
-    readonly thenWork: boolean;
-  } | null>(null);
+  const [deciding, setDeciding] = useState<"accept" | "reject" | null>(null);
   const openThread = useOpenTiedThread();
   const readOnly = !useMayChangeWork();
   const { title, note, actions } = nextStep(row);
   const needsYou = itemStatus(row).key === "needs-you";
   const agree = linesToAgree(row);
   const name = itemName(row);
-  /** A new thread through T3 Code's New thread, tied to the item as worked on there. */
-  const openWork = async () => {
-    if (!checkout) return setFirstStart([row.project]);
-    const opened = await handleNewThread(scopeProjectRef(checkout.environmentId, checkout.id));
-    if (opened === null) return;
-    const problem = await tieThread(
-      row,
-      scopeThreadRef(checkout.environmentId, opened.threadId),
-      "worked_on",
-    );
-    if (problem)
-      toastManager.add({
-        type: "error",
-        title: `${name} was not tied to the new thread`,
-        description: problem.problem,
-      });
+  /**
+   * A new thread through T3 Code's New thread. On a Proposed item the click is the person's
+   * accept. The item is tied to the thread once its first message is sent.
+   */
+  const workOnIt = async (projectRef: ScopedProjectRef) => {
+    if (row.state === "proposed") {
+      const problem = await decide(row, "accept", "", true);
+      if (problem)
+        return void toastManager.add({
+          type: "error",
+          title: `${name} was not accepted`,
+          description: problem.problem,
+        });
+    }
+    const opened = await handleNewThread(projectRef);
+    if (opened !== null) tieWhenSent(opened.threadId, row.number);
   };
   const act = (action: Action) => {
-    if (action === "accept" || action === "reject")
-      return setDeciding({ decision: action, thenWork: false });
+    if (action === "accept" || action === "reject") return setDeciding(action);
     if (action === "mark-done") return void confirmDone(row);
     if (action === "open-thread") {
       const tie = row.threads?.findLast((entry) => entry.how === "worked_on");
-      return tie ? openThread(tie) : pretend(`The thread of ${name}`);
+      return tie ? openThread(tie) : undefined;
     }
     if (!checkout) return setFirstStart([row.project]);
     if (action === "start") return setPending({ kind: "item", row });
-    // Working on a Proposed item accepts it, in the person's words.
-    if (row.state === "proposed") return setDeciding({ decision: "accept", thenWork: true });
-    void openWork();
+    void workOnIt(scopeProjectRef(checkout.environmentId, checkout.id));
   };
   return (
     <section
@@ -127,13 +122,7 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
         </div>
       ) : null}
       <StartDialog pending={pending} onClose={() => setPending(null)} />
-      <DecideDialog
-        row={row}
-        decision={deciding?.decision ?? null}
-        workOnIt={deciding?.thenWork === true}
-        onClose={() => setDeciding(null)}
-        onDecided={deciding?.thenWork ? () => void openWork() : undefined}
-      />
+      <DecideDialog row={row} decision={deciding} onClose={() => setDeciding(null)} />
     </section>
   );
 }

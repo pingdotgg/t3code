@@ -160,6 +160,13 @@ function proposed(row: WorkRowView): NextStep {
 
 /** What has to happen to an item next, and the buttons that do it. Only a person marks it Done. */
 export function nextStep(row: WorkRowView): NextStep {
+  const step = stepOf(row);
+  return row.threads?.some((tie) => tie.how === "worked_on")
+    ? { ...step, actions: [...step.actions, "open-thread"] }
+    : step;
+}
+
+function stepOf(row: WorkRowView): NextStep {
   switch (row.state) {
     case "proposed":
       return proposed(row);
@@ -177,7 +184,7 @@ export function nextStep(row: WorkRowView): NextStep {
       return {
         title: started ? `${started.by} is ${doing} it` : "Somebody is working on it",
         note: NOTHING_TO_DO,
-        actions: started?.thread ? ["open-thread"] : [],
+        actions: [],
       };
     }
     case "landed":

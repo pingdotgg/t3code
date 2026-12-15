@@ -115,7 +115,9 @@ fork's file.
   Moorage keeps about an item (decisions, landings, notes, state history, links, holds, triggers,
   old numbers) so Moorage's items can be copied in later with `moorage.work.put`. It also keeps the
   threads each item is tied to (`moorage.work.tie`) by the thread's server and id, as a thread can
-  be on another server than Work; a `put` leaves an item's ties as they are. The kinds, states
+  be on another server than Work; a `put` leaves an item's ties as they are. Work on it ties its new
+  thread once the first message is sent, so no app shows a thread that does not exist; until then
+  the browser that holds the draft remembers the item. The kinds, states
   and moves are rows in its database that the server checks. Numbers are one sequence for items,
   Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged

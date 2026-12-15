@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
+import { useQuietThreadShell } from "~/state/entities";
 import type { WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { StatusBadge } from "../shared/WorkItemRow";
@@ -50,6 +51,8 @@ function ItemMenu({
 }) {
   const finished = row.state === "done" || row.state === "rejected";
   const tie = threadRef && row.threads?.find(tiedTo(threadRef));
+  // A draft is no thread yet: Work on it ties its item once the first message is sent.
+  const isThread = useQuietThreadShell(threadRef ?? null) !== null;
   // A Proposed item's Reject is beside Accept.
   const rejects = row.state === "accepted" || row.state === "in_progress";
   return (
@@ -69,7 +72,7 @@ function ItemMenu({
         {row.state === "landed" || row.state === "on_dev" ? (
           <MenuItem onClick={() => void confirmDone(row)}>Mark done</MenuItem>
         ) : null}
-        {threadRef ? (
+        {threadRef && (tie || isThread) ? (
           <MenuItem onClick={() => void changeTie(row, threadRef, tie)}>
             {tie ? "Take off this thread" : "Add to this thread"}
           </MenuItem>
