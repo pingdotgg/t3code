@@ -1,6 +1,7 @@
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
@@ -660,39 +661,6 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return true;
     };
-    // A `/side` line after the thread's text: the side chat starts with the lines from it, then
-    // the text above it sends here with the attachments and context.
-    const sideChatSplit =
-      onSideChat && sendCtx && parsedSideChat && !answeringQuestion
-        ? parseSideChatCommand(promptAtSend)
-        : null;
-    if (onSideChat && sendCtx && sideChatSplit && sideChatSplit.mainText !== "") {
-      sendInFlightRef.current = true;
-      const started = await settlePromise(() =>
-        onSideChat(
-          sideChatSplit.prompt === ""
-            ? undefined
-            : { text: sideChatSplit.prompt, attachments: [], titleSeed: sideChatSplit.prompt },
-        ),
-      ).finally(() => {
-        sendInFlightRef.current = false;
-      });
-      if (started._tag === "Failure") {
-        const error = squashAtomCommandFailure(started);
-        setThreadError(
-          activeThread.id,
-          error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
-        );
-      }
-      if (!(started._tag === "Success" && started.value)) return;
-      promptAtSend = sideChatSplit.mainText;
-      sendCtx = { ...sendCtx, prompt: promptAtSend };
-      setComposerDraftPrompt(composerDraftTarget, promptAtSend);
-      if (isCurrentRouteThread()) {
-        promptRef.current = promptAtSend;
-        composerRef.current?.resetCursorState({ prompt: promptAtSend });
-      }
-    }
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
@@ -895,8 +863,53 @@ export function useComposerSend(input: ComposerSendInput) {
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = withReplyReference(draftPrompt, replyTo);
+    let promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    // A `/side` line after the thread's text starts a side chat with the lines from it; the text
+    // above it then sends here with the attachments and context.
+    const sideChatSplit = parsedSideChat ? parseSideChatCommand(promptAtSend) : null;
+    if (onSideChat && sideChatSplit && sideChatSplit.mainText !== "") {
+      const fullPrompt = promptAtSend;
+      const { mainText, prompt: sidePrompt } = sideChatSplit;
+      const showPrompt = (prompt: string) => {
+        if (detachedOverride) return;
+        setComposerDraftPrompt(composerDraftTarget, prompt);
+        if (!isCurrentRouteThread()) return;
+        promptRef.current = prompt;
+        composerRef.current?.resetCursorState({ prompt });
+      };
+      showPrompt(mainText);
+      sendInFlightRef.current = true;
+      const started = await settlePromise(() =>
+        onSideChat(
+          sidePrompt === ""
+            ? undefined
+            : {
+                text: sidePrompt,
+                attachments: [],
+                titleSeed: deriveThreadTitleSeed({ text: sidePrompt, attachments: [] }, m),
+              },
+        ),
+      ).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (!(started._tag === "Success" && started.value)) {
+        if (started._tag === "Failure") {
+          const error = squashAtomCommandFailure(started);
+          setThreadError(
+            activeThread.id,
+            error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+          );
+        }
+        const livePrompt = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget)?.prompt;
+        if (livePrompt === mainText) showPrompt(fullPrompt);
+        return;
+      }
+      promptAtSend = mainText;
+      promptForSend = withReplyReference(mainText, replyTo);
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {

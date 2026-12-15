@@ -980,6 +980,7 @@ export function Composer(props: {
         records = composerDraftContext(composerKey, text);
         replaceDraft(text);
         sideChat = null;
+        navigation.push("Thread", { ...started.ref, title: m(msg("Side chat")), subtitle: "" });
       }
     }
     if (
