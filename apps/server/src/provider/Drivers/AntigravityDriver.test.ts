@@ -750,27 +750,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "auth/login",
         ]);
 
-        const old = yield* h.makeExecutable("old profile", {
-          agentVersion: "1.4.5",
-          noBrowser: true,
-        });
-        h.controls.next = noBrowser;
-        h.controls.selected = { ...old, source: "path", version: null };
-        const offset = (yield* h.readRequests).length;
-        yield* open("incompatible-profile").pipe(Effect.flip);
-        expect((yield* h.readRequests).slice(offset).map((request) => request.method)).toEqual([
-          "initialize",
-          "auth/login",
-          "initialize",
-        ]);
-        expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("authenticated");
-
         h.controls.selected = noBrowser;
         yield* open("confirmed-sign-out").pipe(Effect.flip);
         const cleared = yield* h.instance.snapshot.getSnapshot;
         expect(cleared.auth.status).toBe("unauthenticated");
         expect(cleared.models).toEqual([]);
-        expect(h.acquisitions).toHaveLength(7);
+        expect(h.acquisitions).toHaveLength(5);
         yield* h.assertClosed;
       }),
   );

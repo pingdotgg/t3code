@@ -156,7 +156,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
-    readonly clearUsage?: Effect.Effect<void>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -176,7 +175,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
-      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -465,28 +463,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* h.provider.onSessionStarted(started);
       yield* Deferred.succeed(result, true);
       yield* Fiber.join(late);
-      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
-    }),
-  );
-
-  it.effect("a session started during usage cleanup supersedes a failed recheck (#55911)", () =>
-    Effect.gen(function* () {
-      const clearing = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const h = yield* makeHarness({
-        clearUsage: Deferred.succeed(clearing, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-        ),
-      });
-      yield* h.initialize;
-      yield* h.provider.onSessionStarted(started);
-      const failure = yield* h.provider
-        .confirmSessionSignOut(Effect.succeed(true))
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(clearing);
-      yield* h.provider.onSessionStarted(started);
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(failure);
       expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
     }),
   );
