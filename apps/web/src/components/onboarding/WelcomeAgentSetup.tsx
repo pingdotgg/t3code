@@ -45,7 +45,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { waitForQuerySettled } from "../../state/waitForQuerySettled";
 import { CommandBlock } from "../CommandBlock";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { ProviderAuthCredentialsForm } from "../settings/ProviderAuthenticationSection";
+import {
+  ProviderAuthChoiceForm,
+  ProviderAuthCredentialsForm,
+} from "../settings/ProviderAuthenticationSection";
 import { readProviderAuthCallbackMode } from "../settings/providerSignInRouting";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
@@ -1244,6 +1247,36 @@ function StepBody({
                     flowId,
                     interactionId: step.interactionId,
                     response: { type: "credentials", values },
+                  },
+                }),
+              )
+            }
+          />
+          <StepActions>{otherWays}</StepActions>
+          {errorLine}
+        </>
+      );
+    }
+    case "choosePlan": {
+      const title = <StepTitle done={done}>{gt`Choose a plan for ${{ agent: name }}`}</StepTitle>;
+      if (!current || flowId === null) return title;
+      return (
+        <>
+          {title}
+          <ProviderAuthChoiceForm
+            key={step.interactionId}
+            prompt={step.prompt}
+            options={step.options}
+            disabled={disabled}
+            onSubmit={(optionId) =>
+              send(() =>
+                respond({
+                  environmentId,
+                  input: {
+                    instanceId,
+                    flowId,
+                    interactionId: step.interactionId,
+                    response: { type: "choice", optionId },
                   },
                 }),
               )

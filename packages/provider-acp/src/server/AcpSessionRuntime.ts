@@ -1129,6 +1129,8 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
   readonly acceptsHttpMcpServers?: boolean;
+  /** The agent's `authenticate` reply when this start authenticated; agents put account details in `_meta`. */
+  readonly authenticateResult?: EffectAcpSchema.AuthenticateResponse;
 }
 
 export interface AcpSessionActivationOptions {
@@ -2082,6 +2084,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         current.initializeResult,
         options.acceptsUnadvertisedHttpMcp,
       ),
+      ...(current.authenticateResult === undefined
+        ? {}
+        : { authenticateResult: current.authenticateResult }),
     } satisfies AcpStartedState;
     yield* Ref.set(toolCallsRef, new Map());
     yield* Ref.set(assistantSegmentRef, { nextSegmentIndex: 0 });
@@ -2451,6 +2456,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
+    let authenticateResult: EffectAcpSchema.AuthenticateResponse | undefined;
 
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
@@ -2490,7 +2496,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const authenticatePayload = {
           methodId: authMethodId,
         } satisfies EffectAcpSchema.AuthenticateRequest;
-        yield* runLoggedRequest(
+        authenticateResult = yield* runLoggedRequest(
           "authenticate",
           authenticatePayload,
           acp.agent.authenticate(authenticatePayload),
@@ -2563,7 +2569,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ? (options.authMethodId ?? "")
             : yield* options.resolveEagerAuthMethodId(initializeResult),
       } satisfies EffectAcpSchema.AuthenticateRequest;
-      yield* runLoggedRequest(
+      authenticateResult = yield* runLoggedRequest(
         "authenticate",
         authenticatePayload,
         acp.agent.authenticate(authenticatePayload),
@@ -2589,6 +2595,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         initializeResult,
         options.acceptsUnadvertisedHttpMcp,
       ),
+      ...(authenticateResult === undefined ? {} : { authenticateResult }),
     } satisfies AcpStartedState;
     return nextState;
   });

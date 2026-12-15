@@ -63,9 +63,12 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
     readonly codeLogin?: boolean;
+    /** After the code, `agy login` lists these plans and waits for a number. */
+    readonly plans?: ReadonlyArray<string>;
   } = {},
 ) {
   const loginCodes: string[] = [];
+  const planChosen = yield* Deferred.make<void>();
   const loginCode = yield* Deferred.make<void>();
   const authenticated = yield* Deferred.make<void, AcpErrors.AcpError>();
   const discovered = yield* Deferred.make<void, AcpErrors.AcpError>();
@@ -137,19 +140,33 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
       Effect.sync(() => {
         forwarded += 1;
       }),
-    codeLogin: ({ onAuthorizationUrl }) =>
+    codeLogin: ({ onAuthorizationUrl, onPlanChoice }) =>
       Effect.gen(function* () {
         if (!options.codeLogin) return undefined;
         events.push("login-open");
         yield* Effect.addFinalizer(() => Effect.sync(() => events.push("login-close")));
         yield* onAuthorizationUrl(loginUrl);
+        const plans = options.plans ?? [];
         return {
           submit: (response: string) =>
-            Effect.sync(() => loginCodes.push(response)).pipe(
-              Effect.andThen(Deferred.succeed(loginCode, undefined)),
-              Effect.asVoid,
-            ),
-          completed: Deferred.await(loginCode),
+            Effect.gen(function* () {
+              loginCodes.push(response);
+              if (loginCodes.length === 1) {
+                yield* Deferred.succeed(loginCode, undefined);
+                // The CLI prints the list later on stdout, after `respond` returns.
+                if (plans.length > 0) {
+                  yield* onPlanChoice({
+                    account: "person@example.com",
+                    plans: plans.map((label, index) => ({ number: index + 1, label })),
+                  }).pipe(Effect.forkDetach);
+                }
+              } else {
+                yield* Deferred.succeed(planChosen, undefined);
+              }
+            }),
+          completed: Deferred.await(loginCode).pipe(
+            Effect.andThen(plans.length > 0 ? Deferred.await(planChosen) : Effect.void),
+          ),
         };
       }),
   });
@@ -206,6 +223,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         "catalog-published",
         "process-close",
       ]);
+    }),
+  );
+
+  it.effect("relays the plan list `agy login` asks for and sends the chosen number", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        codeLogin: true,
+        plans: ["Google AI Pro", "Gemini Enterprise (example-project, global)"],
+      });
+      const state = yield* harness.auth.controller.start(owner);
+      yield* phase(harness.auth, "waiting");
+      yield* harness.auth.controller.respond!(owner, {
+        instanceId,
+        flowId: state.flowId!,
+        interactionId: state.flowId!,
+        response: { type: "credentials", values: { code: "4/0Ab-code" } },
+      });
+      const choosing = yield* harness.auth.controller.subscribe(owner).pipe(
+        Stream.filter((value) => value.interaction?.type === "choice"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.equal(choosing.phase, "waiting");
+      assert.isNull(choosing.authorizationUrl);
+      const interaction = choosing.interaction;
+      if (interaction?.type !== "choice") return assert.fail("Expected a plan choice.");
+      assert.equal(interaction.prompt, "Select a plan for person@example.com:");
+      assert.deepEqual(interaction.options, [
+        { id: "1", label: "Google AI Pro" },
+        { id: "2", label: "Gemini Enterprise (example-project, global)" },
+      ]);
+      // Another client sees the flow but not the account's plans.
+      const other = yield* harness.auth.controller.subscribe(otherOwner).pipe(Stream.runHead);
+      assert.isNull(Option.getOrThrow(other).interaction);
+
+      const choose = (optionId: string, interactionId = interaction.id) =>
+        harness.auth.controller.respond!(owner, {
+          instanceId,
+          flowId: state.flowId!,
+          interactionId,
+          response: { type: "choice", optionId },
+        });
+      for (const [optionId, interactionId] of [
+        ["3", interaction.id],
+        ["2", state.flowId!],
+      ] as const) {
+        assert.isTrue(Exit.isFailure(yield* choose(optionId, interactionId).pipe(Effect.exit)));
+      }
+      const verifying = yield* choose("2");
+      assert.equal(verifying.phase, "verifying");
+      assert.deepEqual(harness.loginCodes, ["4/0Ab-code", "2"]);
+      assert.isTrue(Exit.isFailure(yield* choose("2").pipe(Effect.exit)));
+
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* Deferred.succeed(harness.discovered, undefined);
+      yield* phase(harness.auth, "succeeded");
+      assert.deepEqual(harness.events.slice(0, 3), ["login-open", "login-close", "process-open"]);
     }),
   );
 

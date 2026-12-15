@@ -6,6 +6,7 @@ import {
   type ProviderSetupError,
   type RuntimeMode,
   type ServerProvider,
+  type ServerProviderAuthPlan,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
@@ -51,12 +52,18 @@ import {
 
 import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
 import { AntigravityProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
-import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import {
+  antigravityPlanFromStart,
+  antigravityThinkingConfig,
+} from "./acp/AntigravityAcpSupport.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
+/** Shown when an instance set up for a GCP project ends up on a personal plan. */
+const ANTIGRAVITY_INDIVIDUAL_PLAN_MESSAGE =
+  "Signed in on the individual plan; only Gemini 4 Hydrogen is available. Use Choose plan… next to the account to pick your Gemini Enterprise plan.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
 // Set while a finished quota read republishes, so that health check does not read again.
@@ -285,6 +292,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const signInMessage = usesCredentials
     ? `Connect with ${options.auth.label} to use Antigravity and load models.`
     : SIGN_IN_MESSAGE;
+  // A GCP project in the settings means the account should be on a business plan.
+  const planNotice = (plan: ServerProviderAuthPlan | undefined) =>
+    !usesCredentials && settings.gcpProject.trim() !== "" && plan?.kind === "individual"
+      ? ANTIGRAVITY_INDIVIDUAL_PLAN_MESSAGE
+      : undefined;
   const authUncheckedMessage = usesCredentials
     ? `Antigravity is installed. Connect with ${options.auth.label} to load models.`
     : AUTH_UNCHECKED_MESSAGE;
@@ -481,7 +493,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const message =
         errorMessage ??
         (authenticated
-          ? undefined
+          ? planNotice(draft.auth.plan)
           : draft.auth.status === "unauthenticated"
             ? signInMessage
             : authUncheckedMessage);
@@ -499,7 +511,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
-          status: errorMessage ? "error" : authenticated ? "ready" : "warning",
+          status: errorMessage
+            ? "error"
+            : authenticated && planNotice(draft.auth.plan) === undefined
+              ? "ready"
+              : "warning",
           checkedAt: updatedAt,
           usageLimits:
             missingInstallation || isOtherAccount(draft.auth.email, email)
@@ -592,6 +608,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
+      // Resumed sessions and older runtimes may not report the plan; keep the account's last one.
+      const plan =
+        antigravityPlanFromStart(started) ??
+        (isOtherAccount(draft.auth.email, email) ? undefined : draft.auth.plan);
+      const notice = planNotice(plan);
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -600,13 +621,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft: {
           ...draft,
           installed: true,
-          status: "ready",
+          status: notice === undefined ? "ready" : "warning",
+          ...(notice === undefined ? {} : { message: notice }),
           version: started.initializeResult.agentInfo?.version || draft.version,
           auth: {
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            ...(plan === undefined ? {} : { plan }),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
