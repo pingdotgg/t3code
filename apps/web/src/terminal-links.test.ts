@@ -424,6 +424,44 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["--- a/src/app.ts", "a/src/app.ts"],
+    ["+++ b/src/app.ts", "b/src/app.ts"],
+  ])("offers the path without its git diff prefix in %s as the fallback", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 4,
+        end: 4 + text.length,
+        fallback: { text: "src/app.ts", end: 4 + text.length },
+      },
+    ]);
+  });
+
+  it("offers both git diff --git paths without their prefixes", () => {
+    const links = extractTerminalLinks("diff --git a/src/app.ts b/src/app.ts");
+    expect(links.map((link) => link.fallback?.text)).toEqual(["src/app.ts", "src/app.ts"]);
+  });
+
+  it.each([
+    ["see a/src/app.ts", false],
+    ["--- a/my file.ts", false],
+    ["--- a/my b/file.ts", false],
+    ["diff --git a/my b/file.ts b/my b/file.ts", false],
+    ["diff --git a/my file.ts b/my file.ts", false],
+    ["--- a/src/app.ts", true],
+  ])(
+    "keeps the a/ path in %s as written when it is not a whole diff header path",
+    (line, continues) => {
+      expect(
+        extractTerminalLinks(line, undefined, continues).every(
+          (link) => link.fallback === undefined,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each([
     "PATH=/usr/local/bin:/usr/bin",
     "-v /tmp/app.sock:/run/app.sock:ro",
     "/opt/node-v20.1.0:/usr/bin",

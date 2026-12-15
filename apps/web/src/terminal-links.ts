@@ -286,6 +286,19 @@ function toContextLineLocation(text: string): string {
   return match ? `${head.slice(0, segment)}${match[1]}:${match[2]}` : text;
 }
 
+// `git diff` puts `a/` and `b/` before each header path. A name with spaces cuts the candidate
+// short (`--- a/my b/file.ts`), so only a candidate that is the whole header path loses them.
+function isWholeDiffHeaderPath(line: string, text: string): boolean {
+  const name = /^[ab]\/(.+)$/u.exec(text)?.[1];
+  if (name === undefined) return false;
+  const header = line.trimEnd();
+  return (
+    header === `--- ${text}` ||
+    header === `+++ ${text}` ||
+    header === `diff --git a/${name} b/${name}`
+  );
+}
+
 function collectMatches(
   line: string,
   kind: TerminalLinkKind,
@@ -334,7 +347,7 @@ function collectMatches(
     const located =
       kind === "path" && quotedPath === undefined
         ? toContextLineLocation(
-            text
+            (!continues && isWholeDiffHeaderPath(line, text) ? text.slice(2) : text)
               .replace(SPAN_POSITION_PATTERN, ":$1:$2")
               .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
               .replace(BRACKETED_POSITION_PATTERN, toPosition),
