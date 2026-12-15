@@ -38,7 +38,7 @@ function Thumbnail({ environmentId, artifact, onOpen }: ItemProps) {
           aria-label={`${label}: ${artifact.title}`}
           {...dragArtifact(environmentId, artifact)}
           onClick={onOpen}
-          className="flex aspect-[4/3] w-[101px] cursor-pointer overflow-hidden rounded-lg border border-border/80 bg-background/70 outline-none hover:border-ring focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="flex aspect-[4/3] w-[101px] cursor-pointer overflow-hidden rounded-lg border border-border/80 bg-background/70 outline-none hover:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
         />
       }
     >
