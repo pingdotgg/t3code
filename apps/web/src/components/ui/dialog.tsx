@@ -152,8 +152,17 @@ function DialogPopup({
   const gt = useGT();
   const opener = use(DialogOpenerContext);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
-  const fallbackFinalFocus = () =>
-    opener?.isConnected && !popupRef.current?.contains(opener) ? opener : null;
+  const fallbackFinalFocus: DialogPrimitive.Popup.Props["finalFocus"] = () => {
+    const popup = popupRef.current;
+    const ownerDoc = popup?.ownerDocument ?? document;
+    const active = ownerDoc.activeElement;
+    // A function makes finalFocus explicit, which drops Base UI's check that focus has not
+    // already moved elsewhere; preserve that check for the default fallback.
+    if (active && active !== ownerDoc.body && !popup?.contains(active)) {
+      return false;
+    }
+    return opener?.isConnected && !popup?.contains(opener) ? opener : null;
+  };
   const popup = useRender({
     ref: popupRef,
     render: (

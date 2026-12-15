@@ -40,6 +40,8 @@ describe("dialog return focus with autoFocus", () => {
       const [controlledOpen, setControlledOpen] = useState(false);
       const customTargetRef = useRef<HTMLButtonElement>(null);
       const [customOpen, setCustomOpen] = useState(false);
+      const handoffTargetRef = useRef<HTMLButtonElement>(null);
+      const [handoffOpen, setHandoffOpen] = useState(false);
       return (
         <>
           <button type="button" onClick={() => setMountedOpen(true)}>
@@ -53,6 +55,12 @@ describe("dialog return focus with autoFocus", () => {
           </button>
           <button type="button" ref={customTargetRef}>
             Custom return target
+          </button>
+          <button type="button" onClick={() => setHandoffOpen(true)}>
+            Open handoff
+          </button>
+          <button type="button" ref={handoffTargetRef}>
+            Handoff target
           </button>
           {mountedOpen ? (
             <Dialog open onOpenChange={(next) => !next && setMountedOpen(false)}>
@@ -69,6 +77,20 @@ describe("dialog return focus with autoFocus", () => {
           <Dialog open={customOpen} onOpenChange={setCustomOpen}>
             <DialogPopup finalFocus={customTargetRef}>
               <input aria-label="Custom input" autoFocus />
+            </DialogPopup>
+          </Dialog>
+          <Dialog open={handoffOpen} onOpenChange={setHandoffOpen}>
+            <DialogPopup>
+              <input aria-label="Handoff input" autoFocus />
+              <button
+                type="button"
+                onClick={() => {
+                  handoffTargetRef.current?.focus();
+                  setHandoffOpen(false);
+                }}
+              >
+                Focus elsewhere and close
+              </button>
             </DialogPopup>
           </Dialog>
         </>
@@ -99,5 +121,12 @@ describe("dialog return focus with autoFocus", () => {
     await expect
       .element(screen.getByRole("button", { name: "Custom return target" }))
       .toHaveFocus();
+
+    const openHandoff = screen.getByRole("button", { name: "Open handoff" });
+    openHandoff.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("textbox", { name: "Handoff input" })).toHaveFocus();
+    await page.getByRole("button", { name: "Focus elsewhere and close" }).click();
+    await expect.element(screen.getByRole("button", { name: "Handoff target" })).toHaveFocus();
   });
 });
