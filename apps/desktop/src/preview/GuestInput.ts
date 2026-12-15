@@ -143,6 +143,26 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
 /** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
 const HOST_FOCUS = "globalThis.__t3PreviewFocus";
 
+const HOST_COMPOSITION = "globalThis.__t3PreviewComposition";
+
+const COMPOSING_MESSAGE =
+  "The app's text input is still composing with an input method. Retry the pointer action.";
+
+/** Installed on each host document, so a press can wait out a composition already under way. */
+export const trackHostComposition = (host: Electron.WebContents) =>
+  host.executeJavaScript(`(() => {
+    const finish = () => {
+      ${HOST_COMPOSITION}?.resolve();
+      delete ${HOST_COMPOSITION};
+    };
+    document.addEventListener("compositionstart", () => {
+      finish();
+      ${HOST_COMPOSITION} = Promise.withResolvers();
+    }, true);
+    document.addEventListener("compositionend", finish, true);
+    document.addEventListener("blur", finish, true);
+  })()`);
+
 /** Set while this module sends the agent's keys, which the user's keys must not be mistaken for. */
 let sendingAgentKeys = false;
 
@@ -157,6 +177,7 @@ const userKeyEvents = (input: Electron.Input) => {
 /**
  * Chromium gives a guest the window's keyboard focus on any press, focus emulation or not, so
  * keys typed before the app takes it back would reach the agent's page; they go to the app.
+ * Refocusing cannot undo the commit a blur forces on an input method, so a press waits for one.
  */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
@@ -165,7 +186,15 @@ const sendPointerPress = async (
   const host = webContents.hostWebContents;
   if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
-  const holdsField = await host.executeJavaScript(`(() => {
+  const holdsField = await host.executeJavaScript(`(async () => {
+    const composition = ${HOST_COMPOSITION};
+    if (composition) {
+      const ended = await Promise.race([
+        composition.promise.then(() => true),
+        new Promise((resolve) => setTimeout(resolve, 3000, false)),
+      ]);
+      if (!ended) return "composing";
+    }
     const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
     const active = document.activeElement;
     let pressed = false;
@@ -178,6 +207,7 @@ const sendPointerPress = async (
     state.presses.push(${webContents.id});
     return state.saved !== null;
   })()`);
+  if (holdsField === "composing") throw new Error(COMPOSING_MESSAGE);
   const userKeys: Array<Electron.Input> = [];
   const divertUserKey = (event: Electron.Event, input: Electron.Input) => {
     if (sendingAgentKeys || input.isComposing || event.defaultPrevented) return;

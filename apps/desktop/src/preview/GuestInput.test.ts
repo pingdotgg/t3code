@@ -103,6 +103,49 @@ describe("preview guest input", () => {
     },
   );
 
+  it.each([
+    { name: "dispatches once it ends", ends: true },
+    { name: "refuses it if it outlasts the wait", ends: false },
+  ])("holds a press while the app's field is composing: $name", async ({ ends }) => {
+    const document = { activeElement: { tagName: "TEXTAREA", isConnected: true } };
+    const composition = Promise.withResolvers<void>();
+    const expire = Promise.withResolvers<void>();
+    const context = NodeVM.createContext({
+      document,
+      __t3PreviewComposition: composition,
+      setTimeout: (callback: (value: unknown) => void, _delay: number, value: unknown) =>
+        void expire.promise.then(() => callback(value)),
+    });
+    const host = {
+      isDestroyed: () => false,
+      executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
+      sendInputEvent: vi.fn(),
+    };
+    const guest = Object.assign(new NodeEvents.EventEmitter(), {
+      id: 7,
+      focusedFrame: null,
+      hostWebContents: host,
+    });
+    const sendCommand = vi.fn(async () => ({}));
+    const pressed = sendPageCommand(
+      guest as unknown as Electron.WebContents,
+      { sendCommand } as unknown as Electron.Debugger,
+      "Input.dispatchMouseEvent",
+      { type: "mousePressed", x: 10, y: 10, button: "left" },
+    );
+    await Promise.resolve();
+    expect(sendCommand).not.toHaveBeenCalled();
+    if (ends) {
+      composition.resolve();
+      await pressed;
+      expect(sendCommand).toHaveBeenCalledOnce();
+    } else {
+      expire.resolve();
+      await expect(pressed).rejects.toThrow("composing");
+      expect(sendCommand).not.toHaveBeenCalled();
+    }
+  });
+
   it("hands keys the user types while a press holds focus back to the app, not the page", async () => {
     const document = { activeElement: {} as object };
     const composer = {

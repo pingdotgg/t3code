@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -115,7 +116,11 @@ const makeDebuggee = (
   let destroyed = false;
   let nativeCaptures = 0;
   let reloads = 0;
+  const scriptAnswers: Array<() => void> = [];
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+    mainFrame: {
+      executeJavaScript: () => new Promise<void>((resolve) => scriptAnswers.push(resolve)),
+    },
     reload: () => {
       reloads += 1;
     },
@@ -172,6 +177,8 @@ const makeDebuggee = (
     release: () => pending.splice(0).forEach((resolve) => resolve()),
     releaseFirst: () => pending.shift()?.(),
     settleFocus: () => focusChanges.splice(0).forEach((resolve) => resolve()),
+    /** Answers the scripts run in the page's main frame. */
+    answerScripts: () => scriptAnswers.splice(0).forEach((resolve) => resolve()),
   };
 };
 
@@ -1019,6 +1026,28 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+    }),
+  );
+
+  it.effect("holds the agent's input pending until the page has reported handling it", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const { webContents } = debuggee.tab;
+      using now = vi.spyOn(performance, "now").mockReturnValue(0);
+
+      yield* command(host, 1, "Input.dispatchMouseEvent");
+      yield* settle;
+      expect(host.agentInputPending(webContents)).toBe(true);
+      debuggee.release();
+      yield* settle;
+      expect(host.agentInputPending(webContents)).toBe(true);
+      debuggee.answerScripts();
+      yield* settle;
+      expect(host.agentInputPending(webContents)).toBe(true);
+      now.mockReturnValue(1_000);
+      expect(host.agentInputPending(webContents)).toBe(false);
     }),
   );
 
