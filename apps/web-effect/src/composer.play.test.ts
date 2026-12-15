@@ -287,16 +287,21 @@ const linkedPullRequest = Schema.decodeSync(ThreadPullRequestLink)({
   stack: null,
 });
 
-it.effect("the # menu lists the thread's linked pull requests first, as apps/web", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedComposer, {
-      ...threadComposerProps,
-      threadPullRequests: [linkedPullRequest],
-    });
-    yield* play.mounted(MountPromptEditor, edited("#9"));
-    yield* TestClock.adjust("200 millis");
-    yield* play.expect(Locator.text("Fix parser")).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+it.effect(
+  "the # menu lists the thread's linked pull requests first, found by target branch too, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        threadPullRequests: [linkedPullRequest],
+      });
+      yield* play.mounted(MountPromptEditor, edited("#9"));
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(Locator.text("Fix parser")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("#release-2026"));
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(Locator.text("Fix parser")).toExist();
+    }).pipe(Effect.provide(composerLayers({}))),
 );
 
 it.effect("terminal Add to chat cites the selection at the caret and sends it as context", () => {
