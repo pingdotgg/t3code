@@ -43,16 +43,28 @@ struct T3AppShortcuts: AppShortcutsProvider {
 
 /// Connects the shared intents to the JS runtime and keeps Siri and Spotlight in step with the catalog.
 enum T3IntentsBridge {
+  private static var refresh: Task<Void, Never>?
+
   static func install() {
     T3IntentDispatch.handler = { request in
-      try await T3AppEvents.shared.dispatchIntent(request)
+      do {
+        return try await T3AppEvents.shared.dispatchIntent(request)
+      } catch is T3AppEvents.IntentTimeout {
+        throw T3IntentError.timedOut
+      }
     }
     NotificationCenter.default.addObserver(
       forName: T3AppEvents.intentCatalogDidChange,
       object: nil,
-      queue: nil
+      queue: .main
     ) { _ in
-      Task { await catalogDidChange() }
+      MainActor.assumeIsolated {
+        // One refresh at a time, so an older catalog never re-indexes after a newer one.
+        refresh = Task { [previous = refresh] in
+          await previous?.value
+          await catalogDidChange()
+        }
+      }
     }
   }
 

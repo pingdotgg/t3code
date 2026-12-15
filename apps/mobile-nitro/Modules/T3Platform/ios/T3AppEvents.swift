@@ -20,7 +20,7 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   private var incomingShareListener: (any Callback<(), Void>)?
   private var tokenWaiters: [CheckedContinuation<String, Error>] = []
   private var suppressedDeepLink: String?
-  private var pendingIntents: [String] = []
+  private var pendingIntents: [(id: String, envelope: String)] = []
   private var intentListener: (any Callback<(String), Void>)?
   private var intentReplies: [String: CheckedContinuation<String, Error>] = [:]
 
@@ -136,7 +136,7 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
     return try await withCheckedThrowingContinuation { continuation in
       let listener: (any Callback<(String), Void>)? = lock.withLock {
         intentReplies[id] = continuation
-        if intentListener == nil { pendingIntents.append(envelope) }
+        if intentListener == nil { pendingIntents.append((id, envelope)) }
         return intentListener
       }
       listener?.callAndForget(envelope)
@@ -150,7 +150,11 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   }
 
   private func finishIntent(_ id: String, _ result: Result<String, Error>) {
-    let continuation = lock.withLock { intentReplies.removeValue(forKey: id) }
+    // A request that timed out before JS attached must not run later.
+    let continuation = lock.withLock {
+      pendingIntents.removeAll { $0.id == id }
+      return intentReplies.removeValue(forKey: id)
+    }
     continuation?.resume(with: result)
   }
 
@@ -159,7 +163,7 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
       intentListener = listener
       guard listener != nil else { return [] }
       defer { pendingIntents = [] }
-      return pendingIntents
+      return pendingIntents.map(\.envelope)
     }
     for envelope in pending { listener?.callAndForget(envelope) }
   }

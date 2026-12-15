@@ -95,6 +95,8 @@ struct RunScheduledTaskIntent: AppIntent {
 struct CheckAgentsIntent: AppIntent {
   static let title: LocalizedStringResource = "Check Agents"
   static let description = IntentDescription("Hear what your T3 Code agents are doing.")
+  // The summary names threads, so it is not read out on a locked device.
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
   func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
     let catalog = T3IntentCatalog.load()
@@ -103,16 +105,13 @@ struct CheckAgentsIntent: AppIntent {
   }
 
   static func summary(_ agents: T3IntentCatalog.Agents, updatedAt: String?) -> String {
-    if agents.needYou.isEmpty && agents.running == 0 && agents.failed == 0 {
-      return "No agents are running."
-    }
     var parts: [String] = []
     if !agents.needYou.isEmpty {
       parts.append("\(agents.needYou.count) need you: \(agents.needYou.joined(separator: ", "))")
     }
     if agents.running > 0 { parts.append("\(agents.running) running") }
     if agents.failed > 0 { parts.append("\(agents.failed) failed") }
-    var text = parts.joined(separator: ". ") + "."
+    var text = parts.isEmpty ? "No agents are running." : parts.joined(separator: ". ") + "."
     if let updatedAt, let date = ISO8601DateFormatter.t3.date(from: updatedAt),
       Date().timeIntervalSince(date) > 600
     {

@@ -10,6 +10,7 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { startNewChat } from "../../state/newChat.ts";
+import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -79,20 +80,20 @@ interface Reply {
   readonly message?: string;
 }
 
-/** Resolves the thread's detail once it loads; a cold launch has none until it subscribes. */
-function waitForThread(ref: ThreadRef, timeoutMs = 15_000): Promise<boolean> {
-  const atom = environmentThreadDetails.threadAtom(ref);
-  if (appAtomRegistry.get(atom) !== null) return Promise.resolve(true);
+/** Resolves once `atom` holds a value; a cold launch has none until its environment loads. */
+function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise<A | null> {
+  const current = appAtomRegistry.get(atom);
+  if (current !== null) return Promise.resolve(current);
   return new Promise((resolve) => {
     const timeout = setTimeout(() => {
       unsubscribe();
-      resolve(false);
+      resolve(null);
     }, timeoutMs);
-    const unsubscribe = appAtomRegistry.subscribe(atom, (thread) => {
-      if (thread === null) return;
+    const unsubscribe = appAtomRegistry.subscribe(atom, (value) => {
+      if (value === null) return;
       clearTimeout(timeout);
       unsubscribe();
-      resolve(true);
+      resolve(value);
     });
   });
 }
@@ -109,21 +110,28 @@ async function perform(request: IntentRequest): Promise<Reply> {
     case "sendMessage": {
       const ref = { environmentId: request.environmentId, threadId: request.threadId };
       openAppLink({ kind: "thread", ...ref });
-      if (!(await waitForThread(ref))) {
+      if ((await waitForValue(environmentThreadDetails.threadAtom(ref))) === null) {
         return {
           ok: false,
           message: m(msg("That thread didn't load. Check that its environment is connected.")),
         };
       }
-      const outcome = await sendMessage({ ...ref, text: request.text });
+      const outcome = await sendMessage({
+        ...ref,
+        text: request.text,
+        canSteer: readThreadCanSteer(ref),
+      });
       if (outcome?._tag === "Failure") {
         return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
     }
     case "newChat": {
-      const project = await waitForProject(request);
-      if (project === null) {
+      const [project, config] = await Promise.all([
+        waitForProject(request),
+        waitForValue(serverEnvironment.configValueAtom(request.environmentId)),
+      ]);
+      if (project === null || config === null) {
         return {
           ok: false,
           message: m(msg("That project didn't load. Check that its environment is connected.")),
