@@ -203,6 +203,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     threadSelectedForegroundMuted: v["--color-thread-selected-foreground-muted"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
     sheet: v["--color-sheet"],
+    sheetSolid: v["--color-sheet-solid"],
     card: v["--color-card"],
     groupedCard: v["--color-grouped-card"],
     foreground: v["--color-foreground"],
@@ -229,6 +230,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     prominentActionForeground: v["--color-prominent-action-foreground"],
     userBubble: v["--color-user-bubble"],
     userBubbleForeground: v["--color-user-bubble-foreground"],
+    userBubbleForegroundMuted: v["--color-user-bubble-foreground-muted"],
     codeBackground: v["--color-md-code-bg"],
     placeholder: v["--color-placeholder"],
     icon: v["--color-icon"],
@@ -358,14 +360,30 @@ function floatingNavigationContainerColor(colors: MobileThemeVariables): string 
   );
 }
 
+/** Short icon-only bar on the screen surface: a quiet tonal pill, muted icons, full-contrast selection. */
+function androidDockedNavColors(colors: MobileThemeVariables) {
+  const containerColor = colors["--color-screen"];
+  const indicatorColor = themeColorWithContrast(
+    flattenThemeColor(colors["--color-secondary"], containerColor),
+    containerColor,
+    1.2,
+  );
+  return {
+    containerColor,
+    indicatorColor,
+    selectedColor: flattenThemeColor(colors["--color-foreground"], indicatorColor),
+    unselectedColor: themeColorWithContrast(
+      flattenThemeColor(colors["--color-foreground-muted"], containerColor),
+      containerColor,
+      3,
+    ),
+  };
+}
+
 function androidNavColors(colors: MobileThemeVariables, rail: boolean, floating: boolean) {
   const screen = colors["--color-screen"];
   const header = flattenThemeColor(colors["--color-header"], screen);
-  const containerColor = rail
-    ? header
-    : floating
-      ? floatingNavigationContainerColor(colors)
-      : flattenThemeColor(themeColorWithAlpha(colors["--color-header-foreground"], 0.05), header);
+  const containerColor = rail ? header : floatingNavigationContainerColor(colors);
   const indicatorColor = themeColorWithContrast(
     floating && isDarkThemeColor(screen)
       ? containerColor
@@ -389,11 +407,30 @@ function androidNavColors(colors: MobileThemeVariables, rail: boolean, floating:
   };
 }
 
+/** Native popup menus: a grouped card over the page, with the selected row in the accent color. */
+function androidMenuColors(v: MobileThemeVariables) {
+  const screen = v["--color-screen"];
+  const menuBg = flattenThemeColor(v["--color-grouped-card"], screen);
+  return {
+    menuBg,
+    menuFg: flattenThemeColor(v["--color-foreground"], menuBg),
+    menuMuted: flattenThemeColor(v["--color-foreground-muted"], menuBg),
+    menuAccent: flattenThemeColor(v["--color-primary-text"], menuBg),
+    menuAccentBg: flattenThemeColor(themeColorWithAlpha(v["--color-primary"], 0.16), menuBg),
+    menuDanger: flattenThemeColor(v["--color-danger-foreground"], menuBg),
+    menuBorder: flattenThemeColor(v["--color-border-subtle"], menuBg),
+    menuPressed: flattenThemeColor(themeColorWithAlpha(v["--color-foreground"], 0.1), menuBg),
+  };
+}
+
 /** Encodes Android native chrome & navigation colors matching apps/mobile's exact contrast math. */
 export function buildAndroidChromeConfigJson(input: {
   readonly theme: Theme;
   readonly style: "one-ui" | "material";
   readonly hasConnections: boolean;
+  /** The app font's bundled assets, for native text such as menus; the system face when omitted. */
+  readonly uiFont?: string | undefined;
+  readonly uiFontMedium?: string | undefined;
 }): string {
   const { theme, style, hasConnections } = input;
   const v = theme.variables;
@@ -404,7 +441,7 @@ export function buildAndroidChromeConfigJson(input: {
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
   const floating = androidNavColors(v, false, true);
-  const docked = androidNavColors(v, false, false);
+  const docked = androidDockedNavColors(v);
   const rail = androidNavColors(v, true, false);
   return JSON.stringify({
     style,
@@ -435,6 +472,9 @@ export function buildAndroidChromeConfigJson(input: {
     searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
     prominentAction: v["--color-prominent-action"],
     prominentActionFg: v["--color-prominent-action-foreground"],
+    ...androidMenuColors(v),
+    uiFont: input.uiFont ?? "",
+    uiFontMedium: input.uiFontMedium ?? "",
     hasConnections,
   });
 }

@@ -66,6 +66,7 @@ export type ClientCapabilities = {
     readonly list?: Meta;
     readonly notices?: Meta;
     readonly compaction?: Meta;
+    readonly promptSuggestions?: Meta;
   } | null;
   readonly plan?: Meta;
   readonly auth?: { readonly terminal?: boolean };
@@ -368,6 +369,12 @@ export type SessionUpdate =
     }
   | { readonly sessionUpdate: "plan"; readonly entries: ReadonlyArray<V2.PlanEntry> }
   | { readonly sessionUpdate: "current_mode_update"; readonly currentModeId: string }
+  // Unstable and v1-only here: the v2 schema release we generate from predates it.
+  | {
+      readonly sessionUpdate: "prompt_suggestions_update";
+      readonly suggestions: ReadonlyArray<{ readonly prompt: ReadonlyArray<ContentBlock> }>;
+      readonly _meta?: Meta;
+    }
   | {
       readonly sessionUpdate: "notice";
       readonly severity: string;

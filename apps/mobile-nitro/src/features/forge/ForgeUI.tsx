@@ -164,9 +164,8 @@ export function TextButton(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (props.busy !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.busy === true}
       layout={{ alignItems: "center", paddingTop: 14, paddingBottom: 14 }}
     >
       <Text

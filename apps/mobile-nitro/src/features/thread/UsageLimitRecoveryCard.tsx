@@ -242,9 +242,8 @@ function RecoveryAction(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{ minHeight: 44, justifyContent: "center" }}
     >
       <Text fontSize={14} fontWeight="medium" color={props.disabled ? theme.muted : theme.primary}>
