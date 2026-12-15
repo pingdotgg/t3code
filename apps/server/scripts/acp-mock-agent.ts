@@ -2155,8 +2155,7 @@ const program = Effect.gen(function* () {
       : Effect.void,
   );
 
-  // Exit once stdin closes (e.g. parent test runner or QA sandbox exits) instead of
-  // hanging forever on Effect.never as a PPID-1 orphan.
+  // Exit when stdin closes so a parent that dies without killing us doesn't leave an orphan.
   return yield* Effect.callback<void>((resume) => {
     const done = () => resume(Effect.void);
     if (process.stdin.readableEnded || process.stdin.destroyed) {
