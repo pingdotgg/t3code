@@ -16,11 +16,12 @@ import {
   CLI_RELEASE_BASE_URL_ENV,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
-import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import { redactConfiguredUrl, redactingEveryUrlParam } from "@t3tools/shared/httpObservability";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -38,7 +39,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as SshAuth from "./auth.ts";
@@ -69,6 +70,7 @@ import {
 
 const isSshConnectionError = Schema.is(Schema.Union([SshCommandError, SshInvalidTargetError]));
 const isSshCommandError = Schema.is(SshCommandError);
+const isSshLaunchError = Schema.is(SshLaunchError);
 
 // A host that is down, off the network, or not resolvable answers the same way every time; retrying
 // it in a tight loop only queues callers behind the same long ssh wait.
@@ -132,6 +134,13 @@ const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
 const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 1_200;
 const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 1_500;
 const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 3_000_000;
+const RELAY_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
+const RELAY_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
+const RELAY_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
+const RELAY_DOWNLOAD_TRICKLE_DESCRIPTION = "download stayed below the minimum throughput";
+const RELAY_DOWNLOAD_TRANSIENT_RETRIES = 3;
+const RELAY_DOWNLOAD_RETRY_BASE_DELAY_MS = 500;
+const RELAY_DOWNLOAD_MAX_PROGRESS_RESUMES = 32;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
@@ -1607,6 +1616,65 @@ function buildRemoteLogTailScript(stateKey: string): string {
   });
 }
 
+function isTrickleRelayDownloadError(error: unknown): boolean {
+  return (
+    HttpClientError.isHttpClientError(error) &&
+    error.reason._tag === "DecodeError" &&
+    error.reason.description === RELAY_DOWNLOAD_TRICKLE_DESCRIPTION
+  );
+}
+
+function isTransientRelayDownloadError(error: unknown): boolean {
+  if (Cause.isTimeoutError(error)) return true;
+  if (!HttpClientError.isHttpClientError(error)) return false;
+  switch (error.reason._tag) {
+    case "TransportError":
+    case "DecodeError":
+      return true;
+    case "StatusCodeError": {
+      const status = error.reason.response.status;
+      return status >= 500 || status === 429 || status === 408;
+    }
+    default:
+      return false;
+  }
+}
+
+function formatRelayAssetErrorDetail(error: unknown): string | undefined {
+  if (Cause.isTimeoutError(error)) return "timed out";
+  if (HttpClientError.isHttpClientError(error)) {
+    switch (error.reason._tag) {
+      case "StatusCodeError":
+        return `HTTP ${error.reason.response.status}`;
+      case "DecodeError":
+        return "download stream interrupted";
+      case "TransportError": {
+        const cause = error.reason.cause;
+        if (
+          typeof cause === "object" &&
+          cause !== null &&
+          "code" in cause &&
+          typeof cause.code === "string" &&
+          cause.code.trim().length > 0
+        ) {
+          return cause.code.trim();
+        }
+        return "network error";
+      }
+      default:
+        return undefined;
+    }
+  }
+  return undefined;
+}
+
+function formatRelayFailureMessage(cause: unknown): string {
+  const detail = formatRelayAssetErrorDetail(cause);
+  return detail === undefined
+    ? "The SSH host could not download the T3 runtime, and downloading or transferring it through this client also failed. Check this client's access to the release server and the SSH connection."
+    : `The SSH host could not download the T3 runtime, and downloading or transferring it through this client also failed (${detail}). Check this client's access to the release server and the SSH connection.`;
+}
+
 const relayReleaseAssets = Effect.fn("ssh/tunnel.relayReleaseAssets")(function* (
   target: DesktopSshEnvironmentTarget,
   auth: SshAuth.SshAuthOptions | undefined,
@@ -1654,48 +1722,159 @@ const relayReleaseAssets = Effect.fn("ssh/tunnel.relayReleaseAssets")(function* 
       const isArchive = fileName === archive;
       const localPath = isArchive ? localArchive : path.join(directory, fileName);
       if (isArchive) reportInstallProgress?.({ phase: "relay-download" });
-      let offset =
-        isArchive && (yield* fs.exists(localPath)) ? Number((yield* fs.stat(localPath)).size) : 0;
+      const readLocalSize = () =>
+        fs
+          .exists(localPath)
+          .pipe(
+            Effect.flatMap((exists) =>
+              exists
+                ? Effect.map(fs.stat(localPath), (info) => Number(info.size))
+                : Effect.succeed(0),
+            ),
+          );
+      let offset = isArchive ? yield* readLocalSize() : 0;
       const url = cliReleaseAssetUrl(version, fileName, runner?.releaseBaseUrl ?? undefined);
       const expected = isArchive
         ? parseChecksums(yield* fs.readFileString(path.join(directory, "SHA256SUMS"))).get(archive)
         : undefined;
-      const download = Effect.fn("ssh/tunnel.downloadRelayAsset")(function* (offset: number) {
-        let response = yield* client.get(
-          url,
-          offset > 0 ? { headers: { range: `bytes=${offset}-` } } : {},
-        );
-        if (response.status === 416 && response.headers["content-range"] !== `bytes */${offset}`) {
-          response = yield* client.get(url);
-          offset = 0;
-        }
-        if (!(
-          offset > 0 &&
+      const download = Effect.fn("ssh/tunnel.downloadRelayAsset")(function* (
+        requestedOffset: number,
+      ) {
+        let requestOffset = requestedOffset;
+        let response = yield* client
+          .get(url, requestOffset > 0 ? { headers: { range: `bytes=${requestOffset}-` } } : {})
+          .pipe(Effect.timeout(RELAY_DOWNLOAD_STALL_TIMEOUT));
+        if (
           response.status === 416 &&
-          response.headers["content-range"] === `bytes */${offset}`
-        )) {
-          const checked = yield* HttpClientResponse.filterStatusOk(response);
-          const range = /^bytes (\d+)-(\d+)\/(\d+)$/u.exec(checked.headers["content-range"] ?? "");
-          if (
-            checked.status === 206 &&
-            (offset === 0 ||
-              Number(range?.[1]) !== offset ||
-              Number(range?.[2]) + 1 !== Number(range?.[3]))
-          ) {
-            yield* fs.remove(localPath, { force: true });
-            return yield* new SshLaunchError({
-              message: "The release server returned an invalid download range.",
-              stdout: "",
-            });
-          }
-          yield* Stream.run(
-            checked.stream,
-            fs.sink(localPath, { flag: checked.status === 206 ? "a" : "w" }),
-          );
+          response.headers["content-range"] !== `bytes */${requestOffset}`
+        ) {
+          response = yield* client.get(url).pipe(Effect.timeout(RELAY_DOWNLOAD_STALL_TIMEOUT));
+          requestOffset = 0;
+        }
+        if (
+          requestOffset > 0 &&
+          response.status === 416 &&
+          response.headers["content-range"] === `bytes */${requestOffset}`
+        ) {
+          return;
+        }
+        const checked = yield* HttpClientResponse.filterStatusOk(response);
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/u.exec(checked.headers["content-range"] ?? "");
+        if (
+          checked.status === 206 &&
+          (requestOffset === 0 ||
+            range === null ||
+            Number(range[1]) !== requestOffset ||
+            Number(range[2]) < requestOffset ||
+            Number(range[2]) + 1 > Number(range[3]))
+        ) {
+          yield* fs.remove(localPath, { force: true });
+          return yield* new SshLaunchError({
+            message: "The release server returned an invalid download range.",
+            stdout: "",
+          });
+        }
+        const rawLength =
+          checked.status === 206
+            ? Number(range?.[3])
+            : Number(checked.headers["content-length"] ?? "");
+        const expectedTotal = Number.isFinite(rawLength) && rawLength > 0 ? rawLength : undefined;
+        const checkThroughput = isArchive && (checked.status === 206 || requestOffset === 0);
+        let received = checked.status === 206 ? requestOffset : 0;
+        let windowStart: number | undefined;
+        let windowBytes = 0;
+        let slowWindow = false;
+        yield* Stream.run(
+          checked.stream.pipe(
+            Stream.timeoutOrElse({
+              duration: RELAY_DOWNLOAD_STALL_TIMEOUT,
+              orElse: () => Stream.fail(new Cause.TimeoutError()),
+            }),
+            Stream.tap((chunk) =>
+              Effect.gen(function* () {
+                received += chunk.byteLength;
+                if (!checkThroughput) return;
+                let trickled = slowWindow;
+                slowWindow = false;
+                const now = yield* Clock.currentTimeMillis;
+                windowStart ??= now;
+                windowBytes += chunk.byteLength;
+                if (now - windowStart >= RELAY_DOWNLOAD_RATE_WINDOW_MILLIS) {
+                  const slow = windowBytes < RELAY_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW;
+                  windowStart = now;
+                  windowBytes = 0;
+                  if (slow) {
+                    if (expectedTotal === undefined) slowWindow = true;
+                    else if (received < expectedTotal) trickled = true;
+                  }
+                }
+                if (!trickled) return;
+                return yield* new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.DecodeError({
+                    request: checked.request,
+                    response: checked,
+                    description: RELAY_DOWNLOAD_TRICKLE_DESCRIPTION,
+                  }),
+                });
+              }),
+            ),
+          ),
+          fs.sink(localPath, { flag: checked.status === 206 ? "a" : "w" }),
+        );
+        if (isArchive && expectedTotal !== undefined && received < expectedTotal) {
+          return yield* new HttpClientError.HttpClientError({
+            reason: new HttpClientError.DecodeError({
+              request: checked.request,
+              response: checked,
+              description: "download ended before the declared content length",
+            }),
+          });
         }
       });
+      let resetPartialForChecksum = false;
       while (true) {
-        yield* download(offset);
+        let consecutiveFailures = 0;
+        let progressResumes = 0;
+        while (true) {
+          const attemptOffset = offset;
+          const attempt = yield* Effect.result(
+            download(attemptOffset).pipe(redactingEveryUrlParam),
+          );
+          if (attempt._tag === "Success") break;
+          const error = attempt.failure;
+          if (!isTransientRelayDownloadError(error)) {
+            return yield* error;
+          }
+          const nextOffset = isArchive ? yield* readLocalSize() : 0;
+          const trickled = isTrickleRelayDownloadError(error);
+          if (
+            isArchive &&
+            nextOffset > attemptOffset &&
+            (trickled || progressResumes < RELAY_DOWNLOAD_MAX_PROGRESS_RESUMES)
+          ) {
+            if (!trickled) progressResumes += 1;
+            consecutiveFailures = 0;
+            offset = nextOffset;
+            yield* Effect.logInfo("ssh.remoteServer.download.relay.resume", {
+              ...sshTargetLogFields(target),
+              fileName,
+              offset,
+              attempt: progressResumes,
+              reason: trickled
+                ? "slow-throughput"
+                : (formatRelayAssetErrorDetail(error) ?? "transient-error"),
+            });
+            continue;
+          }
+          if (consecutiveFailures >= RELAY_DOWNLOAD_TRANSIENT_RETRIES) {
+            return yield* error;
+          }
+          consecutiveFailures += 1;
+          offset = nextOffset;
+          yield* Effect.sleep(
+            Duration.millis(RELAY_DOWNLOAD_RETRY_BASE_DELAY_MS * 2 ** (consecutiveFailures - 1)),
+          );
+        }
         if (!isArchive) break;
         const hash = NodeCrypto.createHash("sha256");
         yield* Stream.runForEach(fs.stream(localPath), (chunk) =>
@@ -1703,12 +1882,13 @@ const relayReleaseAssets = Effect.fn("ssh/tunnel.relayReleaseAssets")(function* 
         );
         if (hash.digest("hex") === expected) break;
         yield* fs.remove(localPath, { force: true });
-        if (offset === 0 || expected === undefined) {
+        if (resetPartialForChecksum || offset === 0 || expected === undefined) {
           return yield* new SshLaunchError({
             message: `Checksum mismatch for ${archive}.`,
             stdout: "",
           });
         }
+        resetPartialForChecksum = true;
         offset = 0;
       }
       if (isArchive) reportInstallProgress?.({ phase: "relay-upload" });
@@ -1731,11 +1911,10 @@ mv "$TEMP" "$HOME/"${shellSingleQuote(destination)}
   }).pipe(
     Effect.timeout(`${REMOTE_ARCHIVE_DOWNLOAD_SECONDS * 2} seconds`),
     Effect.mapError((cause) =>
-      isSshConnectionError(cause)
+      isSshConnectionError(cause) || isSshLaunchError(cause)
         ? cause
         : new SshLaunchError({
-            message:
-              "The SSH host could not download the T3 runtime, and downloading or transferring it through this client also failed. Check this client's access to the release server and the SSH connection.",
+            message: formatRelayFailureMessage(cause),
             stdout: "",
             cause,
           }),

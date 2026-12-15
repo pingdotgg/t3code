@@ -241,7 +241,8 @@ const layerDesktopClerk = DesktopClerk.layer.pipe(
 
 const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(NodeHttpClient.layerUndici),
+  // Undici 8's HTTP/2 client drops long release-asset streams with ResponseContentLengthMismatchError.
+  Layer.provideMerge(NodeHttpClient.layerUndiciOptions({ allowH2: false })),
   Layer.provideMerge(NetService.layer),
   Layer.provideMerge(layerElectron),
 );
