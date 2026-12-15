@@ -149,7 +149,7 @@ import {
   HttpServerRespondable,
   HttpServerResponse,
 } from "effect/http";
-import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+import { type Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -2848,7 +2848,7 @@ const makeServerConfigWsRpcLayer = (fallbackOptions?: ServerConfigWsRpcOptions) 
     }),
   );
 
-export const layerServerConfigWsRpc = (options: ServerConfigWsRpcOptions) =>
+export const layerServerConfigWsRpc = (options?: ServerConfigWsRpcOptions) =>
   makeServerConfigWsRpcLayer(options);
 
 const layerServerConfigWsRpcSingleton = makeServerConfigWsRpcLayer();
@@ -3024,7 +3024,7 @@ const makeAuthAccessWsRpcLayer = (fallbackSessionId?: AuthSessionId) =>
     }),
   );
 
-export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
+export const layerAuthAccessWsRpc = (currentSessionId?: AuthSessionId) =>
   makeAuthAccessWsRpcLayer(currentSessionId);
 
 const layerAuthAccessWsRpcSingleton = makeAuthAccessWsRpcLayer();
@@ -5210,52 +5210,59 @@ export const makeWsRoute = <E, R>(
     ),
   );
 
-export const layer = Layer.unwrap(
-  Effect.gen(function* () {
-    const serverBrowser = yield* ServerBrowser.ServerBrowser;
-    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-    const random = yield* SecureRandom.SecureRandom;
-    // Build all RPC handler layers once at server boot; DefectReporter is provided only
-    // here so handler-context reporters see request defects, not server-wide defects.
-    const rpcHandlersContext = yield* Layer.build(
-      layerServerWsRpcHandlers.pipe(Layer.provide(DefectReporter.layer)),
-    );
-    return makeWsRoute((connection) =>
-      Effect.gen(function* () {
-        const reportProfiles = yield* serverBrowser.profileReporter;
-        const terminalViewerPrefix = yield* random.uuidV4();
-        const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
-        yield* Effect.addFinalizer(() =>
-          Ref.get(rpcClientIds).pipe(
-            Effect.flatMap((clientIds) =>
-              Effect.forEach(
-                clientIds,
-                (clientId) =>
-                  backgroundPolicy.removeRpcClient(connection.session.sessionId, clientId),
-                { discard: true },
+export const makeSingletonWsLayer = <Rpcs extends ServerWsRpc, E, R>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  handlersLayer: Layer.Layer<Rpc.ToHandler<Rpcs>, E, R>,
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const serverBrowser = yield* ServerBrowser.ServerBrowser;
+      const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+      const random = yield* SecureRandom.SecureRandom;
+      // Build all RPC handler layers once at server boot; DefectReporter is provided only
+      // here so handler-context reporters see request defects, not server-wide defects.
+      const rpcHandlersContext = yield* Layer.build(
+        handlersLayer.pipe(Layer.provide(DefectReporter.layer)),
+      );
+      return makeWsRoute((connection) =>
+        Effect.gen(function* () {
+          const reportProfiles = yield* serverBrowser.profileReporter;
+          const terminalViewerPrefix = yield* random.uuidV4();
+          const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
+          yield* Effect.addFinalizer(() =>
+            Ref.get(rpcClientIds).pipe(
+              Effect.flatMap((clientIds) =>
+                Effect.forEach(
+                  clientIds,
+                  (clientId) =>
+                    backgroundPolicy.removeRpcClient(connection.session.sessionId, clientId),
+                  { discard: true },
+                ),
               ),
+              Effect.ignore,
             ),
-            Effect.ignore,
-          ),
-        );
-        const socketState: WsSocketConnectionState = {
-          session: connection.session,
-          clientAnalyticsProps: connection.clientAnalyticsProps,
-          settingsClient: connection.settingsClient,
-          directFileAttachments: connection.directFileAttachments,
-          reportProfiles,
-          terminalViewerPrefix,
-          rpcClientIds,
-        };
-        return yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-          Effect.provide(connection.middleware),
-          Effect.provide(rpcHandlersContext),
-          Effect.provideService(CurrentWsConnection, socketState),
-        );
-      }),
-    );
-  }),
-).pipe(
+          );
+          const socketState: WsSocketConnectionState = {
+            session: connection.session,
+            clientAnalyticsProps: connection.clientAnalyticsProps,
+            settingsClient: connection.settingsClient,
+            directFileAttachments: connection.directFileAttachments,
+            reportProfiles,
+            terminalViewerPrefix,
+            rpcClientIds,
+          };
+          return yield* RpcServer.make(group, {
+            ...WS_RPC_SERVER_OPTIONS,
+            // RpcServer runs each request on the protocol's socket fiber with the hoisted
+            // handler context, so per-connection state must be attached per request here.
+            onRequest: (effect) => Effect.provideService(effect, CurrentWsConnection, socketState),
+          }).pipe(Effect.provide(connection.middleware), Effect.provide(rpcHandlersContext));
+        }),
+      );
+    }),
+  );
+
+export const layer = makeSingletonWsLayer(ServerWsRpcGroup, layerServerWsRpcHandlers).pipe(
   Layer.provide(NpmRelease.layer),
   Layer.provide(AcpRegistrySessions.layer),
   Layer.provide(OtlpEndpointCheck.layer),

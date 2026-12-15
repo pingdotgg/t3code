@@ -106,6 +106,49 @@ const ROOT_VALUE_FLAGS = new Set([
   "--completions",
 ]);
 
+// Root and global boolean flags that optionally consume a following boolean literal token.
+const ROOT_BOOLEAN_FLAGS = new Set([
+  "--help",
+  "-h",
+  "--no-help",
+  "--version",
+  "-v",
+  "--no-version",
+  "--wizard",
+  "--no-wizard",
+  "--no-browser",
+  "--no-no-browser",
+  "--auto-bootstrap-project-from-cwd",
+  "--no-auto-bootstrap-project-from-cwd",
+  "--log-websocket-events",
+  "--no-log-websocket-events",
+  "--log-ws-events",
+  "--tailscale-serve",
+  "--no-tailscale-serve",
+  "--lan",
+  "--no-lan",
+]);
+
+const BOOLEAN_TRUE_LITERALS = new Set(["true", "1", "yes", "y", "on"]);
+const BOOLEAN_FALSE_LITERALS = new Set(["false", "0", "no", "n", "off"]);
+
+function isBooleanFalseLiteral(value: string): boolean {
+  return BOOLEAN_FALSE_LITERALS.has(value.toLowerCase());
+}
+
+function isBooleanLiteral(value: string): boolean {
+  const normalized = value.toLowerCase();
+  return BOOLEAN_TRUE_LITERALS.has(normalized) || BOOLEAN_FALSE_LITERALS.has(normalized);
+}
+
+function isRootBooleanFlag(arg: string): boolean {
+  if (ROOT_BOOLEAN_FLAGS.has(arg)) return true;
+  if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 2) {
+    return ROOT_BOOLEAN_FLAGS.has(`-${arg.at(-1)}`);
+  }
+  return false;
+}
+
 function makeSubcommandStub(name: string, description?: string, unlisted?: boolean) {
   const base = Command.make(name);
   const described =
@@ -330,7 +373,7 @@ function isLazyDescriptor(
   return "load" in entry;
 }
 
-function inspectCliArgs(args: ReadonlyArray<string>): {
+export function inspectCliArgs(args: ReadonlyArray<string>): {
   readonly loadAll: boolean;
   readonly targetSubcommand: string | undefined;
 } {
@@ -338,12 +381,37 @@ function inspectCliArgs(args: ReadonlyArray<string>): {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "--") break;
-    if (arg === "--wizard" || arg === "--completions" || arg.startsWith("--completions=")) {
+    if (arg === "--completions" || arg.startsWith("--completions=")) {
       return { loadAll: true, targetSubcommand: undefined };
     }
-    if (arg.startsWith("-")) {
-      if (!arg.includes("=") && ROOT_VALUE_FLAGS.has(arg)) {
+    if (arg === "--wizard") {
+      const next = args[i + 1];
+      if (next !== undefined && isBooleanLiteral(next)) {
         i++;
+        if (!isBooleanFalseLiteral(next)) {
+          return { loadAll: true, targetSubcommand: undefined };
+        }
+        continue;
+      }
+      return { loadAll: true, targetSubcommand: undefined };
+    }
+    if (arg.startsWith("--wizard=")) {
+      const value = arg.slice("--wizard=".length);
+      if (!isBooleanFalseLiteral(value)) {
+        return { loadAll: true, targetSubcommand: undefined };
+      }
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=")) {
+        if (ROOT_VALUE_FLAGS.has(arg)) {
+          i++;
+        } else if (isRootBooleanFlag(arg)) {
+          const next = args[i + 1];
+          if (next !== undefined && isBooleanLiteral(next)) {
+            i++;
+          }
+        }
       }
       continue;
     }
