@@ -330,18 +330,18 @@ describe("ResourceTelemetry", () => {
       }),
   );
 
-  it.effect("reads history from the sidecar once a streamed sequence gap is seen", () =>
+  it.effect("reseeds the history ring with one full sidecar read after a sequence gap", () =>
     Effect.gen(function* () {
       const streamingEnabled = yield* Deferred.make<void>();
-      const readHistoryRequests: Array<string> = [];
+      const requestedWindows: Array<unknown> = [];
       yield* TestClock.adjust("1 hour");
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const [snap1, snap2] = [1, 2].map((sequence) =>
+      const [snap1, snap2, snap3, snap4] = [600_000, 4_000, 2_000, 1_000].map((age, index) =>
         nativeSnapshot({
-          sequence,
-          sampledAtUnixMs: now - (3 - sequence) * 2_000,
-          childCpuTimeMs: sequence * 10,
-          childWriteBytes: sequence * 100,
+          sequence: index + 1,
+          sampledAtUnixMs: now - age,
+          childCpuTimeMs: (index + 1) * 10,
+          childWriteBytes: (index + 1) * 100,
         }),
       );
       const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
@@ -352,13 +352,13 @@ describe("ResourceTelemetry", () => {
               yield* Deferred.succeed(streamingEnabled, undefined).pipe(Effect.ignore);
             }
             if (parsed.type === "readHistory" && typeof parsed.requestId === "string") {
-              readHistoryRequests.push(parsed.requestId);
+              requestedWindows.push(parsed.windowMs);
               yield* emit({
                 version: 3,
                 type: "historyChunk",
                 requestId: parsed.requestId,
                 done: true,
-                snapshots: [snap1!, snap2!],
+                snapshots: [snap1!, snap2!, snap3!],
               });
             }
           }),
@@ -373,21 +373,24 @@ describe("ResourceTelemetry", () => {
           Stream.runHead,
         );
 
-        const live = yield* client.snapshots.pipe(
-          Stream.take(1),
-          Stream.runCollect,
+        const seen = yield* Queue.unbounded<number>();
+        yield* client.snapshots.pipe(
+          Stream.runForEach((snapshot) => Queue.offer(seen, snapshot.snapshot.sequence)),
           Effect.forkChild,
         );
         yield* Deferred.await(streamingEnabled);
-        yield* emit(snap2!);
-        yield* Fiber.join(live);
+        yield* emit(snap1!);
+        yield* emit(snap3!);
+        expect([yield* Queue.take(seen), yield* Queue.take(seen)]).toEqual([1, 3]);
 
-        const first = yield* client.readHistory(60_000);
-        const second = yield* client.readHistory(60_000);
+        const reseeded = yield* client.readHistory(60_000);
+        yield* emit(snap4!);
+        expect(yield* Queue.take(seen)).toBe(4);
+        const cached = yield* client.readHistory(60_000);
 
-        expect(first.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
-        expect(second.map((snapshot) => snapshot.sequence)).toEqual([1, 2]);
-        expect(readHistoryRequests).toHaveLength(2);
+        expect(reseeded.map((snapshot) => snapshot.sequence)).toEqual([2, 3]);
+        expect(cached.map((snapshot) => snapshot.sequence)).toEqual([2, 3, 4]);
+        expect(requestedWindows).toEqual([60 * 60_000]);
       }).pipe(Effect.scoped, Effect.provide(layerClient));
     }),
   );

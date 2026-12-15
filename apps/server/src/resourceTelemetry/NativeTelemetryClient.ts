@@ -248,22 +248,27 @@ interface PendingHistoryRequest {
     NativeTelemetryClientError
   >;
   readonly snapshots: Array<ResourceMonitorSnapshotEvent>;
+  readonly reseed: boolean;
 }
 
 // The sidecar starts each generation with empty history and writes every sample it records
-// to stdout, so this ring equals its HistoryRecorder until a sequence gap or a byte eviction
-// (our estimate counts UTF-16 strings). Then it is dropped and reads go to the sidecar.
+// to stdout, so this ring equals its HistoryRecorder. A sequence gap drops it until one full
+// sidecar read reseeds it; a byte eviction (our estimate counts UTF-16) drops it for good.
 interface NativeHistoryRing {
   readonly generation: number;
-  readonly exact: boolean;
-  readonly lastSequence: number;
+  readonly status: "exact" | "gap" | "overBudget";
+  readonly lastSequence: number | undefined;
   readonly snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>;
   readonly entries: number;
   readonly bytes: number;
 }
 
-function emptyHistoryRing(generation: number, exact: boolean): NativeHistoryRing {
-  return { generation, exact, lastSequence: 0, snapshots: [], entries: 0, bytes: 0 };
+function emptyHistoryRing(
+  generation: number,
+  status: NativeHistoryRing["status"],
+  lastSequence: number | undefined,
+): NativeHistoryRing {
+  return { generation, status, lastSequence, snapshots: [], entries: 0, bytes: 0 };
 }
 
 function snapshotEntryCount(snapshot: ResourceMonitorSnapshotEvent): number {
@@ -283,8 +288,10 @@ function appendHistorySnapshot(
   generation: number,
   event: ResourceMonitorSnapshotEvent,
 ): NativeHistoryRing {
-  if (ring.generation !== generation || !ring.exact) return ring;
-  if (event.sequence !== ring.lastSequence + 1) return emptyHistoryRing(generation, false);
+  if (ring.generation !== generation || ring.status !== "exact") return ring;
+  if (ring.lastSequence !== undefined && event.sequence !== ring.lastSequence + 1) {
+    return emptyHistoryRing(generation, "gap", 0);
+  }
   const { requestId: _requestId, ...snapshot } = event;
   const nowMs = snapshot.sampledAtUnixMs;
   // Mirrors HistoryRecorder: after a clock rollback, samples from the future are dropped.
@@ -313,7 +320,7 @@ function appendHistorySnapshot(
       retained.length - start > MAX_HISTORY_SNAPSHOTS ||
       entries > MAX_HISTORY_RETAINED_ENTRIES;
     if (!evict) {
-      if (bytes > MAX_HISTORY_RETAINED_BYTES) return emptyHistoryRing(generation, false);
+      if (bytes > MAX_HISTORY_RETAINED_BYTES) return emptyHistoryRing(generation, "overBudget", 0);
       break;
     }
     entries -= snapshotEntryCount(oldest);
@@ -322,7 +329,7 @@ function appendHistorySnapshot(
   }
   return {
     generation,
-    exact: true,
+    status: "exact",
     lastSequence: snapshot.sequence,
     snapshots: start > 0 ? retained.slice(start) : retained,
     entries,
@@ -330,18 +337,30 @@ function appendHistorySnapshot(
   };
 }
 
-function readHistoryRing(
+// Runs in stdout order: every sample recorded before the sidecar read is in `snapshots`, and
+// every later one arrives as a live snapshot after this chunk.
+function reseedHistoryRing(
   ring: NativeHistoryRing,
   generation: number,
+  snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>,
+): NativeHistoryRing {
+  if (ring.generation !== generation || ring.status !== "gap") return ring;
+  // The sidecar's own trims can leave holes, so its sequences are not checked here.
+  let seeded = emptyHistoryRing(generation, "exact", undefined);
+  for (const snapshot of snapshots) {
+    seeded = appendHistorySnapshot({ ...seeded, lastSequence: undefined }, generation, snapshot);
+  }
+  return seeded;
+}
+
+function sliceHistoryWindow(
+  snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>,
   windowMs: number,
   nowMs: number,
-): Option.Option<ReadonlyArray<ResourceMonitorSnapshotEvent>> {
-  if (ring.generation !== generation || !ring.exact) return Option.none();
+): ReadonlyArray<ResourceMonitorSnapshotEvent> {
   const startedAtMs = nowMs - Math.min(Math.max(0, Math.round(windowMs)), HISTORY_RETENTION_MS);
-  return Option.some(
-    ring.snapshots.filter(
-      (snapshot) => snapshot.sampledAtUnixMs >= startedAtMs && snapshot.sampledAtUnixMs <= nowMs,
-    ),
+  return snapshots.filter(
+    (snapshot) => snapshot.sampledAtUnixMs >= startedAtMs && snapshot.sampledAtUnixMs <= nowMs,
   );
 }
 
@@ -530,7 +549,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     new Map<string, Deferred.Deferred<number | null, NativeTelemetryClientError>>(),
   );
   const pendingHistories = yield* Ref.make(new Map<string, PendingHistoryRequest>());
-  const historyRing = yield* Ref.make(emptyHistoryRing(-1, false));
+  const historyRing = yield* Ref.make(emptyHistoryRing(-1, "gap", 0));
   const snapshots = yield* PubSub.sliding<NativeTelemetrySnapshot>(8);
   const healthChanges = yield* PubSub.sliding<NativeTelemetryClientHealth>(4);
   const retryQueue = yield* Queue.sliding<void>(1);
@@ -551,7 +570,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     const processTables = yield* Ref.getAndSet(pendingProcessTables, new Map());
     const pressureLevels = yield* Ref.getAndSet(pendingPressureLevels, new Map());
     const histories = yield* Ref.getAndSet(pendingHistories, new Map());
-    yield* Ref.set(historyRing, emptyHistoryRing(-1, false));
+    yield* Ref.set(historyRing, emptyHistoryRing(-1, "gap", 0));
     yield* Effect.forEach(samples.values(), (deferred) => Deferred.fail(deferred, error), {
       discard: true,
     });
@@ -693,14 +712,16 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
             if (event.done) {
               const next = new Map(pending);
               next.delete(event.requestId);
-              return [
-                Option.some({ deferred: request.deferred, snapshots: request.snapshots }),
-                next,
-              ] as const;
+              return [Option.some(request), next] as const;
             }
             return [Option.none(), pending] as const;
           });
           if (Option.isSome(completed)) {
+            if (completed.value.reseed) {
+              yield* Ref.update(historyRing, (ring) =>
+                reseedHistoryRing(ring, generation, completed.value.snapshots),
+              );
+            }
             yield* Deferred.succeed(completed.value.deferred, completed.value.snapshots);
           }
         });
@@ -757,7 +778,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       }));
       yield* publishHealth;
       const generation = (yield* Ref.get(state)).restartCount;
-      yield* Ref.set(historyRing, emptyHistoryRing(generation, true));
+      yield* Ref.set(historyRing, emptyHistoryRing(generation, "exact", 0));
 
       const helloDeferred = yield* Deferred.make<ResourceMonitorHelloEvent>();
       const eventFiber = yield* handle.stdout.pipe(
@@ -1032,13 +1053,16 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
         reason: Option.getOrElse(current.lastError, () => "sidecar is not running"),
       });
     }
-    const cached = readHistoryRing(
-      yield* Ref.get(historyRing),
-      current.restartCount,
-      windowMs,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
-    if (Option.isSome(cached)) return cached.value;
+    const ring = yield* Ref.get(historyRing);
+    const ringIsCurrent = ring.generation === current.restartCount;
+    if (ringIsCurrent && ring.status === "exact") {
+      return sliceHistoryWindow(
+        ring.snapshots,
+        windowMs,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    }
+    const reseed = ringIsCurrent && ring.status === "gap";
     const requestId = yield* random.uuidV4().pipe(
       Effect.mapError(
         (cause) =>
@@ -1054,14 +1078,14 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     >();
     yield* Ref.update(pendingHistories, (pending) => {
       const next = new Map(pending);
-      next.set(requestId, { deferred, snapshots: [] });
+      next.set(requestId, { deferred, snapshots: [], reseed });
       return next;
     });
-    return yield* writeCommand(Option.getOrThrow(current.handle), {
+    const fetched = yield* writeCommand(Option.getOrThrow(current.handle), {
       version: RESOURCE_MONITOR_PROTOCOL_VERSION,
       type: "readHistory",
       requestId,
-      windowMs: Math.max(0, Math.round(windowMs)),
+      windowMs: reseed ? HISTORY_RETENTION_MS : Math.max(0, Math.round(windowMs)),
     }).pipe(
       Effect.andThen(
         Deferred.await(deferred).pipe(
@@ -1088,6 +1112,9 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
         }),
       ),
     );
+    return reseed
+      ? sliceHistoryWindow(fetched, windowMs, DateTime.toEpochMillis(yield* DateTime.now))
+      : fetched;
   });
 
   const sampleNow: NativeTelemetryClient["Service"]["sampleNow"] = Effect.gen(function* () {
