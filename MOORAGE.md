@@ -32,10 +32,16 @@ fork's file.
   and the web app manifest. Upstream's text and translation files stay unchanged. Names of T3's own
   services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests, on
   server-written text or on the fork's own sample items.
-- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage's anchor instead of upstream's wordmark;
-  `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
-- Icons: every file under `assets/dev`, `assets/nightly`, `assets/prod` and the icons in
-  `apps/web/public` keep upstream's file names but hold Moorage's anchor icon.
+- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage Next's mark instead of upstream's
+  wordmark; `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
+- Browser icons: `apps/web/src/moorage/appIcon.ts` holds the two designs drawn so far and the one in
+  use. `scripts/moorage-next/icons.ts` draws it into `apps/web/public` (the installed version) and
+  `apps/web/public/dev-version` (the dev version), and `icons.ts sheet <png>` pictures both designs
+  in browser tabs beside Moorage's icon. `build-release.sh` copies them over the server build's.
+  A dev version (`vp run dev`, also through `dev.sh`) shows its own icon and a name ending in "Dev"
+  (`apps/web/vite/devVersion.ts`, `apps/web/src/moorage/devVersion.ts`).
+- Desktop and phone icons: every file under `assets/dev`, `assets/nightly` and `assets/prod` keeps
+  upstream's file names but holds Moorage's anchor icon.
 - Desktop: `apps/desktop/src/app/DesktopEnvironment.ts`, `apps/desktop/package.json` (`productName`)
   and `resolveDesktopProductName` in `scripts/build-desktop-artifact.ts`.
 - Desktop app kept apart from the official T3 Code, so both can be installed and run at once. The
