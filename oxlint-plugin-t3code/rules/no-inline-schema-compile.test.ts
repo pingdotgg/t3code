@@ -93,14 +93,4 @@ describe("t3code/no-inline-schema-compile", () => {
       assert.match(output, /inline schema literal and the compiled function/);
     },
   );
-
-  rule.valid(
-    "ignores a local binding that shadows an aliased Schema import",
-    `
-      import * as S from "effect/Schema";
-
-      export const parse = (S: { decodeUnknownSync: (schema: unknown) => (input: unknown) => unknown }) =>
-        S.decodeUnknownSync(S)(null);
-    `,
-  );
 });

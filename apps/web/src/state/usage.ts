@@ -10,13 +10,17 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import {
+  refreshUsage,
+  usageSummaryInput,
+  withoutUsageProviders,
+} from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, mSource, useMessages, useLocale, type M } from "gt-react";
 import { useState } from "react";
 
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
@@ -24,11 +28,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { m } from "../i18n/messages";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned: boolean;
   readonly isPending: boolean;
   readonly canReadDiagnostics: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
@@ -53,12 +57,13 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
         },
-        m,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
+          pinned: presentation.entry.pinned === true,
           isConnected,
           ...access,
           accessRequests: [],
@@ -79,16 +84,19 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       statuses.push({
         environmentId,
         label: presentation.entry.target.label,
+        pinned: presentation.entry.pinned === true,
         isPending: result.waiting,
         canReadDiagnostics: true,
-        accessRequests: unansweredUsageAccessRequests({
-          canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
-          summary,
-          config: get(serverEnvironment.configValueAtom(environmentId)),
-        }),
+        accessRequests:
+          (summary?.accessRequests?.length ?? 0) === 0
+            ? []
+            : unansweredUsageAccessRequests({
+                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                summary,
+                config: get(serverEnvironment.configValueAtom(environmentId)),
+              }),
         isConnected,
-        error:
-          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });
     }
@@ -133,44 +141,37 @@ export function mergeAnsweredUsage(
 
 const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
 
-function withoutProviders(
-  environments: readonly EnvironmentUsageStatus[],
-  hiddenProviders: ReadonlySet<UsageProviderKind>,
-): readonly EnvironmentUsageStatus[] {
-  if (hiddenProviders.size === 0) return environments;
-  return environments.map((environment) =>
-    environment.summary === null
-      ? environment
-      : {
-          ...environment,
-          summary: {
-            ...environment.summary,
-            buckets: environment.summary.buckets.filter(
-              (bucket) => !hiddenProviders.has(bucket.provider),
-            ),
-            sources: environment.summary.sources.filter(
-              (source) => !hiddenProviders.has(source.fingerprint.provider),
-            ),
-          },
-        },
-  );
+function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
 }
 
 function deriveSelection(
-  environments: readonly EnvironmentUsageStatus[],
+  marked: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
+  locale: string,
+  m: M,
 ) {
+  const environments = marked.map((environment) =>
+    environment.error === null ? environment : { ...environment, error: m(environment.error) },
+  );
   const selectedEnvironments =
     selectedEnvironmentIds === null
       ? environments
       : environments.filter((environment) => selectedEnvironmentIds.has(environment.environmentId));
   return {
+    marked,
+    locale,
     environments,
     selectedEnvironmentIds,
     hiddenProviders,
     selectedEnvironments,
-    merged: mergeAnsweredUsage(withoutProviders(selectedEnvironments, hiddenProviders)),
+    merged: mergeAnsweredUsage(withoutUsageProviders(selectedEnvironments, hiddenProviders)),
   };
 }
 
@@ -188,21 +189,24 @@ export function useUsage(
     untilTime: input.untilTime,
   });
   const atom = usageByWindowAtom(windowKey);
-  const environments = useAtomValue(atom);
+  const marked = useAtomValue(atom);
+  const m = useMessages();
+  const locale = useLocale();
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
-    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
+    deriveSelection(marked, selectedEnvironmentIds, hiddenProviders, locale, m),
   );
   let current = derived;
   if (
-    derived.environments !== environments ||
-    derived.selectedEnvironmentIds !== selectedEnvironmentIds ||
-    derived.hiddenProviders !== hiddenProviders
+    derived.marked !== marked ||
+    derived.locale !== locale ||
+    !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
+    !sameSet(derived.hiddenProviders, hiddenProviders)
   ) {
-    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
+    current = deriveSelection(marked, selectedEnvironmentIds, hiddenProviders, locale, m);
     setDerived(current);
   }
-  const { selectedEnvironments, merged } = current;
+  const { environments, selectedEnvironments, merged } = current;
 
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({
@@ -238,8 +242,8 @@ export function useUsage(
     answeredCount > 0 &&
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
-      lastAnswered.selection !== selectedEnvironmentIds ||
-      lastAnswered.hidden !== hiddenProviders)
+      !sameSet(lastAnswered.selection, selectedEnvironmentIds) ||
+      !sameSet(lastAnswered.hidden, hiddenProviders))
   ) {
     setLastAnswered({
       window: input,
@@ -250,7 +254,9 @@ export function useUsage(
     });
   }
   const kept =
-    lastAnswered?.selection === selectedEnvironmentIds && lastAnswered.hidden === hiddenProviders
+    lastAnswered !== null &&
+    sameSet(lastAnswered.selection, selectedEnvironmentIds) &&
+    sameSet(lastAnswered.hidden, hiddenProviders)
       ? lastAnswered
       : null;
   const fresh = { window: input, merged, environments: selectedEnvironments };

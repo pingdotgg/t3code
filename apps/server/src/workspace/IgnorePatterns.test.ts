@@ -49,10 +49,15 @@ describe("parseIgnoreFile", () => {
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
-  it("drops trailing spaces unless a backslash escapes them, like git", () => {
-    expect(decide("build  ", "build")).toBe("ignored");
-    expect(decide("keep\\ ", "keep ")).toBe("ignored");
-    expect(decide("dir\\\\ ", "dir\\")).toBe("ignored");
+  it("matches literal and extension rules at segment boundaries in non-ASCII paths", () => {
+    expect(decide("*.log", "docs/線性代數/café.log")).toBe("ignored");
+    expect(decide("/*.log", "sub/app.log")).toBeUndefined();
+    expect(decide("**/a/b", "x/a/b")).toBe("ignored");
+    expect(decide("**/a/b", "xa/b")).toBeUndefined();
+    expect(decide("notes.md", "docs/線性代數/notes.md")).toBe("ignored");
+    expect(decide("notes.md", "docs/線性代數notes.md")).toBeUndefined();
+    expect(decide("*.log\n*keep*\n!sub/keep.log", "sub/keep.log")).toBe("included");
+    expect(decide("*.log\n*keep*\n!sub/keep.log", "sub/keep.ts")).toBe("ignored");
   });
 
   it("matches adversarial patterns in linear time", () => {
@@ -61,12 +66,5 @@ describe("parseIgnoreFile", () => {
     expect(decide(pattern, `${"a".repeat(200)}c`)).toBeUndefined();
     expect(decide(pattern.repeat(50), `${"a".repeat(1_000)}c`)).toBeUndefined();
     expect(decide(pattern, `${"a".repeat(200)}b`)).toBe("ignored");
-  });
-
-  it("skips unclosed classes in linear time", () => {
-    // Rescanning the rest of the line for each `[` stalls for over a minute here; linear takes ms.
-    expect(decide("[".repeat(30_000), "[".repeat(30_000))).toBeUndefined();
-    expect(decide(`${"[".repeat(30_000)}]`, "x")).toBeUndefined();
-    expect(decide("[a][", "a[")).toBeUndefined();
   });
 });

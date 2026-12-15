@@ -10,8 +10,11 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+/** The English title the server gives a new scratch project; shown translated. */
+export const SCRATCH_PROJECT_TITLE = "No project";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
@@ -475,7 +478,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     readonly preferredEnvironmentId?: EnvironmentId | null;
     readonly groupScratchProjects?: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ProjectGroup<TProject>> {
   const resolvedPhysicalProjects = resolvePhysicalProjects(
     input.projects,
@@ -522,16 +525,21 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       }),
     );
     const projects = entries.map((entry) => entry.winner);
+    const pickableProjects = projects.filter(isPickableProjectMember);
+    const candidates = pickableProjects.length > 0 ? pickableProjects : projects;
     const representative =
       (preferredEnvironmentId
         ? selectGroupDefaultProject(
-            projects.filter((project) => project.environmentId === preferredEnvironmentId),
+            candidates.filter((project) => project.environmentId === preferredEnvironmentId),
           )
-        : undefined) ?? selectGroupDefaultProject(projects)!;
+        : undefined) ?? selectGroupDefaultProject(candidates)!;
     return {
       key,
       label:
-        input.groupScratchProjects && representative.isScratch
+        representative.isScratch &&
+        (input.groupScratchProjects ||
+          representative.hasCustomTitle !== true ||
+          representative.title === SCRATCH_PROJECT_TITLE)
           ? resolve(msg("No project"))
           : members.length > 1
             ? deriveProjectGroupLabel({
@@ -544,7 +552,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
-      archived: !members.some(({ project }) => isPickableProjectMember(project)),
+      archived: pickableProjects.length === 0,
     };
   });
 }
