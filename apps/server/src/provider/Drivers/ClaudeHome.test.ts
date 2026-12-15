@@ -99,4 +99,57 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  it.effect(
+    "leaves the entrypoint unset for API-key auth, so subscriber API credits accept the requests",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const config = { homePath, enabled: true };
+        const host = { CLAUDE_CODE_ENTRYPOINT: "claude-desktop", KEEP: "1" };
+        const apiKey = [{ name: "ANTHROPIC_API_KEY", value: "k", sensitive: true }];
+
+        expect(yield* mergeClaudeProcessEnvironment(config, apiKey, host)).toEqual({
+          ANTHROPIC_API_KEY: "k",
+          KEEP: "1",
+        });
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, {
+            ...host,
+            ANTHROPIC_API_KEY: "k",
+          })).CLAUDE_CODE_ENTRYPOINT,
+        ).toBeUndefined();
+
+        const openRouter = yield* mergeClaudeProcessEnvironment(
+          config,
+          [
+            { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
+            { name: "ANTHROPIC_AUTH_TOKEN", value: "t", sensitive: true },
+            { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+          ],
+          { ...host, ANTHROPIC_API_KEY: "host-key" },
+        );
+        expect(openRouter.CLAUDE_CODE_ENTRYPOINT).toBe("t3-code");
+        expect(openRouter.ANTHROPIC_AUTH_TOKEN).toBe("t");
+        expect(openRouter.ANTHROPIC_API_KEY).toBe("");
+
+        expect(
+          (yield* mergeClaudeProcessEnvironment(
+            config,
+            [...apiKey, { name: "CLAUDE_CODE_ENTRYPOINT", value: "instance", sensitive: false }],
+            host,
+          )).CLAUDE_CODE_ENTRYPOINT,
+        ).toBe("instance");
+
+        yield* fileSystem.writeFileString(
+          path.join(homePath, "settings.json"),
+          JSON.stringify({ env: { ANTHROPIC_API_KEY: "k" } }),
+        );
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, host)).CLAUDE_CODE_ENTRYPOINT,
+        ).toBeUndefined();
+      }),
+  );
 });
