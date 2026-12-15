@@ -17,6 +17,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
+
 /**
  * Every window stops at the byte budget. A window that holds a user turn also
  * stops at `maxUserTurns` or `maxTurnItems` rows, which keeps ordinary turns
@@ -193,12 +195,43 @@ export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidT
   }
 }
 
+const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
+
+function jsonStringBytes(value: string): number {
+  return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
+    ? Buffer.byteLength(JSON.stringify(value))
+    : 2 + Buffer.byteLength(value);
+}
+
 function bytesOfJson(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
+  if (value !== null && typeof value === "object") {
+    return estimateSerializedBytes(value);
+  }
+  if (typeof value === "string") return jsonStringBytes(value);
+  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4;
+  if (typeof value === "boolean") return value ? 4 : 5;
+  if (value === null) return 4;
+  return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
 }
 
 export function projectedRowEncodedBytes(row: HistoryRow): number {
-  return bytesOfJson(row);
+  // Size nested objects (especially `row.item`) via `estimateSerializedBytes` so shallow row
+  // clones (e.g. renumbered positions) and double-charged local snapshots reuse cached item sizes.
+  if ("toJSON" in row && typeof (row as { toJSON?: unknown }).toJSON === "function") {
+    return estimateSerializedBytes(row);
+  }
+  let total = 2;
+  let first = true;
+  const record = row as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const entry = record[key];
+    if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") continue;
+    if (!first) total += 1;
+    first = false;
+    total += jsonStringBytes(key) + 1 + bytesOfJson(entry);
+  }
+  return total;
 }
 
 /** Charge local items twice because bounded snapshots also include projection.turnItems; inherited rows appear only once. */
@@ -208,7 +241,7 @@ export function projectedRowBoundedSnapshotEncodedBytes(
 ): number {
   const rowBytes = projectedRowEncodedBytes(row);
   if (row.visibility === "local" || String(row.sourceThreadId) === String(threadId)) {
-    return rowBytes + bytesOfJson(row.item);
+    return rowBytes + estimateSerializedBytes(row.item);
   }
   return rowBytes;
 }

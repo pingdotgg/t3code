@@ -27,12 +27,14 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
   PHRASE_WORD_ACCENTS,
+  SEARCH_RECENCY_HALF_LIFE_MS,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
   rankSearchItems,
   messageMatcher,
   scoreThreadSearch,
+  type ThreadSearchMatch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -107,6 +109,7 @@ const SearchRow = Schema.Struct({
   projectId: ProjectId,
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
+  hasSearchText: Schema.Number,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
 });
 
@@ -419,8 +422,7 @@ export const messageHitsQuery = (
         AND projects.deleted_at IS NULL
         ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-    )
-    ${
+    )${
       match === null
         ? sql`
           SELECT
@@ -428,7 +430,8 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -438,26 +441,27 @@ export const messageHitsQuery = (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
             ) - ${MESSAGE_SCAN_LIMIT}
         `
-        : sql`
+        : sql`,
+          fts_hits AS (
+            SELECT orchestration_v2_message_search.rowid AS rowid
+            FROM orchestration_v2_message_search
+            WHERE orchestration_v2_message_search MATCH ${match}
+            ORDER BY orchestration_v2_message_search.rowid DESC
+            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+          )
           SELECT
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
             messages.created_at AS "messageCreatedAt"
-          FROM orchestration_v2_message_search
-          INNER JOIN orchestration_v2_projection_messages AS messages
-            ON messages.rowid = orchestration_v2_message_search.rowid
+          FROM fts_hits
+          CROSS JOIN orchestration_v2_projection_messages AS messages
+            ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE orchestration_v2_message_search MATCH ${match}
-            AND orchestration_v2_message_search.rowid >= coalesce((
-              SELECT orchestration_v2_message_search.rowid FROM orchestration_v2_message_search
-              WHERE orchestration_v2_message_search MATCH ${match}
-              ORDER BY orchestration_v2_message_search.rowid DESC
-              LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
-            ), 0)
-            AND ${nonPlaceholderMessageCondition(sql)}
+          WHERE ${nonPlaceholderMessageCondition(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -521,7 +525,7 @@ export const messageHitsQuery = (
       }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
+    ORDER BY ${match === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
     LIMIT ${hitLimit}
   `;
 
@@ -607,9 +611,53 @@ const isUntouchedAutomated = (
   ((createdBy !== null && createdBy !== undefined && createdBy !== "user") ||
     hasAnyUserRoleMessage > 0);
 
+const THREAD_USE_BOOST_LIMIT = 2.5;
+const THREAD_UNTOUCHED_AUTOMATED_BOOST = 0.65;
+const THREAD_PINNED_BOOST = 0.15;
+const THREAD_SETTLED_PENALTY = 0.15;
+
+function computeThreadUse(subject: ThreadSearchSubject, now: number): number {
+  if (subject.untouchedAutomated === true) {
+    return THREAD_UNTOUCHED_AUTOMATED_BOOST;
+  }
+  const recency =
+    subject.activityAt === null
+      ? 0
+      : 2 ** (-Math.max(0, now - subject.activityAt) / SEARCH_RECENCY_HALF_LIFE_MS);
+  const opens = subject.opens
+    ? subject.opens.score *
+      2 **
+        (-Math.max(0, now - (subject.opens.scoredAt ?? subject.opens.openedAt)) /
+          SEARCH_RECENCY_HALF_LIFE_MS)
+    : 0;
+  const lifecycle =
+    (subject.pinned === true ? THREAD_PINNED_BOOST : 0) -
+    (subject.settled === true ? THREAD_SETTLED_PENALTY : 0);
+  return 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle;
+}
+
+function isMissingSearchIndexError(cause: unknown): boolean {
+  const stack: Array<unknown> = [cause];
+  for (let depth = 0; stack.length > 0 && depth < 6; depth += 1) {
+    const current = stack.pop();
+    if (current === null || typeof current !== "object") continue;
+    if (
+      "message" in current &&
+      typeof current.message === "string" &&
+      current.message.includes("no such table") &&
+      current.message.includes("orchestration_v2_message_search")
+    ) {
+      return true;
+    }
+    if ("cause" in current && current.cause !== undefined) stack.push(current.cause);
+  }
+  return false;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  let cachedHasSearchIndex: boolean | undefined;
 
   const searchRows = SqlSchema.findAll({
     Request: SearchRequest,
@@ -734,16 +782,37 @@ export const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
-        const index = yield* sql`
-          SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-        `;
-        const messageSearch = buildMessageSearch(input.query, index.length > 0);
-        if (messageSearch === null) return [];
+        if (cachedHasSearchIndex === undefined) {
+          const index = yield* sql`
+            SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+          `;
+          cachedHasSearchIndex = index.length > 0;
+        }
+        const excludedThreadIds = [...(input.excludedThreadIds ?? [])];
+        const queryScan = () => {
+          const fallbackSearch = buildMessageSearch(input.query, false);
+          return fallbackSearch === null
+            ? Effect.succeed<Array<typeof SearchRow.Type>>([])
+            : searchRows({
+                ...fallbackSearch,
+                projectIds: input.projectIds,
+                excludedThreadIds,
+              });
+        };
+        if (!cachedHasSearchIndex) return yield* queryScan();
+        const indexedSearch = buildMessageSearch(input.query, true);
+        if (indexedSearch === null) return [];
         return yield* searchRows({
-          ...messageSearch,
+          ...indexedSearch,
           projectIds: input.projectIds,
-          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+          excludedThreadIds,
+        }).pipe(
+          Effect.catch((error) => {
+            if (!isMissingSearchIndexError(error)) return Effect.fail(error);
+            cachedHasSearchIndex = false;
+            return queryScan();
+          }),
+        );
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -756,7 +825,9 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(plainSearchText(row.text));
+      const readable =
+        row.hasSearchText === 1 || !row.text.includes("](") ? row.text : plainSearchText(row.text);
+      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
       const hit = { row, text, quality: match.quality, offset: match.offset };
@@ -839,8 +910,17 @@ export const make = Effect.gen(function* () {
     readonly picks: boolean;
   }) {
     // Filter matches first so latestUserMessageAt only scans matched threads, not all history.
+    const baseSubjects = new Map<Row, ThreadSearchSubject>();
+    const baseSubjectOf = (row: Row) => {
+      let subject = baseSubjects.get(row);
+      if (subject === undefined) {
+        subject = input.subjectOf(row, emptyLatest);
+        baseSubjects.set(row, subject);
+      }
+      return subject;
+    };
     const matched = rankSearchItems(input.candidates, (row, options) =>
-      scoreThreadSearch(input.normalizedQuery, input.subjectOf(row, emptyLatest), input.now, {
+      scoreThreadSearch(input.normalizedQuery, baseSubjectOf(row), input.now, {
         ...options,
         picks: input.picks,
       }),
@@ -850,15 +930,26 @@ export const make = Effect.gen(function* () {
       latestUserMessagesByThread({ threadIds: matched.map(({ item }) => input.idOf(item)) }),
     );
     const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
+    const adjustedByRow = new Map<Row, ThreadSearchMatch>();
+    for (const { item, match } of matched) {
+      const latest = latestById.get(input.idOf(item));
+      if (
+        latest === undefined ||
+        (latest.latestUserMessageAt === null && latest.hasAnyUserRoleMessage === 0)
+      ) {
+        adjustedByRow.set(item, match);
+        continue;
+      }
+      const use = computeThreadUse(input.subjectOf(item, latest), input.now);
+      adjustedByRow.set(item, {
+        ...match,
+        use,
+        score: match.quality * Math.min(THREAD_USE_BOOST_LIMIT, use),
+      });
+    }
     return rankSearchItems(
       matched.map(({ item }) => item),
-      (row, options) =>
-        scoreThreadSearch(
-          input.normalizedQuery,
-          input.subjectOf(row, latestById.get(input.idOf(row)) ?? emptyLatest),
-          input.now,
-          { ...options, picks: input.picks },
-        ),
+      (row) => adjustedByRow.get(row) ?? null,
     );
   });
 
