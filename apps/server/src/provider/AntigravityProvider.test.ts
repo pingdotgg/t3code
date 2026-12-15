@@ -267,6 +267,10 @@ describe("Antigravity model catalog", () => {
     expect(thinkingOf("claude")).toMatchObject({ id: "thinking_level", currentValue: "low" });
     expect(thinkingOf("plain")).toBeUndefined();
     expect(thinkingOf("unseen")).toBeUndefined();
+    expect(models.find((model) => model.slug === "plain")?.capabilitiesAuthoritative).toBe(true);
+    expect(
+      models.find((model) => model.slug === "unseen")?.capabilitiesAuthoritative,
+    ).toBeUndefined();
   });
 });
 

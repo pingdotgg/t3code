@@ -1993,6 +1993,54 @@ it.layer(
       );
     });
 
+    it("clears cached capabilities when an authoritative refresh reports empty capabilities", () => {
+      const previousProvider = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: ProviderDriverKind.make("antigravity"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+        checkedAt: "2026-04-14T00:00:00.000Z",
+        version: "1.5.15",
+        models: [
+          {
+            slug: "gemini-pro-orchestrator-neon",
+            name: "Orchestrator (Neon)",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                selectDescriptor("thought_level", "Thinking Level", [
+                  { id: "low", label: "Low" },
+                  { id: "high", label: "High" },
+                ]),
+              ],
+            }),
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const refreshedProvider = {
+        ...previousProvider,
+        checkedAt: "2026-04-14T00:01:00.000Z",
+        version: "1.5.31",
+        models: [
+          {
+            slug: "gemini-pro-orchestrator-neon",
+            name: "Orchestrator (Neon)",
+            isCustom: false,
+            capabilities: createModelCapabilities({ optionDescriptors: [] }),
+            capabilitiesAuthoritative: true,
+          },
+        ],
+      } satisfies ServerProvider;
+
+      const merged = ProviderRegistry.mergeProviderSnapshot(previousProvider, refreshedProvider);
+      assert.deepStrictEqual(merged.models[0]?.capabilities?.optionDescriptors, []);
+      assert.equal("capabilitiesAuthoritative" in (merged.models[0] ?? {}), false);
+    });
+
     it.effect("invalidates model caches only for an explicit model refresh", () =>
       Effect.gen(function* () {
         const forceRefreshCalls = yield* Ref.make(0);

@@ -341,23 +341,30 @@ const mergeProviderModels = (
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
   const mergedModels = nextModels.map((model) => {
+    const { capabilitiesAuthoritative, ...modelWithoutFlag } = model;
     const previousModel = previousBySlug.get(model.slug);
     if (!previousModel) {
-      return model;
+      return capabilitiesAuthoritative === undefined ? model : modelWithoutFlag;
     }
     const capabilities =
-      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+      !capabilitiesAuthoritative &&
+      !hasModelCapabilities(model) &&
+      hasModelCapabilities(previousModel)
         ? previousModel.capabilities
         : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
-    if (capabilities === model.capabilities && !retainDefault) {
+    if (
+      capabilities === model.capabilities &&
+      !retainDefault &&
+      capabilitiesAuthoritative === undefined
+    ) {
       return model;
     }
     const aliases = retainDefault
       ? [...new Set([...(model.aliases ?? []), ...(previousModel.aliases ?? [])])]
       : undefined;
     return {
-      ...model,
+      ...modelWithoutFlag,
       ...(capabilities === model.capabilities ? {} : { capabilities }),
       ...(retainDefault
         ? {

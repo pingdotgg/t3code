@@ -103,6 +103,8 @@ export const ServerProviderModel = Schema.Struct({
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsAudioInput: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
+  /** True when empty capabilities were authoritatively observed rather than omitted/unprobed. */
+  capabilitiesAuthoritative: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
 

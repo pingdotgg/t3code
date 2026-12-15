@@ -181,6 +181,7 @@ export function buildAntigravityModelsFromSession(
         // Levels differ per model. The registry keeps cached levels for a model reported without
         // any, and a cached default for one learned from a live session.
         capabilities: thinkingCapabilities(observed),
+        ...(observed === null ? { capabilitiesAuthoritative: true } : {}),
       },
     ];
   });
