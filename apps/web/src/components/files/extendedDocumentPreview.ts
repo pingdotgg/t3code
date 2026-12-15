@@ -347,7 +347,7 @@ async function odfHtml(
     : inherited;
   const inline = paragraph || node.name === "text:span";
   // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
-  // another number format breaks it.
+  // another number format or start value breaks it.
   const odpRun = "\nodp";
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
@@ -431,7 +431,7 @@ async function odfHtml(
   // A list split by a paragraph continues the one it names, or the last one in its style and level.
   const styleKey = `${nextList[0]}\n${nextList[1]}`;
   const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
-  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}`;
+  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
   const continueNumbering = node.attrs["text:continue-numbering"];
   const continueKey =
     node.attrs["text:continue-list"] ??
