@@ -25,7 +25,6 @@ import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -572,34 +571,35 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // A not_authorized rejection is permanent for this credential; relinking stores a new one.
   let rejectedEnvironmentCredential: string | undefined;
   let enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
-  let publishPausedUntilMs = 0;
-  const pausedThreads = new Set<ThreadId>();
+  let pausedThreads: Set<ThreadId> | undefined;
+  const resumePublishing = Effect.fnUntraced(function* (batch: Set<ThreadId>) {
+    if (pausedThreads !== batch) return;
+    pausedThreads = undefined;
+    yield* Effect.forEach(batch, (id) => enqueueTopLevelPublish(id), { discard: true });
+  });
   const pausePublishing = Effect.fnUntraced(function* (
     threadId: ThreadId,
     status: 429 | 503,
     retryAfterSeconds: number,
   ) {
-    pausedThreads.add(threadId);
     yield* cancelPublishRetry(threadId);
-    const now = yield* Clock.currentTimeMillis;
-    if (now < publishPausedUntilMs) return;
-    publishPausedUntilMs = now + retryAfterSeconds * 1_000;
+    if (pausedThreads !== undefined) {
+      pausedThreads.add(threadId);
+      return;
+    }
+    const batch = new Set([threadId]);
+    pausedThreads = batch;
     yield* Effect.logWarning("Pausing agent activity publishes for this environment", {
       status,
       retryAfterSeconds,
     });
     yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          const threads = [...pausedThreads];
-          pausedThreads.clear();
-          return Effect.forEach(threads, (id) => enqueueTopLevelPublish(id), { discard: true });
-        }),
-      ),
+      Effect.andThen(resumePublishing(batch)),
       Effect.forkIn(scope),
     );
   });
   const resetPublishedConnection = Effect.gen(function* () {
+    if (pausedThreads !== undefined) yield* resumePublishing(pausedThreads);
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
@@ -753,8 +753,16 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // alerts on every move into completed.
     const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
     if (snapshot.state === null && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
+    if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
+    if (!requiresConfirmation) {
+      publishConfirmDeadlines.delete(threadId);
+      heldCompletions.delete(threadId);
+    }
+    if (pausedThreads !== undefined) {
+      pausedThreads.add(threadId);
+      return;
+    }
     if (requiresConfirmation) {
-      if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
       const deadline = publishConfirmDeadlines.get(threadId);
       if (deadline === undefined) {
@@ -812,9 +820,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         yield* schedulePublishConfirm(threadId);
         return;
       }
-    } else {
-      publishConfirmDeadlines.delete(threadId);
-      heldCompletions.delete(threadId);
     }
 
     if (snapshot.reason === "thread-not-found") {
@@ -951,10 +956,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       const timer = retry.timer;
       retry.timer = undefined;
       yield* Fiber.interrupt(timer);
-    }
-    if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
-      pausedThreads.add(threadId);
-      return yield* cancelPublishRetry(threadId);
     }
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
