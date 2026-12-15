@@ -1,13 +1,19 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -21,9 +27,10 @@ import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
-  createCodexAdapterV2,
-  type CodexAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+  codexViewedIdlePolicy,
+  createCodexAdapter,
+  type CodexAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -35,18 +42,26 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import {
+  watchDirectoryEntry,
+  watchDirectoryReplacements,
+} from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
@@ -60,6 +75,7 @@ import {
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
+import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
@@ -85,8 +101,10 @@ function codexStandaloneHome(commandPath: string): string | null {
 
 // Standalone updates locate their install through CODEX_HOME. Account and auth-overlay
 // homes can share an executable, so only the updater uses the executable's owning home.
-function makeCodexMaintenanceResolver(sharedHomePath: string) {
-  return makePackageManagedProviderMaintenanceResolver({
+function makeCodexMaintenanceResolver(
+  sharedHomePath: string,
+): ProviderMaintenanceCapabilitiesResolver {
+  const resolver = makePackageManagedProviderMaintenanceResolver({
     provider: DRIVER_KIND,
     npmPackageName: "@openai/codex",
     mise: { tool: "codex" },
@@ -102,6 +120,19 @@ function makeCodexMaintenanceResolver(sharedHomePath: string) {
       }),
     },
   });
+  // A managed account can reuse this PATH launcher without offering an update command.
+  return {
+    resolve: (context) =>
+      resolver
+        .resolve(context)
+        .pipe(
+          Effect.map((capabilities) =>
+            context && capabilities.update
+              ? { ...capabilities, installPath: context.resolvedCommandPath }
+              : capabilities,
+          ),
+        ),
+  };
 }
 
 // `codex update` installs this channel's release, which can lag npm's latest tag.
@@ -130,7 +161,7 @@ function withCodexNativeLatestVersion(
 }
 
 export type CodexDriverEnv =
-  | CodexAdapterV2DriverEnv
+  | CodexAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -149,10 +180,16 @@ export type CodexDriverEnv =
   | CodexInstallation.CodexInstallation
   | CodexManagedTokenBroker.CodexManagedTokenBroker;
 
+export const CodexHomeParentWatcher = Context.Reference<
+  (path: string, ready: Deferred.Deferred<void>) => Stream.Stream<unknown, unknown>
+>("t3/provider/Drivers/CodexDriver/CodexHomeParentWatcher", {
+  defaultValue: () => watchDirectoryEntry,
+});
+
 export const CodexDriver: ProviderDriver<
   CodexSettings,
   CodexDriverEnv,
-  Path.Path | CodexUsageHistory.CodexUsageHistory
+  Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -184,14 +221,14 @@ export const CodexDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
+    const providerScope = yield* Scope.Scope;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig =
@@ -199,13 +236,22 @@ export const CodexDriver: ProviderDriver<
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    let loginChanged = Deferred.makeUnsafe<void>();
     const continuationIdentity = codexContinuationIdentity(homeLayout);
-    const stampIdentity = withInstanceIdentity({
+    const stampInstance = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+    });
+    const stampIdentity: typeof stampInstance = (draft) => ({
+      ...stampInstance(draft),
+      // The vendor installer puts `codex` on PATH, so it cannot fill a custom binary path.
+      setup: {
+        canAuthenticate: true,
+        canInstall: ["", "codex"].includes(config.binaryPath.trim()),
+      },
     });
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.mapError(
@@ -244,7 +290,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    const orchestrationAdapter = yield* createCodexAdapterV2(
+    const orchestrationAdapter = yield* createCodexAdapter(
       {
         instanceId,
         displayName,
@@ -252,6 +298,7 @@ export const CodexDriver: ProviderDriver<
         environment,
         enabled,
         config: homeConfig,
+        viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -277,7 +324,9 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+            Effect.provideService(Scope.Scope, providerScope),
+          ),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
@@ -309,6 +358,7 @@ export const CodexDriver: ProviderDriver<
         ),
       checkProvider,
       checkUsageLimits,
+      awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>
@@ -331,10 +381,27 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
+    // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
+    // conflate them with shared homes.
+    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+    const auth = yield* makeCodexCliAuth({
+      instanceId,
+      credentialKey: `codex:${accountKey}`,
+      launch: {
+        binaryPath: effectiveConfig.binaryPath,
+        homePath: effectiveConfig.homePath,
+        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+        environment: processEnv,
+      },
+      onChanged: codexHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
-      snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
+      snapshot.getSnapshot,
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -366,8 +433,6 @@ export const CodexDriver: ProviderDriver<
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
-    // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
-    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
@@ -417,9 +482,51 @@ export const CodexDriver: ProviderDriver<
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
+    // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
+    // is ready: a login written before then produces no event.
+    const authChanges = (
+      recheckWhenReady: boolean,
+    ): Stream.Stream<unknown, PlatformError.PlatformError> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const ready = yield* Deferred.make<void>();
+          const changes = fileSystem
+            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+            .pipe(Stream.filter((event) => pathService.basename(event.path) === "auth.json"));
+          return recheckWhenReady
+            ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+            : changes;
+        }),
+      ).pipe(
+        Stream.catchReason("PlatformError", "NotFound", () =>
+          Stream.fromEffect(
+            fileSystem
+              .exists(accountKey)
+              .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
+          ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
+        ),
+      );
+    const watchHomeParent = yield* CodexHomeParentWatcher;
+    // A watch follows the folder it opened, so when the home is replaced, watch the new one.
+    let homeWatched = false;
+    const homeChanges = watchDirectoryReplacements(
+      (ready) => watchHomeParent(pathService.resolve(accountKey), ready),
+      Stream.suspend(() => {
+        const replaced = homeWatched;
+        homeWatched = true;
+        return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
+      }),
+    );
     if (effectiveConfig.enabled) {
-      yield* fileSystem.watch(accountKey).pipe(
-        Stream.filter((event) => pathService.basename(event.path) === "auth.json"),
+      yield* homeChanges.pipe(
+        // A running app-server can keep using the previous login after auth.json changes.
+        Stream.tap(() =>
+          Effect.sync(() => {
+            const previous = loginChanged;
+            loginChanged = Deferred.makeUnsafe<void>();
+            Deferred.doneUnsafe(previous, Exit.void);
+          }),
+        ),
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
@@ -427,7 +534,6 @@ export const CodexDriver: ProviderDriver<
             Effect.ignoreCause({ log: true }),
           ),
         ),
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
       );
@@ -442,8 +548,10 @@ export const CodexDriver: ProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      auth,
       orchestrationAdapter,
       textGeneration,
+      investigatesCheckout: true,
     } satisfies ProviderInstance;
   }),
 };

@@ -15,17 +15,23 @@ const GENERATED_FILE_NAMES = new Set([
   "deno.lock",
   "Cargo.lock",
   "go.sum",
+  "go.work.sum",
   "gradle.lockfile",
   "composer.lock",
   "Gemfile.lock",
   "packages.lock.json",
   "Pipfile.lock",
   "poetry.lock",
+  "pdm.lock",
   "uv.lock",
+  "pixi.lock",
   "flake.lock",
   "Podfile.lock",
+  "MODULE.bazel.lock",
+  "Package.resolved",
   "pubspec.lock",
   "mix.lock",
+  ".terraform.lock.hcl",
 ]);
 const GENERATED_DIRECTORIES = new Set([
   "__snapshots__",
@@ -289,12 +295,9 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   });
   const orderedTests = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "test")
-    .sort((left, right) => {
-      return (
-        testedSourcePosition(left, sourcePositions, pathPositions) -
-          testedSourcePosition(right, sourcePositions, pathPositions) || left.localeCompare(right)
-      );
-    });
+    .map((path) => ({ path, position: testedSourcePosition(path, sourcePositions, pathPositions) }))
+    .sort((left, right) => left.position - right.position || left.path.localeCompare(right.path))
+    .map(({ path }) => path);
 
   const orderedGenerated = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "generated")
