@@ -28,7 +28,7 @@ import {
   type SourceControlProviderDiscoveryItem,
   type SourceControlRepositoryCloneUrls,
 } from "@t3tools/contracts";
-import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import { normalizeGitRemoteUrl, parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
@@ -1136,6 +1136,10 @@ export const make = Effect.gen(function* () {
           : undefined;
         const configured = gitHubApiHostForRemote(context.remoteUrl);
         if (!host || configured === null || host === configured) return null;
+        // A rewrite to another path is a different repository there, or none: the configured
+        // owner and name are only known to exist on the configured host.
+        const path = parseGitRemoteRepository(context.remoteUrl)?.path;
+        if (path === undefined || parseGitRemoteRepository(fetched)?.path !== path) return null;
         // A fetch-only mirror serves no pull requests, whatever its name says: the rewritten host
         // is an API host only when the user holds a credential for it.
         const known = yield* api.credential(host).pipe(
