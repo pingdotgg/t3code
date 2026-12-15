@@ -405,7 +405,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       Self.openRow = self
       haptics.prepare()
     case .changed:
-      reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), bounds.width)
+      let limit = actions.first?.fullSwipe == "none" ? actionsWidth : bounds.width
+      reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), limit)
       let nowArmed = reveal >= fullSwipeThreshold
       if nowArmed, !armed { haptics.impactOccurred() }
       armed = nowArmed
@@ -470,9 +471,13 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     animator.startAnimation()
   }
 
-  /// Slides the content off the leading edge while the actions fade, then fires the first action.
   private func commitFullSwipe() {
-    guard let action = actions.first else { return }
+    guard let action = actions.first, action.fullSwipe != "none" else { return }
+    if action.fullSwipe == "close" {
+      close()
+      onAction?.callAndForget(action.id)
+      return
+    }
     animator?.stopAnimation(true)
     dismissed = true
     if Self.openRow === self { Self.openRow = nil }

@@ -3,15 +3,25 @@ import {
   type DesktopHostTelemetrySnapshot,
   type ResourceMonitorProcessSample,
   type ResourceMonitorSnapshotEvent,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryProcess,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import { emptyTelemetryCounters, mergeProcesses, type MergeProcessesResult } from "./Model.ts";
+import {
+  emptyTelemetryCounters,
+  macAgentUsage,
+  mergeProcesses,
+  type MergeProcessesResult,
+} from "./Model.ts";
 
 const SERVER_PID = 100;
 const BASE_TIME_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-06-17T12:00:00.000Z"));
+const encodeProcess = Schema.encodeSync(ResourceTelemetryProcess);
+const encodeAggregate = Schema.encodeSync(ResourceTelemetryAggregate);
 
 function processSample(
   input: Partial<ResourceMonitorProcessSample> &
@@ -111,6 +121,33 @@ function merge(input: {
 }
 
 describe("resource telemetry process model", () => {
+  it("charges tools to their agent without double counting a shared server or a reused PID", () => {
+    const roots = new Map([
+      [2, { agent: "claude", threadId: "thread", registeredAt: 1000 }],
+      [3, { agent: "codex", registeredAt: 1000 }],
+      [4, { agent: "pi", threadId: "stale", registeredAt: 1000 }],
+    ]);
+    const row = (pid: number, ppid: number, startTimeMs = 1000) => ({
+      pid,
+      ppid,
+      startTimeMicros: startTimeMs * 1000,
+      name: "node",
+      footprintBytes: 100,
+    });
+    expect(
+      macAgentUsage(roots, [
+        row(1, 0),
+        row(5, 2),
+        { ...row(2, 1), footprintBytes: 75 },
+        row(3, 2),
+        row(4, 2, 2000),
+      ]),
+    ).toEqual([
+      { agent: "claude", threadId: "thread", memoryBytes: 275, cpuCores: null },
+      { agent: "codex", threadId: null, memoryBytes: 100, cpuCores: null },
+    ]);
+  });
+
   it("builds complete descendant depths and isolates monitor overhead", () => {
     const result = merge({
       sidecarPid: 900,
@@ -245,6 +282,27 @@ describe("resource telemetry process model", () => {
     expect(result.groups.monitor.processCount).toBe(1);
     expect(result.groups.allT3.currentCpuPercent).toBe(511);
     expect(result.groups.allT3.currentRssBytes).toBe(6_144);
+  });
+
+  it("rounds fractional estimated CPU time to contract integers", () => {
+    const server = [processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 })];
+    const browser = [
+      electronMetric({ pid: 300, creationTimeMs: 10_000, type: "Browser", cpuPercent: 2.5 }),
+    ];
+    const first = merge({
+      native: nativeSnapshot(BASE_TIME_MS, server),
+      desktop: desktopSnapshot(BASE_TIME_MS, browser),
+    });
+    const second = merge({
+      previous: first,
+      native: nativeSnapshot(BASE_TIME_MS + 1_001, server, 2),
+      desktop: desktopSnapshot(BASE_TIME_MS + 1_001, browser),
+    });
+
+    const electronProcess = second.processes.find((process) => process.identity.pid === 300);
+    if (!electronProcess) throw new Error("expected synthetic Electron process");
+    expect(encodeProcess(electronProcess).cpuTimeMs).toBe(25);
+    expect(encodeAggregate(second.groups.electron).cpuTimeMs).toBe(25);
   });
 
   it("derives rates from cumulative counters and preserves I/O semantics", () => {

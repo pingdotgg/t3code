@@ -1,14 +1,20 @@
-// @effect-diagnostics nodeBuiltinImport:off - Update leases coordinate Node server processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Update leases coordinate Node server processes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { lock } from "proper-lockfile";
+import { check, lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+
+import type {
+  Installation,
+  InstallingMarker,
+  LocatedInstallation,
+} from "./ProviderInstallationGate.ts";
 
 export interface ProviderMaintenanceCommandCoordinatorShape<E> {
   readonly withCommandLock: <A, R>(input: {
@@ -26,11 +32,10 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
 
 const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
 
-const machineLockFile = (lockKey: string) =>
-  NodePath.join(
-    lockDirectory(),
-    NodeCrypto.createHash("sha256").update(lockKey).digest("hex").slice(0, 32),
-  );
+const hash = (value: string) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
+
+const machineLockFile = (lockKey: string) => NodePath.join(lockDirectory(), hash(lockKey));
 
 // Other T3 servers on this machine can run the same installation's updater; one replacing its own
 // files makes the other's spawn or capability check fail. Without a usable lock directory, run anyway.
@@ -71,6 +76,66 @@ const withMachineLock = <A, E, R>(
   );
   return Effect.scoped(acquire.pipe(Effect.andThen(run)));
 };
+
+const WORK_LEASE_PREFIX = "work-";
+const WORK_LEASE_STALE_MS = 60_000;
+
+/**
+ * Held while this server has active work, so other T3 servers on this machine can see it. `lost`
+ * ends if the lease is lost, as after a suspend longer than its stale window.
+ */
+export const workLease = Effect.fn("providerMaintenanceCommandCoordinator.workLease")(function* (
+  directory = lockDirectory(),
+) {
+  let onLost = () => {};
+  const lost = new Promise<void>((resolve) => {
+    onLost = resolve;
+  });
+  yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: async () => {
+        await NodeFSP.mkdir(directory, { recursive: true });
+        return await lock(NodePath.join(directory, WORK_LEASE_PREFIX + NodeCrypto.randomUUID()), {
+          realpath: false,
+          stale: WORK_LEASE_STALE_MS,
+          update: 10_000,
+          onCompromised: () => onLost(),
+        });
+      },
+      catch: (cause) => new MachineLockError({ held: false, cause }),
+    }),
+    (release) => Effect.promise(() => release().catch(() => undefined)),
+  );
+  return { lost: Effect.promise(() => lost) };
+});
+
+/**
+ * Whether any T3 server on this machine, this one included, holds a live work lease. A missing
+ * directory means none has published work; a lease or directory that cannot be read counts as work.
+ */
+export const machineHasWork = (directory = lockDirectory()) =>
+  Effect.promise(() =>
+    NodeFSP.readdir(directory).catch((cause: { readonly code?: unknown } | null) =>
+      cause?.code === "ENOENT" ? [] : null,
+    ),
+  ).pipe(
+    Effect.flatMap((names) =>
+      names === null
+        ? Effect.succeed([true])
+        : Effect.forEach(
+            names.filter((name) => name.startsWith(WORK_LEASE_PREFIX)),
+            (name) =>
+              Effect.promise(() =>
+                check(NodePath.join(directory, name.replace(/\.lock$/, "")), {
+                  realpath: false,
+                  stale: WORK_LEASE_STALE_MS,
+                }).catch(() => true),
+              ),
+            { concurrency: 8 },
+          ),
+    ),
+    Effect.map((live) => live.includes(true)),
+  );
 
 export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
   "makeProviderMaintenanceCommandCoordinator",
@@ -119,3 +184,51 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
     withCommandLock,
   } satisfies ProviderMaintenanceCommandCoordinatorShape<E>;
 });
+
+const INSTALLING_STALE_MS = 20_000;
+
+/** Tells other T3 servers on this machine, through lock files, that an installation is replaced. */
+export const fileInstallingMarker = (directory = lockDirectory()): InstallingMarker => {
+  const prefix = (installation: Installation) => `installing-${hash(installation.provider)}-`;
+  const file = (installation: LocatedInstallation) =>
+    NodePath.join(directory, `${prefix(installation)}${hash(installation.location)}`);
+  // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
+  const isHeld = (lockedFile: string) =>
+    Effect.promise(() =>
+      check(lockedFile, { realpath: false, stale: INSTALLING_STALE_MS }).catch(() => false),
+    );
+  return {
+    isInstalling: (installation) => {
+      const { location } = installation;
+      if (location !== null) return isHeld(file({ ...installation, location }));
+      return Effect.promise(() => NodeFSP.readdir(directory).catch(() => [])).pipe(
+        Effect.flatMap((names) =>
+          Effect.forEach(
+            names.filter((name) => name.startsWith(prefix(installation)) && name.endsWith(".lock")),
+            (name) => isHeld(NodePath.join(directory, name.slice(0, -".lock".length))),
+            { concurrency: 4 },
+          ),
+        ),
+        Effect.map((held) => held.includes(true)),
+      );
+    },
+    hold: (installation) =>
+      Effect.acquireRelease(
+        Effect.promise(async () => {
+          try {
+            await NodeFSP.mkdir(directory, { recursive: true });
+            return await lock(file(installation), {
+              realpath: false,
+              stale: INSTALLING_STALE_MS,
+              update: 5_000,
+              onCompromised: () => {},
+            });
+          } catch {
+            return null;
+          }
+        }),
+        (release) =>
+          release === null ? Effect.void : Effect.promise(() => release().catch(() => undefined)),
+      ).pipe(Effect.asVoid),
+  };
+};
