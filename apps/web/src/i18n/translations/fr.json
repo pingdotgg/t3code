@@ -22219,6 +22219,11 @@
   "ef2ba397e3989592": "L'adresse wss:// du relais d’équipe de votre organisation.",
   "1163115342c084ee": "Utilisez une adresse wss:// ou ws://.",
   "dc7c1d76580ba420": "Impossible de lire l’état de la messagerie",
+  "146a638ef476c31e": "Présence et accusés de lecture",
+  "2ef3ae8943716798": "Ne pas déranger",
+  "37ae3bb3d5eda845": "Les autres vous voient occupé, et la messagerie ne vous notifie pas.",
+  "caf76f0c9cf61e74": "Envoyer des accusés de lecture",
+  "07685923904d117d": "Indique aux autres quand vous avez lu leurs messages. Si vous le désactivez, vous ne voyez plus non plus quand ils ont lu les vôtres.",
   "1e59dfadf23231a6": "ID client Google",
   "7f620b45de03dbae": "Le client web OAuth accepté par votre relais. Laissez vide pour masquer la connexion Google.",
   "7b1ec13aeec11baf": "URL de TruSphere",
@@ -23309,6 +23314,8 @@
   "f1d6eafab620f7a8": "nouveau coffre 1password op cli compte",
   "868393efee1be61b": "Connexion à la messagerie",
   "7814052c9b01eaab": "équipe relais nostr url clé organisation connexion trusphere état google identifiant client",
+  "559c201bd020f738": "Présence et accusés de lecture de la messagerie",
+  "69a8b66a673e6091": "ne pas déranger dnd occupé statut en ligne absent vu accusés de lecture saisie",
   "805d8d6addd1fadf": "Messagerie : personnes, bots et administration de l’organisation",
   "5a93a2584e728181": "personnes rôles inviter demandes utilisateurs groupes bots approuver annuaire organisation paramètres confidentiel mode accès complet fil partages conformité responsable conservation légale ediscovery recherche export rétention",
   "3ef2f40a87c9dfca": "Fils archivés",
@@ -24260,6 +24267,35 @@
   "8cda83eb67ebde32": "Le MD est complet",
   "2c99a798cb952de3": "Dans 1 de vos canaux",
   "4ad47697612aad04": ["Dans ", ["count"], " de vos canaux"],
+  "a3033a8cf3b28727": "Actif",
+  "2a754fa13d4950d5": "Absent",
+  "08e529dc80ba6a85": "Hors ligne",
+  "285f9d500fe29eaf": [["name"], " est en train d’écrire…"],
+  "38e584e75e56cfe7": [["first"], " et ", ["second"], " sont en train d’écrire…"],
+  "9f11ef31138eb770": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " personne est en train d’écrire…"],
+        "other": [["count"], " personnes sont en train d’écrire…"]
+      }
+    ]
+  ],
+  "e08e824fea3a602b": ["Vu ", ["time"]],
+  "4580e64329323713": [
+    "Vu par ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " personne"],
+        "other": [["count"], " personnes"]
+      }
+    ]
+  ],
+  "41aa3c53f34fa679": ["Profil de ", ["name"]],
+  "640455579b2de655": "Envoyer un message",
   "353896a3e1940ac9": "Ajouter une réaction",
   "e33d833421eaad1d": "Rechercher des messages",
   "6b730bcc60dbc71f": ["Uniquement dans ", ["channel"]],

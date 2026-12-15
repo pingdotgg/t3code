@@ -2730,7 +2730,8 @@ export const layerWsRpc = (
           teamRelay.complianceDirectory(currentSessionId),
         [WS_METHODS.teamRelayChatOverview]: () => teamRelayChat.overview,
         [WS_METHODS.teamRelayChatHistory]: (input) => teamRelayChat.history(input),
-        [WS_METHODS.teamRelayChatSubscribe]: (input) => teamRelayChat.subscribe(input),
+        [WS_METHODS.teamRelayChatSubscribe]: (input) =>
+          teamRelayChat.subscribe(input, { present: true }),
         [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
         [WS_METHODS.teamRelayThreadSharing]: (input) => teamRelayHost.sharing(input.threadId),
         [WS_METHODS.teamRelayThreadShareAction]: (action) => teamRelayHost.shareAction(action),

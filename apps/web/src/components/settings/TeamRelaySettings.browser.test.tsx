@@ -84,6 +84,7 @@ vi.mock("./SettingsScopeContext", async (importOriginal) => {
     ...(await importOriginal<object>()),
     useSettingsScope: () => ({
       environment: { environmentId, connection: { phase: "connected" } },
+      targets: [],
     }),
     useOptionalSettingsScope: () => null,
   };

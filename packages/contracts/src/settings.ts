@@ -1645,6 +1645,10 @@ export const ServerSettings = Schema.Struct({
   teamRelayTruSphereUrl: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_TRUSPHERE_URL)),
   ),
+  /** Send read receipts, and see others'; off is reciprocal (docs/operations/messaging-presence-and-receipts.md). */
+  messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
+  messagingDoNotDisturb: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2368,6 +2372,8 @@ export const ServerSettingsPatch = Schema.Struct({
   kevApiKey: Schema.optionalKey(SettingsSecretValue),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
+  messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
+  messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),

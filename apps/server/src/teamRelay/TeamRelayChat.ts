@@ -33,11 +33,13 @@ import {
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayChatSubscribeInput,
+  type TeamRelayPresenceStatus,
   type TeamRelayThreadActivityEntry,
   type TeamRelayThreadShareLevel,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { agentTag, makeChatMessages } from "./chatMessages.ts";
 import {
   editMetadataTags,
@@ -61,6 +63,19 @@ import {
   type NostrEvent,
   type Rumor,
 } from "./nostr.ts";
+import {
+  makeThrottle,
+  newestReceipts,
+  parsePresence,
+  parseReceipt,
+  parseTyping,
+  PRESENCE_HEARTBEAT_SECONDS,
+  presenceDraft,
+  presenceStatus,
+  receiptDraft,
+  TYPING_THROTTLE_SECONDS,
+  typingDraft,
+} from "./presence.ts";
 import { openReadCursors } from "./readCursors.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
@@ -73,8 +88,13 @@ export class TeamRelayChat extends Context.Service<
     readonly history: (
       input: TeamRelayChatHistoryInput,
     ) => Effect.Effect<TeamRelayChatHistory, TeamRelayError>;
+    /**
+     * Live events. `present` marks a person's client (not an agent's wait): while one is
+     * subscribed, this server sends the person's presence.
+     */
     readonly subscribe: (
       input: TeamRelayChatSubscribeInput,
+      options?: { readonly present?: boolean },
     ) => Stream.Stream<TeamRelayChatEvent, TeamRelayError>;
     readonly act: (
       action: TeamRelayChatAction,
@@ -111,6 +131,9 @@ const LIVE_KINDS = [
   KIND.groupMetadata,
   KIND.groupMembers,
   KIND.threadGrant,
+  KIND.presence,
+  KIND.typing,
+  KIND.readReceipt,
 ];
 
 const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
@@ -190,6 +213,17 @@ interface Session {
   confidentialLoaded: boolean;
   /** Each other key of a person with several, to the one key that stands for them (`me` for mine). */
   sameAs: ReadonlyMap<string, string>;
+  /** Live statuses by key, until each one's `expiresAt` (this server's clock, seconds). */
+  readonly presence: Map<string, Presence>;
+  /** Kinds the relay refused as unknown: sent no more this session. */
+  readonly unsupported: Set<number>;
+  /** The message each channel's last receipt named. */
+  readonly receiptsSent: Map<string, string>;
+}
+
+interface Presence {
+  readonly status: TeamRelayPresenceStatus;
+  readonly expiresAt: number;
 }
 
 const sameAsFrom = (members: Iterable<NostrEvent>, me: string) => {
@@ -226,18 +260,35 @@ interface LiveUpdate {
   readonly ping?: boolean;
   /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
   readonly confidential?: { readonly entry: ConfidentialEntry; readonly isNew: boolean } | null;
+  /** A presence event as parsed on arrival. */
+  readonly presence?: { readonly pubkey: string } & Presence;
+  /** When a typing or receipt event arrived, in seconds. */
+  readonly receivedAt?: number;
 }
 
 const make = Effect.gen(function* () {
   const relay = yield* TeamRelay.TeamRelay;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const sockets = yield* TeamRelaySocket.TeamRelaySocket;
   const layerScope = yield* Effect.scope;
   const live = yield* PubSub.sliding<LiveUpdate>(1024);
   const lock = yield* Semaphore.make(1);
   let current: Session | null = null;
+  /** Clients subscribed for a person; presence is sent only while there is one. */
+  let present = 0;
+  let lastActiveAt: number | null = null;
+  let lastStatus: TeamRelayPresenceStatus | null = null;
+  const allowTyping = makeThrottle(TYPING_THROTTLE_SECONDS);
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
+  const chatSettings = settings.getSettings.pipe(
+    Effect.map((current) => ({
+      receipts: current.messagingReadReceipts,
+      dnd: current.messagingDoNotDisturb,
+    })),
+    Effect.orElseSucceed(() => ({ receipts: true, dnd: false })),
+  );
 
   /**
    * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
@@ -330,6 +381,9 @@ const make = Effect.gen(function* () {
           confidential: new Map(),
           confidentialLoaded: false,
           sameAs: new Map(),
+          presence: new Map(),
+          unsupported: new Set(),
+          receiptsSent: new Map(),
         };
         yield* connection.closed.pipe(
           Effect.andThen(Effect.sync(() => (created.open = false))),
@@ -350,6 +404,24 @@ const make = Effect.gen(function* () {
             },
           ],
           (event) => {
+            if (event.kind === KIND.presence)
+              return nowSeconds.pipe(
+                Effect.flatMap((receivedAt) => {
+                  const update = parsePresence(event, receivedAt);
+                  if (update === null) return Effect.void;
+                  if (update.status === "offline") created.presence.delete(update.pubkey);
+                  else created.presence.set(update.pubkey, update);
+                  return PubSub.publish(live, { connection, event, presence: update });
+                }),
+                Effect.asVoid,
+              );
+            if (event.kind === KIND.typing || event.kind === KIND.readReceipt)
+              return nowSeconds.pipe(
+                Effect.flatMap((receivedAt) =>
+                  PubSub.publish(live, { connection, event, receivedAt }),
+                ),
+                Effect.asVoid,
+              );
             const groupId = tagValue(event, "h");
             if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
               created.counts.delete(groupId);
@@ -590,12 +662,20 @@ const make = Effect.gen(function* () {
       } satisfies TeamRelayChatHistory;
     }
     const groupId = input.conversation.groupId;
-    const [chat, activity] = yield* Effect.all(
+    // Receipts only matter beside the newest messages, and only while this person shares theirs.
+    const withReceipts =
+      input.before === undefined && input.cursor === undefined && (yield* chatSettings).receipts;
+    const [chat, activity, receiptEvents] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.chat], "#h": [groupId], limit: PAGE, ...until }]),
         s.connection.query([
           { kinds: [KIND.threadActivity], "#h": [groupId], limit: PAGE, ...until },
         ]),
+        withReceipts
+          ? s.connection
+              .query([{ kinds: [KIND.readReceipt], "#h": [groupId] }])
+              .pipe(Effect.orElseSucceed(() => []))
+          : Effect.succeed([]),
       ],
       { concurrency: "unbounded" },
     );
@@ -609,17 +689,55 @@ const make = Effect.gen(function* () {
         .sort((a, b) => a.created_at - b.created_at)
         .flatMap((event) => activityOf(event) ?? []),
       hasMore: chat.length >= PAGE || activity.length >= PAGE,
+      ...(withReceipts
+        ? {
+            receipts: newestReceipts(receiptEvents).filter(
+              (receipt) => mainKey(s, receipt.pubkey) !== s.me,
+            ),
+          }
+        : {}),
     } satisfies TeamRelayChatHistory;
   });
 
   const toEvents = (
     input: TeamRelayChatSubscribeInput,
     s: Session,
-    { event, ping, messages, confidential }: LiveUpdate,
+    { event, ping, messages, confidential, presence, receivedAt }: LiveUpdate,
+    now: number,
+    receiptsOn: boolean,
   ): ReadonlyArray<TeamRelayChatEvent> => {
     if (!event) return [{ _tag: "overviewChanged" }];
+    if (presence)
+      return [
+        {
+          _tag: "presence",
+          pubkey: presence.pubkey,
+          status: presence.status,
+          expiresIn: Math.max(0, presence.expiresAt - now),
+        },
+      ];
     const onScreen =
       input.conversation === null ? null : teamRelayConversationKey(input.conversation);
+    if (event.kind === KIND.typing || event.kind === KIND.readReceipt) {
+      const groupId = tagValue(event, "h");
+      const key = groupId ? teamRelayConversationKey({ _tag: "group", groupId }) : null;
+      if (key === null || key !== onScreen || mainKey(s, event.pubkey) === s.me) return [];
+      if (event.kind === KIND.typing) {
+        const typing = parseTyping(event, receivedAt ?? now);
+        return typing
+          ? [
+              {
+                _tag: "typing",
+                key,
+                pubkey: event.pubkey,
+                expiresIn: typing.expiresAt - (receivedAt ?? now),
+              },
+            ]
+          : [];
+      }
+      const receipt = receiptsOn ? parseReceipt(event) : null;
+      return receipt ? [{ _tag: "receipt", key, receipt }] : [];
+    }
     if (event.kind === KIND.giftWrap) {
       const remembered = confidential ?? null;
       if (!remembered) return [];
@@ -700,18 +818,68 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const subscribe = (input: TeamRelayChatSubscribeInput) =>
+  /** The statuses that haven't lapsed, so a new subscription knows who is around. */
+  const presenceSnapshot = (s: Session) =>
+    Stream.fromEffect(nowSeconds).pipe(
+      Stream.flatMap((now) =>
+        Stream.fromIterable(
+          [...s.presence].flatMap(([pubkey, entry]): ReadonlyArray<TeamRelayChatEvent> =>
+            entry.expiresAt > now
+              ? [
+                  {
+                    _tag: "presence",
+                    pubkey,
+                    status: entry.status,
+                    expiresIn: entry.expiresAt - now,
+                  },
+                ]
+              : [],
+          ),
+        ),
+      ),
+    );
+
+  const clientJoined = Effect.fn("TeamRelayChat.clientJoined")(function* (s: Session) {
+    present++;
+    lastActiveAt = yield* nowSeconds;
+    yield* sendPresence(s, false).pipe(Effect.forkIn(layerScope));
+  });
+
+  const clientLeft = Effect.fn("TeamRelayChat.clientLeft")(function* (s: Session) {
+    present = Math.max(0, present - 1);
+    if (present > 0 || lastStatus === null) return;
+    lastStatus = null;
+    yield* sendQuietly(s, presenceDraft("offline", yield* nowSeconds)).pipe(
+      Effect.forkIn(layerScope),
+    );
+  });
+
+  const subscribe = (
+    input: TeamRelayChatSubscribeInput,
+    options?: { readonly present?: boolean },
+  ) =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
-          Stream.fromPubSub(live).pipe(
-            Stream.filter((item) => item.connection === s.connection),
-            Stream.mapEffect((item) =>
-              incomingOf(input, s, item).pipe(
-                Effect.map((incoming) => [...toEvents(input, s, item), ...incoming]),
+          Stream.concat(
+            presenceSnapshot(s),
+            Stream.fromPubSub(live).pipe(
+              Stream.filter((item) => item.connection === s.connection),
+              Stream.mapEffect((item) =>
+                Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
+                  Effect.map(([incoming, now, current]) => [
+                    ...toEvents(input, s, item, now, current.receipts),
+                    ...incoming,
+                  ]),
+                ),
               ),
+              Stream.flattenIterable,
             ),
-            Stream.flattenIterable,
+          ).pipe(
+            options?.present === true
+              ? (stream) =>
+                  stream.pipe(Stream.onStart(clientJoined(s)), Stream.ensuring(clientLeft(s)))
+              : (stream) => stream,
             // The relay connection closing ends the stream; the client resubscribes.
             Stream.interruptWhen(s.connection.closed),
             Stream.concat(
@@ -739,6 +907,42 @@ const make = Effect.gen(function* () {
     yield* s.connection.publish(event);
     return event;
   });
+
+  /**
+   * Presence, typing and receipts never fail what triggered them. A relay that doesn't know the
+   * kind yet refuses it as "not accepted"; this session then stops sending it.
+   */
+  const sendQuietly = (s: Session, draft: Parameters<typeof publishAs>[1]) =>
+    s.unsupported.has(draft.kind)
+      ? Effect.void
+      : publishAs(s, draft).pipe(
+          Effect.asVoid,
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              if (error.reason === "refused" && /not accepted/.test(error.detail))
+                s.unsupported.add(draft.kind);
+            }),
+          ),
+        );
+
+  /** Sends this person's status: on a change, or on every heartbeat with `renew`. */
+  const sendPresence = Effect.fn("TeamRelayChat.sendPresence")(function* (
+    s: Session,
+    renew: boolean,
+  ) {
+    if (present === 0) return;
+    const now = yield* nowSeconds;
+    const status = presenceStatus({ dnd: (yield* chatSettings).dnd, lastActiveAt, now });
+    if (!renew && status === lastStatus) return;
+    lastStatus = status;
+    yield* sendQuietly(s, presenceDraft(status, now));
+  });
+
+  yield* Effect.suspend(() => (current?.open ? sendPresence(current, true) : Effect.void)).pipe(
+    Effect.delay(`${PRESENCE_HEARTBEAT_SECONDS} seconds`),
+    Effect.forever,
+    Effect.forkIn(layerScope),
+  );
 
   const act = Effect.fn("TeamRelayChat.act")(function* (action: TeamRelayChatAction) {
     const s = yield* session;
@@ -913,8 +1117,34 @@ const make = Effect.gen(function* () {
         yield* publishAs(s, { ...draft, content: "" });
         return { groupId: action.groupId };
       }
-      case "setReadCursor":
-        yield* s.cursors.update(teamRelayConversationKey(action.conversation), action.cursor);
+      case "setReadCursor": {
+        const key = teamRelayConversationKey(action.conversation);
+        const previous = s.cursors.get(key);
+        yield* s.cursors.update(key, action.cursor);
+        const cursor = action.cursor;
+        const forward =
+          cursor !== null &&
+          (!previous ||
+            cursor.at > previous.at ||
+            (cursor.at === previous.at && cursor.eventId !== previous.eventId));
+        if (
+          forward &&
+          action.conversation._tag === "group" &&
+          s.receiptsSent.get(action.conversation.groupId) !== cursor.eventId &&
+          (yield* chatSettings).receipts
+        ) {
+          s.receiptsSent.set(action.conversation.groupId, cursor.eventId);
+          yield* sendQuietly(s, receiptDraft(action.conversation.groupId, cursor));
+        }
+        return {};
+      }
+      case "reportActivity":
+        lastActiveAt = yield* nowSeconds;
+        yield* sendPresence(s, false);
+        return {};
+      case "typing":
+        if (allowTyping(action.groupId, yield* nowSeconds))
+          yield* sendQuietly(s, typingDraft(action.groupId, yield* nowSeconds));
         return {};
       case "search": {
         if (action.search.query.length > 256)

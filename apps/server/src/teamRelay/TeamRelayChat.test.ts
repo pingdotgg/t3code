@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -42,6 +43,7 @@ import {
   unwrapGiftWrap,
   type NostrEvent,
 } from "./nostr.ts";
+import { presenceDraft, receiptDraft, typingDraft } from "./presence.ts";
 import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRelay from "./TeamRelay.ts";
@@ -113,6 +115,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly laptops?: boolean;
   readonly appData?: boolean;
   readonly unscopedSearch?: boolean;
+  /** Accepts presence and typing (relayed, never stored) and read receipts (stored). */
+  readonly presence?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -138,6 +142,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   /** The thread argument of each `teamrelay.sharetargets` call ([] for a new thread). */
   const shareTargetCalls: Array<ReadonlyArray<unknown>> = [];
   const events: Array<NostrEvent> = [];
+  /** Ephemeral events relayed, never stored, and kinds refused as unknown. */
+  const relayed: Array<NostrEvent> = [];
+  const refusedKinds: Array<number> = [];
   const hidden = new Set<string>();
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
@@ -148,7 +155,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       : [...people].filter(([, p]) => p.id === personId).map(([k]) => k);
 
   const canRead = (pubkey: string, event: NostrEvent) => {
-    if (event.kind === KIND.profile) return true;
+    if (event.kind === KIND.profile || event.kind === KIND.presence) return true;
     if (event.kind === KIND.appData) return event.pubkey === pubkey;
     if (bots.has(pubkey)) {
       const channel = channels.get(tagValue(event, "h") ?? "");
@@ -197,6 +204,17 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     Effect.gen(function* () {
       events.push(event);
       yield* Queue.offer(stored, event);
+      for (const conn of conns) {
+        if (!conn.pubkey || !canRead(conn.pubkey, event)) continue;
+        for (const [id, filters] of conn.subs)
+          if (filters.some((f) => matches(f, event))) yield* send(conn, ["EVENT", id, event]);
+      }
+    });
+
+  /** Fans an ephemeral event out without keeping it, as NIP-01 says. */
+  const relay = (event: NostrEvent) =>
+    Effect.gen(function* () {
+      relayed.push(event);
       for (const conn of conns) {
         if (!conn.pubkey || !canRead(conn.pubkey, event)) continue;
         for (const [id, filters] of conn.subs)
@@ -272,6 +290,27 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       if (event.pubkey !== conn.pubkey)
         return "restricted: publish only as the key you authenticated with";
       const groupId = tagValue(event, "h");
+      if (
+        event.kind === KIND.presence ||
+        event.kind === KIND.typing ||
+        event.kind === KIND.readReceipt
+      ) {
+        if (!options.presence) {
+          refusedKinds.push(event.kind);
+          return `restricted: kind ${event.kind} is not accepted`;
+        }
+        if (event.kind === KIND.presence) {
+          yield* relay(event);
+          return null;
+        }
+        const channel = channels.get(groupId ?? "");
+        const person = personOf(conn.pubkey!);
+        if (!channel || !person || !channel.members.has(person.id))
+          return "invalid: no such channel";
+        if (event.kind === KIND.typing) yield* relay(event);
+        else yield* store(event);
+        return null;
+      }
       if (event.kind === KIND.appData) {
         if (!options.appData || host || groupId || tagValue(event, "d") !== READ_CURSORS_D_TAG)
           return "invalid: events need an h tag naming the channel";
@@ -696,6 +735,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   return {
     people,
     events,
+    relayed,
+    refusedKinds,
     socket,
     http,
     next,
@@ -709,6 +750,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
 
 type FakeRelay = Effect.Success<ReturnType<typeof makeFakeRelay>>;
 
+/** Server settings the chat reads on each use, changed by tests between steps. */
+const chatSettings = { messagingReadReceipts: true, messagingDoNotDisturb: false };
+
 const makeLayer = (
   fake: FakeRelay,
   orchestrator: Partial<Orchestrator.OrchestratorV2["Service"]> = {},
@@ -720,10 +764,11 @@ const makeLayer = (
   const base = Layer.mergeAll(
     fake.http,
     Layer.mock(ServerSettingsService)({
-      getSettings: Effect.succeed({
+      getSettings: Effect.sync(() => ({
         ...DEFAULT_SERVER_SETTINGS,
+        ...chatSettings,
         teamRelayUrl: RELAY_URL,
-      }),
+      })),
     }),
     Layer.mock(ServerSecretStore.ServerSecretStore)({
       get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
@@ -763,6 +808,7 @@ const withRelay = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeRelay(options);
+    Object.assign(chatSettings, { messagingReadReceipts: true, messagingDoNotDisturb: false });
     yield* TestClock.setTime(NOW * 1000);
     return yield* body(fake).pipe(Effect.scoped, Effect.provide(makeLayer(fake, orchestrator)));
   });
@@ -1453,6 +1499,159 @@ describe("TeamRelayChat", () => {
       }),
     );
   });
+});
+
+describe("TeamRelayChat presence, typing and receipts", () => {
+  /** Takes from `queue` until `wanted` arrives; heartbeats in between are skipped. */
+  const takeUntil = <A>(queue: Queue.Queue<A>, wanted: A) =>
+    Effect.gen(function* () {
+      while ((yield* Queue.take(queue)) !== wanted) {
+        // keep taking
+      }
+    });
+
+  it.effect(
+    "sends presence while a client is connected, away after ten idle minutes, offline when it leaves",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const statuses = yield* Queue.unbounded<string>();
+          yield* bob.subscribe("presence", [{ kinds: [KIND.presence], limit: 0 }], (event) =>
+            event.pubkey === ALICE
+              ? Queue.offer(statuses, tagValue(event, "status") ?? "").pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          const client = yield* Scope.make();
+          yield* chat
+            .subscribe({ conversation: null }, { present: true })
+            .pipe(Stream.runDrain, Effect.forkIn(client));
+          expect(yield* Queue.take(statuses)).toBe("online");
+          yield* TestClock.adjust("60 seconds");
+          // A heartbeat renews it before it expires.
+          expect(yield* Queue.take(statuses)).toBe("online");
+          const heartbeat = fake.relayed.findLast((e) => e.pubkey === ALICE)!;
+          expect(Number(tagValue(heartbeat, "expiration"))).toBe(NOW + 60 + 150);
+          yield* TestClock.adjust("540 seconds");
+          yield* takeUntil(statuses, "away");
+          yield* chat.act({ _tag: "reportActivity" });
+          expect(yield* Queue.take(statuses)).toBe("online");
+          chatSettings.messagingDoNotDisturb = true;
+          yield* chat.act({ _tag: "reportActivity" });
+          expect(yield* Queue.take(statuses)).toBe("dnd");
+          yield* Scope.close(client, Exit.void);
+          expect(yield* Queue.take(statuses)).toBe("offline");
+        }),
+      ),
+  );
+
+  it.effect(
+    "forwards others' presence, typing and receipts, and hides receipts while they're off",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const conversation = { _tag: "group" as const, groupId };
+          const key = teamRelayConversationKey(conversation);
+          const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+          yield* chat.subscribe({ conversation }).pipe(
+            Stream.runForEach((event) =>
+              ["presence", "typing", "receipt"].includes(event._tag)
+                ? Queue.offer(live, event)
+                : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          yield* chat.overview;
+          const bob = yield* bobConnection(fake);
+          const bobSends = (draft: Omit<NostrEvent, "id" | "sig" | "pubkey" | "created_at">) =>
+            bob.publish(signEvent(BOB_KEY, { ...draft, created_at: NOW }));
+          yield* bobSends(presenceDraft("online", NOW));
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "presence",
+            pubkey: BOB,
+            status: "online",
+            expiresIn: 150,
+          });
+          yield* bobSends(typingDraft(groupId, NOW));
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "typing",
+            key,
+            pubkey: BOB,
+            expiresIn: 6,
+          });
+          const read = { eventId: "a".repeat(64), at: NOW - 5 };
+          yield* bobSends(receiptDraft(groupId, read));
+          const receipt = { pubkey: BOB, ...read, readAt: NOW };
+          expect(yield* Queue.take(live)).toEqual({ _tag: "receipt", key, receipt });
+          expect((yield* chat.history({ conversation })).receipts).toEqual([receipt]);
+
+          // A client that subscribes later still learns who is around.
+          const first = yield* chat
+            .subscribe({ conversation: null })
+            .pipe(Stream.take(1), Stream.runCollect);
+          expect(first).toEqual([
+            { _tag: "presence", pubkey: BOB, status: "online", expiresIn: 150 },
+          ]);
+
+          chatSettings.messagingReadReceipts = false;
+          expect((yield* chat.history({ conversation })).receipts).toBeUndefined();
+          yield* bobSends(receiptDraft(groupId, { eventId: "b".repeat(64), at: NOW }));
+          yield* bobSends(typingDraft(groupId, NOW));
+          expect((yield* Queue.take(live))._tag).toBe("typing");
+        }),
+      ),
+  );
+
+  it.effect("throttles typing and sends a receipt only when a channel's cursor moves forward", () =>
+    withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        const conversation = { _tag: "group" as const, groupId };
+        const typed = () => fake.relayed.filter((e) => e.kind === KIND.typing).length;
+        yield* chat.act({ _tag: "typing", groupId });
+        yield* chat.act({ _tag: "typing", groupId });
+        expect(typed()).toBe(1);
+        yield* TestClock.adjust("3 seconds");
+        yield* chat.act({ _tag: "typing", groupId });
+        expect(typed()).toBe(2);
+
+        const receipts = () =>
+          fake.events.filter((e) => e.kind === KIND.readReceipt).map((e) => tagValue(e, "e"));
+        const read = (eventId: string, at: number) =>
+          chat.act({ _tag: "setReadCursor", conversation, cursor: { eventId, at } });
+        yield* read("a".repeat(64), NOW);
+        yield* read("a".repeat(64), NOW);
+        yield* read("b".repeat(64), NOW - 10);
+        yield* chat.act({ _tag: "setReadCursor", conversation, cursor: null });
+        yield* chat.act({
+          _tag: "setReadCursor",
+          conversation: { _tag: "confidential", peer: BOB },
+          cursor: { eventId: "c".repeat(64), at: NOW + 1 },
+        });
+        expect(receipts()).toEqual(["a".repeat(64)]);
+        chatSettings.messagingReadReceipts = false;
+        yield* read("d".repeat(64), NOW + 2);
+        expect(receipts()).toEqual(["a".repeat(64)]);
+      }),
+    ),
+  );
+
+  it.effect("stops sending a kind once the relay refuses it, without failing the action", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        expect(yield* chat.act({ _tag: "typing", groupId })).toEqual({});
+        yield* TestClock.adjust("3 seconds");
+        expect(yield* chat.act({ _tag: "typing", groupId })).toEqual({});
+        expect(fake.refusedKinds).toEqual([KIND.typing]);
+      }),
+    ),
+  );
 });
 
 describe("TeamRelayHost", () => {

@@ -62,6 +62,12 @@ export const KIND = {
    * group roles. The relay doesn't accept it yet.
    */
   groupPins: 39010,
+  /** Ephemeral presence heartbeat (docs/operations/messaging-presence-and-receipts.md). */
+  presence: 20315,
+  /** Ephemeral: typing in one channel. */
+  typing: 20316,
+  /** A person's read position in one channel, replaceable per channel (`d` = group id). */
+  readReceipt: 31013,
 } as const;
 
 const encoder = new TextEncoder();

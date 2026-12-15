@@ -157,6 +157,22 @@ export const TeamRelayThreadActivityEntry = Schema.Struct({
 });
 export type TeamRelayThreadActivityEntry = typeof TeamRelayThreadActivityEntry.Type;
 
+/** A person's presence. Only `online`, `away` and `dnd` travel; `offline` is their absence. */
+export const TeamRelayPresenceStatus = Schema.Literals(["online", "away", "dnd", "offline"]);
+export type TeamRelayPresenceStatus = typeof TeamRelayPresenceStatus.Type;
+
+/** How far someone else has read a channel (kind 31013), as their receipt said it. */
+export const TeamRelayReadReceipt = Schema.Struct({
+  /** The key that sent it; clients map it to the person with `sameAs`. */
+  pubkey: Pubkey,
+  eventId: EventId,
+  /** The read message's `createdAt`: everything at or before it counts as read. */
+  at: Schema.Number,
+  /** When they read it: the receipt's own `created_at`. */
+  readAt: Schema.Number,
+});
+export type TeamRelayReadReceipt = typeof TeamRelayReadReceipt.Type;
+
 export const TeamRelayChatPerson = Schema.Struct({
   pubkey: Pubkey,
   displayName: Schema.String,
@@ -229,6 +245,8 @@ export const TeamRelayChatHistory = Schema.Struct({
   nextCursor: Schema.optionalKey(TeamRelayChatCursor),
   /** A `fetchAround` page: the cursor for newer messages, when there are any. */
   newerCursor: Schema.optionalKey(TeamRelayChatCursor),
+  /** Other people's read receipts in a group conversation; absent with receipts off. */
+  receipts: Schema.optionalKey(Schema.Array(TeamRelayReadReceipt)),
 });
 export type TeamRelayChatHistory = typeof TeamRelayChatHistory.Type;
 
@@ -270,6 +288,19 @@ export const TeamRelayChatEvent = Schema.Union([
   }),
   /** Channels, members or grants changed: refetch the overview. */
   Schema.TaggedStruct("overviewChanged", {}),
+  /**
+   * A key's presence, sent to every subscription (current statuses first, on subscribe). It
+   * lapses `expiresIn` seconds after arrival unless renewed; `offline` ends it at once.
+   */
+  Schema.TaggedStruct("presence", {
+    pubkey: Pubkey,
+    status: TeamRelayPresenceStatus,
+    expiresIn: Schema.Number,
+  }),
+  /** Someone is typing in the conversation on screen, for `expiresIn` seconds after arrival. */
+  Schema.TaggedStruct("typing", { key: Schema.String, pubkey: Pubkey, expiresIn: Schema.Number }),
+  /** Someone read further in the conversation on screen; sent only with receipts on. */
+  Schema.TaggedStruct("receipt", { key: Schema.String, receipt: TeamRelayReadReceipt }),
 ]);
 export type TeamRelayChatEvent = typeof TeamRelayChatEvent.Type;
 
@@ -449,6 +480,10 @@ export const TeamRelayChatAction = Schema.Union([
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   Schema.TaggedStruct("fetchAround", { around: TeamRelayChatFetchAroundInput }),
+  /** The person used a client just now (at most once a minute): keeps their presence online. */
+  Schema.TaggedStruct("reportActivity", {}),
+  /** The person is typing in a channel, DM or shared thread (never a confidential DM). */
+  Schema.TaggedStruct("typing", { groupId: GroupId }),
 ]);
 export type TeamRelayChatAction = typeof TeamRelayChatAction.Type;
 

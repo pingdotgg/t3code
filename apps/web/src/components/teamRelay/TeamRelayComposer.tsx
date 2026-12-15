@@ -99,6 +99,7 @@ export function TeamRelayComposer({
   onSubmit,
   onEditLast,
   onEscape,
+  onTyping,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -125,6 +126,8 @@ export function TeamRelayComposer({
   readonly onSubmit: (submit: TeamRelayComposerSubmit) => Promise<boolean>;
   readonly onEditLast?: (() => void) | undefined;
   readonly onEscape?: (() => void) | undefined;
+  /** Called on each edit that leaves text; the caller throttles what it sends. */
+  readonly onTyping?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const listId = useId();
@@ -467,6 +470,7 @@ export function TeamRelayComposer({
                 aria-autocomplete="list"
                 aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
                 onChange={(event) => {
+                  if (event.currentTarget.value.trim() !== "") onTyping?.();
                   changeDraft({ text: event.currentTarget.value });
                   setActive(0);
                   setCaret(event.currentTarget.selectionStart);

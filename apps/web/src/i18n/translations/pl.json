@@ -23612,6 +23612,11 @@
   "ef2ba397e3989592": "Adres wss:// przekaźnika zespołu Twojej organizacji.",
   "1163115342c084ee": "Użyj adresu wss:// lub ws://.",
   "dc7c1d76580ba420": "Nie udało się odczytać stanu wiadomości",
+  "146a638ef476c31e": "Obecność i potwierdzenia odczytu",
+  "2ef3ae8943716798": "Nie przeszkadzać",
+  "37ae3bb3d5eda845": "Inni widzą, że jesteś zajęty, a wiadomości nie wysyłają Ci powiadomień.",
+  "caf76f0c9cf61e74": "Wysyłaj potwierdzenia odczytu",
+  "07685923904d117d": "Pokazuje innym, kiedy przeczytasz ich wiadomości. Po wyłączeniu nie zobaczysz też, kiedy oni przeczytali Twoje.",
   "1e59dfadf23231a6": "Identyfikator klienta Google",
   "7f620b45de03dbae": "Klient internetowy OAuth akceptowany przez Twój przekaźnik. Zostaw puste, aby ukryć logowanie przez Google.",
   "7b1ec13aeec11baf": "Adres URL TruSphere",
@@ -24718,6 +24723,8 @@
   "f1d6eafab620f7a8": "nowy 1password sejf op cli konto",
   "868393efee1be61b": "Połączenie z usługą wiadomości",
   "7814052c9b01eaab": "zespół przekaźnik nostr url klucz organizacja logowanie trusphere stan google id klient",
+  "559c201bd020f738": "Obecność i potwierdzenia odczytu w wiadomościach",
+  "69a8b66a673e6091": "nie przeszkadzać dnd zajęty status online zaraz wracam wyświetlono potwierdzenia odczytu pisze",
   "805d8d6addd1fadf": "Wiadomości: osoby, boty i administracja organizacji",
   "5a93a2584e728181": "osoby role zaproszenie prośby użytkownicy grupy boty zatwierdzanie katalog organizacja ustawienia poufny tryb pełny dostęp wątek udostępnienia zgodność inspektor legal hold ediscovery wyszukiwanie eksport retencja",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
@@ -25805,6 +25812,39 @@
   "8cda83eb67ebde32": "Wiadomość prywatna jest pełna",
   "2c99a798cb952de3": "W 1 z twoich kanałów",
   "4ad47697612aad04": ["W ", ["count"], " z twoich kanałów"],
+  "a3033a8cf3b28727": "Aktywny",
+  "2a754fa13d4950d5": "Zaraz wracam",
+  "08e529dc80ba6a85": "Offline",
+  "285f9d500fe29eaf": [["name"], " pisze…"],
+  "38e584e75e56cfe7": [["first"], " i ", ["second"], " piszą…"],
+  "9f11ef31138eb770": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " osoba pisze…"],
+        "few": [["count"], " osoby piszą…"],
+        "many": [["count"], " osób pisze…"],
+        "other": [["count"], " osoby piszą…"]
+      }
+    ]
+  ],
+  "e08e824fea3a602b": ["Wyświetlono ", ["time"]],
+  "4580e64329323713": [
+    "Wyświetliło: ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " osoba"],
+        "few": [["count"], " osoby"],
+        "many": [["count"], " osób"],
+        "other": [["count"], " osoby"]
+      }
+    ]
+  ],
+  "41aa3c53f34fa679": ["Profil: ", ["name"]],
+  "640455579b2de655": "Napisz wiadomość",
   "353896a3e1940ac9": "Dodaj reakcję",
   "e33d833421eaad1d": "Szukaj wiadomości",
   "6b730bcc60dbc71f": ["Tylko w ", ["channel"]],
