@@ -112,7 +112,7 @@ The Linux build bundles the production server and web client. It installs depend
 as the lockfile pins them and needs the checkout and those dependencies at runtime. The user
 service listens only on the machine's Tailscale IPv4 address, on port 5733. Paste the pairing
 URL into **Settings → Environments → Add environment** on the Mac. Run `sn pair` again for each
-additional device.
+additional device. From a Mac, `ssh your-host '~/.local/bin/sn pair'` also works.
 
 The service starts at login. To start at boot and stay up after logout, enable lingering with
 `loginctl enable-linger "$USER"`. Inspect logs with `journalctl --user -u sanucode.service`.

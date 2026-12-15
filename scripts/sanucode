@@ -81,6 +81,10 @@ case "${1:-}" in
   status) exec systemctl --user status "$unit" ;;
 esac
 
+# Non-interactive SSH does not normally load the user's shell profile.
+if [ "$(uname)" = Linux ]; then
+  export PATH="$PATH:$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/bin"
+fi
 if ! command -v vp >/dev/null 2>&1; then
   echo "sanucode: vp is not installed. See \"Install vp\" in $repo/README.md." >&2
   exit 1

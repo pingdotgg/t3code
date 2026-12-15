@@ -6,6 +6,8 @@ StartLimitIntervalSec=0
 Environment=PATH=%h/.vite-plus/bin:%h/.local/share/vite-plus/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=T3CODE_HOME=%h/.sanucode
 ExecStart=%h/.local/bin/sanucode serve
+# The server exits with 130 after handling a normal systemd stop.
+SuccessExitStatus=130
 Restart=on-failure
 RestartSec=10
 KillMode=mixed
