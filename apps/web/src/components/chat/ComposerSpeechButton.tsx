@@ -11,6 +11,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
+  IDLE_VOICE_STATE,
   SILENT_LEVEL_HISTORY,
   useRetainedVoiceInputSession,
   useVoiceInputSessionSnapshot,
@@ -171,7 +172,21 @@ export function ComposerSpeechControls(
   props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
+  // With a floating status, ComposerSpeechNotice shows (and clears) the note instead.
+  const heardNothing = useQuietNoSpeech(
+    props.floatingStatus ? IDLE_VOICE_STATE : props.state,
+    props.onCancel,
+  );
   if (props.floatingStatus) return <ComposerSpeechButton {...props} />;
+  if (heardNothing) {
+    return (
+      <VoiceInputPill size={props.size}>
+        <span role="status" className="px-3 text-sm text-muted-foreground">
+          {gt`No speech heard`}
+        </span>
+      </VoiceInputPill>
+    );
+  }
   if (props.state.phase === "error") {
     return (
       <VoiceInputErrorPill
