@@ -36,6 +36,14 @@ export function canUpdateServerOverSsh(environmentId: EnvironmentId) {
   );
 }
 
+function formatSshServerUpdateErrorReason(cause: unknown): string {
+  const raw = cause instanceof Error ? cause.message : String(cause);
+  const cleaned = raw
+    .replace(/^(?:Error invoking remote method '[^']*':\s*)?(?:\w+Error:\s*)?/u, "")
+    .trim();
+  return cleaned || raw;
+}
+
 export const updateServerOverSsh = Effect.fn("web.ssh.updateServer")(function* (
   input: ServerUpdateTarget,
   config: ServerConfig | null,
@@ -78,7 +86,7 @@ export const updateServerOverSsh = Effect.fn("web.ssh.updateServer")(function* (
       await bridge.ensureSshEnvironment(target, { targetVersion: input.input.targetVersion });
     },
     catch: (cause) =>
-      new ServerSelfUpdateError({ reason: cause instanceof Error ? cause.message : String(cause) }),
+      new ServerSelfUpdateError({ reason: formatSshServerUpdateErrorReason(cause) }),
   });
   return { targetVersion: input.input.targetVersion, method: "respawn" as const };
 });

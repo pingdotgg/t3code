@@ -152,4 +152,65 @@ describe("updateServerOverSsh", () => {
       expect(ensure).toHaveBeenCalledTimes(calls);
     }),
   );
+
+  it.effect.each([
+    {
+      scenario: "SshLaunchError",
+      rawError:
+        "Error invoking remote method 'desktop:ensure-ssh-environment': SshLaunchError: The SSH host could not download the T3 runtime (download stream interrupted).",
+      expectedReason:
+        "The SSH host could not download the T3 runtime (download stream interrupted).",
+      failDescriptor: false,
+    },
+    {
+      scenario: "DesktopSshEnvironmentRequestError",
+      rawError:
+        "Error invoking remote method 'desktop:fetch-ssh-environment-descriptor': DesktopSshEnvironmentRequestError: SSH remote API request failed during fetch-environment-descriptor.",
+      expectedReason: "SSH remote API request failed during fetch-environment-descriptor.",
+      failDescriptor: true,
+    },
+  ])(
+    "strips Electron IPC and $scenario prefixes from update failure reasons",
+    ({ rawError, expectedReason, failDescriptor }) =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("ssh-error");
+        const target = { alias: "test", hostname: "test", username: null, port: null };
+        state.sessionAtom = Atom.make(
+          AsyncResult.success({ authenticated: true, permissions: ["environment:maintain"] }),
+        );
+        state.catalogAtom = Atom.make({
+          entries: new Map([
+            [
+              environmentId,
+              {
+                target: { _tag: "SshConnectionTarget", environmentId },
+                enabled: true,
+                profile: Option.some({ _tag: "SshConnectionProfile", target }),
+              },
+            ],
+          ]),
+        });
+        const ensure = vi.fn().mockResolvedValueOnce({
+          httpBaseUrl: "http://127.0.0.1:1234/",
+          remoteServerKind: "managed",
+        });
+        if (!failDescriptor) {
+          ensure.mockRejectedValueOnce(new Error(rawError));
+        }
+        vi.stubGlobal("window", {
+          desktopBridge: {
+            ensureSshEnvironment: ensure,
+            fetchSshEnvironmentDescriptor: failDescriptor
+              ? async () => {
+                  throw new Error(rawError);
+                }
+              : async () => ({ environmentId }),
+          },
+        });
+        const error = yield* Effect.flip(
+          updateServerOverSsh({ environmentId, input: { targetVersion: "1.2.4" } }, null),
+        );
+        expect(error.reason).toBe(expectedReason);
+      }),
+  );
 });

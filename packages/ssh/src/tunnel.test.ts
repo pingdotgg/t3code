@@ -1037,6 +1037,268 @@ test ! -e "$PARTIAL"
       ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live("resumes relay archive downloads after mid-stream interruptions", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const archiveRequests: Array<string | undefined> = [];
+        let launchCalls = 0;
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-relay-resume-" });
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const relayCacheDirectory = `${home}/client-downloads`;
+        const archive = `t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
+        const archiveBytes = new Uint8Array([0, 255, 10, 13, 128]);
+        const checksum = yield* Effect.flatMap(Digest.Digest, (digest) =>
+          digest.digestHex(Digest.sha256, archiveBytes),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        const nativeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const relaySpawner = ChildProcessSpawner.make((command) => {
+          if (commandArgs(command).at(-2) === "-c" && launchStateKey(command) === undefined) {
+            return nativeSpawner.spawn(
+              ChildProcess.make("sh", ["-c", commandArgs(command).slice(-3).join(" ")], {
+                env: { HOME: home },
+                stdin: command._tag === "StandardCommand" ? command.options.stdin : "pipe",
+              }),
+            );
+          }
+          return Effect.gen(function* () {
+            launchCalls += 1;
+            if (launchCalls === 1) {
+              return {
+                ...makeSuccessfulProcess(""),
+                stderr: Stream.make(new TextEncoder().encode(`T3_DOWNLOAD_FAILED:${archive}\n`)),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+              };
+            }
+            const root = `${home}/.t3/runtime/downloads/${ARCHIVE.archiveVersion}`;
+            const attempts = yield* fs.readDirectory(root);
+            assert.lengthOf(attempts, 1);
+            assert.deepEqual(
+              Array.from(yield* fs.readFile(`${root}/${attempts[0]}/${archive}`)),
+              Array.from(archiveBytes),
+            );
+            return makeSuccessfulProcess('{"remotePort":3774}\n');
+          });
+        });
+        const interruptedBody = (bytes: Uint8Array) => {
+          let emitted = false;
+          return new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (!emitted) {
+                emitted = true;
+                controller.enqueue(bytes);
+                return;
+              }
+              controller.error(
+                new Error("Response body length does not match content-length header"),
+              );
+            },
+          });
+        };
+        const client = HttpClient.make((request) => {
+          if (request.url.endsWith("SHA256SUMS")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(`${checksum}  ${archive}\n`)),
+            );
+          }
+          archiveRequests.push(request.headers.range);
+          if (archiveRequests.length === 1) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(interruptedBody(archiveBytes.subarray(0, 2)), {
+                  status: 200,
+                  headers: { "content-length": String(archiveBytes.byteLength) },
+                }),
+              ),
+            );
+          }
+          if (archiveRequests.length === 2) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(interruptedBody(archiveBytes.subarray(2, 4)), {
+                  status: 206,
+                  headers: { "content-range": "bytes 2-4/5", "content-length": "3" },
+                }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(archiveBytes.subarray(4), {
+                status: 206,
+                headers: { "content-range": "bytes 4-4/5", "content-length": "1" },
+              }),
+            ),
+          );
+        });
+        const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, {
+          ...ARCHIVE,
+          relayCacheDirectory,
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, relaySpawner),
+              Layer.succeed(HttpClient.HttpClient, client),
+            ),
+          ),
+        );
+        assert.equal(result.remotePort, 3774);
+        assert.deepEqual(archiveRequests, [undefined, "bytes=2-", "bytes=4-"]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("fails fast on non-transient relay HTTP errors with status detail", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let requests = 0;
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const archive = `t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed({
+            ...makeSuccessfulProcess(""),
+            stderr: Stream.make(new TextEncoder().encode(`T3_DOWNLOAD_FAILED:${archive}\n`)),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+          }),
+        );
+        const client = HttpClient.make((request) => {
+          requests += 1;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+          );
+        });
+        const error = yield* Effect.flip(
+          SshTunnel.launchOrReuseRemoteServer(target, undefined, ARCHIVE).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Layer.succeed(HttpClient.HttpClient, client),
+              ),
+            ),
+          ),
+        );
+        assert.instanceOf(error, SshLaunchError);
+        assert.equal(requests, 1);
+        assert.include(error.message, "HTTP 404");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "retries transient relay failures up to the retry cap and keeps partial progress on truncated responses",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-relay-retry-" });
+          const relayCacheDirectory = `${home}/client-downloads`;
+          const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+          const archive = `t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
+          const checksum = yield* Effect.flatMap(Digest.Digest, (digest) =>
+            digest.digestHex(Digest.sha256, new Uint8Array([0, 255, 10, 13, 128])),
+          ).pipe(Effect.provide(NodeCrypto.layer));
+          const cacheKey = Hex.encode(
+            yield* Effect.flatMap(Digest.Digest, (digest) =>
+              digest.digest(
+                Digest.sha256,
+                new TextEncoder().encode(
+                  `${targetConnectionKey(target)}\0${cliReleaseAssetUrl(ARCHIVE.archiveVersion, archive)}`,
+                ),
+              ),
+            ).pipe(Effect.provide(NodeCrypto.layer)),
+          );
+          const partial = `${relayCacheDirectory}/${cacheKey}.partial`;
+          yield* fs.makeDirectory(relayCacheDirectory);
+          yield* fs.writeFile(partial, new Uint8Array([0, 255]));
+
+          const spawner = ChildProcessSpawner.make((command) =>
+            commandArgs(command).at(-2) === "-c" && launchStateKey(command) === undefined
+              ? Effect.succeed(makeSuccessfulProcess(""))
+              : Effect.succeed({
+                  ...makeSuccessfulProcess(""),
+                  stderr: Stream.make(new TextEncoder().encode(`T3_DOWNLOAD_FAILED:${archive}\n`)),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                }),
+          );
+
+          let retryRequests = 0;
+          const unavailableClient = HttpClient.make((request) => {
+            retryRequests += 1;
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("Unavailable", { status: 503 })),
+            );
+          });
+          let truncatedArchiveRequests = 0;
+          const truncatedClient = HttpClient.make((request) => {
+            if (request.url.endsWith("SHA256SUMS")) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(`${checksum}  ${archive}\n`)),
+              );
+            }
+            truncatedArchiveRequests += 1;
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(new Uint8Array(), {
+                  status: 206,
+                  headers: { "content-range": "bytes 2-4/5", "content-length": "3" },
+                }),
+              ),
+            );
+          });
+
+          const [unavailableError, truncatedError] = yield* Effect.all(
+            [
+              Effect.flip(
+                SshTunnel.launchOrReuseRemoteServer(target, undefined, ARCHIVE).pipe(
+                  Effect.provide(
+                    Layer.mergeAll(
+                      NodeServices.layer,
+                      NodeCrypto.layer,
+                      Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                      Layer.succeed(HttpClient.HttpClient, unavailableClient),
+                    ),
+                  ),
+                ),
+              ),
+              Effect.flip(
+                SshTunnel.launchOrReuseRemoteServer(target, undefined, {
+                  ...ARCHIVE,
+                  relayCacheDirectory,
+                }).pipe(
+                  Effect.provide(
+                    Layer.mergeAll(
+                      NodeServices.layer,
+                      NodeCrypto.layer,
+                      Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                      Layer.succeed(HttpClient.HttpClient, truncatedClient),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.instanceOf(unavailableError, SshLaunchError);
+          assert.equal(retryRequests, 4);
+          assert.include(unavailableError.message, "HTTP 503");
+
+          assert.instanceOf(truncatedError, SshLaunchError);
+          assert.equal(truncatedArchiveRequests, 4);
+          assert.include(truncatedError.message, "download stream interrupted");
+          assert.isTrue(yield* fs.exists(partial));
+          assert.deepEqual(Array.from(yield* fs.readFile(partial)), [0, 255]);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("distinguishes an incompatible remote Node from a missing executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
