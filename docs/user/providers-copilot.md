@@ -67,6 +67,10 @@ looks those tools up when it needs them, as its own apps do, and only T3 Code's 
 loaded. Turn it off if Copilot stops finding a tool from one of your servers; every tool
 definition is then sent with each request.
 
+When a server needs you to sign in, the thread says so once and works without its tools. Sign in
+from a terminal on the computer T3 Code runs on: run `copilot` in the project and send
+`/mcp auth <server>`. Then send `/mcp reload` in the thread to get the server's tools.
+
 If a thread stops with "static system messages and tool definitions exceed this model's context
 budget", your instructions and tools no longer fit the window: turn the setting on, choose the
 **Long** context, or remove MCP servers you do not use.
@@ -75,7 +79,8 @@ budget", your instructions and tools no longer fit the window: turn the setting 
 
 T3 Code reads your Copilot account quota and reset dates directly from the Copilot SDK
 (`account.getQuota`) and parses local Copilot session transcripts under
-`~/.copilot/session-state/*/events.jsonl` for the Usage dashboard.
+`~/.copilot/session-state/*/events.jsonl` (or under `COPILOT_HOME` when you set it) for the Usage
+dashboard.
 
 T3 Code session instructions are appended via the Copilot SDK `systemMessage` hook rather than
 prepended to the first user message.

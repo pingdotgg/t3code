@@ -1,11 +1,26 @@
 import { assert, it } from "@effect/vitest";
 
-import { gitHubCopilotUsageFormat } from "./usage.ts";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+
+import { gitHubCopilotUsageFormat, resolveCopilotSessionStateDir } from "./usage.ts";
 
 const parseLines = (lines: ReadonlyArray<unknown>) => {
   const state = gitHubCopilotUsageFormat.state!.initial();
   return lines.flatMap((entry) => gitHubCopilotUsageFormat.parseLine(JSON.stringify(entry), state));
 };
+
+it.effect("reads usage from the Copilot home the CLI uses", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const dir = (environment: NodeJS.ProcessEnv) =>
+      resolveCopilotSessionStateDir(environment, "/home/me", "linux", path);
+    const stateIn = (home: string) => path.resolve(home, "session-state");
+    assert.strictEqual(dir({ COPILOT_HOME: "/cp", XDG_STATE_HOME: "/x" }), stateIn("/cp"));
+    assert.strictEqual(dir({ COPILOT_HOME: "~/cp" }), stateIn("~/cp"));
+    assert.strictEqual(dir({}), stateIn("/home/me/.copilot"));
+  }).pipe(Effect.provide(Path.layer)),
+);
 
 it("parses per-call session.usage_record without double counting shutdown totals", () => {
   const records = parseLines([

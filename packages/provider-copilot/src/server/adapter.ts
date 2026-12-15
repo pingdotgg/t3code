@@ -168,19 +168,23 @@ export interface GitHubCopilotAdapterV2Options {
   ) => ReturnType<AcpAdapterV2Flavor["makeRuntime"]>;
 }
 
-type CopilotRuntimeInput = AcpAdapterV2RuntimeInput & Pick<CopilotSdkRuntimeOptions, "onCommands">;
+type CopilotRuntimeInput = AcpAdapterV2RuntimeInput &
+  Pick<CopilotSdkRuntimeOptions, "onCommands" | "customModels">;
 
 function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
   const routing = makeCopilotSubagentRouting();
   const sessionSkills = new Map<string, ReadonlySet<string>>();
   const skillCommandText = (sessionId: string, text: string) =>
     copilotSkillCommandText(text, (name) => sessionSkills.get(sessionId)?.has(name) === true);
+  const customModels = readCustomModelEntries(options.settings.customModels).map(
+    (entry) => entry.slug,
+  );
   const makeRuntime = options.makeRuntime ?? makeDefaultRuntime(options);
   return {
     driver: GITHUB_COPILOT_PROVIDER,
     runtimeHarness: "GitHub Copilot",
     capabilities: GitHubCopilotProviderCapabilitiesV2,
-    customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+    customModels,
     clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
     mcpOverHttp: true,
     promptFailure: gitHubCopilotPromptFailure,
@@ -239,6 +243,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     makeRuntime: (input) =>
       makeRuntime({
         ...input,
+        customModels,
         onCommands: (id, commands) => {
           if (commands.length === 0) sessionSkills.delete(id);
           else sessionSkills.set(id, copilotSkillCommandNames(commands));

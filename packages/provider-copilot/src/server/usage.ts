@@ -216,6 +216,8 @@ export function resolveCopilotSessionStateDir(
     (platform === "win32" ? environment.USERPROFILE : undefined)?.trim() ||
     environment.HOME?.trim() ||
     hostHome;
+  // Copilot takes this path literally, without expanding `~`.
+  if (environment.COPILOT_HOME) return path.resolve(environment.COPILOT_HOME, "session-state");
   const xdgStateHome = environment.XDG_STATE_HOME?.trim();
   const baseDir = xdgStateHome
     ? path.join(expandHomePath(xdgStateHome, envHome), ".copilot")

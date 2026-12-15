@@ -306,6 +306,15 @@ it("hands an MCP tool's UI document over without keeping it in the tool output",
   assert.isUndefined(copilotSdkMcpAppDocument({}, finished.rawOutput));
 });
 
+it("shows only the main agent's context window", () => {
+  const translate = makeCopilotSdkEventTranslator();
+  const usage = { currentTokens: 10, tokenLimit: 100 };
+  assert.deepEqual(translate(event("session.usage_info", usage)), [
+    { sessionUpdate: "usage_update", used: 10, size: 100 },
+  ]);
+  assert.deepEqual(translate(event("session.usage_info", usage, "agent-1")), []);
+});
+
 it("marks each user message so the adapter can confirm a steer landed", () => {
   const [update] = makeCopilotSdkEventTranslator()(event("user.message", { messageId: "m-1" }));
   assert.strictEqual(

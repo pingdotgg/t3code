@@ -35,6 +35,7 @@ export const FORWARDED_SESSION_EVENTS: ReadonlySet<string> = new Set([
   "subagent.started",
   "subagent.completed",
   "subagent.failed",
+  "session.compaction_complete",
 ]);
 
 const REASONING_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
@@ -314,13 +315,16 @@ export function makeCopilotSdkEventTranslator() {
         });
       }
       case "session.usage_info":
-        return [
-          {
-            sessionUpdate: "usage_update",
-            used: event.data.currentTokens,
-            size: event.data.tokenLimit,
-          },
-        ];
+        // A sub-agent reports its own, separate context window.
+        return event.agentId === undefined
+          ? [
+              {
+                sessionUpdate: "usage_update",
+                used: event.data.currentTokens,
+                size: event.data.tokenLimit,
+              },
+            ]
+          : [];
       case "session.title_changed":
         return [{ sessionUpdate: "session_info_update", title: event.data.title }];
       case "assistant.message":
@@ -469,6 +473,18 @@ export function copilotSdkProposedPlan(
     stringField(input, "planContent")?.trim() || stringField(input, "summary")?.trim() || undefined
   );
 }
+
+export const mcpSignInNotice = (server: string) => {
+  const signIn = /\s/.test(server)
+    ? "send `/mcp auth` and choose the server"
+    : `send \`/mcp auth ${server}\``;
+  return {
+    sessionUpdate: "notice",
+    severity: "warning",
+    title: `MCP server "${server}" needs you to sign in`,
+    description: `Its tools are unavailable in this thread. To sign in, run \`copilot\` in a terminal in this project and ${signIn}. Then send \`/mcp reload\` here.`,
+  } as const;
+};
 
 /** The UI document a finished MCP tool returned, shaped for T3's app snapshot. */
 export function copilotSdkMcpAppDocument(meta: unknown, rawOutput: unknown) {

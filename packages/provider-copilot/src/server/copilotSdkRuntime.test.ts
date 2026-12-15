@@ -625,7 +625,11 @@ it.effect("offers the long context window only where a model has one, keeping it
       ],
       "high",
     );
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      customModels: ["custom-model"],
+    });
     yield* runtime.start();
     const option = (yield* runtime.getConfigOptions).find(({ id }) => id === "context_tier");
     assert.strictEqual(option?.currentValue, "default");
@@ -656,6 +660,40 @@ it.effect("offers the long context window only where a model has one, keeping it
       .setConfigOption("context_tier", "long_context")
       .pipe(Effect.flip);
     assert.isTrue(isAcpRequestError(rejected));
+
+    const custom = yield* runtime.setConfigOption("model", "custom-model");
+    assert.strictEqual(
+      custom.configOptions.find(({ id }) => id === "model")?.currentValue,
+      "custom-model",
+    );
+    const unlisted = yield* runtime.setConfigOption("model", "other-model").pipe(Effect.flip);
+    assert.include(unlisted.message, "other-model");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("says once that an MCP server needs a sign-in", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const notices: Array<string> = [];
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.handleSessionUpdate(({ update }) =>
+      Effect.sync(() => {
+        if (update.sessionUpdate === "notice") notices.push(update.title);
+      }),
+    );
+    const loaded = event("session.mcp_servers_loaded", {
+      servers: [
+        { name: "github", status: "connected" },
+        { name: "tracker", status: "needs-auth" },
+      ],
+    });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(loaded);
+    fakes.emit(loaded);
+    fakes.emit(event("user.message", { messageId: "message:go" }));
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+    assert.deepEqual(notices, ['MCP server "tracker" needs you to sign in']);
   }).pipe(Effect.scoped),
 );
 

@@ -55,6 +55,7 @@ import {
   copilotSdkPrompt,
   copilotSessionApproval,
   copilotSlashCommand,
+  mcpSignInNotice,
   copilotContextTiers,
   currentAutoTier,
   makeCopilotSdkEventTranslator,
@@ -229,6 +230,8 @@ export type CopilotSdkRuntimeOptions = Pick<
 > & {
   readonly client: CopilotSdkClient;
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /** Model IDs the user added in Settings, which Copilot may accept without listing them. */
+  readonly customModels?: ReadonlyArray<string>;
   readonly systemInstructions?: string;
   /** Copilot's tool search for the user's own MCP servers; T3's servers always stay loaded. */
   readonly deferMcpTools?: boolean;
@@ -348,6 +351,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       : handler(options.transformSessionUpdate?.(notification) ?? notification);
   };
 
+  const signInNotices = new Set<string>();
   const settlePrompt = (result: Effect.Effect<AcpSchema.PromptResponse, AcpErrors.AcpError>) => {
     const prompt = activePrompt;
     if (prompt === undefined) return Effect.void;
@@ -409,6 +413,14 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       };
     }
     if (event.type === "commands.changed") yield* refreshCommands.pipe(Effect.ignore);
+    // Copilot connects MCP servers during a prompt and reports here once all have settled.
+    if (event.type === "session.mcp_servers_loaded" && event.agentId === undefined && prompt) {
+      for (const { name, status } of event.data.servers) {
+        if (status !== "needs-auth" || signInNotices.has(name)) continue;
+        signInNotices.add(name);
+        yield* emit(sessionId, mcpSignInNotice(name));
+      }
+    }
     if (event.type === "session.model_change" || event.type === "session.auto_tier_switch_failed") {
       const current = yield* sdk("session/model", () => source.currentModel()).pipe(Effect.option);
       if (session === source && current._tag === "Some") {
@@ -738,6 +750,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       mainAgentBusy = false;
       promptUsage = undefined;
       translate = makeCopilotSdkEventTranslator();
+      signInNotices.clear();
     }
     const off = next.on((event) => observe(next, event));
     unsubscribe = () => {
@@ -903,7 +916,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       case "model":
         if (
           configOptionsInput?.allowUnlistedValue !== true &&
-          !models.some((model) => model.id === text)
+          !models.some((model) => model.id === text) &&
+          options.customModels?.includes(text) !== true
         ) {
           return yield* unsupported(`model ${text}`);
         }
