@@ -144,10 +144,18 @@ describe("Spec: Provider turn startup", () => {
               ...Story.turnStarts(side, /EARLY_FINDING[\s\S]*What did the parent find\?$/),
             ],
         Story.runs(parent, ["running"]),
-        Story.projection(side, ({ contextTransfers }) => {
+        Story.projection(side, ({ contextTransfers, turnItems }) => {
           assert.equal(
             contextTransfers[0]?.resolution?.strategy,
             forkSucceeds ? "native_fork" : "portable_context",
+          );
+          assert.equal(
+            turnItems.some(
+              (item) =>
+                item.type === "system_notice" &&
+                item.message.includes("may be missing earlier tool results"),
+            ),
+            !forkSucceeds,
           );
         }),
       );

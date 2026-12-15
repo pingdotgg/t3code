@@ -2471,7 +2471,9 @@ export const layer: Layer.Layer<
                         completedAt: createdAt,
                         updatedAt: createdAt,
                         type: "system_notice" as const,
-                        message: `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with its history.`,
+                        message: headFork
+                          ? `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with a summary of its history, which may be missing earlier tool results.`
+                          : `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with its history.`,
                       },
                     },
                   ]),
