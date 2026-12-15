@@ -143,7 +143,7 @@ function PaceTick(props: { readonly timeLeft: number | null }) {
   if (fraction === null) return null;
   return (
     <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-      <View layout={{ flex: fraction }} />
+      {fraction > 0 ? <View layout={{ flex: fraction }} /> : null}
       <View
         layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
         style={{ background: theme.groupedCard }}
@@ -153,7 +153,7 @@ function PaceTick(props: { readonly timeLeft: number | null }) {
           style={{ background: theme.foreground, cornerRadius: 1 }}
         />
       </View>
-      <View layout={{ flex: 1 - fraction }} />
+      {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
     </View>
   );
 }
@@ -236,27 +236,31 @@ function PoolWindowRow(props: {
           const timeLeft = paceRemainingPercent(window, now);
           const fill = (
             <>
-              <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-                <View
-                  layout={{ flex: displayed }}
-                  style={{ background: color, opacity: single ? 0.85 : 0.35 }}
-                />
-                <View layout={{ flex: 100 - displayed }} />
-              </View>
+              {displayed > 0 ? (
+                <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+                  <View
+                    layout={{ flex: displayed }}
+                    style={{ background: color, opacity: single ? 0.85 : 0.35 }}
+                  />
+                  {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
+                </View>
+              ) : null}
               {refillPercent > 0 ? (
                 <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
                   {showUsed ? (
                     <>
-                      <View layout={{ flex: Math.max(0, displayed - refillPercent) }} />
+                      {displayed > refillPercent ? (
+                        <View layout={{ flex: displayed - refillPercent }} />
+                      ) : null}
                       <View
                         layout={{ flex: refillPercent }}
                         style={{ background: color, opacity: 0.12 }}
                       />
-                      <View layout={{ flex: 100 - displayed }} />
+                      {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
                     </>
                   ) : (
                     <>
-                      <View layout={{ flex: 100 - refillPercent }} />
+                      {refillPercent < 100 ? <View layout={{ flex: 100 - refillPercent }} /> : null}
                       <View
                         layout={{ flex: refillPercent }}
                         style={{ background: color, opacity: 0.12 }}
@@ -590,7 +594,7 @@ export function useUsageLimitBlocks(props: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-}): readonly { readonly key: string; readonly node: ReactNode }[] {
+}): readonly { readonly key: string; readonly node: ReactNode; readonly signature: string }[] {
   const { enabled, now, failedLabels, selectedEnvironmentIds } = props;
   const theme = useTheme();
   const m = useMessages();
@@ -608,7 +612,8 @@ export function useUsageLimitBlocks(props: {
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
-    const blocks: { readonly key: string; readonly node: ReactNode }[] = [];
+    const blocks: { readonly key: string; readonly node: ReactNode; readonly signature: string }[] =
+      [];
     if (
       pools.length === 0 &&
       notices.length === 0 &&
@@ -616,8 +621,13 @@ export function useUsageLimitBlocks(props: {
       externalLinks.length === 0 &&
       quotaSources.length === 0
     ) {
+      const emptyText =
+        selected.size === 0
+          ? m(msg("Select an environment to see limits."))
+          : m(msg("No provider on the selected environments reports subscription limits."));
       blocks.push({
         key: "limits:empty",
+        signature: `empty:${emptyText}`,
         node: (
           <View layout={CARD_SLOT_LAYOUT}>
             <Text
@@ -627,9 +637,7 @@ export function useUsageLimitBlocks(props: {
               numberOfLines={0}
               layout={{ paddingTop: 48, paddingBottom: 48 }}
             >
-              {selected.size === 0
-                ? m(msg("Select an environment to see limits."))
-                : m(msg("No provider on the selected environments reports subscription limits."))}
+              {emptyText}
             </Text>
           </View>
         ),
@@ -639,24 +647,28 @@ export function useUsageLimitBlocks(props: {
     for (const source of quotaSources) {
       blocks.push({
         key: `limits:quota:${source.key}`,
+        signature: JSON.stringify([source, now]),
         node: <QuotaSourceCard source={source} now={now} />,
       });
     }
     for (const pool of pools) {
       blocks.push({
         key: `limits:pool:${pool.driver}`,
+        signature: JSON.stringify([pool, now, environmentIds]),
         node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
       });
     }
     for (const link of externalLinks) {
       blocks.push({
         key: `limits:link:${link.driver}:${link.url}`,
+        signature: JSON.stringify(link),
         node: <ExternalUsageLinkCard link={link} />,
       });
     }
     if (notices.length > 0 || failedLabels.length > 0) {
       blocks.push({
         key: "limits:notices",
+        signature: JSON.stringify([notices, failedLabels]),
         node: <LimitNoticesCard notices={notices} failedLabels={failedLabels} />,
       });
     }

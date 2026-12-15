@@ -74,8 +74,13 @@ const WINDOW_OPTIONS = [
 const CHART_HEIGHT = 156;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
-type Blocks = { block: { readonly node: ReactNode } };
+type BlockItem = { readonly node: ReactNode; readonly signature?: string };
+type Blocks = { block: BlockItem };
 const renderers: ListRenderers<Blocks> = { block: ({ item }) => item.data.node };
+const sameBlock = (left: BlockItem, right: BlockItem) =>
+  left.signature !== undefined && right.signature !== undefined
+    ? left.signature === right.signature
+    : left.node === right.node;
 
 function useIsFocused(): boolean {
   const navigation = useNavigation();
@@ -242,8 +247,9 @@ export function UsageScreen() {
     ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
   ];
 
-  const blocks: { key: string; node: ReactNode }[] = [];
-  const add = (key: string, node: ReactNode) => blocks.push({ key, node });
+  const blocks: { key: string; node: ReactNode; signature?: string }[] = [];
+  const add = (key: string, node: ReactNode, signature?: string) =>
+    blocks.push(signature === undefined ? { key, node } : { key, node, signature });
   const muted = (key: string, text: string) =>
     add(
       key,
@@ -392,20 +398,27 @@ export function UsageScreen() {
   const [rows] = useState(
     () =>
       new ListDataSource<Blocks>({
-        isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+        isContentEqualByType: { block: (left, right) => sameBlock(left.data, right.data) },
       }),
   );
-  // The native List owns its rows outside React; skip republishing when keys and nodes are unchanged.
+  // The native List owns its rows outside React; skip republishing when keys and block signatures are unchanged.
   useEffect(() => {
     const changed =
       rows.itemCount !== blocks.length ||
       blocks.some((block, index) => {
         const previous = rows.getItem(index);
-        return previous.key !== block.key || previous.data.node !== block.node;
+        return previous.key !== block.key || !sameBlock(previous.data, block);
       });
     if (!changed) return;
     rows.replaceData(
-      blocks.map((block) => ({ type: "block", key: block.key, data: { node: block.node } })),
+      blocks.map((block) => ({
+        type: "block",
+        key: block.key,
+        data:
+          block.signature === undefined
+            ? { node: block.node }
+            : { node: block.node, signature: block.signature },
+      })),
     );
   });
 
