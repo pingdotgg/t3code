@@ -67,11 +67,10 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
-    /** Returns the state this replaced, or null when the thread had none. */
     readonly upsert: (input: {
       readonly environmentPublicKey: string;
       readonly state: RelayAgentActivityState;
-    }) => Effect.Effect<RelayAgentActivityState | null, AgentActivityRowUpsertPersistenceError>;
+    }) => Effect.Effect<void, AgentActivityRowUpsertPersistenceError>;
     /** Deletes finished rows after a short grace and any row the read side already treats as expired. */
     readonly prune: Effect.Effect<void, AgentActivityRowPrunePersistenceError>;
     readonly remove: (input: {
@@ -123,53 +122,37 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      return yield* Effect.gen(function* () {
-        const previous = yield* db
-          .select({ stateJson: relayAgentActivityRows.stateJson })
-          .from(relayAgentActivityRows)
-          .where(
-            and(
-              eq(relayAgentActivityRows.environmentId, input.state.environmentId),
-              eq(relayAgentActivityRows.environmentPublicKey, input.environmentPublicKey),
-              eq(relayAgentActivityRows.threadId, input.state.threadId),
-            ),
-          )
-          .limit(1);
-        yield* db
-          .insert(relayAgentActivityRows)
-          .values({
-            environmentId: input.state.environmentId,
-            environmentPublicKey: input.environmentPublicKey,
-            threadId: input.state.threadId,
+      yield* db
+        .insert(relayAgentActivityRows)
+        .values({
+          environmentId: input.state.environmentId,
+          environmentPublicKey: input.environmentPublicKey,
+          threadId: input.state.threadId,
+          stateJson,
+          updatedAt: input.state.updatedAt,
+          createdAt: DateTime.formatIso(now),
+        })
+        .onConflictDoUpdate({
+          target: [
+            relayAgentActivityRows.environmentId,
+            relayAgentActivityRows.environmentPublicKey,
+            relayAgentActivityRows.threadId,
+          ],
+          set: {
             stateJson,
             updatedAt: input.state.updatedAt,
-            createdAt: DateTime.formatIso(now),
-          })
-          .onConflictDoUpdate({
-            target: [
-              relayAgentActivityRows.environmentId,
-              relayAgentActivityRows.environmentPublicKey,
-              relayAgentActivityRows.threadId,
-            ],
-            set: {
-              stateJson,
-              updatedAt: input.state.updatedAt,
-            },
-          });
-        const row = previous[0];
-        return row === undefined
-          ? null
-          : Option.getOrNull(decodeRelayAgentActivityState(row.stateJson));
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AgentActivityRowUpsertPersistenceError({
-              environmentId: input.state.environmentId,
-              threadId: input.state.threadId,
-              cause,
-            }),
-        ),
-      );
+          },
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgentActivityRowUpsertPersistenceError({
+                environmentId: input.state.environmentId,
+                threadId: input.state.threadId,
+                cause,
+              }),
+          ),
+        );
     }),
 
     remove: Effect.fn("relay.agent_activity_rows.remove")(function* (input) {

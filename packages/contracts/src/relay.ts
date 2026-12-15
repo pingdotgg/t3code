@@ -289,6 +289,10 @@ export const RelayAgentActivityPublishRequest = Schema.Struct({
   proof: TrimmedNonEmptyString.annotate({
     description: "Environment-signed JWT covering this published activity state.",
   }),
+  silent: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "True when the state repeats a wait or result this environment already published, with only titles changed. Cards update; no alert is sent.",
+  }),
 }).annotate({ description: "Publishes a signed agent-awareness update from an environment." });
 export type RelayAgentActivityPublishRequest = typeof RelayAgentActivityPublishRequest.Type;
 

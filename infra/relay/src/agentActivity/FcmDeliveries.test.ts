@@ -376,19 +376,19 @@ describe("Android delivery routing", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
-  it.effect("does not alert again for a silent republish of the same completion", () => {
-    const h = harness();
-    h.current.state = { ...state, phase: "completed" };
-    h.current.target.preferences_json = encodeJson({
-      ...preferences,
-      liveActivitiesEnabled: false,
-    });
-    return Effect.gen(function* () {
-      const delivery = yield* FcmDeliveries.FcmDeliveries;
-      yield* delivery.process({ ...h.job, state: h.current.state, silent: true });
-      expect(h.sent.some((message) => message.data.alert_title !== undefined)).toBe(false);
-    }).pipe(Effect.provide(h.layer));
-  });
+  it.effect.each([true, false])(
+    "does not alert for a silent republish of a completion (ongoing card %s)",
+    (liveActivitiesEnabled) => {
+      const h = harness();
+      h.current.state = { ...state, phase: "completed" };
+      h.current.target.preferences_json = encodeJson({ ...preferences, liveActivitiesEnabled });
+      return Effect.gen(function* () {
+        const delivery = yield* FcmDeliveries.FcmDeliveries;
+        yield* delivery.process({ ...h.job, state: h.current.state, silent: true });
+        expect(h.sent.some((message) => message.data.alert_title !== undefined)).toBe(false);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
 
   it.effect("sends a per-device account hash instead of the account id to 2.4.0+ clients", () => {
     const h = harness();

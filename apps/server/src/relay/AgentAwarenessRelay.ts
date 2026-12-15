@@ -662,6 +662,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       readonly projectId: string | null;
       readonly state: RelayAgentActivityState | null;
       readonly reason: string;
+      readonly silent?: boolean;
     }) {
       if (cachedRelayClient === undefined) {
         cachedRelayClient = yield* makeRelayClient(relayConfig);
@@ -693,6 +694,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           payload: {
             state: input.state,
             proof,
+            ...(input.silent ? { silent: true } : {}),
           },
         })
         .pipe(Effect.timeout("10 seconds"));
@@ -846,20 +848,21 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const childWait = snapshot.subagentWait;
     const childAlert = childWait?.child.alert;
     const publishedTime = publishedTimeByThread.get(threadId);
+    // Only titles changed since this wait or result was published, so it must not alert again.
+    const repeatedTime =
+      snapshot.state !== null &&
+      publishedTime !== undefined &&
+      publishedTime.identity ===
+        publishedTimeIdentity(snapshot.state, snapshot.waitRequestId, threadShell?.latestRunId)
+        ? publishedTime.updatedAt
+        : null;
     const projectedState =
       snapshot.state !== null &&
       childAlert !== undefined &&
       childAlert.requestId === childWait?.requestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
-        : snapshot.state !== null &&
-            publishedTime !== undefined &&
-            publishedTime.identity ===
-              publishedTimeIdentity(
-                snapshot.state,
-                snapshot.waitRequestId,
-                threadShell?.latestRunId,
-              )
-          ? { ...snapshot.state, updatedAt: publishedTime.updatedAt }
+        : snapshot.state !== null && repeatedTime !== null
+          ? { ...snapshot.state, updatedAt: repeatedTime }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
     const state =
@@ -870,6 +873,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       projectId: snapshot.projectId,
       state,
       reason: snapshot.reason,
+      silent: repeatedTime !== null,
     }).pipe(withRelayClientTracing);
     if (state !== null && childWait !== null) {
       childWait.child.alert = { requestId: childWait.requestId, updatedAt: state.updatedAt };

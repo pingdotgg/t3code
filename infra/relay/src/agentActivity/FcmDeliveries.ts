@@ -296,7 +296,6 @@ const make = Effect.gen(function* () {
             nowMs: now.epochMilliseconds,
           });
         } else if (
-          job.silent !== true &&
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
           state.updatedAt === job.state.updatedAt &&
@@ -305,6 +304,7 @@ const make = Effect.gen(function* () {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
         }
       }
+      if (job.silent === true) alert = null;
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;

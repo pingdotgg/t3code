@@ -81,7 +81,7 @@ function makeAgentActivityRows(
   overrides: Partial<AgentActivityRows.AgentActivityRows["Service"]> = {},
 ): AgentActivityRows.AgentActivityRows["Service"] {
   return {
-    upsert: () => Effect.succeed(null),
+    upsert: () => Effect.void,
     remove: () => Effect.void,
     prune: Effect.void,
     listForUser: () => {

@@ -116,7 +116,10 @@ function waitingChild(
   });
 }
 
-const PublishPayload = Schema.Struct({ state: Schema.NullOr(RelayAgentActivityState) });
+const PublishPayload = Schema.Struct({
+  state: Schema.NullOr(RelayAgentActivityState),
+  silent: Schema.optional(Schema.Boolean),
+});
 const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(PublishPayload));
 
 describe("startup agent activity", () => {
@@ -227,6 +230,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly url: string;
     readonly authorization: string | null;
     readonly state: RelayAgentActivityState | null;
+    readonly silent: boolean;
   }> = [];
   const fetch: typeof globalThis.fetch = Object.assign(
     (
@@ -244,6 +248,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
         url: String(input),
         authorization: new Headers(init?.headers).get("authorization"),
         state: payload.state,
+        silent: payload.silent === true,
       });
       try {
         return Promise.resolve(
@@ -781,6 +786,35 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state?.threadTitle, "Renamed thread");
       assert.equal(publications.at(-1)?.state?.phase, "completed");
       assert.equal(publications.at(-1)?.state?.updatedAt, completed?.updatedAt);
+      assert.isFalse(publications[before - 1]?.silent);
+      assert.isTrue(publications.at(-1)?.silent);
+    }),
+  );
+
+  it.effect("retries a completion the relay rejected without marking it silent", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: (attempt) =>
+          attempt === 2
+            ? new Response("unavailable", { status: 503 })
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+      assert.deepEqual(
+        publications.map((publication) => [publication.state?.phase, publication.silent]),
+        [
+          ["running", false],
+          ["completed", false],
+          ["completed", false],
+        ],
+      );
     }),
   );
 

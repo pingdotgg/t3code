@@ -169,7 +169,7 @@ function layerFor(input: {
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AgentActivityRows.AgentActivityRows, {
-          upsert: () => Effect.succeed(null),
+          upsert: () => Effect.void,
           remove: () => Effect.void,
           prune: Effect.void,
           listForUser: () =>
@@ -1056,6 +1056,35 @@ describe("fast completion delivery", () => {
       });
       expect(queuedJobs).toHaveLength(1);
       expect(queuedJobs[0]?.payload.alert).toBeUndefined();
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
+  it.effect("a silent rename of a displaced completion updates the card without alerting", () => {
+    const queuedJobs: SignedApnsDeliveryJob[] = [];
+    const row = { ...aggregate.activities[0]!, phase: "completed" as const };
+    const otherCompletion = {
+      ...aggregate,
+      activeCount: 0,
+      activities: [{ ...row, threadId: "other" as RelayAgentActivityState["threadId"] }],
+    };
+    const renamed = {
+      ...aggregate,
+      activeCount: 0,
+      activities: [{ ...row, threadTitle: "Renamed thread" }],
+    };
+    const device = { ...target, last_aggregate_json: JSON.stringify(otherCompletion) };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.sendForTarget({ target: device, aggregate: renamed, nowMs: 0 });
+      expect(queuedJobs[0]?.payload.alert).toBeDefined();
+      yield* deliveries.sendForTarget({
+        target: device,
+        aggregate: renamed,
+        nowMs: 0,
+        replay: true,
+      });
+      expect(queuedJobs).toHaveLength(2);
+      expect(queuedJobs[1]?.payload.aggregate?.activities[0]?.threadTitle).toBe("Renamed thread");
+      expect(queuedJobs[1]?.payload.alert).toBeUndefined();
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
   });
 });
