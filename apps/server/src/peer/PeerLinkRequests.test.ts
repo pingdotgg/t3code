@@ -751,31 +751,61 @@ it.effect("a steer that restarts the turn leaves its open card answerable", () =
   ),
 );
 
-it.effect("a code the box refuses fails the request with its reason, and links nothing", () =>
+it.effect("a code the box refuses fails the answer with its reason, and links nothing", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
       yield* a.call({ url: b.url });
       const card = yield* pendingCard(a);
+      const refused = yield* Effect.flip(
+        a.requests.answer({
+          threadId,
+          turnItemId: card.id,
+          answer: {
+            type: "link",
+            urls: [b.url],
+            access: "auto",
+            pairingCode: "not-a-real-code",
+          },
+        }),
+      );
+      expect(refused).toMatchObject({ reason: "code_refused" });
+      expect(refused.message).toContain("unknown, expired, or already used");
+      expect(yield* cardOf(a)).toMatchObject({ linkStatus: "pending" });
+      expect((yield* outcomeMessages(a)).messages).toHaveLength(0);
+      expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
+      expect(yield* storedText(a)).not.toContain("not-a-real-code");
+    }),
+  ),
+);
+
+it.effect("a refused pairing code leaves the card open, so a corrected code links from it", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      yield* a.call({ url: b.url });
+      const card = yield* pendingCard(a);
+      yield* Effect.exit(
+        a.requests.answer({
+          threadId,
+          turnItemId: card.id,
+          answer: { type: "link", urls: [b.url], access: "auto", pairingCode: "not-a-real-code" },
+        }),
+      );
+      expect(yield* cardOf(a)).toMatchObject({ linkStatus: "pending" });
+      const pairing = yield* b.auth.issuePairingCredential();
       yield* a.requests.answer({
         threadId,
         turnItemId: card.id,
-        answer: {
-          type: "link",
-          urls: [b.url],
-          access: "auto",
-          pairingCode: "not-a-real-code",
-        },
+        answer: { type: "link", urls: [b.url], access: "auto", pairingCode: pairing.credential },
       });
-      const failed = yield* cardOf(a);
-      expect(failed).toMatchObject({ status: "failed", linkStatus: "failed" });
-      const reason = failed?.type === "link_request" ? failed.failure : undefined;
-      expect(reason?.length).toBeGreaterThan(0);
+      expect(yield* cardOf(a)).toMatchObject({
+        linkStatus: "linked",
+        linkedEnvironmentId: box.environmentId,
+      });
       const { messages } = yield* outcomeMessages(a);
-      expect(messages[0]).toMatchObject({ notification: { outcome: "failed" } });
-      expect(messages[0]!.text).toContain(reason);
-      expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
-      expect(yield* storedText(a)).not.toContain("not-a-real-code");
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ notification: { outcome: "completed" } });
     }),
   ),
 );

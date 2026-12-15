@@ -16,6 +16,7 @@ import {
   OrchestratorMcpFailure,
   type PeerLink,
   PeerLinkError,
+  peerLinkFailureKind,
   PeerLinkRequestError,
   type PeerLinkRequestAnswerInput,
   type RunId,
@@ -72,8 +73,8 @@ export class PeerLinkRequests extends Context.Service<
     ) => Effect.Effect<OrchestratorMcpEnvironmentLinkResult, OrchestratorMcpFailure>;
     /**
      * Answers a pending card and tells the agent. Linking uses the pairing
-     * code once; a link the other environment refuses closes the card as
-     * failed, with its reason.
+     * code once; a refused code fails the answer and leaves the card open,
+     * and any other refusal closes the card as failed, with its reason.
      */
     readonly answer: (
       input: PeerLinkRequestAnswerInput,
@@ -300,7 +301,7 @@ const make = Effect.gen(function* () {
   /** Links the machine the user picked, or finds the link they chose to keep. */
   const answerOutcome = (
     answer: PeerLinkRequestAnswerInput["answer"],
-  ): Effect.Effect<LinkRequestOutcome> => {
+  ): Effect.Effect<LinkRequestOutcome, PeerLinkRequestError> => {
     switch (answer.type) {
       case "decline":
         return Effect.succeed({ linkStatus: "declined" });
@@ -339,7 +340,15 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.map(linkedOutcome),
             Effect.catch((error) =>
-              Effect.succeed<LinkRequestOutcome>({ linkStatus: "failed", failure: error.message }),
+              // A mistyped or expired code leaves the card open for a corrected one.
+              peerLinkFailureKind(error) === "code_refused"
+                ? Effect.fail(
+                    new PeerLinkRequestError({ reason: "code_refused", detail: error.message }),
+                  )
+                : Effect.succeed<LinkRequestOutcome>({
+                    linkStatus: "failed",
+                    failure: error.message,
+                  }),
             ),
           );
       }

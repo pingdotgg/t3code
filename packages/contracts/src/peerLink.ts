@@ -275,6 +275,7 @@ const PEER_LINK_REQUEST_FAILURE_MESSAGES = {
   not_found: "This link request no longer exists.",
   already_answered: "This link request was already answered.",
   record_failed: "Could not update the link request.",
+  code_refused: "The other environment refused that pairing code.",
 } as const;
 
 export const PeerLinkRequestFailureReason = Schema.Literals(
@@ -285,18 +286,21 @@ export const PeerLinkRequestFailureReason = Schema.Literals(
 export type PeerLinkRequestFailureReason = typeof PeerLinkRequestFailureReason.Type;
 
 /**
- * Answering a link request failed before anything was linked. A link the
- * other environment refused is not this error: the card records it as failed.
+ * Answering a link request failed before anything was linked. A pairing code
+ * the other environment refused is this error, so the card stays open for a
+ * corrected one; any other refusal is not: the card records it as failed.
  */
 export class PeerLinkRequestError extends Schema.TaggedError<PeerLinkRequestError>()(
   "PeerLinkRequestError",
   {
     reason: PeerLinkRequestFailureReason,
+    /** The other environment's own words for why it refused the code. */
+    detail: Schema.optionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return PEER_LINK_REQUEST_FAILURE_MESSAGES[this.reason];
+    return this.detail ?? PEER_LINK_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }
 
