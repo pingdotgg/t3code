@@ -1248,13 +1248,13 @@ export const TrackTimelineNavigation = Mount.makeStream(
               !event.shiftKey
             ) {
               pages.releaseActiveKey();
+              // A timeline with nothing to scroll leaves the keys to the prompt's caret.
+              if (!overflows()) return;
+              event.preventDefault();
               if (event.key === "Home") {
-                event.preventDefault();
                 if (!event.repeat) Queue.offerUnsafe(queue, "home");
                 return;
               }
-              if (!overflows()) return;
-              event.preventDefault();
               if (event.repeat) return;
               const reduced =
                 scroller.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)")
