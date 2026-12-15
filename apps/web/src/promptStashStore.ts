@@ -132,8 +132,46 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
   }
 }
 
+const imageLocks =
+  storageIsDurable && typeof window !== "undefined" ? window.navigator?.locks : undefined;
+const imageLockName = (entry: PromptStashEntry) => `${PROMPT_STASH_STORAGE_KEY}:${entry.id}`;
+
+// Queue the lock before publishing the pending entry. The original object is
+// replaced on finalization and removed on take, including in other tabs.
+function holdImageLock(entry: PromptStashEntry) {
+  if (!imageLocks) return;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const release = () => {
+    unsubscribe();
+    resolve();
+  };
+  const unsubscribe = usePromptStashStore.subscribe(({ entries }) => {
+    if (!entries.includes(entry)) release();
+  });
+  void imageLocks.request(imageLockName(entry), () => promise).catch(release);
+  return release;
+}
+
 function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
-  return readStoredEntries()?.map(clearOrphanedPendingImages) ?? null;
+  const stored = readStoredEntries();
+  if (!stored || !imageLocks) return stored?.map(clearOrphanedPendingImages) ?? null;
+
+  // A new tab can load mid-save. Once the writer releases its lock, re-read
+  // storage in case the finished attachment arrived before its storage event.
+  for (const entry of stored) {
+    if (!entry.pendingImageCount) continue;
+    const recover = () => {
+      const { entries } = usePromptStashStore.getState();
+      if (!entries.includes(entry)) return;
+      usePromptStashStore.setState({
+        entries: latestEntries(entries).map((item) =>
+          item === entry ? clearOrphanedPendingImages(item) : item,
+        ),
+      });
+    };
+    void imageLocks.request(imageLockName(entry), () => undefined).then(recover, recover);
+  }
+  return stored;
 }
 
 /**
@@ -195,9 +233,11 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
+    const release = entry.pendingImageCount ? holdImageLock(entry) : undefined;
     const { written, durable } = persistEntries(nextEntries);
     // Failed writes must not duplicate the intact composer.
     if (!written) {
+      release?.();
       return { full: false, written: false, durable: false };
     }
     if (entry.pendingImageCount) locallyEncodingEntries.add(entry);

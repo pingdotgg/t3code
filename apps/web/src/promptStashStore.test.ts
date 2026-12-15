@@ -147,7 +147,7 @@ describe("promptStashStore", () => {
   it("keeps an entry another tab stashed after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { navigator }));
     vi.resetModules();
     try {
       const thisTab = await import("./promptStashStore");
@@ -166,7 +166,7 @@ describe("promptStashStore", () => {
       ]);
 
       const writer = window;
-      vi.stubGlobal("window", new EventTarget());
+      vi.stubGlobal("window", Object.assign(new EventTarget(), { navigator }));
       vi.resetModules();
       const { usePromptStashStore: liveTab } = await import("./promptStashStore");
       const syncEntry = (id: string) => {
@@ -184,6 +184,8 @@ describe("promptStashStore", () => {
 
       vi.resetModules();
       const secondTab = await import("./promptStashStore");
+      // This tab opened after the write, while the writer still owns the image lock.
+      expect(secondTab.usePromptStashStore.getState().entries[0]?.pendingImageCount).toBe(1);
       const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
       thisTab.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
         sourceImageIds: finalized.map((image) => image.id),
@@ -216,6 +218,7 @@ describe("promptStashStore", () => {
       writer.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
       expect(syncEntry("interrupted")?.pendingImageCount).toBe(1);
       writer.dispatchEvent(new Event("pagehide"));
+      thisTab.usePromptStashStore.setState({ entries: [] }); // Dispose the simulated writer.
       expect(syncEntry("interrupted")).toMatchObject({
         pendingImageCount: 0,
         prompt: "Explain this",
