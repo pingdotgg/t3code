@@ -2617,8 +2617,8 @@ export function deriveThreadFeedPresentation(
       ? latestReply.projectedItem.item
       : undefined;
   const lastFeedEntry = feed.at(-1);
-  // A reply often lands whole just before its turn ends, so Thinking below it would flash in and out.
-  // Narration between steps and async deliveries still leave Thinking for the work that follows.
+  // A final answer often lands whole just before its turn ends, so Thinking below it would flash
+  // in and out. Untagged replies may be narration before a slow tool call, so they keep Thinking.
   const replyHoldsLiveSlot =
     latestReply !== null &&
     (latestReply.streaming ||
@@ -2626,9 +2626,8 @@ export function deriveThreadFeedPresentation(
         latestReply.runId === activeRunId &&
         lastFeedEntry?.type === "message" &&
         lastFeedEntry.message.id === latestReply.id &&
-        latestReplyItem?.phase !== "commentary" &&
-        latestReplyItem?.phase !== "partial_answer" &&
-        latestReplyItem?.delivery !== "async" &&
+        latestReplyItem?.phase === "final_answer" &&
+        latestReplyItem.delivery !== "async" &&
         runningSubagentsAtRunTail(feed, activeRunId) === 0));
   if (
     isWorking &&

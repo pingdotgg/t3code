@@ -1858,12 +1858,11 @@ describe("buildThreadFeed", () => {
         new Set(),
         startedAt,
       ).map((row) => row.type);
-    expect(present(assistantMessage())).toEqual(["message", "run-fold", "message"]);
-    // Narration between steps, or a reply from an earlier run, still leaves Thinking.
-    expect(present({ ...assistantMessage(), phase: "commentary" as const }).at(-1)).toBe(
-      "thinking",
-    );
-    expect(present(assistantMessage(), { ...run, runId: RunId.make("run-later") }).at(-1)).toBe(
+    const finalAnswer = { ...assistantMessage(), phase: "final_answer" as const };
+    expect(present(finalAnswer)).toEqual(["message", "run-fold", "message"]);
+    // Untagged narration before a slow tool call, or a reply from an earlier run, keeps Thinking.
+    expect(present(assistantMessage()).at(-1)).toBe("thinking");
+    expect(present(finalAnswer, { ...run, runId: RunId.make("run-later") }).at(-1)).toBe(
       "thinking",
     );
   });
