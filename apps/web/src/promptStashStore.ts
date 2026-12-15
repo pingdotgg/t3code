@@ -265,6 +265,16 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
       usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
     });
+    // Closing or reloading ends this tab's encoders; release their entries so other tabs can restore them.
+    window.addEventListener("pagehide", () => {
+      if (locallyEncodingEntryIds.size === 0) return;
+      const entries = latestEntries(usePromptStashStore.getState().entries).map((entry) =>
+        locallyEncodingEntryIds.has(entry.id) ? clearOrphanedPendingImages(entry) : entry,
+      );
+      locallyEncodingEntryIds.clear();
+      persistEntries(entries);
+      usePromptStashStore.setState({ entries });
+    });
   }
 }
 

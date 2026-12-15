@@ -243,6 +243,12 @@ describe("promptStashStore", () => {
       const [seen] = otherTab.usePromptStashStore.getState().entries;
       expect(seen).toMatchObject({ id: "encoding-image", prompt, pendingImageCount: 1 });
       expect(seen?.unreadableImageNames ?? []).toEqual([]);
+
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      const [abandoned] = otherTab.usePromptStashStore.getState().entries;
+      expect(abandoned).toMatchObject({ prompt: "Check this screenshot", pendingImageCount: 0 });
+      expect(abandoned?.unreadableImageNames).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
