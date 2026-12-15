@@ -1,11 +1,12 @@
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  agentReplyDirectories,
+  agentDelegateWorktrees,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
+  findAgentReplyFile,
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
@@ -124,13 +125,8 @@ describe("agentWorkingDirectories", () => {
 });
 
 // regression: #56754 a path the agent cited inside a worktree its delegate wrote
-describe("agentReplyDirectories", () => {
+describe("agentDelegateWorktrees", () => {
   const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, day));
-  const row = (sourceItemId: string, type: string, day: number, input?: string) => ({
-    sourceThreadId: "source",
-    sourceItemId,
-    item: { type, input, completedAt: at(day) },
-  });
   const child = (worktreePath: string, day: number, parentThreadId = "source") => ({
     worktreePath,
     createdAt: at(day),
@@ -141,25 +137,50 @@ describe("agentReplyDirectories", () => {
     },
   });
 
-  it("adds the worktrees the reply's source thread delegated before it, the latest first", () => {
+  it("lists the source thread's delegates from before the reply, the latest first", () => {
     expect(
-      agentReplyDirectories(
+      agentDelegateWorktrees(
         [
-          row("cd", "command_execution", 1, "cd C:\\wt\\again\\"),
-          row("reply", "assistant_message", 9),
+          {
+            sourceThreadId: "source",
+            sourceItemId: "reply",
+            item: { type: "assistant_message", completedAt: at(9) },
+          },
         ],
         { sourceThreadId: "source", sourceItemId: "reply" },
-        "C:\\project",
+        ["C:\\project", "C:\\wt\\visited\\"],
         [
           child("C:\\wt\\older", 2),
-          child("C:/wt/again", 3),
+          child("C:/wt/visited", 3),
           child("C:\\wt\\latest", 4),
           child("C:/project/", 5),
           child("C:\\wt\\fork-own", 6, "fork"),
           child("C:\\wt\\after-reply", 10),
         ],
       ),
-    ).toEqual(["C:\\wt\\again\\", "C:\\wt\\latest", "C:\\wt\\older"]);
+    ).toEqual(["C:\\wt\\latest", "C:\\wt\\older"]);
+  });
+});
+
+describe("findAgentReplyFile", () => {
+  it("finds a bare name where the agent worked before a delegate's file of that name", async () => {
+    const readDelegates = vi.fn(async () => ["/child"]);
+    const files = new Set(["/visited/src/report.ts", "/child/report.ts"]);
+    expect(
+      await findAgentReplyFile(
+        "report.ts",
+        [() => ["/visited"], readDelegates],
+        async (roots) =>
+          roots.map((root) => `${root}/report.ts`).find((path) => files.has(path)) ?? null,
+        async (root) => ({
+          root,
+          entries: [...files]
+            .filter((path) => path.startsWith(`${root}/`))
+            .map((path) => ({ path: path.slice(root.length + 1), kind: "file" as const })),
+        }),
+      ),
+    ).toBe("/visited/src/report.ts");
+    expect(readDelegates).not.toHaveBeenCalled();
   });
 });
 

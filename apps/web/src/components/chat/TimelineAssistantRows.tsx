@@ -8,7 +8,10 @@ import {
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import { agentReplyDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
+import {
+  agentDelegateWorktrees,
+  agentWorkingDirectories,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
@@ -74,20 +77,25 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
-              agentDirectories={async () => {
+              agentDirectories={() => {
                 const { threadRef, markdownCwd } = ctx;
                 const reply = row.projectedItem;
                 if (!threadRef || !reply || !markdownCwd) return [];
-                const environmentThreads = await readEnvironmentThreadsWithFamily(
-                  threadRef.environmentId,
-                  reply.sourceThreadId,
-                );
-                return agentReplyDirectories(
-                  readThreadTurnItems(threadRef),
-                  reply,
-                  markdownCwd,
-                  environmentThreads,
-                );
+                const items = readThreadTurnItems(threadRef);
+                const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                return [
+                  () => visited,
+                  async () =>
+                    agentDelegateWorktrees(
+                      items,
+                      reply,
+                      [markdownCwd, ...visited],
+                      await readEnvironmentThreadsWithFamily(
+                        threadRef.environmentId,
+                        reply.sourceThreadId,
+                      ),
+                    ),
+                ];
               }}
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}

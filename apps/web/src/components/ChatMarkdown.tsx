@@ -183,7 +183,8 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { projectEnvironment } from "../state/projects";
 import { filesystemEnvironment } from "../state/filesystem";
 import {
-  findAgentDirectoryMatch,
+  findAgentReplyFile,
+  type AgentDirectoryGroup,
   needsWorkspaceBasenameLookup,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
@@ -266,8 +267,11 @@ interface ChatMarkdownProps {
   inline?: boolean;
   text: string;
   cwd: string | undefined;
-  /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
-  agentDirectories?: (() => ReadonlyArray<string> | Promise<ReadonlyArray<string>>) | undefined;
+  /**
+   * Groups of folders the agent's files can be in, searched in order, each the latest first: where
+   * it worked before writing `text`, then its delegates' worktrees. Read when a link opens.
+   */
+  agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -1006,22 +1010,22 @@ function useChatMarkdownState(
     }
     if (!agentDirectories) return null;
     // An unresolved project lookup falls back to the agent's working directories.
-    const agentRoots = (
-      await Promise.resolve()
-        .then(() => agentDirectories())
-        .catch(() => [])
-    ).filter((root) => root !== cwd);
-    if (agentRoots.length === 0) return null;
-    const agentPaths = agentRoots.map((root) =>
-      resolveWorkspaceFilePath(workspaceRelativePath, root),
+    const groups = agentDirectories().map(
+      (group) => () =>
+        Promise.resolve()
+          .then(group)
+          .then(
+            (roots) => roots.filter((root) => root !== cwd),
+            () => [],
+          ),
     );
-    const metadata = await getFilesystemMetadata({ environmentId, input: { paths: agentPaths } });
-    if (metadata._tag !== "Success") return null;
-    const literal = agentPaths.find((_, index) => metadata.value.entries[index]?.kind === "file");
-    if (literal !== undefined || !basenameLookup) {
-      return literal ?? null;
-    }
-    return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
+    const literalFile = async (roots: ReadonlyArray<string>) => {
+      const paths = roots.map((root) => resolveWorkspaceFilePath(workspaceRelativePath, root));
+      const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
+      if (metadata._tag !== "Success") return null;
+      return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
+    };
+    return findAgentReplyFile(workspaceRelativePath, groups, literalFile, searchRoot);
   };
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);

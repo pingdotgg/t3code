@@ -298,22 +298,18 @@ const directoryKey = (path: string) => {
 };
 
 /**
- * `agentWorkingDirectories`, then the worktrees of the subagents the reply's own thread had
- * delegated by the time it finished, the latest first. A reply can cite a repository-relative
- * path a delegate wrote in its checkout; an inherited reply's delegates belong to its source.
+ * The worktrees of the subagents the reply's own thread had delegated by the time it finished, the
+ * latest first, leaving out `exclude`. A reply can cite a repository-relative path a delegate wrote
+ * in its checkout; an inherited reply's delegates belong to its source.
  */
-export function agentReplyDirectories(
+export function agentDelegateWorktrees(
   items: ReadonlyArray<
     TimelineItemSource & {
-      readonly item: {
-        readonly type: string;
-        readonly input?: unknown;
-        readonly completedAt: DateTime.Utc | null;
-      };
+      readonly item: { readonly type: string; readonly completedAt: DateTime.Utc | null };
     }
   >,
   reply: TimelineItemSource,
-  workspaceRoot: string,
+  exclude: ReadonlyArray<string>,
   environmentThreads: ReadonlyArray<
     Pick<OrchestrationV2ThreadShell, "lineage" | "worktreePath" | "createdAt">
   >,
@@ -328,7 +324,8 @@ export function agentReplyDirectories(
       : replyItem.completedAt === null
         ? Number.POSITIVE_INFINITY
         : DateTime.toEpochMillis(replyItem.completedAt);
-  const worktrees = environmentThreads
+  const seen = new Set(exclude.map(directoryKey));
+  return environmentThreads
     .flatMap((thread) => {
       const at = DateTime.toEpochMillis(thread.createdAt);
       return thread.lineage.relationshipToParent === "subagent" &&
@@ -339,14 +336,37 @@ export function agentReplyDirectories(
         : [];
     })
     .sort((a, b) => b.at - a.at)
-    .map((worktree) => worktree.path);
-  const seen = new Set([directoryKey(workspaceRoot)]);
-  return [...agentWorkingDirectories(items, reply, workspaceRoot), ...worktrees]
-    .filter((directory) => {
-      const key = directoryKey(directory);
-      if (seen.has(key)) return false;
+    .flatMap(({ path }) => {
+      const key = directoryKey(path);
+      if (seen.has(key)) return [];
       seen.add(key);
-      return true;
+      return [path];
     })
     .slice(0, FILESYSTEM_METADATA_BATCH_LIMIT);
+}
+
+/** Folders to look in together, read only once every earlier group missed. */
+export type AgentDirectoryGroup = () => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
+
+/**
+ * The file `relativePath` names in the first group of folders that has it: the path as written in
+ * any of the group's folders, then a search inside them for a bare name. A later group is read only
+ * when every earlier one missed, so a delegate's file never wins over one where the agent worked.
+ */
+export async function findAgentReplyFile(
+  relativePath: string,
+  groups: ReadonlyArray<AgentDirectoryGroup>,
+  literalFile: (roots: ReadonlyArray<string>) => Promise<string | null>,
+  searchRoot: Parameters<typeof findAgentDirectoryMatch>[2],
+): Promise<string | null> {
+  for (const group of groups) {
+    const roots = await group();
+    if (roots.length === 0) continue;
+    const literal = await literalFile(roots);
+    if (literal !== null) return literal;
+    if (!needsWorkspaceBasenameLookup(relativePath)) continue;
+    const match = await findAgentDirectoryMatch(relativePath, roots, searchRoot);
+    if (match !== null) return match;
+  }
+  return null;
 }
