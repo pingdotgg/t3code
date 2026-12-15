@@ -1,12 +1,39 @@
 import type { Connector } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
+export type McpConnectorPresetId =
+  | "linear"
+  | "notion"
+  | "stripe"
+  | "vercel"
+  | "supabase"
+  | "atlassian"
+  | "sentry"
+  | "posthog"
+  | "intercom";
+
+export type ConnectorBrandId = "google" | McpConnectorPresetId;
+
 export interface McpConnectorPreset {
-  readonly id: string;
+  readonly id: McpConnectorPresetId;
   readonly name: string;
   readonly url: string;
   readonly description: string | Msg;
 }
+
+const MCP_BRAND_HOST_SUFFIXES: ReadonlyArray<readonly [McpConnectorPresetId, string]> = [
+  ["linear", "linear.app"],
+  ["notion", "notion.com"],
+  ["stripe", "stripe.com"],
+  ["vercel", "vercel.com"],
+  ["supabase", "supabase.com"],
+  ["atlassian", "atlassian.com"],
+  ["sentry", "sentry.dev"],
+  ["sentry", "sentry.io"],
+  ["posthog", "posthog.com"],
+  ["intercom", "intercom.com"],
+  ["intercom", "intercom.io"],
+];
 
 /** Remote MCP servers verified to support browser OAuth dynamic client registration. */
 export const MCP_CONNECTOR_PRESETS: ReadonlyArray<McpConnectorPreset> = [
@@ -79,4 +106,22 @@ export function findMatchingPresetConnector(
     (connector) =>
       connector.source._tag === "mcp" && normalizeConnectorUrl(connector.source.url) === target,
   );
+}
+
+export function resolveConnectorBrand(connector: Connector): ConnectorBrandId | null {
+  if (connector.source._tag === "google") return "google";
+  const normalizedUrl = normalizeConnectorUrl(connector.source.url);
+  const presetMatch = MCP_CONNECTOR_PRESETS.find(
+    (preset) => normalizeConnectorUrl(preset.url) === normalizedUrl,
+  );
+  if (presetMatch) return presetMatch.id;
+  try {
+    const host = new URL(connector.source.url).hostname.toLowerCase();
+    for (const [brand, suffix] of MCP_BRAND_HOST_SUFFIXES) {
+      if (host === suffix || host.endsWith(`.${suffix}`)) return brand;
+    }
+  } catch {
+    // Malformed URL falls back to the generic connector mark.
+  }
+  return null;
 }

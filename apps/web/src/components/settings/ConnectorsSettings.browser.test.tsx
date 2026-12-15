@@ -99,12 +99,13 @@ const makeMcpConnector = (
   name: string,
   url: string,
   health: Connector["health"] = { _tag: "ok" },
+  tools: Connector["tools"] = [],
 ): Connector => ({
   id: ConnectorId.make(id),
   name,
   source: { _tag: "mcp", url, auth: { _tag: "oauth" } },
   createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-  tools: [],
+  tools,
   health,
 });
 
@@ -138,6 +139,12 @@ describe("ConnectorsSettingsPanel quick connect", () => {
       .getByText("Issues, projects, and cycles")
       .element()
       .closest('[data-slot="settings-row"]')!;
+    expect(linearRow.querySelector('[data-connector-brand="linear"] svg')).not.toBeNull();
+    const googleRow = page
+      .getByText("Gmail, Calendar, Drive, Docs, and Contacts")
+      .element()
+      .closest('[data-slot="settings-row"]')!;
+    expect(googleRow.querySelector('[data-connector-brand="google"] svg')).not.toBeNull();
     const connectButton = linearRow.querySelector("button")!;
     await userEvent.click(connectButton);
 
@@ -162,9 +169,22 @@ describe("ConnectorsSettingsPanel quick connect", () => {
         _tag: "error",
         message: "Notion signed T4 out.",
       }),
+      makeMcpConnector("custom-3333", "Internal MCP", "https://mcp.internal.example/mcp"),
     ]);
 
     await using _screen = await render(<ConnectorsSettingsPanel />);
+
+    const savedLinearRow = page
+      .getByText("https://mcp.linear.app/mcp/")
+      .element()
+      .closest('[data-slot="settings-row"]')!;
+    expect(savedLinearRow.querySelector('[data-connector-brand="linear"] svg')).not.toBeNull();
+
+    const savedCustomRow = page
+      .getByText("https://mcp.internal.example/mcp")
+      .element()
+      .closest('[data-slot="settings-row"]')!;
+    expect(savedCustomRow.querySelector('[data-connector-brand="custom"] svg')).not.toBeNull();
 
     const linearQuickRow = page
       .getByText("Issues, projects, and cycles")
@@ -179,5 +199,28 @@ describe("ConnectorsSettingsPanel quick connect", () => {
       .closest('[data-slot="settings-row"]')!;
     expect(notionQuickRow.textContent).toContain("Not working");
     expect(notionQuickRow.querySelector("button")?.textContent).toBe("Reconnect");
+  });
+
+  it("expands a connected service to inspect its tools and Read/Write access", async () => {
+    resetMocks([
+      makeMcpConnector("linear-1111", "Linear", "https://mcp.linear.app/mcp", { _tag: "ok" }, [
+        { name: "list_issues", description: "Search and list issues", readOnly: true },
+        { name: "create_issue", description: "Create a new issue", readOnly: false },
+      ]),
+    ]);
+
+    await using _screen = await render(<ConnectorsSettingsPanel />);
+
+    const toggle = page.getByRole("button", { name: "Toggle Linear tools" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByText("list_issues")).toBeVisible();
+    await expect.element(page.getByText("Search and list issues")).toBeVisible();
+    await expect.element(page.getByText("create_issue")).toBeVisible();
+    await expect.element(page.getByText("Create a new issue")).toBeVisible();
+    await expect.element(page.getByText("Read", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Write", { exact: true })).toBeVisible();
   });
 });

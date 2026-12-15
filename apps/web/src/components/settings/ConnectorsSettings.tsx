@@ -3,10 +3,11 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
+import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
 import { connectorEnvironment } from "~/state/connectors";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
@@ -31,11 +32,13 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { MuseTokenSettings } from "../muse/MuseTokenSettings";
 import { WebsiteAccessSettingsSection } from "../t4/WebsiteAccessSettingsSection";
+import { ConnectorLogo } from "./ConnectorLogo";
 import { SecretInput } from "./SecretInput";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   findMatchingPresetConnector,
   MCP_CONNECTOR_PRESETS,
+  resolveConnectorBrand,
   type McpConnectorPreset,
 } from "./connectorCatalog";
 import { useSearchableSetting } from "./settingsSearch";
@@ -209,6 +212,7 @@ function ConnectorRow(props: {
   const remove = useAtomCommand(connectorEnvironment.remove, { label: "remove connector" });
   const refresh = useAtomCommand(connectorEnvironment.refresh, { label: "refresh connector" });
   const [refreshing, setRefreshing] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const target = { environmentId: props.environmentId, input: { connectorId: connector.id } };
   const toolCount = connector.tools.length;
 
@@ -225,6 +229,7 @@ Agents lose its tools and its saved credentials are deleted from this machine.`,
 
   return (
     <SettingsRow
+      icon={<ConnectorLogo brand={resolveConnectorBrand(connector)} />}
       title={
         <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">{connector.name}</span>
@@ -256,39 +261,81 @@ Agents lose its tools and its saved credentials are deleted from this machine.`,
         </span>
       }
       control={
-        props.canManage ? (
+        props.canManage || toolCount > 0 ? (
           <div className="flex items-center gap-1">
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Refresh ${{ name: connector.name }}`}
-              disabled={refreshing}
-              onClick={() => {
-                setRefreshing(true);
-                void refresh(target).finally(() => setRefreshing(false));
-              }}
-            >
-              {refreshing ? <Spinner /> : <RefreshCwIcon aria-hidden />}
-            </Button>
-            <Button size="xs" variant="ghost" onClick={props.onEdit}>
-              {connector.source._tag === "google" ? (
-                <T context="verb">Reconnect</T>
-              ) : (
-                <T context="verb">Edit</T>
-              )}
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-destructive"
-              aria-label={gt`Remove ${{ name: connector.name }}`}
-              onClick={() => void confirmRemove()}
-            >
-              <Trash2Icon aria-hidden />
-            </Button>
+            {props.canManage ? (
+              <>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Refresh ${{ name: connector.name }}`}
+                  disabled={refreshing}
+                  onClick={() => {
+                    setRefreshing(true);
+                    void refresh(target).finally(() => setRefreshing(false));
+                  }}
+                >
+                  {refreshing ? <Spinner /> : <RefreshCwIcon aria-hidden />}
+                </Button>
+                <Button size="xs" variant="ghost" onClick={props.onEdit}>
+                  {connector.source._tag === "google" ? (
+                    <T context="verb">Reconnect</T>
+                  ) : (
+                    <T context="verb">Edit</T>
+                  )}
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-destructive"
+                  aria-label={gt`Remove ${{ name: connector.name }}`}
+                  onClick={() => void confirmRemove()}
+                >
+                  <Trash2Icon aria-hidden />
+                </Button>
+              </>
+            ) : null}
+            {toolCount > 0 ? (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-expanded={toolsOpen}
+                aria-label={gt`Toggle ${{ name: connector.name }} tools`}
+                onClick={() => setToolsOpen((open) => !open)}
+              >
+                <ChevronDownIcon
+                  className={cn("size-3.5 transition-transform", toolsOpen && "rotate-180")}
+                  aria-hidden
+                />
+              </Button>
+            ) : null}
           </div>
         ) : null
       }
-    />
+    >
+      {toolsOpen && toolCount > 0 ? (
+        <ul className="mt-2 mb-2 max-h-72 divide-y divide-border/50 overflow-y-auto rounded-lg border border-border/60 bg-muted/20">
+          {connector.tools.map((tool) => (
+            <li key={tool.name} className="flex flex-col gap-0.5 px-3 py-2">
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
+                  {tool.name}
+                </span>
+                <Badge size="sm" variant={tool.readOnly ? "secondary" : "outline"}>
+                  {tool.readOnly ? (
+                    <T context="connector tool access">Read</T>
+                  ) : (
+                    <T context="connector tool access">Write</T>
+                  )}
+                </Badge>
+              </div>
+              {tool.description ? (
+                <p className="text-xs leading-normal text-muted-foreground">{tool.description}</p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </SettingsRow>
   );
 }
 
@@ -619,6 +666,7 @@ function QuickConnectSection(props: {
   return (
     <SettingsSection title={gt`Quick connect`}>
       <SettingsRow
+        icon={<ConnectorLogo brand="google" />}
         title={
           <span className="flex min-w-0 items-center gap-2">
             {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
@@ -645,6 +693,7 @@ function QuickConnectSection(props: {
         return (
           <SettingsRow
             key={preset.id}
+            icon={<ConnectorLogo brand={preset.id} />}
             title={
               <span className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 truncate">{preset.name}</span>

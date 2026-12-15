@@ -17552,6 +17552,7 @@
     ]
   ],
   "19b91b50720bca48": ["Refresh ", ["name"]],
+  "a41e205b5ad7366d": ["Afficher ou masquer les outils de ", ["name"]],
   "5537d4638dd7339f": "Linear",
   "7a8672e0056bec04": "Sign-in",
   "3c5c29dcaf18958b": "Bearer sk-…",
@@ -17570,6 +17571,8 @@
   "e7a73657dbdf284c": "Pick a service below to sign in with one click, or add any MCP server by its URL.",
   "60f466613b53b966": "Every agent on this machine can then use its tools.",
   "ce9bea9a45e315a1": "Not working",
+  "db494907ad276589": "Lecture",
+  "753ea86ed4fa5c94": "Écriture",
   "9e1f9180053f5ccd": [
     "Edit ",
     {

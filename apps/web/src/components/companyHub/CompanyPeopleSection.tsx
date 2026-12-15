@@ -516,31 +516,28 @@ export function InviteLinkDialog(props: {
 
   const mint = async () => {
     setMinting(true);
-    try {
-      const minted = await invite({
-        environmentId: props.environmentId,
-        input: {
-          memberId: props.member.recordId,
-          label: props.member.name,
-          ...(props.member.role === "admin" ? { scopes: COMPANY_ADMIN_SCOPES } : {}),
-        },
-      });
-      setLink(
-        minted._tag === "Success"
-          ? {
-              url: memberInviteUrl(minted.value.host, minted.value.credential, {
-                isPublicTailscale: minted.value.isPublicTailscale,
-              }),
+    const minted = await invite({
+      environmentId: props.environmentId,
+      input: {
+        memberId: props.member.recordId,
+        label: props.member.name,
+        ...(props.member.role === "admin" ? { scopes: COMPANY_ADMIN_SCOPES } : {}),
+      },
+    });
+    setMinting(false);
+    setLink(
+      minted._tag === "Success"
+        ? {
+            url: memberInviteUrl(minted.value.host, minted.value.credential, {
               isPublicTailscale: minted.value.isPublicTailscale,
-              ...(minted.value.publicHostNotice === undefined
-                ? {}
-                : { notice: minted.value.publicHostNotice }),
-            }
-          : { error: failureMessage(squashAtomCommandFailure(minted)) },
-      );
-    } finally {
-      setMinting(false);
-    }
+            }),
+            isPublicTailscale: minted.value.isPublicTailscale,
+            ...(minted.value.publicHostNotice === undefined
+              ? {}
+              : { notice: minted.value.publicHostNotice }),
+          }
+        : { error: failureMessage(squashAtomCommandFailure(minted)) },
+    );
   };
 
   return (

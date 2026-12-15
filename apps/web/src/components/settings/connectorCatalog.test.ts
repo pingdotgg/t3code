@@ -6,12 +6,22 @@ import {
   findMatchingPresetConnector,
   MCP_CONNECTOR_PRESETS,
   normalizeConnectorUrl,
+  resolveConnectorBrand,
 } from "./connectorCatalog";
 
 const makeMcpConnector = (url: string): Connector => ({
   id: ConnectorId.make("linear-1a2b"),
   name: "Linear",
   source: { _tag: "mcp", url, auth: { _tag: "oauth" } },
+  createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+  tools: [],
+  health: { _tag: "ok" },
+});
+
+const makeGoogleConnector = (): Connector => ({
+  id: ConnectorId.make("google-1a2b"),
+  name: "Google (user@example.com)",
+  source: { _tag: "google", email: "user@example.com" },
   createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
   tools: [],
   health: { _tag: "ok" },
@@ -36,14 +46,13 @@ describe("connectorCatalog", () => {
 
   it("ignores Google connectors when matching MCP presets", () => {
     const linearPreset = MCP_CONNECTOR_PRESETS.find((preset) => preset.id === "linear")!;
-    const googleConnector: Connector = {
-      id: ConnectorId.make("google-1a2b"),
-      name: "Google (user@example.com)",
-      source: { _tag: "google", email: "user@example.com" },
-      createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-      tools: [],
-      health: { _tag: "ok" },
-    };
-    expect(findMatchingPresetConnector(linearPreset, [googleConnector])).toBeUndefined();
+    expect(findMatchingPresetConnector(linearPreset, [makeGoogleConnector()])).toBeUndefined();
+  });
+
+  it("resolves connector brands for Google, presets, known hosts, and custom URLs", () => {
+    expect(resolveConnectorBrand(makeGoogleConnector())).toBe("google");
+    expect(resolveConnectorBrand(makeMcpConnector("https://mcp.linear.app/mcp/"))).toBe("linear");
+    expect(resolveConnectorBrand(makeMcpConnector("https://mcp.sentry.io/sse"))).toBe("sentry");
+    expect(resolveConnectorBrand(makeMcpConnector("https://mcp.example.com/mcp"))).toBeNull();
   });
 });

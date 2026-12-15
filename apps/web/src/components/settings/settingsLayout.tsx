@@ -313,6 +313,7 @@ function projectOverrides(
 
 export function SettingsRow({
   title,
+  icon,
   description,
   status,
   resetAction,
@@ -329,6 +330,7 @@ export function SettingsRow({
   ...rowProps
 }: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
   title: ReactNode;
+  icon?: ReactNode;
   description?: ReactNode;
   status?: ReactNode;
   resetAction?: ReactNode;
@@ -520,6 +522,40 @@ export function SettingsRow({
     ) : null;
   const renderedStatus = status;
 
+  const rowContent = (
+    <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex min-h-5 items-center gap-1.5">
+        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        {renderedReset ? (
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+            {renderedReset}
+          </span>
+        ) : null}
+        {renderedInheritance ? (
+          <span
+            className={cn(
+              "inline-flex h-5 w-5 shrink-0 items-center justify-center",
+              // Values set right here explain nothing new, so their marker waits for hover or focus.
+              (inheritance.state === "default" || inheritance.state === "environment") &&
+                overridingProjects.length === 0 &&
+                "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
+            )}
+          >
+            {renderedInheritance}
+          </span>
+        ) : null}
+      </div>
+      {description ? (
+        <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
+          {description}
+        </p>
+      ) : null}
+      {renderedStatus ? (
+        <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
+      ) : null}
+    </div>
+  );
+
   return (
     <div
       {...rowProps}
@@ -533,37 +569,14 @@ export function SettingsRow({
       )}
     >
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="text-sm font-medium text-foreground">{title}</h3>
-            {renderedReset ? (
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-                {renderedReset}
-              </span>
-            ) : null}
-            {renderedInheritance ? (
-              <span
-                className={cn(
-                  "inline-flex h-5 w-5 shrink-0 items-center justify-center",
-                  // Values set right here explain nothing new, so their marker waits for hover or focus.
-                  (inheritance.state === "default" || inheritance.state === "environment") &&
-                    overridingProjects.length === 0 &&
-                    "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
-                )}
-              >
-                {renderedInheritance}
-              </span>
-            ) : null}
+        {icon ? (
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="shrink-0">{icon}</div>
+            {rowContent}
           </div>
-          {description ? (
-            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
-              {description}
-            </p>
-          ) : null}
-          {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
-          ) : null}
-        </div>
+        ) : (
+          rowContent
+        )}
         {renderedControl ? (
           <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
             {renderedControl}
