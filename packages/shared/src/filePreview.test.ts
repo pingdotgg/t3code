@@ -48,6 +48,19 @@ describe("workspace file previews", () => {
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
   });
+  it.each([
+    "Main.scala",
+    "build.sbt",
+    "build.groovy",
+    "Program.fs",
+    "lexer.mli",
+    "Main.elm",
+    "core.cljs",
+    "deps.edn",
+  ])("previews %s source with a generic MIME type as text", (name) => {
+    expect(filePreviewKind({ name })).toBe("text");
+    expect(filePreviewKind({ name, mimeType: "application/octet-stream" })).toBe("text");
+  });
   it.each(["ttf"])("previews %s fonts through signed host assets", (extension) => {
     expect(
       filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
@@ -99,10 +112,13 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
-  it.each(["photo.heic", "photo.jfif"])("recognizes image preview path %s", (path) => {
-    expect(isWorkspaceImagePreviewPath(path)).toBe(true);
-    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-  });
+  it.each(["photo.heic", "photo.jfif", "spinner.apng"])(
+    "recognizes image preview path %s",
+    (path) => {
+      expect(isWorkspaceImagePreviewPath(path)).toBe(true);
+      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+    },
+  );
 
   it("serves a .jfif photo as JPEG", () => {
     expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");

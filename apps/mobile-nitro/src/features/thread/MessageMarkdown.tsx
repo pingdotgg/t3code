@@ -786,6 +786,24 @@ interface MessageMarkdownProps {
   readonly variant?: MarkdownStyleVariant;
   /** Sizes the server read for the message's local images; placeholders take them before loading. */
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
+  /** Optional workspace root from TimelineContext to avoid redundant atom subscriptions per cell. */
+  readonly workspaceRoot?: string | null;
+}
+
+const EMPTY_MEDIA_STATE = {
+  gallery: { items: [], indexByUrl: new Map<string, number>() } as MessageImageGallery,
+  inlineAssets: [] as ReadonlyArray<InlineAssetEntry>,
+  videoLinks: null,
+};
+
+function MessageMarkdownWithWorkspaceRoot(
+  props: MessageMarkdownProps & {
+    readonly linksJson?: string;
+    readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
+  },
+) {
+  const workspaceRoot = useThreadWorkspaceRoot(props.threadRef);
+  return <MessageMarkdownContent {...props} workspaceRoot={workspaceRoot} />;
 }
 
 /**
@@ -794,19 +812,30 @@ interface MessageMarkdownProps {
  * every other row costs no subscription.
  */
 export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkdownProps) {
-  return hasThreadLinks(props.text) || hasMentionCandidates(props.text) ? (
-    <LiveLinkMarkdown {...props} />
+  if (hasThreadLinks(props.text) || hasMentionCandidates(props.text)) {
+    return <LiveLinkMarkdown {...props} />;
+  }
+  return props.workspaceRoot === undefined ? (
+    <MessageMarkdownWithWorkspaceRoot {...props} />
   ) : (
-    <MessageMarkdownContent {...props} />
+    <MessageMarkdownContent {...props} workspaceRoot={props.workspaceRoot} />
   );
 });
 
 function LiveLinkMarkdown(props: MessageMarkdownProps) {
   const chips = useThreadLinkChips(props.text, props.threadRef.environmentId, props.variant);
   const mentions = useMentionLinks(props.threadRef, props.text, props.variant);
-  return (
+  return props.workspaceRoot === undefined ? (
+    <MessageMarkdownWithWorkspaceRoot
+      {...props}
+      text={chips.text}
+      linksJson={joinLinksJson(mentions.linksJson, chips.linksJson)}
+      mentionTarget={mentions.target}
+    />
+  ) : (
     <MessageMarkdownContent
       {...props}
+      workspaceRoot={props.workspaceRoot}
       text={chips.text}
       linksJson={joinLinksJson(mentions.linksJson, chips.linksJson)}
       mentionTarget={mentions.target}
@@ -816,14 +845,14 @@ function LiveLinkMarkdown(props: MessageMarkdownProps) {
 
 const MessageMarkdownContent = memo(function MessageMarkdownContent(
   props: MessageMarkdownProps & {
+    readonly workspaceRoot: string | null;
     readonly linksJson?: string;
     readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
   },
 ) {
-  const { threadRef, directory = null, mentionTarget, mediaSizes } = props;
+  const { threadRef, directory = null, mentionTarget, mediaSizes, workspaceRoot } = props;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
-  const workspaceRoot = useThreadWorkspaceRoot(threadRef);
   const windowsDrivePaths = useAtomValue(
     serverEnvironment.configValueAtom(threadRef.environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
@@ -861,6 +890,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
+    if (!text.includes("![")) return EMPTY_MEDIA_STATE;
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
@@ -923,9 +953,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
 
   const linkMenusJson = useMemo(() => {
-    const links = props.streaming
-      ? ""
-      : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m);
+    const links =
+      props.streaming || (!text.includes("](") && !text.includes("://"))
+        ? ""
+        : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m);
     if (!videoLinks?.aliases.length) return links;
     // Default menus copy the rendered destination, even during streaming.
     const items = [
