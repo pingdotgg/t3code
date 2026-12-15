@@ -22,6 +22,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     refresh: vi.fn(),
     overview: null as unknown,
     projects: [] as ReadonlyArray<unknown>,
+    workItems: [] as ReadonlyArray<unknown>,
   },
 }));
 
@@ -89,7 +90,7 @@ vi.mock("../../state/query", () => ({
       return { data: mocks.overview, refresh: mocks.refresh };
     }
     if (atom?.kind === "workItems") {
-      return { data: { items: [] }, refresh: mocks.refresh };
+      return { data: { items: mocks.workItems }, refresh: mocks.refresh };
     }
     return { data: null, refresh: mocks.refresh };
   },
@@ -201,6 +202,7 @@ beforeEach(() => {
   mocks.refresh.mockClear();
   mocks.overview = overview;
   mocks.projects = [];
+  mocks.workItems = [];
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -332,6 +334,85 @@ describe("BotSupervisionScreen", () => {
       environmentId: ENV,
       input: { itemId: "triage:1", action: "add_todo", projectId: "proj:2" },
     });
+  });
+
+  it("shows Done for closed deliveries and Archived for archived items in the closed section", () => {
+    const now = "2099-01-01T00:00:00.000Z";
+    const baseItem = {
+      projectId: ProjectId.make("proj:1"),
+      description: "",
+      specRevision: 1,
+      version: 1,
+      priority: "P2",
+      createdAt: now,
+      updatedAt: now,
+      executionCount: 0,
+      activeExecutionCount: 0,
+    };
+    mocks.overview = { ...overview, inboxItems: [] };
+    mocks.workItems = [
+      {
+        ...baseItem,
+        id: "legacy-closed",
+        title: "Legacy closed delivery",
+        status: "todo",
+        archived: false,
+        issue: {
+          provider: "meituan",
+          repository: "123",
+          id: "7",
+          url: "https://example.com/7",
+        },
+        deliverySummary: {
+          revision: 1,
+          progress: "delivery_complete",
+          mergedPullRequests: 1,
+          requiredPullRequests: 1,
+          releasedServices: 1,
+          changedServices: 1,
+          synced: true,
+          error: null,
+        },
+      },
+      {
+        ...baseItem,
+        id: "archived-active",
+        title: "Archived active delivery",
+        status: "in_progress",
+        archived: true,
+        issue: {
+          provider: "github",
+          repository: "acme/app",
+          id: "9",
+          url: "https://example.com/9",
+        },
+        deliverySummary: {
+          revision: 1,
+          progress: "awaiting_merge",
+          mergedPullRequests: 0,
+          requiredPullRequests: 1,
+          releasedServices: 0,
+          changedServices: 0,
+          synced: false,
+          error: null,
+        },
+      },
+    ];
+    renderScreen();
+
+    act(() => buttonByLabel("Ledger")!.click());
+    const closedToggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.includes("Closed & archived"),
+    );
+    expect(closedToggle).toBeDefined();
+    act(() => closedToggle!.click());
+
+    expect(container.textContent).toContain("Legacy closed delivery");
+    expect(container.textContent).toContain("Archived active delivery");
+    expect(container.textContent).toContain("Done");
+    expect(container.textContent).toContain("Archived");
+    expect(container.textContent).not.toContain("To do");
+    expect(container.textContent).not.toContain("In progress");
   });
 
   it("offers only business projects in the Todo picker", () => {

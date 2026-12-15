@@ -57,7 +57,11 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { buildWorkItemPrompt, decideWorkItem, executionIsActive } from "./decide.ts";
 import { workItemExecutionScope, WORK_ITEM_UNRELATED_WORK } from "./executionScope.ts";
 import { workItemCodeEvidence } from "./codeEvidence.ts";
-import { decideDelivery } from "./deliveryDecision.ts";
+import {
+  decideDelivery,
+  isDeliverySynced,
+  resolveDeliveryWorkItemStatus,
+} from "./deliveryDecision.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -152,6 +156,34 @@ const encodeItem = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkItem));
 const sameExecution = Schema.toEquivalence(WorkItemExecution);
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+const summarizeDelivery = (delivery: WorkItemDelivery) => {
+  const decision = decideDelivery(
+    delivery.issue.provider,
+    delivery.scope,
+    delivery.evidence,
+    delivery.externalStateCategory,
+  );
+  return {
+    revision: delivery.scope.revision,
+    progress: decision.progress,
+    mergedPullRequests: delivery.scope.requiredPullRequests.filter((url) =>
+      delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
+    ).length,
+    requiredPullRequests: delivery.scope.requiredPullRequests.length,
+    releasedServices: delivery.scope.changedServices.filter((service) =>
+      delivery.evidence.releases.some(
+        (release) =>
+          release.completed &&
+          release.appkey === service.appkey &&
+          release.target === service.target &&
+          release.revision === service.revision,
+      ),
+    ).length,
+    changedServices: delivery.scope.changedServices.length,
+    synced: isDeliverySynced(delivery, decision.progress),
+    error: delivery.syncError ?? delivery.evidence.anomaly ?? null,
+  };
+};
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -252,30 +284,7 @@ const make = Effect.gen(function* () {
           ? {}
           : {
               issue: item.delivery.issue,
-              deliverySummary: {
-                revision: item.delivery.scope.revision,
-                progress: decideDelivery(
-                  item.delivery.issue.provider,
-                  item.delivery.scope,
-                  item.delivery.evidence,
-                ).progress,
-                mergedPullRequests: item.delivery.scope.requiredPullRequests.filter((url) =>
-                  item.delivery?.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
-                ).length,
-                requiredPullRequests: item.delivery.scope.requiredPullRequests.length,
-                releasedServices: item.delivery.scope.changedServices.filter((service) =>
-                  item.delivery?.evidence.releases.some(
-                    (release) =>
-                      release.completed &&
-                      release.appkey === service.appkey &&
-                      release.target === service.target &&
-                      release.revision === service.revision,
-                  ),
-                ).length,
-                changedServices: item.delivery.scope.changedServices.length,
-                synced: item.delivery.syncedRevision === item.delivery.scope.revision,
-                error: item.delivery.syncError ?? item.delivery.evidence.anomaly ?? null,
-              },
+              deliverySummary: summarizeDelivery(item.delivery),
             }),
       })),
       ...((input.id === undefined && input.issueUrl === undefined) || page[0] === undefined
@@ -687,12 +696,16 @@ const make = Effect.gen(function* () {
               if (row.effect_type === "launch") {
                 if (
                   execution.deliveryRevision !== undefined &&
-                  (item.delivery?.scope.revision !== execution.deliveryRevision ||
+                  (item.delivery?.externalStateCategory === "done" ||
+                    item.delivery?.scope.revision !== execution.deliveryRevision ||
                     item.delivery.scope.confirmedRevision !== execution.deliveryRevision)
                 ) {
                   yield* updateExecution(item.id, execution.id, {
                     status: "cancelled",
-                    error: "The delivery scope changed before this automatic action started.",
+                    error:
+                      item.delivery?.externalStateCategory === "done"
+                        ? "The external issue is already completed."
+                        : "The delivery scope changed before this automatic action started.",
                   });
                   yield* sql`DELETE FROM work_item_outbox WHERE execution_id = ${execution.id} AND effect_type = 'launch'`;
                   return;
@@ -1365,13 +1378,19 @@ const make = Effect.gen(function* () {
                 code: "conflict",
                 message: "The delivery scope changed during synchronization.",
               });
+            const status = resolveDeliveryWorkItemStatus(current, delivery);
             const next = {
               ...current,
+              status,
               delivery,
               version: current.version + 1,
               updatedAt: yield* nowIso,
             };
-            yield* save(next, "delivery.updated", { delivery });
+            yield* save(
+              next,
+              "delivery.updated",
+              status === current.status ? { delivery } : { delivery, status },
+            );
             return next;
           }),
         ),

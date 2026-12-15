@@ -54,6 +54,20 @@ it("keeps testing unverified after merge and only completes after a successful p
   expect(
     requirementGroup("done", { ...summary, progress: "delivery_exception", synced: true }),
   ).toBe("attention");
+  const meituanDone = {
+    ...summary,
+    synced: true,
+    releasedServices: 0,
+    changedServices: 1,
+  };
+  expect(deliveryStages("meituan", meituanDone).map((stage) => stage.state)).toEqual([
+    "complete",
+    "unknown",
+    "complete",
+    "unknown",
+    "complete",
+  ]);
+  expect(requirementGroup("done", meituanDone)).toBe("done");
 });
 
 const task = (patch: Partial<WorkItem> = {}): WorkItem => ({

@@ -258,6 +258,43 @@ describe("deriveDeliveryAttention", () => {
     expect(missingServices?.changedServices).toBe(0);
   });
 
+  it("treats an externally done ONES issue as complete while still surfacing sync errors", () => {
+    const externalDone = delivery({
+      issue: { provider: "meituan", id: "123", url: "https://mep.example/123", repository: "123" },
+      scope: {
+        revision: 1,
+        confirmedRevision: 1,
+        requiredPullRequests: [PR],
+        changedServices: [{ appkey: "app", target: "prod", revision: PR }],
+      },
+      evidence: {
+        pullRequests: [{ url: PR, merged: true }],
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+      externalStateCategory: "done",
+    });
+    expect(deriveDeliveryAttention(workItem(externalDone))).toBeNull();
+
+    const syncFailed = deriveDeliveryAttention(
+      workItem({
+        ...externalDone,
+        syncError: "The external issue has no completed state.",
+      }),
+    );
+    expect(syncFailed?.reason).toBe("sync_error");
+    expect(syncFailed?.summary).toContain("completed state");
+
+    const exception = deriveDeliveryAttention(
+      workItem({
+        ...externalDone,
+        evidence: { ...externalDone.evidence, anomaly: "The external issue was reopened." },
+      }),
+    );
+    expect(exception?.reason).toBe("delivery_exception");
+  });
+
   it("closes a fully synced delivery and ignores untracked tasks", () => {
     const closed = deriveDeliveryAttention(
       workItem({

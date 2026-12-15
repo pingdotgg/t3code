@@ -4,6 +4,7 @@ import type { WorkItemSummary } from "@t3tools/contracts";
 import {
   BOT_LEDGER_STALE_DAYS,
   BOT_LEDGER_STALE_MS,
+  botLedgerItemDisplayStatus,
   partitionBotLedgerItems,
 } from "./botLedger.ts";
 
@@ -146,5 +147,70 @@ describe("partitionBotLedgerItems", () => {
     expect(result.activeDeliveries).toEqual([]);
     expect(result.todos).toEqual([]);
     expect(result.closedItems).toEqual([]);
+  });
+});
+
+describe("botLedgerItemDisplayStatus", () => {
+  it("shows a synchronized delivery as Done even before its stored status catches up", () => {
+    for (const status of ["todo", "in_progress", "in_review"] as const) {
+      expect(
+        botLedgerItemDisplayStatus(
+          item({
+            id: `closed-${status}`,
+            status,
+            issue: issue("meituan"),
+            deliverySummary: delivery("delivery_complete", true),
+          }),
+        ),
+      ).toBe("done");
+    }
+  });
+
+  it("shows Archived for an archived item that is not delivery-complete", () => {
+    expect(
+      botLedgerItemDisplayStatus(
+        item({
+          id: "archived",
+          status: "todo",
+          archived: true,
+          issue: issue("github"),
+          deliverySummary: delivery("awaiting_merge", false),
+        }),
+      ),
+    ).toBe("archived");
+    expect(
+      botLedgerItemDisplayStatus(
+        item({ id: "archived-todo", status: "in_progress", archived: true }),
+      ),
+    ).toBe("archived");
+  });
+
+  it("prefers Done for a closed delivery that is also archived", () => {
+    expect(
+      botLedgerItemDisplayStatus(
+        item({
+          id: "closed-archived",
+          status: "todo",
+          archived: true,
+          issue: issue("meituan"),
+          deliverySummary: delivery("delivery_complete", true),
+        }),
+      ),
+    ).toBe("done");
+  });
+
+  it("keeps the stored status for active deliveries and open todos", () => {
+    expect(
+      botLedgerItemDisplayStatus(
+        item({
+          id: "active",
+          status: "in_progress",
+          issue: issue("meituan"),
+          deliverySummary: delivery("awaiting_merge", false),
+        }),
+      ),
+    ).toBe("in_progress");
+    expect(botLedgerItemDisplayStatus(item({ id: "todo", status: "todo" }))).toBe("todo");
+    expect(botLedgerItemDisplayStatus(item({ id: "done", status: "done" }))).toBe("done");
   });
 });

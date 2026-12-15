@@ -32,6 +32,9 @@ export function decideWorkItem(input: {
         return invalid("Confirm a delivery exception before reopening the issue.");
       return {
         ...item,
+        ...(item.status === "done" && item.acceptedAt === null
+          ? { status: "in_progress" as const }
+          : {}),
         delivery: {
           ...item.delivery,
           reopenRequest: { scopeRevision: item.delivery.scope.revision, state: command.state },
@@ -47,6 +50,11 @@ export function decideWorkItem(input: {
       if (item.delivery === undefined) return invalid("Link an external issue first.");
       return {
         ...item,
+        ...(command.type === "delivery_exception" &&
+        item.status === "done" &&
+        item.acceptedAt === null
+          ? { status: "in_progress" as const }
+          : {}),
         sources:
           command.type === "unlink_issue_thread"
             ? item.sources.filter((source) => source.threadId !== command.threadId)
@@ -109,6 +117,9 @@ export function decideWorkItem(input: {
         return invalid("Include each necessary pull request once.");
       return {
         ...item,
+        ...(item.status === "done" && item.acceptedAt === null
+          ? { status: "in_progress" as const }
+          : {}),
         executions: item.executions.map((execution) =>
           execution.deliveryRevision !== undefined && executionIsActive(execution)
             ? { ...execution, stopRequested: true, status: "stopping" as const }
@@ -186,6 +197,8 @@ export function decideWorkItem(input: {
           item.delivery.scope.confirmedRevision !== command.deliveryRevision)
       )
         invalid("The delivery scope changed before this automatic action started.");
+      if (command.deliveryRevision !== undefined && item.delivery?.externalStateCategory === "done")
+        invalid("The external issue is already completed.");
       if (command.specRevision !== item.specRevision)
         invalid("Start from the current requirements version.");
       if (item.status === "done") invalid("Reopen this task before starting another agent.");
