@@ -26,6 +26,8 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+  // Moorage Next: the Work tools, on the server that keeps Work (apps/server/src/moorage/work/agent).
+  "work",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 

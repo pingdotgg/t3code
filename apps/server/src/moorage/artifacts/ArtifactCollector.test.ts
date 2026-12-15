@@ -322,6 +322,69 @@ describe("ArtifactCollector", () => {
     }).pipe(Effect.provide(layerT3)),
   );
 
+  it.effect(
+    "keeps a website a reply links to as one artifact, and no folder outside the thread's",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
+        const workspaceRoot = yield* seedThread;
+        const { baseDir } = yield* ServerConfig.ServerConfig;
+        yield* serverRun(catchUp);
+        const site = {
+          "index.html": "<title>Prototype</title><a href='cart.html'>Cart</a>",
+          "cart.html": "<a href='pay.html'>Pay</a>",
+          "pay.html": "<a href='index.html'>Home</a>",
+          "js/app.js": "console.log(1)",
+          "notes.md": "not a web file",
+          ".env": "SECRET=1",
+          "node_modules/lib.js": "module",
+        };
+        for (const [path, content] of Object.entries(site)) {
+          yield* writeFile(`${workspaceRoot}/prototype/${path}`, content);
+          yield* writeFile(`${baseDir}/elsewhere/${path}`, content);
+        }
+        yield* writeFile(`${workspaceRoot}/shop/index.html`, "<title>Shop</title>");
+        yield* writeFile(`${baseDir}/elsewhere/index.html`, "<title>Elsewhere</title>");
+        yield* writeFile(`${workspaceRoot}/app/index.html`, "<div id='root'></div>");
+        yield* writeFile(`${workspaceRoot}/app/package.json`, "{}");
+        yield* write(
+          // An agent names a file either way: as a link, or as a path in code.
+          itemEvent(reply("made", "Open `prototype/index.html` to try it.")),
+          itemEvent(reply("shop", "The shop is at [Shop](shop/index.html).")),
+          itemEvent(reply("again", "Still at [it](prototype/index.html).")),
+          itemEvent(
+            reply(
+              "outside",
+              `Also [this](${baseDir}/elsewhere/index.html) and [app](app/index.html).`,
+            ),
+          ),
+        );
+
+        yield* serverRun(
+          Effect.gen(function* () {
+            yield* catchUp;
+            const store = yield* ArtifactStore.ArtifactStore;
+            const artifacts = yield* listed;
+            assert.deepStrictEqual(
+              artifacts.map(({ kind, title, file }) => [kind, title, file?.name]),
+              [
+                ["website", "Prototype", "index.html"],
+                ["website", "Shop", "index.html"],
+              ],
+            );
+            const { number } = artifacts[0]!;
+            for (const path of ["index.html", "cart.html", "pay.html", "js/app.js"]) {
+              assert.isNotNull(yield* store.siteFileOf(number, path), path);
+            }
+            for (const path of ["notes.md", ".env", "node_modules/lib.js"]) {
+              assert.isNull(yield* store.siteFileOf(number, path), path);
+            }
+            assert.isNull(yield* store.fileOf(number));
+          }),
+        );
+      }).pipe(Effect.provide(layerT3)),
+  );
+
   it.effect("keeps a page after its thread was deleted, also when the copy came too late", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(DateTime.toEpochMillis(NOW));

@@ -87,7 +87,7 @@ const MoorageArtifactSummaryFields = {
   number: MoorageArtifactNumber,
   kind: MoorageArtifactKind,
   title: ArtifactTitle,
-  /** Null for a note. */
+  /** Null for a note. A website's is its entry page, with the size of all its files. */
   file: Schema.NullOr(MoorageArtifactFile),
   /** Null for everything except a note. */
   noteWordCount: Schema.NullOr(NonNegativeInt),
