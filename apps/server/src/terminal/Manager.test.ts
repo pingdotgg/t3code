@@ -277,6 +277,7 @@ interface CreateManagerOptions {
   >[0]["resolveProviderInstanceEnvironment"];
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  browserCommand?: string;
 }
 
 interface ManagerFixture {
@@ -339,6 +340,7 @@ const createManager = (
               managedBinaryCacheDir: options.managedBinaryCacheDir,
               managedBinaryToolsDir: options.managedBinaryToolsDir,
             }),
+        ...(options.browserCommand === undefined ? {} : { browserCommand: options.browserCommand }),
       }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
       const eventsRef = yield* Ref.make<ReadonlyArray<TerminalEvent>>([]);
       const unsubscribe = yield* manager.subscribe((event) =>
@@ -3217,6 +3219,44 @@ it.layer(
           ),
         );
         expect.soft(fishFeatures, JSON.stringify({ platform, env, runtimeEnv })).toEqual(expected);
+      }
+    }),
+  );
+
+  it.effect("opens pages in AgentVela's browser unless BROWSER is already set", () =>
+    Effect.gen(function* () {
+      const browserCommand = "/home/me/.agentvela/userdata/bin/agentvela-browser";
+      const parentEnv = { BROWSER: "firefox" };
+      for (const [env, terminalEnv, providerUnset, expected] of [
+        [{}, undefined, undefined, browserCommand],
+        [parentEnv, undefined, undefined, "firefox"],
+        [{}, { BROWSER: "" }, undefined, ""],
+        [parentEnv, undefined, ["BROWSER"], undefined],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env,
+          browserCommand,
+          ...(providerUnset === undefined
+            ? {}
+            : {
+                resolveProviderInstanceEnvironment: () =>
+                  Effect.succeed({ env: {}, unset: providerUnset }),
+              }),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(
+          openInput({
+            ...(terminalEnv === undefined ? {} : { env: terminalEnv }),
+            ...(providerUnset === undefined
+              ? {}
+              : { providerInstanceId: ProviderInstanceId.make("codex_work") }),
+          }),
+        );
+        expect
+          .soft(
+            ptyAdapter.spawnInputs[0]!.env.BROWSER,
+            JSON.stringify({ env, terminalEnv, providerUnset }),
+          )
+          .toBe(expected);
       }
     }),
   );

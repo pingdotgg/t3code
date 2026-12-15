@@ -176,7 +176,7 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
     },
     {
       name: "browser",
-      description: "Manage AgentVela's headless browser on this host.",
+      description: "Open pages in AgentVela's browser and set it up on this host.",
       load: () => import("./cli/browser.ts").then((m) => m.browserCommand),
     },
     {
