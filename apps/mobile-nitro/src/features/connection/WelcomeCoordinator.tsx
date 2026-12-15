@@ -11,16 +11,40 @@ import {
 
 import { useMessages } from "../../i18n/messages.ts";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
+import { lazyScreen } from "../../navigation/lazyScreen.ts";
 import { activeNavigationRouteAtom } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
+import {
+  accountSheetOpenAtom,
+  cloudAccountAtom,
+  cloudAccountLoadedAtom,
+} from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environmentCatalog.ts";
-import { AddEnvironmentScreen } from "../settings/AddEnvironmentScreen.tsx";
-import { accountSheetOpenAtom, openAccount } from "../settings/T3ConnectProfilePage.tsx";
-import { WelcomeScreen } from "./WelcomeScreen.tsx";
 
 type WelcomeRoutes = { Welcome: undefined; AddEnvironment: SettingsRoutes["AddEnvironment"] };
 const Stack = createStackNavigator<WelcomeRoutes>();
+
+const getWelcome = lazyScreen(() => {
+  const { WelcomeScreen } = require("./WelcomeScreen.tsx") as typeof import("./WelcomeScreen.tsx");
+  const { openAccount } =
+    require("../settings/T3ConnectProfilePage.tsx") as typeof import("../settings/T3ConnectProfilePage.tsx");
+  return function Welcome() {
+    const navigation = useNavigation<StackNavigationProp<WelcomeRoutes>>();
+    return (
+      <WelcomeScreen
+        onSignIn={openAccount}
+        onPair={() => navigation.navigate("AddEnvironment", { mode: "direct" })}
+      />
+    );
+  };
+});
+
+const getAddEnvironmentScreen = lazyScreen(
+  () =>
+    (
+      require("../settings/AddEnvironmentScreen.tsx") as typeof import("../settings/AddEnvironmentScreen.tsx")
+    ).AddEnvironmentScreen,
+);
 
 const welcomeDecisionAtom = Atom.make((get) => {
   // Keep the presenter alive until the native sign-in sheet finishes dismissing.
@@ -35,16 +59,6 @@ const welcomeDecisionAtom = Atom.make((get) => {
   return get(cloudAccountAtom) === null;
 });
 
-function Welcome() {
-  const navigation = useNavigation<StackNavigationProp<WelcomeRoutes>>();
-  return (
-    <WelcomeScreen
-      onSignIn={openAccount}
-      onPair={() => navigation.navigate("AddEnvironment", { mode: "direct" })}
-    />
-  );
-}
-
 export function WelcomeCoordinator() {
   const m = useMessages();
   const decision = useAtomValue(welcomeDecisionAtom);
@@ -58,10 +72,10 @@ export function WelcomeCoordinator() {
     <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={() => setVisible(false)}>
       <NavigationContainer>
         <Stack.Navigator initialRouteName="Welcome">
-          <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
+          <Stack.Screen name="Welcome" getComponent={getWelcome} options={{ headerShown: false }} />
           <Stack.Screen
             name="AddEnvironment"
-            component={AddEnvironmentScreen}
+            getComponent={getAddEnvironmentScreen}
             options={{ title: m(msg("Add Environment")) }}
           />
         </Stack.Navigator>

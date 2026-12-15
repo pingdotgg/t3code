@@ -57,13 +57,7 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
-
-export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
-  threads: msg({ context: "settings page title" })`Threads`,
-  "source-control": msg("Source control & issues"),
-  worktrees: msg("Worktrees"),
-  maintenance: msg("Maintenance"),
-};
+import { SERVER_SETTINGS_TITLES } from "./serverSettingsTitles.ts";
 
 const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [

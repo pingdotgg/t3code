@@ -3,7 +3,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
-import { forgeListAtom } from "../features/forge/forgeList.tsx";
+import { forgeListAtom } from "../features/forge/forgeListState.ts";
 import { useMessages } from "../i18n/messages.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { workspaceConnections } from "../state/threadList.ts";

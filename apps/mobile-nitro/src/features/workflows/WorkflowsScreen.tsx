@@ -33,7 +33,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { useForgeListTitle } from "../forge/forgeList.tsx";
+import { useForgeListTitle } from "../forge/forgeListState.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import {
   timeAgo,

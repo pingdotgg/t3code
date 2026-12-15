@@ -1,47 +1,30 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import { msg, type Msg } from "gt-i18n";
+import { createElement } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { IssuesScreen } from "../issues/IssuesScreen.tsx";
-import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
-import { WorkflowsScreen } from "../workflows/WorkflowsScreen.tsx";
+import { lazyScreen } from "../../navigation/lazyScreen.ts";
+import { forgeListAtom } from "./forgeListState.ts";
 
-export type ForgeList = "pulls" | "issues" | "workflows";
-
-export const forgeListAtom = Atom.make<ForgeList>("pulls").pipe(Atom.keepAlive);
-
-export function selectForgeList(list: ForgeList): void {
-  appAtomRegistry.set(forgeListAtom, list);
-}
-
-const LABELS: Record<ForgeList, string | Msg> = {
-  pulls: msg("Pull requests"),
-  issues: msg({ context: "screen title, list of issues" })`Issues`,
-  workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
-};
-
-/** The forge tab's leading title, a dropdown between pull requests, issues, and workflows. */
-export function useForgeListTitle(list: ForgeList) {
-  const m = useMessages();
-  return {
-    text: m(LABELS[list]),
-    menu: {
-      items: (Object.keys(LABELS) as ForgeList[]).map((id) => ({
-        id,
-        title: m(LABELS[id]),
-        group: m(msg({ context: "menu section, pull requests or issues" })`List`),
-        on: id === list,
-      })),
-      onSelect: (id: string) => selectForgeList(id as ForgeList),
-    },
-  };
-}
+const getPullRequestsScreen = lazyScreen(
+  () =>
+    (
+      require("../pull-requests/PullRequestsScreen.tsx") as typeof import("../pull-requests/PullRequestsScreen.tsx")
+    ).PullRequestsScreen,
+);
+const getIssuesScreen = lazyScreen(
+  () =>
+    (require("../issues/IssuesScreen.tsx") as typeof import("../issues/IssuesScreen.tsx"))
+      .IssuesScreen,
+);
+const getWorkflowsScreen = lazyScreen(
+  () =>
+    (
+      require("../workflows/WorkflowsScreen.tsx") as typeof import("../workflows/WorkflowsScreen.tsx")
+    ).WorkflowsScreen,
+);
 
 /** The forge tab root: pull requests, issues, or workflows, switched from the title menu. */
 export function ForgeListScreen() {
   const list = useAtomValue(forgeListAtom);
-  if (list === "workflows") return <WorkflowsScreen />;
-  return list === "pulls" ? <PullRequestsScreen /> : <IssuesScreen />;
+  if (list === "workflows") return createElement(getWorkflowsScreen());
+  return createElement(list === "pulls" ? getPullRequestsScreen() : getIssuesScreen());
 }

@@ -56,7 +56,7 @@ import {
 } from "../forge/ForgeListRow.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
-import { useForgeListTitle } from "../forge/forgeList.tsx";
+import { useForgeListTitle } from "../forge/forgeListState.ts";
 import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,

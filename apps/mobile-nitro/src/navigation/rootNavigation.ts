@@ -24,7 +24,7 @@ import {
   takeThreadPromptLink,
 } from "../features/prompt-links/threadPromptLink.ts";
 import { t3Platform } from "../platform/native.ts";
-import { selectForgeList } from "../features/forge/forgeList.tsx";
+import { selectForgeList } from "../features/forge/forgeListState.ts";
 import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
