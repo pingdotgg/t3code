@@ -82,7 +82,7 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
-  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
+  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
       expect(extractTerminalLinks(line)).toEqual([]);
@@ -395,15 +395,18 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"]])(
-    "opens the quoted path at the line that follows it in %s",
-    (line, path) => {
-      const start = line.indexOf(path);
-      expect(extractTerminalLinks(line)).toEqual([
-        { kind: "path", text: `${path}:12`, start, end: start + path.length },
-      ]);
-    },
-  );
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [
+      "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
+      "/home/dev/my play/site.yml",
+    ],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
 
   it.each([
     ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
@@ -428,6 +431,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
+    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13:10"],
+    ["  _mix.sass 1:19  m()", "_mix.sass", "1:19"],
   ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
