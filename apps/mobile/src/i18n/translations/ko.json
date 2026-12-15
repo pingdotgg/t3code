@@ -13817,7 +13817,7 @@
   "36adfe55cc6ea6de": "Labels",
   "d79f92e41ff9eb2a": "No pipelines yet. Create one in T3 Code on your computer.",
   "52c1c5355d3ba11a": "The thread was created without the issue link.",
-  "414f7dcf8026a363": "Could not start a chat",
+  "414f7dcf8026a363": "채팅을 시작할 수 없습니다",
   "8d1d5f5c9d1b3766": [
     "\"",
     {
@@ -14028,7 +14028,6 @@
   "025dcc42eb22e58a": "마지막 메시지에서 스레드 열기",
   "3b2d9ef9d4799c03": "스레드 열기",
   "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다.",
-  "0497eeb02d7b7044": "채팅을 시작할 수 없습니다",
   "773fa227d5e16fb5": "이 이슈에서 채팅을 시작하려면 이 환경에 프로젝트를 추가하세요.",
   "acc2d4b21c72ac14": "채팅을 시작할 위치",
   "5d5f7a573ae83135": "이슈를 첨부할 수 없습니다.",

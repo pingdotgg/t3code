@@ -13493,7 +13493,7 @@
   "36adfe55cc6ea6de": "Labels",
   "d79f92e41ff9eb2a": "No pipelines yet. Create one in T3 Code on your computer.",
   "52c1c5355d3ba11a": "The thread was created without the issue link.",
-  "414f7dcf8026a363": "Could not start a chat",
+  "414f7dcf8026a363": "无法开始聊天",
   "8d1d5f5c9d1b3766": [
     "\"",
     {
@@ -13704,7 +13704,6 @@
   "025dcc42eb22e58a": "在你的最后一条消息处打开线程",
   "3b2d9ef9d4799c03": "打开线程",
   "a4b4399b75cd2179": "将你最后发送的消息显示在顶部、回复显示在其下方，而不是跳到末尾。",
-  "0497eeb02d7b7044": "无法开始聊天",
   "773fa227d5e16fb5": "请先在此环境中添加项目，才能从这个 issue 开始聊天。",
   "acc2d4b21c72ac14": "开始聊天的位置",
   "5d5f7a573ae83135": "无法附加该 issue。",

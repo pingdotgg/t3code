@@ -279,6 +279,8 @@ const Preferences = Schema.Struct({
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
+  /** The project picked for launches from an unbound scope's issues, by `launchProjectChoiceKey`. */
+  issueLaunchProjects: Schema.Record(Schema.String, Schema.String),
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   /** Set once the Labs page's unstable-features warning is accepted. */
@@ -347,6 +349,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestMergeMethod: null,
   pullRequestSavedViews: [],
   issueSavedViews: [],
+  issueLaunchProjects: {},
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   labsWarningAccepted: false,
@@ -487,6 +490,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     issueSavedViews: Array.isArray(record.issueSavedViews)
       ? record.issueSavedViews.filter(Schema.is(IssueSavedView))
       : DEFAULT_PREFERENCES.issueSavedViews,
+    issueLaunchProjects: fieldOr(
+      Schema.Record(Schema.String, Schema.String),
+      record.issueLaunchProjects,
+      DEFAULT_PREFERENCES.issueLaunchProjects,
+    ),
     workingShelfEnabled: fieldOr(
       Schema.Boolean,
       record.workingShelfEnabled,

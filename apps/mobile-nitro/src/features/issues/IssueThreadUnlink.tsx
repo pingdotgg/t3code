@@ -77,8 +77,8 @@ export function IssueThreadUnlinkMenu(props: {
       items={[
         {
           id: "unlink",
-          title: m(msg("Unlink from thread")),
-          systemImage: "link",
+          title: m(msg("Unlink from issue")),
+          systemImage: "xmark",
           destructive: true,
         },
       ]}

@@ -6,6 +6,7 @@ import {
   issueLaunchSupport,
   type IssueLaunchSupport,
   type IssueLaunchWorkspace,
+  launchProjectChoiceKey,
   resolveIssueLaunchProject,
 } from "@t3tools/client-runtime/issue-launch";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -14,6 +15,7 @@ import {
   type EnvironmentId,
   type IssueDetail,
   type ProjectId,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { AsyncResult } from "effect/reactivity";
@@ -31,6 +33,7 @@ import {
   newChatDraftAtom,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { issueTrackerEnvironment } from "../../state/sourceControl.ts";
@@ -81,20 +84,32 @@ export function IssueStartChat(props: {
   readonly environmentId: EnvironmentId;
   readonly detail: IssueDetail;
 }) {
-  const m = useMessages();
-  const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { environmentId, detail } = props;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const support = issueLaunchSupport(config);
+  if (!canOperate || !canLaunchFromIssue(detail, support)) return null;
+  return <IssueStartChatButton {...props} config={config} support={support} />;
+}
+
+// Apart from the checks above, so a screen that cannot launch never probes tracker credentials.
+function IssueStartChatButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly detail: IssueDetail;
+  readonly config: ServerConfig | null;
+  readonly support: IssueLaunchSupport;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { environmentId, detail, config, support } = props;
   const connections = AsyncResult.getOrElse(
     useAtomValue(issueTrackerEnvironment.connections({ environmentId, input: {} })),
     () => null,
   );
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const { issueLaunchProjects } = useAtomValue(preferencesAtom);
   const [opening, setOpening] = useState(false);
-  const support = issueLaunchSupport(config);
-  if (!canOperate || !canLaunchFromIssue(detail, support)) return null;
   const projects = allProjects.filter(
     (project) =>
       project.environmentId === environmentId &&
@@ -103,26 +118,36 @@ export function IssueStartChat(props: {
   const gapNote = issueLaunchGapNote(detail, m);
 
   const pickProject = async (): Promise<ProjectId | null> => {
+    const choiceKey = launchProjectChoiceKey(environmentId, detail.tracker, detail.scope);
     const resolved = resolveIssueLaunchProject({
       detail,
       connections,
-      remembered: null,
+      remembered: issueLaunchProjects[choiceKey],
       available: projects.map((project) => project.id),
     });
-    if (resolved.projectId !== null) return resolved.projectId;
+    if (resolved.bound) return resolved.projectId;
     if (projects.length === 1) return projects[0]!.id;
     if (projects.length === 0) {
       alert(
-        mNow(msg("Couldn't start a chat")),
+        mNow(msg("Could not start a chat")),
         mNow(msg("Add a project on this environment to start a chat from this issue.")),
       );
       return null;
     }
+    // The remembered pick is preselected rather than taken, so it can still be changed.
     const index = await chooseOption(
       mNow(msg("Start the chat in")),
-      projects.map((project) => ({ title: project.title, selected: false })),
+      projects.map((project) => ({
+        title: project.title,
+        selected: project.id === resolved.projectId,
+      })),
     );
-    return projects[index]?.id ?? null;
+    const picked = projects[index]?.id ?? null;
+    if (picked !== null && picked !== resolved.projectId)
+      void savePreferences({
+        issueLaunchProjects: { ...issueLaunchProjects, [choiceKey]: picked },
+      });
+    return picked;
   };
 
   const start = async () => {
@@ -140,7 +165,7 @@ export function IssueStartChat(props: {
         support,
       });
       if (!opened) {
-        alert(mNow(msg("Couldn't start a chat")), mNow(msg("The issue could not be attached.")));
+        alert(mNow(msg("Could not start a chat")), mNow(msg("The issue could not be attached.")));
         return;
       }
       navigation.push("NewChat");
