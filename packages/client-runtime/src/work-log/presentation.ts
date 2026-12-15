@@ -1073,10 +1073,38 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+const THOUGHT_HEADING = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+// A fence or `**Heading**` line. The last line may still be streaming, so it must have ended.
+const THOUGHT_SECTION_LINE = /^ {0,3}(?:(`{3,}|~{3,})([^\n]*)|\*\*[^*\r\n]+\*\*[ \t]*\r?)(?=\n)/gm;
+
+/**
+ * Some providers stream every `**Heading**` section of a thought into one item. Returns the
+ * thought from its newest heading outside fenced code, so callers can bound what they clean.
+ */
+export function latestThoughtSection(markdown: string): string {
+  if (!THOUGHT_HEADING.test(markdown)) return markdown;
+  let start = 0;
+  let fence = "";
+  for (const match of markdown.matchAll(THOUGHT_SECTION_LINE)) {
+    const marker = match[1];
+    const info = match[2] ?? "";
+    if (marker === undefined) {
+      if (!fence) start = match.index;
+    } else if (!fence) {
+      // Backticks after a backtick run make it inline code, not a fence.
+      if (marker[0] !== "`" || !info.includes("`")) fence = marker;
+    } else if (marker.startsWith(fence) && !info.trim()) {
+      fence = "";
+    }
+  }
+  return markdown.slice(start);
+}
+
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  const section = latestThoughtSection(markdown);
+  const heading = THOUGHT_HEADING.exec(section)?.[1];
   const text = stripBoldMarkers(
-    (heading ?? markdown)
+    (heading ?? section)
       .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )

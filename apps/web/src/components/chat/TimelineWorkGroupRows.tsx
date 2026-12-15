@@ -3,6 +3,7 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
+  latestThoughtSection,
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
@@ -695,7 +696,7 @@ export function LiveWorkEntryTimelineRow({
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
     row.thought && !row.expanded
-      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
+      ? liveThoughtLine(sliceThoughtPreviewSource(latestThoughtSection(row.thought.detail ?? "")))
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 

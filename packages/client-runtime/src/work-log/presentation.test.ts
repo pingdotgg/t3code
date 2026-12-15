@@ -72,9 +72,34 @@ describe("liveThoughtLine", () => {
   });
 
   it.each([
+    ["**First**\n\nBody.\n\n**Second**\n\nMore.\n\n**Third**\n", "Third"],
+    ["**First**\r\n\r\nBody.\r\n\r\n**Second**\r\n", "Second"],
+    ["**First**\n\nBody.\n\n**Seco", "First"],
+    ["**First**\n\n**Note:**", "First"],
+    ["**First**\n\n**Note:** more text.\n", "First"],
+    ["**First**\n\n```md\n**Not a heading**\n```\n", "First"],
+    ["**First**\n\n````\n```\n**Still code**\n````\n\n**Second**\n", "Second"],
+    ["**First**\n\n```a``` is inline\n\n**Second**\n", "Second"],
+    ["No heading first.\n\n**Later**\n", "No heading first."],
+  ])("follows the latest finished heading outside code in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it("keeps a later heading whole when its link destination is very long", () => {
+    const url = `https://example.org/${"q".repeat(8_200)}`;
+    expect(
+      liveThoughtLine(`**First**\n\n**Checking [the report](${url}) for errors**\nBody.`),
+    ).toBe("Checking the report for errors");
+  });
+
+  it.each([
     ["See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) now.", "See Foo now."],
     ["See [Foo](https://example.com/a\\)b) now.", "See Foo now."],
     ["See ![diagram](img_(1).png) and [docs](https://x.dev).", "See diagram and docs."],
+    [
+      "**First**\n\n**Checking [the `[` command](https://example.org/test) for portability.**\n",
+      "Checking the [ command for portability.",
+    ],
   ])("keeps only the label of a markdown link in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
