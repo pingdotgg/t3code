@@ -203,7 +203,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();
-  const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
+  const {
+    settleThread,
+    pinThread,
+    confirmAndUnpinThread,
+    markThreadUnread,
+    archiveThread,
+    confirmAndDeleteThread,
+  } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
@@ -777,6 +784,24 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             ? messages(msg("Failed to unpin thread"))
             : messages(msg("Failed to pin thread")),
         ),
+      );
+    },
+    "thread.archive": ({ event }) => {
+      if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+        return false;
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      void archiveThread(activeThreadRef).then(
+        toastThreadActionFailure(messages(msg("Failed to archive thread"))),
+      );
+    },
+    "thread.delete": ({ event }) => {
+      if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+        return false;
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      void confirmAndDeleteThread(activeThreadRef, activeThreadShell.title).then(
+        toastThreadActionFailure(messages(msg("Failed to delete thread"))),
       );
     },
     // In the main window it opens the thread's own window; in that window it is the way back.

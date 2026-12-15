@@ -3293,6 +3293,23 @@ export default function ChatView(props: ChatViewProps) {
     setTerminalUiLaunchContext(null);
   }
 
+  // The typing guard holds approvals while the user types, so a chord never answers one unseen.
+  const answerableApproval =
+    activePendingApproval !== null &&
+    activePendingApproval.responseCapability === "live" &&
+    !respondingRequestIds.includes(activePendingApproval.requestId) &&
+    !heldApprovalRequestIds.has(activePendingApproval.requestId)
+      ? activePendingApproval
+      : null;
+  const answerApprovalByShortcut = (event: KeyboardEvent, decision: "accept" | "decline") => {
+    // A provider that lists its own options may not offer this decision.
+    if (
+      !answerableApproval ||
+      answerableApproval.options?.some((option) => option.decision === decision) === false
+    )
+      return false;
+    if (!event.repeat) void onRespondToApprovalStable(answerableApproval.requestId, decision);
+  };
   const getShortcutContext = (target?: EventTarget | null) => {
     // Each window has its own focus: a thread pop-out's terminal and panel are in its window.
     const activeElement = ownerDocument.activeElement;
@@ -3322,6 +3339,7 @@ export default function ChatView(props: ChatViewProps) {
         !(composerRef.current?.isVoiceInputActive() ?? false) &&
         promptRef.current.trim().length === 0,
       composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
+      approvalPending: answerableApproval !== null,
       isWeb: !isElectron,
       isDesktop: isElectron,
     };
@@ -3411,6 +3429,8 @@ export default function ChatView(props: ChatViewProps) {
         }
         return steerNextQueuedMessage(event.repeat);
       },
+      "approval.accept": ({ event }) => answerApprovalByShortcut(event, "accept"),
+      "approval.decline": ({ event }) => answerApprovalByShortcut(event, "decline"),
       "thread.editQueuedMessage": ({ event }) =>
         routeKind !== "draft" &&
         composerRef.current?.isCaretAtStart() === true &&

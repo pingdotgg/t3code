@@ -201,6 +201,34 @@ const DEFAULT_BINDINGS = compile([
   },
 ]);
 
+describe("thread archive and delete defaults", () => {
+  it("bind their own chords, which no other default uses", () => {
+    for (const [command, chord, key, altKey] of [
+      ["thread.archive", event({ key: "w", metaKey: true, shiftKey: true }), "w", false],
+      [
+        "thread.delete",
+        event({ key: "Backspace", metaKey: true, altKey: true, shiftKey: true }),
+        "backspace",
+        true,
+      ],
+    ] as const) {
+      assert.strictEqual(
+        resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "MacIntel" }),
+        command,
+      );
+      assert.deepStrictEqual(
+        DEFAULT_RESOLVED_KEYBINDINGS.filter(
+          (binding) =>
+            binding.shortcut.key === key &&
+            binding.shortcut.shiftKey &&
+            binding.shortcut.altKey === altKey,
+        ).map((binding) => binding.command),
+        [command],
+      );
+    }
+  });
+});
+
 describe("thread undo shortcut", () => {
   it("leaves native undo alone inside text fields and terminals", () => {
     assert.isNull(
@@ -699,6 +727,24 @@ describe("composer and pull request shortcuts", () => {
           turnRunning: false,
         }),
         "composer.sendAndNextThread",
+      );
+    }
+  });
+
+  it("lets a pending approval take mod+enter from the composer", () => {
+    const context = { composerFocus: true, turnRunning: true };
+    for (const [approvalPending, key, command] of [
+      [true, "Enter", "approval.accept"],
+      [true, "Backspace", "approval.decline"],
+      [false, "Enter", "composer.sendAlternate"],
+      [false, "Backspace", null],
+    ] as const) {
+      assert.strictEqual(
+        resolveShortcutCommand(event({ key, metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          context: { ...context, approvalPending },
+        }),
+        command,
       );
     }
   });
