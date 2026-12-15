@@ -32,7 +32,7 @@ function T3HeaderMark() {
 function GraphicWrappedShell({ children }: { readonly children: React.ReactNode }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#0B0D12] text-[#F4EFE6]"
+      className="dark fixed inset-0 z-50 flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#0B0D12] text-[#F4EFE6]"
       style={{
         fontFamily: '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,sans-serif',
       }}
