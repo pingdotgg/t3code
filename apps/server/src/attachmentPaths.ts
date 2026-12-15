@@ -13,7 +13,9 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
-  return extension === ".rtf" ? [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy] : [v2, legacy];
+  return extension === ".rtf"
+    ? [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    : [v2, legacy];
 }
 
 export function extractedTextPath(path: string) {
