@@ -1,3 +1,4 @@
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -47,12 +48,31 @@ const EMPTY_LAYOUT: AgentLayout = {
   collapsedWorking: null,
 };
 
+/** Folds the reader has shut; an attempt fold inside a shut turn fold is shut with it. */
+function shutFolds(
+  rows: ReadonlyArray<ThreadRow>,
+  expanded: Readonly<Record<string, boolean>>,
+): ReadonlySet<string> {
+  const shut = new Set<string>();
+  for (const row of rows) {
+    if (row._tag === "TurnFold" && expanded[row.id] !== true) shut.add(row.id);
+    if (
+      row._tag === "AttemptFold" &&
+      (expanded[row.id] !== true || (row.foldId !== null && shut.has(row.foldId)))
+    ) {
+      shut.add(row.id);
+    }
+  }
+  return shut;
+}
+
 const cache = new WeakMap<ReadonlyArray<ThreadRow>, { key: string; layout: AgentLayout }>();
 
 /**
- * apps/web deriveMessagesTimelineRows' agent disclosures: each turn lists its first few agents
- * and a "Show N more" toggle; one that failed, waits or needs the user always shows. The running
- * turn's Working row can fold the turn's work and agents away.
+ * apps/web deriveMessagesTimelineRows' agent disclosures: each turn lists its first few agents,
+ * running ones first, and a "Show N more" toggle; one that failed, waits or needs the user always
+ * shows, and one a shut fold hides doesn't count. The running turn's Working row can fold the
+ * turn's work and agents away.
  */
 export function agentLayout(
   rows: ReadonlyArray<ThreadRow>,
@@ -69,8 +89,12 @@ export function agentLayout(
     working !== undefined && expanded[workDisclosureId(working.id)] === true ? working.id : null;
   const collapsedRun = collapsedWorking?.replace(/^working:/, "") ?? null;
   const runs = [...new Set(subagentRows.flatMap((row) => (row.runId === null ? [] : [row.runId])))];
+  const shut = shutFolds(rows, expanded);
+  const folded = (row: Extract<ThreadRow, { _tag: "Subagent" }>) =>
+    row.foldId !== null && shut.has(row.foldId);
   const key = JSON.stringify([
     collapsedWorking,
+    subagentRows.map(folded),
     runs.map((runId) => expanded[agentListId(runId)] === true),
     requests,
   ]);
@@ -82,19 +106,26 @@ export function agentLayout(
   const byRun = new Map<string | null, Array<Extract<ThreadRow, { _tag: "Subagent" }>>>();
   for (const row of subagentRows) byRun.set(row.runId, [...(byRun.get(row.runId) ?? []), row]);
   for (const [runId, runRows] of byRun) {
-    const listed: Array<string> = [];
+    const running: Array<string> = [];
+    const settled: Array<string> = [];
     const rowRequests = new Map<string, Record<string, AgentRequest>>();
     for (const row of runRows) {
       const attention: Record<string, AgentRequest> = {};
       for (const member of row.members) {
         const request = member.childThreadId === null ? undefined : requests[member.childThreadId];
         if (request !== undefined) attention[member.id] = request;
-        if (request === undefined && member.status !== "failed" && member.status !== "waiting") {
-          listed.push(member.id);
+        if (
+          request === undefined &&
+          member.status !== "failed" &&
+          member.status !== "waiting" &&
+          !folded(row)
+        ) {
+          (isOrchestrationV2WorkActive(member.status) ? running : settled).push(member.id);
         }
       }
       rowRequests.set(row.id, attention);
     }
+    const listed = [...running, ...settled];
     const collapsed = runId !== null && runId === collapsedRun;
     const listId = runId === null ? null : agentListId(runId);
     const listExpanded = listId !== null && expanded[listId] === true;
@@ -106,8 +137,8 @@ export function agentLayout(
           ? listed.slice(INLINE_AGENT_LIMIT)
           : [],
     );
-    const lastShown = runRows.findLast((row) =>
-      row.members.some((member) => !hidden.has(member.id)),
+    const lastShown = runRows.findLast(
+      (row) => !folded(row) && row.members.some((member) => !hidden.has(member.id)),
     );
     for (const row of runRows) {
       const rowHidden = row.members.flatMap((member) => (hidden.has(member.id) ? [member.id] : []));

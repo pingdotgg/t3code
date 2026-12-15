@@ -285,4 +285,71 @@ describe("ThreadTimeline", () => {
         assert.deepStrictEqual(folded.subagents.get("d")?.hidden, ["e"]);
       }),
   );
+
+  it("counts a turn's running agents first and skips those a shut fold hides, as apps/web (#54172)", () => {
+    const agent = (id: string, status: "running" | "completed") => ({
+      id,
+      title: id,
+      driver: "codex",
+      status,
+      result: "",
+      progress: "",
+      startedAt: null,
+      completedAt: null,
+      childThreadId: null,
+      remoteLabel: null,
+      remote: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      origin: "provider_native" as const,
+      model: null,
+      modelSelection: null,
+    });
+    const runId = RunId.make("run-1");
+    const layout = (expanded: Readonly<Record<string, boolean>>) =>
+      agentLayout(
+        [
+          ThreadRow.TurnFold({
+            id: "fold-1",
+            durationMs: null,
+            createdAt: "",
+            variant: "worked",
+            deferredWork: [],
+            workFailed: false,
+          }),
+          ThreadRow.Subagent({
+            id: "folded",
+            foldId: "fold-1",
+            runId,
+            members: [agent("f1", "completed"), agent("f2", "completed")],
+          }),
+          ThreadRow.Subagent({
+            id: "a",
+            foldId: null,
+            runId,
+            members: [agent("a", "completed"), agent("b", "completed"), agent("c", "completed")],
+          }),
+          ThreadRow.Subagent({
+            id: "d",
+            foldId: null,
+            runId,
+            members: [agent("d", "running"), agent("e", "running")],
+          }),
+        ],
+        expanded,
+        {},
+      );
+    const shut = layout({});
+    assert.deepStrictEqual(shut.subagents.get("a")?.hidden, ["b", "c"]);
+    assert.deepStrictEqual(shut.subagents.get("d")?.hidden, []);
+    assert.deepStrictEqual(shut.subagents.get("folded")?.hidden, []);
+    assert.deepStrictEqual(shut.subagents.get("d")?.disclosure, {
+      groupId: "agents:run-1",
+      count: 2,
+      expanded: false,
+    });
+    // Opened, the fold's agents count, and the settled ones after the first wait behind the toggle.
+    const open = layout({ "fold-1": true });
+    assert.deepStrictEqual(open.subagents.get("folded")?.hidden, ["f2"]);
+    assert.strictEqual(open.subagents.get("d")?.disclosure?.count, 4);
+  });
 });
