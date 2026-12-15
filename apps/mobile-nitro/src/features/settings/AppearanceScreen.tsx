@@ -102,6 +102,18 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
   },
 ];
 
+const fontSizeFormats = new Map<string, Intl.NumberFormat>();
+
+/** Terminal font sizes have one decimal; Hermes takes milliseconds to build a formatter. */
+function fontSizeFormat(locale: string) {
+  let format = fontSizeFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    fontSizeFormats.set(locale, format);
+  }
+  return format;
+}
+
 function themeName(
   option: { readonly id: string; readonly label: string },
   resolve: MessageResolver,
@@ -126,18 +138,15 @@ function Bar(props: {
   readonly color: string;
   readonly trailing?: boolean;
 }) {
-  const bar = (
+  return (
     <View
-      layout={{ flex: props.fraction, height: props.height }}
+      layout={{
+        width: `${props.fraction * 100}%`,
+        height: props.height,
+        alignSelf: props.trailing ? "flex-end" : "flex-start",
+      }}
       style={{ background: props.color, cornerRadius: props.height / 2 }}
     />
-  );
-  const rest = <View layout={{ flex: 1 - props.fraction }} />;
-  return (
-    <View layout={{ flexDirection: "row" }}>
-      {props.trailing ? rest : bar}
-      {props.trailing ? bar : rest}
-    </View>
   );
 }
 
@@ -214,16 +223,30 @@ function ModeCard(props: {
   );
 }
 
-function previewColorsFor(
+const orbGradients = new Map<string, readonly [string, string, string]>();
+
+/** The orb's gradient stops: its accent and action colors over its mixed base. */
+function orbGradient(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
   systemPalettes: MaterialYouPalettes | null,
 ) {
-  if (themeId === "material-you" && systemPalettes !== null) {
-    const p = systemPalettes[appearance];
-    return { canvas: p.surface, accent: p.primary, messageAction: p.tertiary };
+  const system =
+    themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
+  const key =
+    system === null
+      ? `${themeId}:${appearance}`
+      : `${themeId}:${appearance}:${system.surface}:${system.tertiary}:${system.primary}`;
+  let stops = orbGradients.get(key);
+  if (stops === undefined) {
+    const colors =
+      system === null
+        ? getMobileThemePreviewColors(themeId, appearance)
+        : { canvas: system.surface, accent: system.primary, messageAction: system.tertiary };
+    stops = [colors.accent, mixThemePreviewBase(colors, appearance), colors.messageAction];
+    orbGradients.set(key, stops);
   }
-  return getMobileThemePreviewColors(themeId, appearance);
+  return stops;
 }
 
 /** The theme's preview orb: its accent and action colors over its mixed base. */
@@ -235,7 +258,7 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const colors = previewColorsFor(props.themeId, props.appearance, props.systemPalettes);
+  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes);
   return (
     <Pressable
       onPress={props.onPress}
@@ -255,11 +278,7 @@ function Orb(props: {
             props.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.1)",
           background: {
             type: "linear-gradient",
-            colors: [
-              colors.accent,
-              mixThemePreviewBase(colors, props.appearance),
-              colors.messageAction,
-            ],
+            colors: [...stops],
             locations: [0, 0.55, 1],
             start: { x: 0.15, y: 0.1 },
             end: { x: 0.9, y: 1 },
@@ -554,10 +573,7 @@ export function AppearanceScreen() {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const terminalFontSizeFormat = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
+  const terminalFontSizeFormat = fontSizeFormat(locale);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
