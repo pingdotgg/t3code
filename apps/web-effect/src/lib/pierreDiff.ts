@@ -302,7 +302,7 @@ export const DiffThreadAnnotation = Schema.Struct({
       comments: Schema.Array(Schema.Struct({ author: Schema.String, body: Schema.String })),
       actions: Schema.Array(
         Schema.Struct({
-          action: Schema.Literals(["resolve", "unresolve", "fix"]),
+          action: Schema.Literals(["resolve", "unresolve", "fix", "chat"]),
           label: Schema.String,
         }),
       ),

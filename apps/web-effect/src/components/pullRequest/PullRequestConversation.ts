@@ -38,10 +38,12 @@ import {
   Tag,
   Trash2,
   Users,
+  MessageSquarePlus,
   X,
 } from "lucide";
 
 import { PullRequestMarkdown } from "./PullRequestMarkdown.ts";
+import { visibleBody } from "./pullRequestRemark.ts";
 import { pullRequestCommentPreview } from "./commentPreview.ts";
 import {
   type ConversationItem,
@@ -179,6 +181,7 @@ export function CommentCard(
         ),
         h.span.class("flex shrink-0 items-center gap-1").children(
           options.collapse ? FinishedTrigger(h, options.collapse, m, identity) : null,
+          AddToChatButton(h, model, { kind: "comment", comment }, m, identity, "icon"),
           h.span
             .class(`font-mono ${MUTED}`)
             .children(
@@ -266,6 +269,60 @@ export function CommentCard(
         onTogglePicker: Msg.ToggledReactionPicker({ subject: comment.id }),
       }),
     );
+}
+
+/**
+ * apps/web's Add to chat on a remark, beside a composer only: a comment with no words to talk
+ * about has none.
+ */
+export function AddToChatButton<Out>(
+  h: Html.H<Out>,
+  model: { readonly besideComposer?: boolean | undefined },
+  subject:
+    | { readonly kind: "comment"; readonly comment: { readonly id: string; readonly body: string } }
+    | {
+        readonly kind: "thread";
+        readonly thread: {
+          readonly id: string;
+          readonly path: string | null;
+          readonly comments: ReadonlyArray<{ readonly id: string; readonly body: string }>;
+        };
+      },
+  m: M,
+  wrap: (message: PullRequestDetailPanelMessage) => Out,
+  style: "icon" | "label",
+) {
+  if (model.besideComposer !== true) return null;
+  const message = remarkChatMessage(subject);
+  if (message === null) return null;
+  const label = m(msg("Add to chat"));
+  return style === "icon"
+    ? Button(h, { variant: "ghost-muted", size: "icon-micro", onPress: wrap(message) })
+        .attr("aria-label", label)
+        .attr("title", label)
+        .children(LucideIcon(h, MessageSquarePlus, { size: 10 }))
+    : Button(h, { variant: "ghost-muted", size: "micro", onPress: wrap(message) }).children(
+        LucideIcon(h, MessageSquarePlus, { size: 12 }),
+        label,
+      );
+}
+
+/** An overview thread has no line to attach, so it goes as its opening remark, as apps/web's. */
+function remarkChatMessage(
+  subject: Parameters<typeof AddToChatButton>[2],
+): PullRequestDetailPanelMessage | null {
+  if (subject.kind === "comment") {
+    return visibleBody(subject.comment.body) === null
+      ? null
+      : Msg.PressedAddToChat({ kind: "comment", id: subject.comment.id });
+  }
+  const { thread } = subject;
+  if (!thread.comments.some((comment) => visibleBody(comment.body) !== null)) return null;
+  if (thread.path !== null) return Msg.PressedAddToChat({ kind: "thread", id: thread.id });
+  const root = thread.comments[0];
+  return root === undefined || visibleBody(root.body) === null
+    ? null
+    : Msg.PressedAddToChat({ kind: "comment", id: root.id });
 }
 
 /** The status button of a resolved or dismissed item, by its collapse key. */
@@ -357,6 +414,9 @@ function FinishedCard(
               )
           : null,
         FinishedTrigger(h, { ...collapse, open: false }, m, identity),
+        item.kind === "comment"
+          ? AddToChatButton(h, model, { kind: "comment", comment }, m, identity, "icon")
+          : AddToChatButton(h, model, { kind: "thread", thread: item.thread }, m, identity, "icon"),
         ReactionBar(h, {
           reactions: comment.reactions,
           m,
@@ -399,7 +459,9 @@ export type ThreadCardState = Pick<
   | "editingCommentBody"
   | "reactionPickerFor"
 > &
-  Partial<Pick<DetailState, "environmentId" | "completionScope">>;
+  Partial<Pick<DetailState, "environmentId" | "completionScope">> & {
+    readonly besideComposer?: boolean | undefined;
+  };
 
 /**
  * A review conversation: its comments, Resolve, more replies and a reply form. Generic in its
@@ -464,6 +526,7 @@ export function ThreadCard<Out>(
                   m(msg({ context: "review thread state" })`Resolved`),
                 )
               : null,
+          AddToChatButton(h, model, { kind: "thread", thread }, m, wrap, "label"),
           canResolve
             ? Button(h, {
                 variant: "ghost-muted",

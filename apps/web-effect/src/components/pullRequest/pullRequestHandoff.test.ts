@@ -3,12 +3,14 @@ import { assert, it } from "@effect/vitest";
 
 import { reviewCommentContextId } from "../panel/reviewCommentContext.ts";
 import {
+  addRemark,
   addSelectionToAgentHandoff,
   appendHandoff,
   askAboutGuideStopHandoff,
   askAboutPullRequestHandoff,
   explainPullRequestHandoff,
   handoffDraftText,
+  pullRequestReferenceChip,
 } from "./pullRequestHandoff.ts";
 
 const pullRequest = {
@@ -96,4 +98,48 @@ it("a long field is cut on a whole flag, not half of one, as apps/web (#56048)",
   const text = askAboutPullRequestHandoff({ ...pullRequest, title }).reviewComments[0]?.text ?? "";
   assert.include(text, `titled \`${"a".repeat(995)}...\``);
   assert.notInclude(text, "🇺...");
+});
+
+it("Add to chat cites a remark at the draft's end, with its pull request once, as apps/web", () => {
+  const remark = {
+    id: `pr-comment:${pullRequest.url}:comment:c1`,
+    sectionId: "pull-request:142",
+    sectionTitle: "PR #142 conversation",
+    filePath: "@octocat",
+    startIndex: 0,
+    endIndex: 0,
+    rangeLabel: "comment",
+    text: "octocat: Why?",
+    diff: "",
+  };
+  const incoming = {
+    prompt: "",
+    reviewComments: [pullRequestReferenceChip(pullRequest), remark],
+    remark: true,
+  };
+  const first = addRemark({ text: "Look at", reviewComments: [] }, incoming);
+  const cited = (text: string) =>
+    collectComposerContextReferences(text).map((reference) => reference.contextId);
+  assert.deepStrictEqual(cited(first.text), [
+    reviewCommentContextId(`pull-request-context:${pullRequest.url}`),
+    reviewCommentContextId(remark.id),
+  ]);
+  assert.isTrue(first.text.startsWith("Look at "));
+  // Again, the draft keeps one reference each and the remark's newer text.
+  const again = addRemark(first, {
+    ...incoming,
+    reviewComments: [
+      pullRequestReferenceChip(pullRequest),
+      { ...remark, text: "octocat: Why not?" },
+    ],
+  });
+  assert.strictEqual(again.text, first.text);
+  assert.deepStrictEqual(
+    again.reviewComments.map((comment) => comment.text.slice(0, 17)),
+    [first.reviewComments[0]?.text.slice(0, 17), "octocat: Why not?"],
+  );
+  // A draft that already cites the pull request, by an ask, keeps that chip as it is.
+  const ask = askAboutPullRequestHandoff(pullRequest).reviewComments;
+  const asked = addRemark({ text: "", reviewComments: ask }, incoming);
+  assert.deepStrictEqual(asked.reviewComments, [...ask, remark]);
 });

@@ -15,6 +15,8 @@ import { PullRequestRefArgs } from "./pullRequestRef.ts";
 export const PullRequestHandoff = Schema.Struct({
   prompt: Schema.String,
   reviewComments: Schema.Array(ReviewCommentContext),
+  /** apps/web's Add to chat: the chips join the draft as addReviewComment adds them, no prompt. */
+  remark: Schema.optional(Schema.Boolean),
 });
 export type PullRequestHandoff = typeof PullRequestHandoff.Type;
 
@@ -99,6 +101,10 @@ function pullRequestContextComment(
     },
   };
 }
+
+/** apps/web's buildPullRequestContext: the plain pull request chip a remark travels with. */
+export const pullRequestReferenceChip = (input: HandoffPullRequest) =>
+  pullRequestContextComment(input, []);
 
 /** apps/web's buildAskAboutPullRequestHandoff: an empty prompt citing the pull request. */
 export function askAboutPullRequestHandoff(input: HandoffPullRequest): PullRequestHandoff {
@@ -231,4 +237,29 @@ export function appendHandoff(
   if (tail.length === 0) return { text: existing.text, reviewComments };
   const kept = existing.text.trimEnd();
   return { text: kept.length === 0 ? tail : `${kept}\n\n${tail}`, reviewComments };
+}
+
+/**
+ * apps/web's Add to chat, as addReviewComment with insertAtCaret off: each chip the draft lacks is
+ * cited at its end, one it holds takes the newer copy where it stands, and the pull request chip
+ * stays out when the draft already cites that pull request in any chip.
+ */
+export function addRemark(
+  existing: { readonly text: string; readonly reviewComments: ReadonlyArray<ReviewCommentContext> },
+  incoming: PullRequestHandoff,
+): { readonly text: string; readonly reviewComments: ReadonlyArray<ReviewCommentContext> } {
+  let text = existing.text;
+  let reviewComments = existing.reviewComments;
+  for (const comment of incoming.reviewComments) {
+    const url = comment.pullRequest?.url;
+    if (url !== undefined && reviewComments.some((entry) => entry.pullRequest?.url === url)) {
+      continue;
+    }
+    const present = reviewComments.some((entry) => entry.id === comment.id);
+    if (!present) {
+      text = insertContextReference(text, text.length, reviewCommentContextReference(comment)).text;
+    }
+    reviewComments = [...reviewComments.filter((entry) => entry.id !== comment.id), comment];
+  }
+  return { text, reviewComments };
 }

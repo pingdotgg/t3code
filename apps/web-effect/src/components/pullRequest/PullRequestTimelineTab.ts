@@ -17,6 +17,7 @@ import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { Alert, LinkButton, LucideIcon, PlainButton } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import {
+  AddToChatButton,
   CommentCard,
   Markdown,
   REVIEW_OUTCOME_TONE,
@@ -328,6 +329,7 @@ function VerdictRow(
             Msg.PressedToggleReaction({ subject: comment.id, content, reacted }),
           onTogglePicker: Msg.ToggledReactionPicker({ subject: comment.id }),
         }),
+        AddToChatButton(h, model, { kind: "comment", comment }, m, identity, "icon"),
         comment.url
           ? LinkButton(h, { href: comment.url, variant: "ghost-muted", size: "icon-micro" })
               .attr("aria-label", m(msg("Open activity on host")))

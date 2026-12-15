@@ -264,6 +264,31 @@ function originalSourcePositions(
   );
 }
 
+/**
+ * Where `markdown`'s HTML comments are, as Words reads them: a `<!--` in code or a code span opens
+ * none. Empty until Words is ready.
+ */
+export function markdownHtmlComments(markdown: string): Array<{ start: number; end: number }> {
+  const openers = [...markdown.matchAll(/<!--(?!-?>)/g)].map((match) => match.index);
+  if (openers.length === 0 || !ensureWordsInitialized()) return [];
+  // A mark after each opener keeps a comment a comment; Words writes only real ones unescaped.
+  let marked = "";
+  let from = 0;
+  for (const [index, at] of openers.entries()) {
+    marked += `${markdown.slice(from, at + 4)}\uE000${index}\uE001`;
+    from = at + 4;
+  }
+  const html = decoder.decode(
+    wordsRenderToHtml(marked + markdown.slice(from), { windowsPaths: true }),
+  );
+  return [...html.matchAll(/<!--\uE000(\d+)\uE001/g)].flatMap((match) => {
+    const start = openers[Number(match[1])];
+    if (start === undefined) return [];
+    const close = markdown.indexOf("-->", start + 4);
+    return [{ start, end: close < 0 ? markdown.length : close + 3 }];
+  });
+}
+
 const SOURCEPOS_ATTRIBUTE = / data-sourcepos="(\d+)-(\d+)"/g;
 
 // Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.

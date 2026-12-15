@@ -25,11 +25,13 @@ import {
 import { pullRequestCompletionScope, type DetailTab } from "./pullRequestRef.ts";
 import {
   addSelectionToAgentHandoff,
+  pullRequestReferenceChip,
   askAboutGuideStopHandoff,
   askAboutPullRequestHandoff,
   explainPullRequestHandoff,
   type PullRequestHandoff,
 } from "./pullRequestHandoff.ts";
+import { buildPullRequestCommentContext, remarkSubject } from "./pullRequestRemark.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select, type M } from "gt-i18n";
@@ -1119,6 +1121,49 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
+      // apps/web's addCommentToChat: the remark joins the composer beside the panel, with the pull
+      // request it belongs to; what to ask about it is the reader's to write.
+      PressedAddToChat: ($, { kind, id }) => {
+        const loaded = readOf($.queries);
+        if (!loaded || loaded.activity === null || $.props.besideComposer !== true) return $;
+        const { detail, activity } = loaded;
+        const moreOf = (threadId: string) => $.model.replies[threadId]?.comments ?? [];
+        const reviewThreads = activity.reviewThreads.map((thread) => ({
+          ...thread,
+          comments: [...thread.comments, ...moreOf(thread.id)],
+        }));
+        const overviewThreads = (activity.overviewThreads ?? []).map((thread) => ({
+          ...thread,
+          comments: [...thread.comments, ...moreOf(thread.id)],
+        }));
+        const subject = remarkSubject(
+          { comments: activity.comments, reviewThreads, overviewThreads },
+          kind,
+          id,
+        );
+        if (subject === null) return $;
+        const comment = buildPullRequestCommentContext(
+          { ...detail, reviewThreads, reviewThreadsTruncated: activity.reviewThreadsTruncated },
+          subject,
+        );
+        if (comment === null) return $;
+        return $.emit(
+          Events.RequestedAddToComposer({
+            handoff: {
+              prompt: "",
+              reviewComments: [pullRequestReferenceChip(detail), comment],
+              remark: true,
+            },
+          }),
+        ).send(
+          Toast.Owner,
+          Toast.add({
+            id: "pull-request-added-to-composer",
+            variant: "success",
+            title: messagesFor($.reads.i18n.locale)(msg("Added to the composer")),
+          }),
+        );
+      },
       RequestedAskAboutSelectedLines: ($, { comment, request }) => {
         const detail = readOf($.queries)?.detail;
         if (!detail) return $;
@@ -1535,6 +1580,7 @@ export const PullRequestDetailPanel = Html.component({
                   editingCommentId: model.editingCommentId,
                   editingCommentBody: model.editingCommentBody,
                   reactionPickerFor: model.reactionPickerFor,
+                  besideComposer: h.props.besideComposer === true,
                 },
                 canInlineComment:
                   detail.capabilities.review.inlineComment && detail.viewerPermissions.comment,

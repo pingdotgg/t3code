@@ -291,6 +291,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   /** A held Cmd+Shift+C repeating, which copies once. */
   HeldCopyReference: {},
   PressedFixReviewThread: { threadId: ReviewThreadId },
+  /** apps/web's Add to chat: a remark on a line goes as its conversation, by the conversation's id. */
+  PressedAddToChat: { kind: Schema.Literals(["comment", "thread"]), id: Schema.String },
 });
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type;
 

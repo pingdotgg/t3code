@@ -84,7 +84,8 @@ import {
   PullRequestDetailPanelModel,
 } from "./pullRequestDetailSchema.ts";
 import { CodeTop, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
-import { ThreadCard } from "./PullRequestConversation.ts";
+import { AddToChatButton, ThreadCard } from "./PullRequestConversation.ts";
+import { visibleBody } from "./pullRequestRemark.ts";
 import { revealedDiffPath } from "./pullRequestReveal.ts";
 import {
   findReviewPosition,
@@ -115,6 +116,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
       editingCommentId: PullRequestDetailPanelModel.fields.editingCommentId,
       editingCommentBody: Schema.String,
       reactionPickerFor: PullRequestDetailPanelModel.fields.reactionPickerFor,
+      /** A composer sits beside the panel, which Add to chat writes into. */
+      besideComposer: Schema.optional(Schema.Boolean),
     }),
   ),
   /** The host, for its word ("merge request" on GitLab). */
@@ -1620,6 +1623,10 @@ export const PullRequestCodeTab = Html.component({
               ...(thread.isResolved
                 ? []
                 : [{ action: "fix" as const, label: m(msg("Fix in a thread")) }]),
+              ...(h.props.conversation?.besideComposer === true &&
+              thread.comments.some((comment) => visibleBody(comment.body) !== null)
+                ? [{ action: "chat" as const, label: m(msg("Add to chat")) }]
+                : []),
               ...(h.props.canResolve === true && thread.canResolve !== false
                 ? [
                     thread.isResolved
@@ -1873,6 +1880,14 @@ export const PullRequestCodeTab = Html.component({
                             threadId: thread.id,
                           }),
                         }).children(m(msg("Fix in a thread"))),
+                    AddToChatButton(
+                      h,
+                      { besideComposer: h.props.conversation?.besideComposer },
+                      { kind: "thread", thread },
+                      m,
+                      (message) => PullRequestCodeTabMessage.ForwardedToPanel({ message }),
+                      "label",
+                    ),
                     h.props.canResolve === true && thread.canResolve !== false
                       ? Button(h, {
                           variant: "ghost-muted",
@@ -2038,10 +2053,17 @@ export const PullRequestCodeTab = Html.component({
                                   ? PullRequestCodeTabMessage.PressedFixThread({
                                       threadId: event.threadId,
                                     })
-                                  : PullRequestCodeTabMessage.PressedResolveThread({
-                                      threadId: event.threadId,
-                                      resolved: event.action === "resolve",
-                                    }),
+                                  : event.action === "chat"
+                                    ? PullRequestCodeTabMessage.ForwardedToPanel({
+                                        message: PullRequestDetailPanelMessage.PressedAddToChat({
+                                          kind: "thread",
+                                          id: event.threadId,
+                                        }),
+                                      })
+                                    : PullRequestCodeTabMessage.PressedResolveThread({
+                                        threadId: event.threadId,
+                                        resolved: event.action === "resolve",
+                                      }),
                             ),
                           ),
                         )

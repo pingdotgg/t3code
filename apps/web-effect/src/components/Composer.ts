@@ -359,7 +359,7 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
-import { appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
+import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
   contextDetailsLabel,
   ContextDetailsPopover,
@@ -9872,6 +9872,13 @@ export const ComposerNoDeps = ComposerDef.make({
       return writeDraft($, next.text, next.cursor, { reviewComments: [...others, comment] });
     },
     ReceivedHandoff: ($, { handoff }) => {
+      if (handoff.remark === true) {
+        const next = addRemark(
+          { text: $.model.draft, reviewComments: $.reads.reviewComments },
+          handoff,
+        );
+        return writeDraft($, next.text, $.model.cursor, { reviewComments: next.reviewComments });
+      }
       const next = appendHandoff(
         { text: $.model.draft, reviewComments: $.reads.reviewComments },
         handoff,
