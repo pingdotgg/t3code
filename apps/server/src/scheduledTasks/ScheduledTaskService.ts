@@ -959,6 +959,7 @@ export const layer = Layer.effect(
         task: ScheduledTask,
         startedAtIso: string,
         message: string,
+        keepCadence: boolean,
         pendingDeliveryId?: string,
       ) {
         const now = yield* localNow;
@@ -969,7 +970,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, source.nextRunAt)},
+              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
                 SELECT 1 FROM scheduled_task_webhook_pending
@@ -979,7 +980,7 @@ export const layer = Layer.effect(
         `;
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
+      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
         effect.pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not release stuck schedule task run", {
@@ -1699,7 +1700,13 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+          releaseStuckRun(
+            task,
+            startedAtIso,
+            errorMessage(cause),
+            trigger === "scheduled",
+            webhook?.deliveryId,
+          ),
         ),
       );
 
