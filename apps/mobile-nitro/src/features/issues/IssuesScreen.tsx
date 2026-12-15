@@ -11,6 +11,7 @@ import {
   issueProjectChoices,
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
+import { issueBrowseTeams } from "@t3tools/client-runtime/issue-browse";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -34,7 +35,7 @@ import {
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { createListDataSource, List, type ListRenderers, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -48,8 +49,8 @@ import {
   mergedIssueLists,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { mergedIssueTrackerConnections } from "../../state/sourceControl.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
@@ -58,14 +59,13 @@ import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
   ForgeListNotice,
-  ForgeListRow,
   ForgeListRowSkeleton,
 } from "../forge/ForgeListRow.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
-import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import { IssueBrowseHome } from "./IssueBrowseScreen.tsx";
+import { IssueListRow } from "./IssueListRow.tsx";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
-import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -103,45 +103,15 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
     "\u0000",
   );
 
-/** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
-  const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { entry } = props;
-  const status = issueStatus(entry.state);
-  // A Linear key already names its team; a git host's number needs the repository.
-  const keyNamesScope = entry.displayKey.startsWith(`${entry.scope}-`);
   return (
-    <ForgeListRow
-      icon={status.icon}
-      iconColor={status.tone === "muted" ? theme.iconMuted : toneColor(theme, status.tone)}
-      author={entry.author}
-      scope={keyNamesScope ? entry.displayKey : entry.scope}
-      {...(keyNamesScope ? {} : { number: entry.displayKey })}
-      updatedAt={entry.updatedAt}
+    <IssueListRow
+      entry={entry}
       nowMs={props.nowMs}
-      title={entry.title}
-      labels={entry.labels}
       selected={props.selected}
-      trailing={
-        entry.commentCount > 0 ? (
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 4,
-              flexShrink: 0,
-              marginLeft: 6,
-            }}
-          >
-            <Icon name="bubble.left" size={12} color={theme.iconMuted} />
-            <Text fontSize={11} color={theme.secondary}>
-              {String(entry.commentCount)}
-            </Text>
-          </View>
-        ) : undefined
-      }
       onPress={() =>
         selectSplitDetail<DetailRoutes, "Issue">(navigation, splitRole, "Issue", {
           environmentId: entry.environmentId,
@@ -308,13 +278,32 @@ export function IssuesScreen() {
     ...(sort === "updated" ? {} : { sort }),
   };
   const capable = environments.filter((environment) => environment.issues);
-  const targets = capable
-    .filter(
-      (environment) =>
-        environment.connected &&
-        (project === null || environment.environmentId === project.environmentId),
-    )
-    .map((environment) => ({ environmentId: environment.environmentId, input }));
+  // Off on every environment, git hosts are hidden and the tab opens on the Linear teams.
+  const standaloneOnly =
+    capable.length > 0 && capable.every((environment) => !environment.gitHostIssues);
+  const [showList, setShowList] = useState(false);
+  const browsingHome = standaloneOnly && !showList;
+  const connections = useAtomValue(
+    mergedIssueTrackerConnections.atom(
+      capable
+        .filter((environment) => environment.connected)
+        .map((environment) => environment.environmentId),
+    ),
+  );
+  const browseTeams = useMemo(
+    () => issueBrowseTeams(connections.answers, projects),
+    [connections.answers, projects],
+  );
+  // The teams page reads no listing, so none is fetched behind it.
+  const targets = browsingHome
+    ? []
+    : capable
+        .filter(
+          (environment) =>
+            environment.connected &&
+            (project === null || environment.environmentId === project.environmentId),
+        )
+        .map((environment) => ({ environmentId: environment.environmentId, input }));
   const list = useAtomValue(mergedIssueLists.atom(targets));
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);
@@ -523,6 +512,24 @@ export function IssuesScreen() {
           resetPages();
         }}
       />
+      {browseTeams.length > 0 ? (
+        <ButtonChip
+          key="projects"
+          chip={{
+            id: "projects",
+            label: m(msg("Projects")),
+            icon: "folder.fill",
+            onPress: () => {
+              if (standaloneOnly) setShowList(false);
+              else
+                navigation.push(
+                  "IssueBrowse",
+                  browseTeams.length === 1 ? { team: browseTeams[0]! } : { teams: browseTeams },
+                );
+            },
+          }}
+        />
+      ) : null}
       <FilterMenuChip
         label={label(states, state)}
         active={state !== "open"}
@@ -659,28 +666,52 @@ export function IssuesScreen() {
         <NavigationBar
           title={forgeTitle}
           railCompose
-          search={{
-            debounceMs: 300,
-            placeholder: m(msg("Search issues")),
-            onChange: (text) => {
-              setQuery(text.trim());
-              resetPages();
-            },
-          }}
+          {...(browsingHome
+            ? {}
+            : {
+                search: {
+                  debounceMs: 300,
+                  placeholder: m(msg("Search issues")),
+                  onChange: (text: string) => {
+                    setQuery(text.trim());
+                    resetPages();
+                  },
+                },
+              })}
         />
-        <List
-          dataSource={rows}
-          renderers={renderers}
-          estimatedItemSize={86}
-          contentPadding={{
-            left: insets.left,
-            right: insets.right,
-            top: 0,
-            bottom: Platform.OS === "android" ? insets.bottom + 88 : 16,
-          }}
-          refreshControl={{ refreshing: pulled, onRefresh: refresh }}
-          layout={{ flex: 1 }}
-        />
+        {browsingHome ? (
+          <IssueBrowseHome
+            teams={browseTeams}
+            pending={connections.isPending}
+            error={connections.error}
+            header={
+              <ChipRow>
+                <ButtonChip
+                  chip={{
+                    id: "issue-list",
+                    label: m(msg("Issue list")),
+                    icon: "line.3.horizontal",
+                    onPress: () => setShowList(true),
+                  }}
+                />
+              </ChipRow>
+            }
+          />
+        ) : (
+          <List
+            dataSource={rows}
+            renderers={renderers}
+            estimatedItemSize={86}
+            contentPadding={{
+              left: insets.left,
+              right: insets.right,
+              top: 0,
+              bottom: Platform.OS === "android" ? insets.bottom + 88 : 16,
+            }}
+            refreshControl={{ refreshing: pulled, onRefresh: refresh }}
+            layout={{ flex: 1 }}
+          />
+        )}
       </View>
     </LoadMoreContext.Provider>
   );

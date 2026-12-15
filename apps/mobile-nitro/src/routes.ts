@@ -1,3 +1,4 @@
+import type { IssueBrowseTeam } from "@t3tools/client-runtime/issue-browse";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type {
@@ -243,6 +244,20 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** apps/mobile's PipelineRun sheet: a run's status, actions, steps and starting prompt. */
+  PipelineRun: { readonly environmentId: EnvironmentId; readonly runId: string };
+  /** Feedback to an earlier step; without `stepIndex` the user can pick the coordinator. */
+  PipelineFeedback: {
+    readonly environmentId: EnvironmentId;
+    readonly runId: string;
+    readonly stepIndex?: number;
+    /** Set when the feedback is about a message in a step thread. */
+    readonly quote?: string;
+    readonly sourceThreadId?: string;
+    readonly sourceStepId?: string;
+  };
+  /** The run's parent thread (the coordinator chat) in a sheet. */
+  PipelineCoordinator: DetailRoutes["Thread"];
   ThreadWorkspace: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -280,6 +295,13 @@ export type DetailRoutes = AddProjectRoutes & {
   IssueFilterSearch: {
     readonly kind: "labels" | "assignee";
     readonly scopes: ReadonlyArray<IssueCandidatesTarget>;
+  };
+  /** apps/mobile's IssueBrowse: one level of a tracker's tree, the teams without `team`. */
+  IssueBrowse: {
+    readonly teams?: ReadonlyArray<IssueBrowseTeam>;
+    readonly team?: IssueBrowseTeam;
+    readonly project?: { readonly id: string; readonly name: string };
+    readonly milestone?: { readonly id: string; readonly name: string };
   };
   /** Standalone Workflows runs list across connected environments. */
   Workflows: undefined;
@@ -342,6 +364,13 @@ export type SettingsRoutes = {
   ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
+  Pipelines: undefined;
+  /** `pipelineId` null opens a new pipeline, prefilled from `starter` (a starter key) when set. */
+  Pipeline: {
+    readonly environmentId: EnvironmentId;
+    readonly pipelineId: string | null;
+    readonly starter: string | null;
+  };
   Projects: undefined;
   Project: { readonly groupKey: string };
   About: undefined;

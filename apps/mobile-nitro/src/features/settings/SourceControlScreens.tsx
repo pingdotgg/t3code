@@ -276,11 +276,14 @@ function ActionLine(props: {
 export function SourceControlSections(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  /** Sections between the providers and the trackers, as apps/mobile orders them. */
+  readonly issues?: ReactNode;
 }) {
   // One page block, so it spaces its own sections like SettingsPage does.
   return (
     <View layout={{ gap: 28 }}>
       <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      {props.issues}
       {props.target.serverConfig.environment.capabilities.issues === true ? (
         <EnvironmentTrackers target={props.target} />
       ) : null}
