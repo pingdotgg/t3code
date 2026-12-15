@@ -225,6 +225,40 @@ describe("t3code/no-mock-soup-in-tests", () => {
     `,
   );
 
+  rule.invalid(
+    "reports Effect.fn generator methods that only yield* Effect.die",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const layer = Layer.succeed(
+        MyService,
+        MyService.of({
+          read: Effect.fn("read")(function* () {
+            return yield* Effect.die("unused");
+          }),
+          write: Effect.fnUntraced(function* () {
+            yield* Effect.die("unused");
+          }),
+        }),
+      );
+    `,
+    (output) => {
+      assert.match(output, /Do not hand-roll a service stub bag/);
+    },
+  );
+
+  rule.valid(
+    "ignores non-service .of constructors such as Array.of",
+    `
+      const items = Array.of({
+        one: () => 1,
+        two: () => 2,
+        three: () => 3,
+      });
+    `,
+  );
+
   rule.valid(
     "allows stateful in-memory fake implementations without die/unused placeholders",
     `

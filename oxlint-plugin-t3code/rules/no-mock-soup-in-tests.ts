@@ -145,6 +145,50 @@ const EFFECT_VOID_PROPS = new Set(["void", "succeedNone"]);
 const STREAM_EMPTY_PROPS = new Set(["empty"]);
 const PROVIDE_SERVICE_METHODS = new Set(["provideService"]);
 
+const NON_SERVICE_OF_RECEIVERS = new Set([
+  "Array",
+  "BigInt64Array",
+  "BigUint64Array",
+  "Cause",
+  "Chunk",
+  "Effect",
+  "Either",
+  "Exit",
+  "Float32Array",
+  "Float64Array",
+  "HashSet",
+  "Int16Array",
+  "Int32Array",
+  "Int8Array",
+  "Layer",
+  "List",
+  "Map",
+  "NonEmptyArray",
+  "Option",
+  "ReadonlyArray",
+  "Record",
+  "RedBlackTree",
+  "Result",
+  "Schedule",
+  "Schema",
+  "Set",
+  "Sink",
+  "Stream",
+  "Struct",
+  "Tuple",
+  "Uint16Array",
+  "Uint32Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+]);
+
+const unwrapYieldExpression = (node: ESTree.Node): Option.Option<ESTree.Node> => {
+  if (node.type === "YieldExpression" && node.delegate) {
+    return unwrapExpression(node.argument);
+  }
+  return Option.some(node);
+};
+
 const unwrapSingleReturnBody = (node: ESTree.Node): Option.Option<ESTree.Node> => {
   if (node.type === "ArrowFunctionExpression") {
     if (node.body.type !== "BlockStatement") return unwrapExpression(node.body);
@@ -153,9 +197,18 @@ const unwrapSingleReturnBody = (node: ESTree.Node): Option.Option<ESTree.Node> =
     }
     return Option.none();
   }
-  if (node.type === "FunctionExpression" && node.body !== null) {
-    if (node.body.body.length === 1 && node.body.body[0]?.type === "ReturnStatement") {
-      return unwrapExpression(node.body.body[0].argument);
+  if (node.type === "FunctionExpression" && node.body !== null && node.body.body.length === 1) {
+    const stmt = node.body.body[0];
+    if (stmt?.type === "ReturnStatement") {
+      const arg = unwrapExpression(stmt.argument);
+      if (Option.isNone(arg)) return Option.none();
+      return node.generator ? unwrapYieldExpression(arg.value) : arg;
+    }
+    if (node.generator && stmt?.type === "ExpressionStatement") {
+      const expr = unwrapExpression(stmt.expression);
+      if (Option.isSome(expr) && expr.value.type === "YieldExpression" && expr.value.delegate) {
+        return unwrapExpression(expr.value.argument);
+      }
     }
     return Option.none();
   }
@@ -234,7 +287,9 @@ const isEmptyFunction = (node: ESTree.Node): boolean => {
   return false;
 };
 
-const classifyServiceStubProperty = (valueNode: unknown): "die" | "noop" | "real" => {
+const classifyServiceStubProperty = (
+  valueNode: unknown,
+): "die" | "effect-noop" | "plain-noop" | "real" => {
   const unwrapped = unwrapExpression(valueNode);
   if (Option.isNone(unwrapped)) return "real";
   const node = unwrapped.value;
@@ -244,7 +299,7 @@ const classifyServiceStubProperty = (valueNode: unknown): "die" | "noop" | "real
   }
 
   if (isUnusedIdentifierExpr(node) || isDirectDieExpression(node)) return "die";
-  if (isDirectNoopExpression(node)) return "noop";
+  if (isDirectNoopExpression(node)) return "effect-noop";
 
   const effectFnBody = unwrapEffectFn(node);
   const fnNode = Option.isSome(effectFnBody) ? effectFnBody.value : node;
@@ -257,11 +312,13 @@ const classifyServiceStubProperty = (valueNode: unknown): "die" | "noop" | "real
     ) {
       return "die";
     }
-    if (isEmptyFunction(fnNode)) return "noop";
+    if (isEmptyFunction(fnNode)) {
+      return Option.isSome(effectFnBody) ? "effect-noop" : "plain-noop";
+    }
     const ret = unwrapSingleReturnBody(fnNode);
     if (Option.isSome(ret)) {
       if (isUnusedIdentifierExpr(ret.value) || isDirectDieExpression(ret.value)) return "die";
-      if (isDirectNoopExpression(ret.value)) return "noop";
+      if (isDirectNoopExpression(ret.value)) return "effect-noop";
     }
   }
 
@@ -295,15 +352,39 @@ const extractServiceObjectExpression = (node: unknown): Option.Option<ESTree.Obj
   return Option.none();
 };
 
+const receiverName = (node: unknown): Option.Option<string> => {
+  const unwrapped = unwrapExpression(node);
+  if (Option.isNone(unwrapped)) return Option.none();
+  if (unwrapped.value.type === "Identifier") return Option.some(unwrapped.value.name);
+  if (
+    unwrapped.value.type === "MemberExpression" &&
+    !(unwrapped.value.computed && unwrapped.value.property.type === "Identifier")
+  ) {
+    return getPropertyName(unwrapped.value.property);
+  }
+  return Option.none();
+};
+
 const serviceDoubleObjectFromCall = (
   node: ESTree.CallExpression,
-): Option.Option<ESTree.ObjectExpression> => {
+): Option.Option<{
+  readonly object: ESTree.ObjectExpression;
+  readonly explicitServiceContext: boolean;
+}> => {
   if (isMemberCall(node, "Layer", LAYER_SERVICE_CONSTRUCTORS) && node.arguments.length >= 2) {
-    return extractServiceObjectExpression(node.arguments[1]);
+    return Option.map(extractServiceObjectExpression(node.arguments[1]), (object) => ({
+      object,
+      explicitServiceContext: true,
+    }));
   }
   if (isMemberCall(node, "Effect", PROVIDE_SERVICE_METHODS)) {
     const implArg = node.arguments.length >= 3 ? node.arguments[2] : node.arguments[1];
-    if (implArg !== undefined) return extractServiceObjectExpression(implArg);
+    if (implArg !== undefined) {
+      return Option.map(extractServiceObjectExpression(implArg), (object) => ({
+        object,
+        explicitServiceContext: true,
+      }));
+    }
   }
   const callee = unwrapExpression(node.callee);
   if (
@@ -313,28 +394,38 @@ const serviceDoubleObjectFromCall = (
     Option.getOrUndefined(getPropertyName(callee.value.property)) === "of" &&
     node.arguments.length === 1
   ) {
+    const receiver = receiverName(callee.value.object);
+    if (Option.isSome(receiver) && NON_SERVICE_OF_RECEIVERS.has(receiver.value)) {
+      return Option.none();
+    }
     const obj = unwrapExpression(node.arguments[0]);
     if (Option.isSome(obj) && obj.value.type === "ObjectExpression") {
-      return Option.some(obj.value);
+      return Option.some({ object: obj.value, explicitServiceContext: false });
     }
   }
   return Option.none();
 };
 
-const classifyServiceDoubleBag = (obj: ESTree.ObjectExpression): "die-bag" | "noop-bag" | null => {
+const classifyServiceDoubleBag = (
+  obj: ESTree.ObjectExpression,
+  explicitServiceContext: boolean,
+): "die-bag" | "noop-bag" | null => {
   if (obj.properties.length === 0) return null;
   // Spreading a real service instance ({ ...realService, override }) is instrumentation, not a stub bag.
   if (obj.properties.some((prop) => prop.type === "SpreadElement")) return null;
 
   let dieCount = 0;
-  let noopCount = 0;
+  let effectNoopCount = 0;
+  let plainNoopCount = 0;
   for (const prop of obj.properties) {
     if (prop.type !== "Property") return null;
     const kind = classifyServiceStubProperty(prop.value);
     if (kind === "die") dieCount++;
-    else if (kind === "noop") noopCount++;
+    else if (kind === "effect-noop") effectNoopCount++;
+    else if (kind === "plain-noop") plainNoopCount++;
   }
 
+  const noopCount = effectNoopCount + plainNoopCount;
   if (dieCount >= 2) return "die-bag";
   if (
     dieCount >= 1 &&
@@ -343,7 +434,11 @@ const classifyServiceDoubleBag = (obj: ESTree.ObjectExpression): "die-bag" | "no
   ) {
     return "die-bag";
   }
-  if (obj.properties.length >= 3 && dieCount + noopCount === obj.properties.length) {
+  if (
+    obj.properties.length >= 3 &&
+    dieCount + noopCount === obj.properties.length &&
+    (explicitServiceContext || effectNoopCount >= 1)
+  ) {
     return "noop-bag";
   }
   return null;
@@ -410,11 +505,14 @@ export default defineRule({
           return;
         }
 
-        const serviceObj = serviceDoubleObjectFromCall(node);
-        if (Option.isNone(serviceObj) || inspectedObjects.has(serviceObj.value)) return;
-        inspectedObjects.add(serviceObj.value);
+        const candidate = serviceDoubleObjectFromCall(node);
+        if (Option.isNone(candidate) || inspectedObjects.has(candidate.value.object)) return;
+        inspectedObjects.add(candidate.value.object);
 
-        const bagKind = classifyServiceDoubleBag(serviceObj.value);
+        const bagKind = classifyServiceDoubleBag(
+          candidate.value.object,
+          candidate.value.explicitServiceContext,
+        );
         if (bagKind === null) return;
 
         occurrenceCount++;
@@ -426,7 +524,7 @@ export default defineRule({
             : "Do not hand-roll an empty no-op service layer double in tests as a workaround for Layer.mock. Use Story.make(...), real in-memory layers, or a narrow dependency seam instead.";
 
         context.report({
-          node: serviceObj.value,
+          node: candidate.value.object,
           message,
         });
       },

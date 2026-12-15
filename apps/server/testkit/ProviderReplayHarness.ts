@@ -405,6 +405,7 @@ export function layerWithRegistry<Error>(
             ThreadWorktreeRestore.of({
               ...real,
               pendingSetup: options.worktreeSetup!.pending,
+              runSetupOnce: (_worktreePath, setup) => setup,
             }),
           ),
         ).pipe(Layer.provide(layerThreadWorktreeRestore)),

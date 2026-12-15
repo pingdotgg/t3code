@@ -126,6 +126,23 @@ const makeLayerGuest = () => {
   );
 };
 
+const decodeGuestSseDiscriminator = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      type: Schema.optional(Schema.String),
+    }),
+  ),
+);
+const decodeRawGuestSnapshotEvent = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      item: Schema.Struct({
+        ids: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    }),
+  ),
+);
+
 async function readFirstThreadSseEventJson(response: Response): Promise<string> {
   const reader = response.body?.getReader();
   assert.isDefined(reader);
@@ -140,7 +157,7 @@ async function readFirstThreadSseEventJson(response: Response): Promise<string> 
       for (const line of lines) {
         if (!line.startsWith("data: ")) continue;
         const json = line.slice("data: ".length);
-        const parsed = JSON.parse(json) as { readonly type?: string };
+        const parsed = decodeGuestSseDiscriminator(json);
         if (parsed.type === "thread") return json;
       }
       if (done) break;
@@ -285,9 +302,7 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       const defaultRawEventJson = yield* Effect.promise(() =>
         readFirstThreadSseEventJson(defaultStreamResponse),
       );
-      const defaultRawEvent = JSON.parse(defaultRawEventJson) as {
-        readonly item: { readonly ids?: ReadonlyArray<string> };
-      };
+      const defaultRawEvent = decodeRawGuestSnapshotEvent(defaultRawEventJson);
       assert.isUndefined(defaultRawEvent.item.ids);
       const defaultDecodedEvent = decodeGuestStreamEvent(defaultRawEventJson);
       if (defaultDecodedEvent.type !== "thread" || defaultDecodedEvent.item.kind !== "snapshot") {
