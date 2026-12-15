@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type DesktopSshEnvironmentTarget,
+  type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -60,6 +61,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly authorizeBearer?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeBearer"];
   readonly authorizeDpop?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDpop"];
   readonly primaryBearerToken?: string;
+  readonly takeCheckedDescriptor?: ClientCapabilities.PrimaryEnvironmentAuth["Service"]["takeCheckedDescriptor"];
+  readonly rememberCheckedDescriptor?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["rememberCheckedDescriptor"];
+  readonly onDescriptorFetch?: () => void;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly descriptorProtocolVersion?: number | null | undefined;
 }) => {
@@ -110,7 +114,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     authorizeDpopHttp: () => Effect.die("unused"),
     authorizeDirectDpop: () => Effect.die("unused"),
     authorizeDirectDpopHttp: () => Effect.die("unused"),
-    rememberCheckedDescriptor: () => Effect.void,
+    rememberCheckedDescriptor: options?.rememberCheckedDescriptor ?? (() => Effect.void),
     renewDpopBeforeExpiry: () => Effect.die("unused"),
   });
   const ssh = ClientCapabilities.SshEnvironmentGateway.of({
@@ -131,8 +135,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   });
 
   const layerDependencies = Layer.mergeAll(
-    RpcHttp.layerRemoteHttpClient((() =>
-      Promise.resolve(
+    RpcHttp.layerRemoteHttpClient((() => {
+      options?.onDescriptorFetch?.();
+      return Promise.resolve(
         Response.json({
           environmentId: ENVIRONMENT_ID,
           label: "Compatible environment",
@@ -145,7 +150,8 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
               : { orchestrationProtocolVersion: options.descriptorProtocolVersion }),
           capabilities: { repositoryIdentity: true },
         }),
-      )) satisfies typeof fetch),
+      );
+    }) satisfies typeof fetch),
     Layer.succeed(
       ConnectionProfileStore.ConnectionProfileStore,
       options?.profileStore ?? profileStore,
@@ -155,6 +161,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
       ClientCapabilities.PrimaryEnvironmentAuth,
       ClientCapabilities.PrimaryEnvironmentAuth.of({
         bearerToken: Effect.succeed(Option.fromNullishOr(options?.primaryBearerToken)),
+        ...(options?.takeCheckedDescriptor
+          ? { takeCheckedDescriptor: options.takeCheckedDescriptor }
+          : {}),
       }),
     ),
     Layer.succeed(
@@ -219,6 +228,68 @@ describe("ConnectionResolver", () => {
         },
       });
     }),
+  );
+
+  it.effect(
+    "reuses a matching primary descriptor handoff once and refetches on reconnect or mismatch",
+    () =>
+      Effect.gen(function* () {
+        const descriptor: ExecutionEnvironmentDescriptor = {
+          environmentId: ENVIRONMENT_ID,
+          label: "Handed off environment",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          capabilities: { repositoryIdentity: true },
+        };
+        const queue: Array<Option.Option<ExecutionEnvironmentDescriptor>> = [
+          Option.some(descriptor),
+          Option.none(),
+          Option.some({ ...descriptor, environmentId: EnvironmentId.make("environment-other") }),
+        ];
+        let fetches = 0;
+        const layerBroker = yield* makeDependencies({
+          takeCheckedDescriptor: () => Effect.sync(() => queue.shift() ?? Option.none()),
+          onDescriptorFetch: () => {
+            fetches += 1;
+          },
+        });
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(layerBroker),
+        );
+        const target = new PrimaryConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "Primary",
+          httpBaseUrl: "http://127.0.0.1:3777",
+          wsBaseUrl: "ws://127.0.0.1:3777",
+        });
+
+        const first = yield* broker.prepare(catalogEntry(target));
+        expect(first.descriptor).toEqual(descriptor);
+        expect(fetches).toBe(0);
+
+        // Reconnects and mismatched handoffs still read the server.
+        yield* broker.prepare(catalogEntry(target));
+        expect(fetches).toBe(1);
+        yield* broker.prepare(catalogEntry(target));
+        expect(fetches).toBe(2);
+
+        // Primary bearer connections hand the descriptor to RemoteEnvironmentAuthorization.
+        const remembered: Array<
+          readonly [string, Option.Option<ExecutionEnvironmentDescriptor>, boolean]
+        > = [];
+        const bearerLayer = yield* makeDependencies({
+          primaryBearerToken: "local-bearer",
+          takeCheckedDescriptor: () => Effect.succeedSome(descriptor),
+          rememberCheckedDescriptor: (url, desc, keepsItsHost) =>
+            Effect.sync(() => void remembered.push([url, desc, keepsItsHost])),
+        });
+        const bearerBroker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(bearerLayer),
+        );
+        yield* bearerBroker.prepare(catalogEntry(target));
+        expect(remembered).toEqual([["http://127.0.0.1:3777", Option.some(descriptor), true]]);
+      }),
   );
 
   it.effect("offers the saved SSH token on each connect and saves the one it gets back", () =>

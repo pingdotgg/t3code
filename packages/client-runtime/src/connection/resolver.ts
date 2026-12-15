@@ -99,6 +99,13 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
     target: PrimaryConnectionTarget,
   ) {
     const bearerToken = yield* auth.bearerToken;
+    // A descriptor for another environment is ignored, so the resolver reads again.
+    const checked = Option.filter(
+      auth.takeCheckedDescriptor
+        ? yield* auth.takeCheckedDescriptor(target.httpBaseUrl)
+        : Option.none(),
+      (descriptor) => descriptor.environmentId === target.environmentId,
+    );
     if (Option.isNone(bearerToken)) {
       return {
         environmentId: target.environmentId,
@@ -107,9 +114,13 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
         socketUrl: primarySocketUrl(target, presentation.metadata, yield* readClientOwnerParams),
         httpAuthorization: null,
         target,
+        ...(Option.isSome(checked) ? { descriptor: checked.value } : {}),
       } satisfies PreparedConnection;
     }
 
+    if (Option.isSome(checked)) {
+      yield* remote.rememberCheckedDescriptor(target.httpBaseUrl, checked, true);
+    }
     const authorized = yield* remote.authorizeBearer({
       expectedEnvironmentId: target.environmentId,
       httpBaseUrl: target.httpBaseUrl,
