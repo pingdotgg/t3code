@@ -22,12 +22,13 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { msg, useGT } from "gt-react";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
+
 import {
   useClientSettings,
   useClientSettingsHydrated,
@@ -197,6 +198,7 @@ const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
 const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 
 export function useEnvironmentSpeechInput(input: HookInput) {
+  const m = useStableCallback(useMessages());
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
@@ -413,7 +415,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             if (!live() || current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
-                message: m(msg("This draft is no longer available.")),
+                ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
             return current.attachAudio(encodeSpeechWav(samples));
