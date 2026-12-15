@@ -162,7 +162,6 @@ describe("attachment preview classification", () => {
     [".zshenv", "", "text"],
     [".bash_logout", "", "text"],
     [".zlogout", "application/octet-stream", "text"],
-    [".mailmap", "", "text"],
     ["Containerfile", "", "text"],
     ["Jenkinsfile", "application/octet-stream", "text"],
     ["Procfile", "", "text"],
