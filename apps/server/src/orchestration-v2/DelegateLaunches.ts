@@ -5,7 +5,7 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
-import { planUsageWindows } from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -157,13 +157,26 @@ function reconcileQuota(
   // establish exhaustion but cannot prove that every allowance has recovered.
   let reset = hold.reset;
   let exhausted = false;
-  for (const window of planUsageWindows(provider.driver, usageLimits.windows)) {
-    if (window.usedPercent < 100) continue;
+  // Cursor Auto can use either pool. Only exhaustion of both blocks every model.
+  const windows =
+    provider.driver === "cursor"
+      ? [exhaustedUsageWindow(provider, now, "auto")]
+      : planUsageWindows(provider.driver, usageLimits.windows);
+  for (const window of windows) {
+    if (
+      !window ||
+      window.usedPercent < 100 ||
+      window.modelIds ||
+      window.providerIds ||
+      (provider.driver === "opencode" && window.id.startsWith("go_")) ||
+      (provider.driver === "antigravity" && /^(gemini|3p)-/.test(window.id)) ||
+      !windowLimitsModel(window, null)
+    )
+      continue;
     const end = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
     if (end <= now) continue;
     exhausted = true;
-    if (!window.modelIds && !window.providerIds && windowLimitsModel(window, null) && end > reset)
-      reset = end;
+    if (end > reset) reset = end;
   }
   if (!exhausted && !usageLimits.unavailable) return;
   return reset === hold.reset ? hold : { ...hold, auth, reset };
