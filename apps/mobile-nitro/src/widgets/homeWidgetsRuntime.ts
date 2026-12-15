@@ -1,0 +1,107 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import type { MessageResolver } from "../i18n/messages.ts";
+import { t3Platform } from "../platform/native.ts";
+import { environmentPresentations } from "../state/environments.ts";
+import { serverEnvironment } from "../state/server.ts";
+import {
+  HomeWidgetCache,
+  homeWidgetPayloadWidgets,
+  homeWidgetText,
+  mergeHomeWidgetCache,
+  type EnvironmentHomeWidgets,
+} from "./homeWidgets.ts";
+import type { createWidgetTheme } from "./widgetTheme.ts";
+
+const CACHE_FILE = "home-widgets.json";
+const decodeCache = Schema.decodeUnknownOption(Schema.fromJsonString(HomeWidgetCache));
+const encodeCache = Schema.encodeSync(Schema.fromJsonString(HomeWidgetCache));
+
+/** Every catalog environment, with its live widgets once a connected one has answered. */
+export interface HomeWidgetSources {
+  readonly catalog: ReadonlySet<EnvironmentId>;
+  readonly environments: ReadonlyArray<EnvironmentHomeWidgets>;
+}
+
+/** A server older than Home Screen widgets rejects the method with this defect (effect RpcServer). */
+export function isUnsupportedServer(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message = Predicate.hasProperty(defect, "message") ? defect.message : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
+}
+
+export const homeWidgetSourcesAtom = Atom.make((get): HomeWidgetSources => {
+  const catalog = new Set<EnvironmentId>();
+  const environments: EnvironmentHomeWidgets[] = [];
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    catalog.add(environmentId);
+    if (presentation.connection.phase !== "connected") continue;
+    const result = get(serverEnvironment.homeWidgetsLive({ environmentId, input: {} }));
+    const widgets = AsyncResult.isSuccess(result)
+      ? result.value.widgets
+      : // Only a server without the method (an unknown-tag defect) means it has no widgets;
+        // a dropped connection or a typed error keeps the cached list.
+        AsyncResult.isFailure(result) && isUnsupportedServer(result.cause)
+        ? []
+        : null;
+    environments.push({ environmentId, label: presentation.entry.target.label, widgets });
+  }
+  return { catalog, environments };
+}).pipe(
+  Atom.withEquality(
+    (a: HomeWidgetSources, b: HomeWidgetSources) =>
+      a.catalog.size === b.catalog.size &&
+      [...a.catalog].every((id) => b.catalog.has(id)) &&
+      JSON.stringify(a.environments) === JSON.stringify(b.environments),
+  ),
+  Atom.withLabel("nitro:home-widget-sources"),
+);
+
+let cache: HomeWidgetCache | undefined;
+let lastCacheJson: string | undefined;
+let cacheWrite = Promise.resolve();
+
+function loadCache(): HomeWidgetCache {
+  if (cache !== undefined) return cache;
+  let raw: string | undefined;
+  try {
+    raw = t3Platform().readCacheFileSync(CACHE_FILE);
+  } catch {
+    raw = undefined;
+  }
+  const decoded = raw === undefined ? undefined : decodeCache(raw);
+  cache = decoded?._tag === "Some" ? decoded.value : {};
+  lastCacheJson = raw;
+  return cache;
+}
+
+export function publishHomeWidgets(
+  sources: HomeWidgetSources,
+  theme: ReturnType<typeof createWidgetTheme>,
+  resolve: MessageResolver,
+): void {
+  cache = mergeHomeWidgetCache(loadCache(), sources.catalog, sources.environments);
+  const cacheJson = encodeCache(cache);
+  if (cacheJson !== lastCacheJson) {
+    lastCacheJson = cacheJson;
+    // Writes run in order; a failed one clears the marker so the next publish retries it.
+    cacheWrite = cacheWrite
+      .then(() => t3Platform().writeCacheFile(CACHE_FILE, cacheJson))
+      .catch(() => {
+        if (lastCacheJson === cacheJson) lastCacheJson = undefined;
+      });
+  }
+  const payload = {
+    theme,
+    text: homeWidgetText(resolve),
+    widgets: homeWidgetPayloadWidgets(cache),
+  };
+  t3Platform().setWidgetSnapshot("HomeWidget", JSON.stringify(payload), []);
+}

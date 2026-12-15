@@ -1,0 +1,68 @@
+import { assert, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+
+import * as HomeWidgets from "./homeWidgets.ts";
+import * as Sqlite from "./persistence/Sqlite.ts";
+
+const layer = HomeWidgets.layer.pipe(
+  Layer.provideMerge(Layer.merge(Sqlite.layerMemory, NodeCrypto.layerSecureRandom)),
+);
+
+it.layer(layer)("HomeWidgetService", (it) => {
+  it.effect("creates, updates, streams and deletes widgets", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const subscribed = yield* Deferred.make<void>();
+      const lists = yield* widgets.subscribeList().pipe(
+        Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+        Stream.map(({ widgets }) => widgets.map((widget) => widget.title)),
+        // Change signals coalesce, so a subscriber sees the latest list, not every step.
+        Stream.takeUntil((titles) => titles.includes("Open PRs")),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(subscribed);
+
+      const threadId = ThreadId.make("thread-1");
+      const created = yield* widgets.set({
+        content: { title: "PRs", elements: [{ type: "text", text: "3", style: "metric" }] },
+        threadId,
+      });
+      assert.strictEqual(created.threadId, threadId);
+
+      // An update from outside a thread keeps the thread a tap opens.
+      const updated = yield* widgets.set({
+        id: created.id,
+        content: {
+          title: "Open PRs",
+          elements: [{ type: "gauge", label: "Passing", value: 0.5, valueText: "1 of 2" }],
+        },
+      });
+      assert.strictEqual(updated.id, created.id);
+      assert.strictEqual(updated.threadId, threadId);
+      assert.deepStrictEqual(updated.elements, [
+        { type: "gauge", label: "Passing", value: 0.5, valueText: "1 of 2" },
+      ]);
+
+      const seen = yield* Fiber.join(lists);
+      assert.deepStrictEqual(seen.at(-1), ["Open PRs"]);
+
+      yield* widgets.delete(created.id);
+      assert.deepStrictEqual((yield* widgets.list()).widgets, []);
+
+      const missing = yield* widgets
+        .set({
+          id: created.id,
+          content: { title: "Gone", elements: [{ type: "text", text: "x" }] },
+        })
+        .pipe(Effect.flip);
+      assert.include(missing.message, "t3_widget_list");
+    }),
+  );
+});

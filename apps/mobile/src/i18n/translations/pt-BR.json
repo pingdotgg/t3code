@@ -14280,5 +14280,78 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "5743338afcf5b9ca": "Peça a um agente no T3 Code para criar um widget",
+  "16c8e9fab922a117": "Este widget foi excluído",
+  "78ec8705c8d14b46": "Atualizado {time}",
+  "90edb9eecfedfd91": "Widgets da Tela de Início",
+  "ae51556a21bc11d2": "Peça um widget a um agente, como “um widget com meus PRs abertos”. Depois, adicione o widget do T3 Code à sua Tela de Início e selecione-o.",
+  "c543325e531ea56f": "A conexão caiu antes de os widgets carregarem.",
+  "4d7489f5c0d58939": "O servidor deste ambiente ainda não oferece suporte a widgets da Tela de Início.",
+  "1a6d5148c6afc7b2": "Carregando widgets…",
+  "ddec2a75ea2105f3": "Nenhum widget ainda.",
+  "872dfeaefa15511e": "Excluir widget?",
+  "d0851f9b44862d3e": "Não foi possível excluir o widget",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Escolha um widget"
 }
