@@ -204,6 +204,21 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see app.py:12 for details")).toEqual([]);
   });
 
+  it.each([
+    ["    math_test.go:12: Add(1, 2) = 4; want 3", "math_test.go:12"],
+    ["        math_test.go:20: got 4", "math_test.go:20"],
+    ["10:00:00 main.go:12: listening on :8080", "main.go:12"],
+  ])("opens the Go file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a Go file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
+  });
+
   it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
     "leaves the makefile in %j unlinked",
     (line) => {
