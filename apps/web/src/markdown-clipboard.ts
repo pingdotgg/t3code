@@ -729,8 +729,10 @@ function csvCellText(cell: Element): string {
 }
 
 function csvCell(value: string): string {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
+  // Edge spaces from inline code are quoted so a CSV reader keeps them.
+  return /[",\n\u2028\u2029]/.test(value) || value !== value.trim()
+    ? `"${value.replaceAll('"', '""')}"`
+    : value;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -798,7 +800,11 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
+        const text = csvCellText(cell)
+          .replace(COLLAPSIBLE_WHITESPACE, " ")
+          .replace(/^ +| +$/g, "")
+          .replaceAll("\u00a0", " ");
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -940,6 +946,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       collectHtmlCellText(element, code, true);
       // A code block's closing newline ends the block, not a blank line.
       parts.push(CELL_BLOCK_EDGE, code.join("").replace(/\u0002$/, ""), CELL_BLOCK_EDGE);
+      continue;
+    }
+    if (element.tagName === "CODE") {
+      // Inline code is verbatim too: repeated spaces can be the value being copied.
+      collectHtmlCellText(element, parts, true);
       continue;
     }
     // Cells of a nested table stay apart on their row's line.
@@ -1132,6 +1143,15 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
 const isQuote = (node: Node | null): node is Element =>
   node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
 
+function enclosingQuotes(from: Element | null): Element[] {
+  const quotes: Element[] = [];
+  for (let parent = from; parent; parent = parent.parentElement) {
+    if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
+    if (isQuote(parent)) quotes.push(parent);
+  }
+  return quotes;
+}
+
 function enclosingWrappers(node: Node): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
@@ -1139,20 +1159,15 @@ function enclosingWrappers(node: Node): Element[] {
     return [node, node.parentElement];
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
-  if (isList(node) || isQuote(node)) {
-    const wrappers: Element[] = [node];
-    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-      if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
-      if (isQuote(parent)) wrappers.push(parent);
-    }
-    return wrappers;
-  }
+  if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
     wrappers.push(current);
-    if (current.tagName === "TABLE") return wrappers;
+    if (current.tagName !== "TABLE") continue;
+    const container = current.closest(".chat-markdown-table-container") ?? current;
+    return [...wrappers, ...enclosingQuotes(container.parentElement)];
   }
   return [];
 }
@@ -1271,7 +1286,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
       row.prepend(cell.cloneNode(false));
     }
   }
-  if (wrappers.at(-1)?.tagName === "TABLE") {
+  if (wrappers.some((wrapper) => wrapper.tagName === "TABLE")) {
     const cells = container.querySelectorAll("th, td");
     if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
