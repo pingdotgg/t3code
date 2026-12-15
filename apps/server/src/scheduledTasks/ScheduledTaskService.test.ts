@@ -138,6 +138,13 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
         enabled: 1,
         status: "failed",
       },
+      {
+        id: "future-expanded-year",
+        next: "+010000-01-01T00:00:00.000Z",
+        enabled: 1,
+        status: "never",
+        scheduleJson: '{"type":"interval","everyMs":251613345600000}',
+      },
       { id: "due-bad-date", next: "", enabled: 1, status: "never" },
       {
         id: "due-corrupt",
@@ -394,6 +401,8 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
+  readonly rescheduledForTomorrow?: boolean;
+  readonly storedNextAfterSlot?: boolean;
   readonly restartBeforeSlot?: boolean;
 }) =>
   Effect.gen(function* () {
@@ -405,7 +414,12 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       );
     const slot = at(9, 0, 9);
     const nextSlot = at(9, 0, 10);
-    const startedAt = options.slotAlreadyCompleted ? at(9, 2, 9) : at(9, 0, 9, 1);
+    const startedAt =
+      options.rescheduledForTomorrow || options.storedNextAfterSlot
+        ? at(8, 59, 9, 59)
+        : options.slotAlreadyCompleted
+          ? at(9, 2, 9)
+          : at(9, 0, 9, 1);
     const slotIso = DateTime.formatIso(DateTime.toUtc(slot));
     const nextSlotIso = DateTime.formatIso(DateTime.toUtc(nextSlot));
     const startedAtIso = DateTime.formatIso(DateTime.toUtc(startedAt));
@@ -414,12 +428,18 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       sql,
       {
         id: "fixed-interrupted",
-        next: options.slotAlreadyCompleted ? nextSlotIso : slotIso,
+        next: options.storedNextAfterSlot
+          ? DateTime.formatIso(DateTime.toUtc(at(10, 0, 9)))
+          : options.slotAlreadyCompleted || options.rescheduledForTomorrow
+            ? nextSlotIso
+            : slotIso,
         enabled: 1,
         status: "running",
         scheduleJson: '{"type":"fixed_time","timeOfDay":"09:00"}',
       },
-      slotIso,
+      options.rescheduledForTomorrow
+        ? DateTime.formatIso(DateTime.toUtc(at(9, 0, 9, 30)))
+        : slotIso,
     );
     yield* sql`
       UPDATE scheduled_tasks
@@ -518,6 +538,29 @@ it.effect(
       assert.equal(row?.next_run_at, nextSlotIso);
       assert.equal(row?.run_count, 2);
     }),
+);
+
+it.effect("a restart keeps tomorrow's slot when a task was rescheduled during a run", () =>
+  Effect.gen(function* () {
+    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+      accepted: false,
+      rescheduledForTomorrow: true,
+    });
+    assert.deepEqual(launches, []);
+    assert.equal(row?.next_run_at, nextSlotIso);
+    assert.equal(row?.run_count, 1);
+  }),
+);
+
+it.effect("a restart still sends today's slot when the stored time is from another zone", () =>
+  Effect.gen(function* () {
+    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+      accepted: false,
+      storedNextAfterSlot: true,
+    });
+    assert.deepEqual(launches, ["Run task"]);
+    assert.equal(row?.next_run_at, nextSlotIso);
+  }),
 );
 
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>
@@ -1604,35 +1647,32 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const launched = yield* Ref.make<Array<{ readonly type: string }>>([]);
-      const layer = ScheduledTaskService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ManagedPolicy.layerTest(),
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-              isNonGitProject: () => Effect.succeed(true),
-              childWorktreeRepositories: () =>
-                Effect.succeed([{ path: "/work/web" }, { path: "/work/api" }]),
-              resolveClientWorkspaceStrategy: (input) =>
-                Effect.succeed(input.workspaceStrategy as never),
-              launch: (input) =>
-                Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
-                  Effect.as({
-                    threadId: ThreadId.make("thread:plain-folder"),
-                    resumed: false,
-                  } as never),
-                ),
-            }),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: "/projects",
-              isScratchProject: () => Effect.succeed(false),
-            }),
-            NodeCrypto.layer,
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
-          ),
-        ),
-      );
+      const sql = yield* SqlClient.SqlClient;
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateLaunch: (real) => ({
+          ...real,
+          isNonGitProject: () => Effect.succeed(true),
+          resolveClientWorkspaceStrategy: (input) =>
+            Effect.succeed(
+              input.workspaceStrategy.type === "worktree"
+                ? {
+                    ...input.workspaceStrategy,
+                    baseRef: input.workspaceStrategy.baseRef ?? "HEAD",
+                  }
+                : input.workspaceStrategy,
+            ),
+          launch: (input) =>
+            Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
+              Effect.as(makeStubLaunchResult(ThreadId.make("thread:plain-folder"), input)),
+            ),
+        }),
+        decorateManagedFolders: (real) => ({
+          ...real,
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      });
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         const { task } = yield* service.upsert({

@@ -197,6 +197,12 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun readCacheFileSync(path: String): String? =
     runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
 
+  override fun copyCacheFile(path: String, destination: String): Promise<String> =
+    Promise.async {
+      val copy = cacheFile(path).copyTo(cacheFile(destination))
+      Uri.fromFile(copy).toString()
+    }
+
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
       val bytes = cacheFile(path).readBytes()

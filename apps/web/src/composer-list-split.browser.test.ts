@@ -69,6 +69,20 @@ describe("Backspace at the start of a line", () => {
       expect(storedDraft(editor)).toBe(expected);
     },
   );
+
+  // Markdown only lets a numbered list that starts at 1 interrupt a line of text.
+  it.each([
+    ["1. a\n2. b\n3. c", "b", "1. a\n\nb\n\n3. c"],
+    ["1. a\n2. b\n3. c", "a", "a\n\n2. b\n3. c"],
+  ])(
+    "sends the numbered items left under a line lifted out of %j as a list",
+    (value, line, expected) => {
+      using editor = makeEditor(value);
+      placeCaret(editor, line);
+      editor.commands.keyboardShortcut("Backspace");
+      expect(storedDraft(editor)).toBe(expected);
+    },
+  );
 });
 
 describe("blocks that a list item or quote cannot hold", () => {
