@@ -33,3 +33,20 @@ for (const [extension, language] of Object.entries(knownExtensions)) {
   const upper = extension.toUpperCase();
   if (language && !Object.hasOwn(knownExtensions, upper)) setCustomExtension(upper, language);
 }
+
+// Fence ids Highlights has no lexer for, each mapped to a close one it has.
+const FENCE_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+  console: "shellsession",
+  gitignore: "ini",
+  ipython: "python",
+  py3: "python",
+  python3: "python",
+  terminal: "shellsession",
+};
+
+/** The Highlights language for a code fence's id; the block's label keeps the id as written. */
+export function highlighterLanguageOf(language: string): string {
+  return Object.hasOwn(FENCE_LANGUAGE_ALIASES, language)
+    ? FENCE_LANGUAGE_ALIASES[language]!
+    : language;
+}
