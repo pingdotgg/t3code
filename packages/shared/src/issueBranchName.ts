@@ -39,7 +39,7 @@ function slug(value: string): string {
  * leading `-` or `.`, or a trailing `/`, `.` or `.lock`. Runs of separators left by an empty
  * variable collapse to one, preferring `/`.
  */
-export function sanitizeBranchName(value: string): string {
+function sanitizeBranchName(value: string): string {
   let name = value
     .replace(/[\u0000- \u007f~^:?*[\\]+/g, "-")
     .replace(/@\{/g, "-")
@@ -66,7 +66,7 @@ function render(template: string, values: IssueBranchValues, title: string): str
 }
 
 /** Fills a template, shortening the title at a word break so the name fits the limit. */
-export function renderIssueBranchTemplate(template: string, values: IssueBranchValues): string {
+function renderIssueBranchTemplate(template: string, values: IssueBranchValues): string {
   const title = slug(values.title);
   const withoutTitle = sanitizeBranchName(render(template, values, ""));
   const full = sanitizeBranchName(render(template, values, title));

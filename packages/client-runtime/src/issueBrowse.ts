@@ -29,7 +29,7 @@ export function issueBrowseTeamKey(
 }
 
 /** The projects bound to a tracker's scope, which launches from its issues start in. */
-export function projectsBoundToScope(
+function projectsBoundToScope(
   bindings: IssueTrackerConnectionList["bindings"],
   tracker: IssueTrackerKind,
   scope: string,

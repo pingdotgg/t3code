@@ -123,7 +123,7 @@ export function issueLaunchBranchName(
 export type IssueLaunchContextRecord = IssueContextRecord | LinearIssueContextRecord;
 
 /** The record a launch attaches: the generic one, or Linear's legacy one for an old server. */
-export function buildIssueLaunchRecord(
+function buildIssueLaunchRecord(
   detail: IssueDetail,
   input: { readonly branchName: string; readonly support: Pick<IssueLaunchSupport, "issueLaunch"> },
 ): IssueLaunchContextRecord {
@@ -144,7 +144,7 @@ const isIssueLaunchRecord = (record: ComposerContextRecord): record is IssueLaun
   record.kind === "issue" || record.kind === "linear-issue";
 
 /** The issue records among a message's or draft's context. */
-export function issueLaunchRecords(
+function issueLaunchRecords(
   records: ReadonlyArray<ComposerContextRecord>,
 ): IssueLaunchContextRecord[] {
   return records.filter(isIssueLaunchRecord);
@@ -266,7 +266,7 @@ export function launchProjectChoiceKey(
 }
 
 /** The projects bound to a tracker's scope with any of its accounts. */
-export function projectsBoundToIssueScope(
+function projectsBoundToIssueScope(
   connections: IssueTrackerConnectionList | null | undefined,
   tracker: IssueTrackerKind,
   scope: string,

@@ -32,7 +32,7 @@ const INPUT_TRUNCATION_NOTE =
 /** Trackers that link a pull request to the issue by its branch name. */
 const LINKS_BY_BRANCH: ReadonlySet<string> = new Set(["linear", "jira"]);
 
-export function trackerLinksByBranch(tracker: string): boolean {
+function trackerLinksByBranch(tracker: string): boolean {
   return LINKS_BY_BRANCH.has(tracker);
 }
 
