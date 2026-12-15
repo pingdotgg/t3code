@@ -1,5 +1,6 @@
 import { CommandId } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -11,9 +12,15 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
-const make = Effect.gen(function* () {
+export interface WorktreeBranchSyncDependencies {
+  readonly currentBranch: GitWorkflowService.GitWorkflowService["Service"]["currentBranch"];
+  readonly branchChanges: Stream.Stream<{ readonly cwd: string; readonly refName: string | null }>;
+}
+
+const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(function* (
+  currentBranch: WorktreeBranchSyncDependencies["currentBranch"],
+) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const git = yield* GitWorkflowService.GitWorkflowService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
   return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
@@ -43,7 +50,7 @@ const make = Effect.gen(function* () {
     );
     if (sharing.length === 0) return;
     // Status events may queue behind a generated rename or another checkout.
-    if ((yield* git.currentBranch(input.cwd)) !== input.refName) return;
+    if ((yield* currentBranch(input.cwd)) !== input.refName) return;
     for (const thread of sharing) {
       yield* threads
         .dispatch({
@@ -67,18 +74,38 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-    const reconcile = yield* make;
-    yield* forkParked(
-      Stream.runForEach(broadcaster.streamBranchChanges, (input) =>
-        reconcile(input).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to reconcile worktree branch", { cwd: input.cwd, cause }),
+export const makeReconcile = Effect.flatMap(GitWorkflowService.GitWorkflowService, (git) =>
+  makeReconcileWith((cwd) => git.currentBranch(cwd)),
+);
+
+export const layerWith = (dependencies: WorktreeBranchSyncDependencies) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const reconcile = yield* makeReconcileWith(dependencies.currentBranch);
+      // Each update waits on its thread's lock, so a busy thread delays only its own worktree.
+      const worktrees = yield* KeyedLock.makeRunner<string>();
+      yield* forkParked(
+        Stream.runForEach(dependencies.branchChanges, (input) =>
+          worktrees.run(
+            input.cwd,
+            reconcile(input).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to reconcile worktree branch", { cwd: input.cwd, cause }),
+              ),
+            ),
           ),
         ),
-      ),
-    );
+      );
+    }),
+  );
+
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const git = yield* GitWorkflowService.GitWorkflowService;
+    return layerWith({
+      currentBranch: (cwd) => git.currentBranch(cwd),
+      branchChanges: broadcaster.streamBranchChanges,
+    });
   }),
 );

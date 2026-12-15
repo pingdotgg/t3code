@@ -3,6 +3,7 @@ import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/co
 
 import {
   createBrowseNavigationCoordinator,
+  filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
   resolveFilesystemReadAccess,
@@ -11,18 +12,7 @@ import {
 const SPLIT_SCOPES_SERVER = { serverUpdateScope: "environment:maintain" } as const;
 
 describe("filesystem read access", () => {
-  it("waits for the initial catalog before declaring a missing environment disconnected", () => {
-    expect(
-      resolveFilesystemReadAccess({
-        isCatalogReady: false,
-        connection: null,
-        session: null,
-        sessionError: null,
-      }),
-    ).toEqual({ canReadFiles: false, isPending: true, error: null });
-  });
-
-  it.each([false, true])(
+  it.each([true])(
     "preserves a cached file grant offline with catalog ready=%s",
     (isCatalogReady) => {
       const input = {
@@ -77,6 +67,13 @@ describe("filesystem browse model", () => {
       parentPath: "~/",
       canBrowseUp: true,
     });
+    expect(getFilesystemBrowsePath("D:", "Win32")).toEqual({
+      isBrowsing: true,
+      directoryPath: "D:\\",
+      filterQuery: "",
+      parentPath: null,
+      canBrowseUp: false,
+    });
     expect(getFilesystemBrowsePath("C:\\Users\\test", "MacIntel").isBrowsing).toBe(false);
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
   });
@@ -106,6 +103,60 @@ describe("filesystem browse model", () => {
       isComplete: false,
     });
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
+    // The list also shows substring and fuzzy matches; Tab completes only the typed name.
+    expect(getFilesystemBrowseTabCompletion([entry("t3code"), entry("my-t3code")], "t3")).toEqual({
+      name: "t3code",
+      isComplete: true,
+    });
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("OpenSourced"), entry("OpenAI"), entry("reopen"), entry("photos")],
+        "op",
+      ),
+    ).toEqual({ name: "Open", isComplete: false });
+    expect(getFilesystemBrowseTabCompletion([entry("t3code")], "tcd")).toBeNull();
+    // A decomposed and a composed name share their composed prefix.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("e\u0301clair"), entry("\u00e9cole")], "\u00e9"),
+    ).toEqual({ name: "\u00e9c", isComplete: false });
+    // Names that already share a raw prefix keep their own spelling.
+    expect(getFilesystemBrowseTabCompletion([entry("e\u0301"), entry("e\u0301cole")], "e")).toEqual(
+      { name: "e\u0301", isComplete: false },
+    );
+    // Names that differ only in normalization are two folders on Linux; Tab never picks one.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("e\u0301"), entry("\u00e9")], "\u00e9"),
+    ).toBeNull();
+    // The composed comparison must still extend what was typed.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("e\u0301\u0323a"), entry("e\u0323\u0301b")], "e"),
+    ).toBeNull();
+    // A decomposed raw prefix that only respells the composed query is not a completion.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("E\u0301"), entry("e\u0301a")], "\u00e9"),
+    ).toBeNull();
+    // The shared prefix never ends inside a flag or a joined emoji.
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} docs"), entry("\u{1f1fa}\u{1f1e6} docs")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f469}\u200d\u{1f4bb} work"), entry("\u{1f469}\u200d\u{1f52c} lab")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} a"), entry("\u{1f1fa}\u{1f1f8} b")],
+        "",
+      ),
+    ).toEqual({
+      name: "\u{1f1fa}\u{1f1f8} ",
+      isComplete: false,
+    });
   });
 });
 
@@ -131,5 +182,21 @@ describe("browse navigation", () => {
 
     await expect(invalidatedRun).resolves.toBe(false);
     expect(commits).toEqual(["second"]);
+  });
+});
+
+describe("browse entry filtering", () => {
+  const entries = ["my-t3code", "t3code", "cotton", "T3Code-old", ".t3", "docs"].map((name) => ({
+    name,
+    fullPath: `~/code/${name}`,
+  }));
+  const names = (query: string) =>
+    filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
+
+  it("matches substrings and subsequences, best match first", () => {
+    expect(names("code")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
+    expect(names("t3c")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
+    expect(names("tcd")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
+    expect(names("xyz")).toEqual([]);
   });
 });

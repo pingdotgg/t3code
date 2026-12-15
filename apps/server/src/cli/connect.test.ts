@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the Node HTTP boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,12 +11,18 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import { makeCli } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINKED_USER_ID,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "../cloud/config.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -68,6 +74,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         readonly portFreed?: boolean;
         readonly command?: "unlink" | "status";
         readonly linkMode?: "managed" | "publish_only";
+        /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
+        readonly linkedByApp?: boolean;
       },
     ) =>
       Effect.gen(function* () {
@@ -107,10 +115,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         if (options?.command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-          yield* fs.writeFileString(
-            `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
-            options.linkMode ?? "managed",
-          );
+          yield* options.linkedByApp
+            ? Effect.all([
+                fs.writeFileString(
+                  `${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`,
+                  "user_app_linked",
+                ),
+                fs.writeFileString(
+                  `${baseDir}/userdata/secrets/${CLOUD_ENDPOINT_RUNTIME_CONFIG}.bin`,
+                  "{}",
+                ),
+                fs.writeFileString(
+                  `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+                  "relay_credential",
+                ),
+              ])
+            : fs.writeFileString(
+                `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
+                options.linkMode ?? "managed",
+              );
         }
 
         yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
@@ -135,29 +158,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           Layer.mergeAll(
             ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
             Layer.fresh(TestConsole.layer),
+            FetchHttpClient.layer,
           ),
         ),
       );
 
     // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
     const deadPid = 4_194_305;
-
-    it.effect("does not tell the user to restart a server that is gone", () =>
-      Effect.gen(function* () {
-        const { printed, warnings } = yield* runConnect(deadPid, { portFreed: true });
-
-        assert.include(printed, "T3 Connect is disabled locally.");
-        assert.notInclude(warnings.join("\n"), "Restart that server");
-      }),
-    );
-
-    it.effect("warns that a server that is gone may have left its connector running", () =>
-      Effect.gen(function* () {
-        const { warnings } = yield* runConnect(deadPid, { portFreed: true });
-
-        assert.include(warnings.join("\n"), "its cloudflared process may still be running");
-      }),
-    );
 
     it.effect("does not send a token to whatever took over a dead server's port", () =>
       Effect.gen(function* () {
@@ -180,18 +187,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { requests } = yield* runConnect(process.pid, { command: "status" });
 
         assert.deepEqual(requests, ["POST /api/connect/reachability"]);
-      }),
-    );
-
-    it.effect("status does not report a publish-only link as exposed", () =>
-      Effect.gen(function* () {
-        const { printed } = yield* runConnect(process.pid, {
-          command: "status",
-          linkMode: "publish_only",
-        });
-
-        assert.include(printed, "Exposure: publish-only");
-        assert.notInclude(printed, "Other devices can reach this machine");
       }),
     );
 

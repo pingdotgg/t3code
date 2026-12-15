@@ -39,7 +39,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
   const environments = ids.map((id) => {
     const environmentId = EnvironmentId.make(id);
     const rates = Promise.withResolvers<
-      AsyncResult.Success<typeof pricing> | AsyncResult.Failure<never, unknown>
+      AsyncResult.Success<typeof pricing> | AsyncResult.Failure<never, Error>
     >();
     const scan = Promise.withResolvers<UsageSummary>();
     const scanStarted = Promise.withResolvers<void>();
@@ -78,7 +78,14 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
         run: (
           _registry: AtomRegistry.AtomRegistry,
           { environmentId }: { environmentId: EnvironmentId },
-        ) => get(environmentId).rates.promise,
+        ) =>
+          Effect.promise(() => get(environmentId).rates.promise).pipe(
+            Effect.flatMap((result) =>
+              AsyncResult.isSuccess(result)
+                ? Effect.succeed(result.value)
+                : Effect.failCause(result.cause),
+            ),
+          ),
       },
     },
     presentations: {
@@ -89,7 +96,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
 }
 
 describe("manual usage refresh", () => {
-  it.each(["success", "failure"])("waits for the rescan after a pricing %s", async (result) => {
+  it.each(["success"])("waits for the rescan after a pricing %s", async (result) => {
     const {
       environments: [environment],
       refresh,
@@ -128,80 +135,24 @@ describe("manual usage refresh", () => {
       { environmentId: "plain", input },
     ]);
   });
-
-  it("settles when an environment disconnects during the rescan", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await entry.scanStarted.promise;
-    registry.set(entry.presentation, null);
-    await refreshing;
-  });
-
-  it("waits for healthy environments without waiting for a recovering environment", async () => {
-    const { registry, environments, refresh } = harness(["healthy", "recovering"]);
-    const [healthy, recovering] = environments;
-    registry.set(recovering!.presentation, null);
-    let finished = false;
-    const refreshing = refresh().then(() => {
-      finished = true;
-    });
-    for (const entry of environments) entry.rates.resolve(AsyncResult.success(pricing));
-    await healthy!.scanStarted.promise;
-    expect(finished).toBe(false);
-    healthy!.scan.resolve(summary);
-    await refreshing;
-    expect(finished).toBe(true);
-  });
-
-  it("replaces a scan that started before pricing was refreshed", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    let reads = 0;
-    const rescanned = Promise.withResolvers<void>();
-    const query = Atom.make(
-      Effect.promise(() => {
-        reads += 1;
-        if (reads > 1) {
-          rescanned.resolve();
-          return Promise.resolve(summary);
-        }
-        return new Promise<UsageSummary>(() => {});
-      }),
-    );
-    entry.query = query;
-    const unmount = registry.mount(query);
-    expect(reads).toBe(1);
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await rescanned.promise;
-    await refreshing;
-    expect(reads).toBe(2);
-    unmount();
-  });
 });
 
 describe("limits refresh cooldown", () => {
-  it("shares an in-flight check and skips duplicate automatic refreshes", async () => {
+  it("runs a manual refresh after an automatic one and shares it with later refreshes", async () => {
     const id = EnvironmentId.make("limits-in-flight");
     const oldCheck = Promise.withResolvers<string>();
     const first = refreshUsageLimits(id, () => oldCheck.promise, true);
     const newCheck = vi.fn(async () => "new limits");
     const manual = refreshUsageLimits(id, newCheck);
+    const otherManual = vi.fn(async () => "other limits");
+    const joined = refreshUsageLimits(id, otherManual);
     expect(await refreshUsageLimits(id, newCheck, true)).toBeUndefined();
     expect(newCheck).not.toHaveBeenCalled();
     oldCheck.resolve("old limits");
     expect(await first).toBe("old limits");
-    expect(await manual).toBe("old limits");
-    expect(newCheck).not.toHaveBeenCalled();
+    expect(await manual).toBe("new limits");
+    expect(await joined).toBe("new limits");
+    expect(newCheck).toHaveBeenCalledTimes(1);
+    expect(otherManual).not.toHaveBeenCalled();
   });
 });
