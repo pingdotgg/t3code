@@ -986,6 +986,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           });
         }
 
+        // A newer managed runtime wins over a stale compatible PATH agy, while equal or newer PATH agy wins.
+        yield* writeRelease(installation.managedDirectory, {
+          releaseId: "2".repeat(64),
+          version: "1.5.28",
+          name: executableName,
+        });
+        yield* writeFakeAgy(staleExecutable, "1.5.10");
+        expect(yield* installation.resolve(undefined, { PATH: staleDirectory })).toMatchObject({
+          source: "managed",
+          version: "1.5.28",
+        });
+        expect(yield* installation.resolve(staleExecutable)).toMatchObject({
+          source: "override",
+          executablePath: staleExecutable,
+        });
+        for (const freshVersion of ["1.5.28", "1.5.30"]) {
+          yield* writeFakeAgy(staleExecutable, freshVersion);
+          expect(yield* installation.resolve(undefined, { PATH: staleDirectory })).toMatchObject({
+            source: "path",
+            executablePath: staleExecutable,
+            version: freshVersion,
+          });
+        }
+        yield* writeFakeAgy(staleExecutable, "1.5.0");
+
         // Removing the managed runtime leaves PATH resolution working, including surfacing an
         // incompatible PATH agy (even one that predates `acp --help`) so setup can offer `agy update`.
         yield* installation.remove();

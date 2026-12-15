@@ -924,7 +924,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         return yield* resolveOverride(override, processEnvironment);
       }
       const fromPath = yield* resolvePath(processEnvironment);
-      if (fromPath?._tag === "compatible") return fromPath.executable;
+      if (fromPath?._tag === "compatible") {
+        const managed = yield* resolveManaged().pipe(Effect.orElseSucceed(() => null));
+        if (
+          managed !== null &&
+          managed.version !== null &&
+          fromPath.executable.version !== null &&
+          compareSemverVersions(managed.version, fromPath.executable.version) > 0
+        ) {
+          return managed;
+        }
+        return fromPath.executable;
+      }
       const managed = yield* resolveManaged();
       if (managed !== null) return managed;
       if (fromPath !== null) return fromPath.executable;
