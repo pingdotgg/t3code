@@ -1001,6 +1001,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
+  const macroButtonHeader =
+    /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1146,14 +1149,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "fldinst") {
         state.skip = true;
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
-        // One separator space: a second space quantifier would backtrack quadratically over the label.
-        const button = /^ *MACROBUTTON +[^\s\\{}]+ ([^\\{}]*)\}\}/.exec(source.slice(i, i + 4096));
+        const button = macroButtonHeader.exec(source.slice(i, i + 4096));
         const field = stack.at(-1);
         if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
           startParagraph();
           decodeBytes();
-          for (const byte of button[1]!.replace(/[\r\n]/g, "").replace(/^ +/, ""))
-            encoded[encodedLength++] = byte.charCodeAt(0);
+          state.skip = false;
+          i += button[0].length;
         }
       } else if (
         [
