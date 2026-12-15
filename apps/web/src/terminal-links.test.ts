@@ -576,6 +576,19 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [
+      "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
+      "/home/dev/my play/site.yml",
+    ],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
     ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
     ["./app.log: 3: not found in cache", "./app.log"],
