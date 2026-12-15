@@ -76,4 +76,20 @@ describe("pdfFindMatchRuns", () => {
       true,
     ]);
   });
+
+  it("keeps a line-end hyphen beside a digit with the next line, as pdf.js does", () => {
+    const page = "cases of COVID-\n19 rose in 2020-\n2021";
+    expect(pdfFindIncludes(page, "COVID-19")).toBe(true);
+    expect(pdfFindIncludes(page, "2020-2021")).toBe(true);
+    expect(pdfFindIncludes(page, "COVID- 19")).toBe(false);
+    expect(pdfFindMatchRuns(["see GPT-", "\n", "4 here"], "gpt-4")).toEqual([true, false, true]);
+    expect(pdfFindIncludes("a list -\nitem", "list - item")).toBe(true);
+    expect(pdfFindIncludes("COVID-\n\n19", "COVID-19")).toBe(false);
+    expect(pdfFindMatchRuns(["COVID-", "\n", "\n", "19"], "covid-19")).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
 });
