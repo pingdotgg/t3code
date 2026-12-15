@@ -2911,6 +2911,25 @@ export const layerWithOptions = (
               ),
             ),
           );
+        // MCP app and sign-in calls can resume an unloaded native thread, which must carry the
+        // thread's MCP servers: the provider keeps that config while the thread stays loaded.
+        const attachedFor = <A, E>(
+          providerThread: OrchestrationV2ProviderThread,
+          run: Effect.Effect<A, E>,
+        ) =>
+          providerThread.appThreadId === null
+            ? run
+            : observeActivity(
+                providerSessionId,
+                ensureThreadAttached({
+                  providerSessionId,
+                  threadId: providerThread.appThreadId,
+                  providerInstanceId: runtime.instanceId,
+                }),
+              ).pipe(Effect.andThen(run));
+        const mcpApps = runtime.mcpApps;
+        const mcpSignIn = runtime.mcpSignIn;
+        const mcpSignInReconnect = mcpSignIn?.reconnect;
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
@@ -3085,6 +3104,30 @@ export const layerWithOptions = (
                   .pipe(turnMetrics("runtime-request-response")),
               ),
             ),
+          ...(mcpApps === undefined
+            ? {}
+            : {
+                mcpApps: {
+                  listTools: (input) => attachedFor(input.providerThread, mcpApps.listTools(input)),
+                  callTool: (input) => attachedFor(input.providerThread, mcpApps.callTool(input)),
+                  readResource: (input) =>
+                    attachedFor(input.providerThread, mcpApps.readResource(input)),
+                } satisfies ProviderAdapter.ProviderAdapterMcpApps,
+              }),
+          ...(mcpSignIn === undefined
+            ? {}
+            : {
+                mcpSignIn: {
+                  start: (input) => attachedFor(input.providerThread, mcpSignIn.start(input)),
+                  complete: (input) => attachedFor(input.providerThread, mcpSignIn.complete(input)),
+                  ...(mcpSignInReconnect === undefined
+                    ? {}
+                    : {
+                        reconnect: (input) =>
+                          attachedFor(input.providerThread, mcpSignInReconnect(input)),
+                      }),
+                } satisfies ProviderAdapter.ProviderAdapterMcpSignIn,
+              }),
         };
       };
 
