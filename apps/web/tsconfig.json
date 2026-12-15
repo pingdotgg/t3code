@@ -22,6 +22,7 @@
     "gt.config.json",
     "test",
     "scripts/verify-built-boot.ts",
+    "scripts/verify-eager-chunks.ts",
     "scripts/warm-dep-cache.ts",
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/fork-desktop-web-icons.ts",

@@ -3,7 +3,12 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import projectCoordinatorWorkers from "./ForkMigrations/003_ProjectCoordinatorWorkers.ts";
-import { hasPendingMigrations, runMigrations, type RunMigrationsOptions } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrations,
+  runMigrations,
+  type RunMigrationsOptions,
+} from "./Migrations.ts";
 
 // Fork-only schema lives in its own ledger so fork and upstream migration ids never collide.
 const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
@@ -305,7 +310,9 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
 });
 
 export const hasPendingAnyMigrations = Effect.fn("hasPendingAnyMigrations")(function* () {
-  return (yield* hasPendingMigrations()) || (yield* hasPendingForkMigrations());
+  return (
+    (yield* checkMigrations()).latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkMigrations())
+  );
 });
 
 /** Every startup path calls this instead of upstream's `runMigrations`. */

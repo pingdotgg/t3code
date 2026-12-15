@@ -38,7 +38,7 @@ export const TROGONAI_SUPPORTED_RUNTIME_MODES = [
  * mode that performs writes the policy meant to confine.
  */
 export function trogonAiSessionModeForPolicy(
-  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ): "ask" | "auto" | "full-access" {
   if (policy.approvalPolicy !== undefined || policy.sandboxPolicy !== undefined) return "ask";
   switch (policy.runtimeMode) {
@@ -56,7 +56,7 @@ export function trogonAiSessionModeForPolicy(
  * such prompt reaches the user. The other modes answer by the shared ACP policy.
  */
 export function trogonAiPermissionDisposition(
-  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
   switch (trogonAiSessionModeForPolicy(policy)) {

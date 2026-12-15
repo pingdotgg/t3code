@@ -141,6 +141,8 @@ export type ProviderUsageReader<Config, R> =
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly dir: string;
+          /** Transcript roots sharing the source identity in `dir`; the first is required. Defaults to `[dir]`. */
+          readonly transcriptDirs?: readonly string[];
           readonly fileName?: string;
           readonly refreshing?: true;
         }>,

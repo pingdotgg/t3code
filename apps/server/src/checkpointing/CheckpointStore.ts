@@ -6,7 +6,11 @@ import * as Option from "effect/Option";
 
 import type { CheckpointStoreError } from "./Errors.ts";
 import { makeGuestGitCheckpoints } from "./GuestGitCheckpoints.ts";
-import type { VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
+import type {
+  VcsCaptureCheckpointInput,
+  VcsCheckpointOps,
+  VcsCheckpointRange,
+} from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as ManagedGuestWorkspace from "../workspace/ManagedGuestWorkspace.ts";
 import * as WorkspaceHostAccess from "../workspace/WorkspaceHostAccess.ts";
@@ -16,13 +20,9 @@ interface CheckpointLocation {
   readonly threadId?: ThreadId;
 }
 
-export interface CaptureCheckpointInput extends CheckpointLocation {
-  readonly checkpointRef: CheckpointRef;
-  /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
-  readonly previousCheckpointRef?: CheckpointRef;
-  /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
-  readonly excludePaths?: ReadonlyArray<string>;
-}
+export type CaptureCheckpointInput = VcsCaptureCheckpointInput & {
+  readonly threadId?: ThreadId;
+};
 
 export type CheckpointRange = VcsCheckpointRange;
 

@@ -1,5 +1,5 @@
 import { isCoordinationProjectThread, type EnvironmentId } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -399,7 +399,7 @@ export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
 export function threadDragAction(
   source: ThreadDragSection,
   destination: ThreadDragSection,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (destination === "snoozed") return null;
   if (destination === "settled")

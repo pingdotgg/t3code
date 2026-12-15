@@ -11,10 +11,10 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { m } from "../../i18n/messages";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useDebouncedValue } from "../../state/queries";
@@ -116,6 +116,7 @@ export function useFileTreeEntries(input: {
   readonly searchQuery: string;
   readonly threadId?: ThreadId | null | undefined;
 }) {
+  const m = useMessages();
   const { cwd, environmentId, threadId } = input;
   const thread = threadId == null ? {} : { threadId };
   const searching = input.searchQuery.trim().length > 0;

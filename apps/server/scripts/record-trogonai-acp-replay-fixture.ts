@@ -1,5 +1,5 @@
 /**
- * Records a TrogonAI ACP replay transcript through the real orchestrator and TrogonAiAdapterV2.
+ * Records a TrogonAI ACP replay transcript through the real orchestrator and TrogonAiAdapter.
  * From apps/server: T3_TROGONAI_PROVIDER=<p> T3_TROGONAI_MODEL=<m> node scripts/record-trogonai-acp-replay-fixture.ts --scenario simple
  * Provider and model go in as TROGONAI_AGENT_* variables, so saved harness settings stay untouched.
  */
@@ -9,7 +9,7 @@ import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts
 import { TrogonAiSettings } from "@t3tools/provider-trogonai/settings";
 import {
   makeTrogonAiAcpRuntime,
-  makeTrogonAiAdapterV2,
+  makeTrogonAiAdapter,
   TROGONAI_DRIVER_KIND,
 } from "@t3tools/provider-trogonai/testing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -33,11 +33,11 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { runOrchestratorV2Scenario } from "../src/orchestration-v2/testkit/OrchestratorScenario.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
+import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Result from "effect/Result";
 
 const wallClock = Clock.Clock.defaultValue();
@@ -384,7 +384,7 @@ const recordScenario = Effect.fn("recordTrogonAiScenario")(function* (fixtureNam
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       const environment = { ...(yield* HostProcess.Environment), ...harnessEnvironment };
-      const adapter = yield* makeTrogonAiAdapterV2({
+      const adapter = yield* makeTrogonAiAdapter({
         instanceId: TROGONAI_INSTANCE_ID,
         settings,
         environment,
@@ -404,7 +404,7 @@ const recordScenario = Effect.fn("recordTrogonAiScenario")(function* (fixtureNam
           ...adapter,
           openSession: (input) =>
             adapter.openSession(input).pipe(
-              Effect.map((session): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+              Effect.map((session): ProviderAdapter.ProviderAdapterSessionRuntime => ({
                 ...session,
                 startTurn: (turnInput) => onWallClock(session.startTurn(turnInput)),
                 steerTurn: (turnInput) => onWallClock(session.steerTurn(turnInput)),

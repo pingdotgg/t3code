@@ -90,7 +90,7 @@ vi.mock(import("~/state/entities"), async (original) => ({
       },
       () => state.projects,
     )) as never,
-  useThreadShells: () => [],
+  readThreadShells: () => [],
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
