@@ -16419,8 +16419,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       // A failed interrupt may have written part of its events, so they are kept apart.
-      // The queued command then waits for the turn to end.
       if (Exit.isFailure(interrupted)) {
+        // A turn waiting on this answer cannot finish on its own. Keep the question open for retry.
+        if (input.answeredRequestId !== undefined)
+          return yield* Effect.failCause(interrupted.cause);
         yield* Effect.logWarning("queued command could not stop the running turn", {
           threadId: command.threadId,
           runId: targetRunId,
