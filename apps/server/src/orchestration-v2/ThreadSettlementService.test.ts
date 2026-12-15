@@ -188,6 +188,29 @@ describe("resolveAutoSettlementAt", () => {
     ).toEqual(thread.latestRunCompletedAt);
   });
 
+  it("settles a launched review worktree once the PR it reviewed merges", () => {
+    // t3_thread_launch with startFromOrigin creates review/pr-42 from the PR head without
+    // tracking it, so branch discovery never finds the PR and only the agent's link names it.
+    const thread = shell({
+      branch: "review/pr-42",
+      worktreePath: "/worktrees/review-pr-42",
+      createdBy: "agent",
+      latestUserMessageAt: at(-6 * 60_000),
+      latestRunCompletedAt: at(-100),
+      pullRequests: [{ ...persistedLink("merged", at(-5 * 60_000)), source: "agent" }],
+      branchPullRequest: null,
+    });
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread,
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: 7,
+        autoSettleOnMerge: true,
+      }),
+    ).toEqual(thread.latestRunCompletedAt);
+  });
+
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
       thread: shell({
