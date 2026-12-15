@@ -362,12 +362,31 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[2]?.state?.threadTitle, "Renamed thread");
       assert.equal(publications[2]?.state?.updatedAt, publications[1]?.state?.updatedAt);
 
+      // A second child's approval temporarily takes over the parent's alert.
+      const later = DateTime.makeUnsafe("2026-09-04T12:02:00.000Z");
+      const sibling = waitingChild({
+        id: SECOND_THREAD_ID,
+        updatedAt: later,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("sibling-request"),
+          kind: "command",
+          createdAt: later,
+        },
+      });
+      yield* setShell(sibling);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.equal(publications[3]?.state?.updatedAt, DateTime.formatIso(later));
+      yield* setShell({ ...sibling, activityRunStatus: null, pendingRuntimeRequest: null });
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
+      assert.equal(publications[4]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 4);
-      assert.equal(publications[3]?.state?.phase, "completed");
+      assert.equal(publications.length, 6);
+      assert.equal(publications[5]?.state?.phase, "completed");
     }),
   );
 
