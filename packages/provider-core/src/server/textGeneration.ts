@@ -18,6 +18,7 @@ export interface CommitMessageGenerationInput {
   stagedSummary: string;
   stagedPatch: string;
   includeBranch?: boolean;
+  producedBy?: ReadonlyArray<ChangeProducer> | undefined;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
