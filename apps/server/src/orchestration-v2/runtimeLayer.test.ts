@@ -3785,7 +3785,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         modelSelection,
         dispatchMode: { type: "start_immediately" },
       });
-      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+      const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
+      const run = runs[0];
       if (run === undefined) return yield* Effect.die(new Error("Run missing."));
 
       if (action === "archive") {
@@ -3853,7 +3854,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride);
       const now = yield* DateTime.now;
-      yield* eventSink.write({
+      yield* eventSink.writeWithEffects({
         commandId: CommandId.make(`runtime-layer-${action}-after-run-completed`),
         events: [
           {
@@ -3862,16 +3863,48 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             threadId,
             runId: run.id,
             occurredAt: now,
-            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            payload: {
+              ...run,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              ...(action === "archive"
+                ? {
+                    delegatedCompletion: {
+                      disposition: "open" as const,
+                      nextGeneration: 1,
+                      delivery: null,
+                    },
+                  }
+                : {}),
+            },
           },
         ],
+        effects:
+          action === "archive"
+            ? [
+                {
+                  id: `effect:checkpoint.capture:${run.id}`,
+                  commandId: CommandId.make(`${threadId}:capture`),
+                  threadId,
+                  request: {
+                    type: "checkpoint.capture",
+                    runId: run.id,
+                    scopeId: checkpointScopes[0]!.id,
+                  },
+                },
+              ]
+            : [],
       });
       yield* Fiber.join(applied);
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.runs[0]?.status, "completed");
-      if (action === "archive") assert.isNotNull(projection.thread.archivedAt);
-      else assert.equal(projection.thread.settledOverride, "settled");
+      if (action === "archive") {
+        assert.isNotNull(projection.thread.archivedAt);
+        assert.deepEqual(projection.runs[0]?.completedAt, now);
+        assert.equal(projection.runs[0]?.delegatedCompletion?.disposition, "disposed");
+      } else assert.equal(projection.thread.settledOverride, "settled");
     }),
   );
 
