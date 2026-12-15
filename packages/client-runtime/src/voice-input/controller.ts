@@ -225,19 +225,23 @@ export function resolveTranscriptCommit(
     const rightEdge = auto
       ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
+    // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
+    // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
+    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
+    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
-      leftEdge.test(left) &&
+      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
         /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
-      rightEdge.test(right) &&
+      (rightEdge.test(right) || opensQuote.test(right)) &&
       (!left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
