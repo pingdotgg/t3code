@@ -418,29 +418,53 @@ export function startThreadNotifications(
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
-    const pendingAlerts: Array<AgentAlert> = [];
-    const receiveAlert = (alert: AgentAlert) => {
-      if (threads === null) {
-        if (pendingAlerts.length === 32) pendingAlerts.shift();
-        pendingAlerts.push(alert);
-        return;
+    // Alerts can beat the batched shell row, even when the shell is already live.
+    const pendingAlerts = new Map<
+      string,
+      { alert: AgentAlert; visitedAt: number | undefined; presenting: boolean }
+    >();
+    const recent = new Set<string>();
+    const finishAlert = (key: string) => {
+      pendingAlerts.delete(key);
+      if (recent.size === 64) recent.delete(recent.values().next().value!);
+      recent.add(key);
+    };
+    const flushAlerts = () => {
+      if (threads === null || pendingAlerts.size === 0) return;
+      for (const [key, item] of pendingAlerts) {
+        const { alert } = item;
+        const state = entry.previous.get(alert.threadId);
+        if (!state || item.presenting) continue;
+        if (state.thread.archivedAt !== null) {
+          finishAlert(key);
+          continue;
+        }
+        // Keep the visit known at receipt across resync. For a new thread use its first row.
+        item.visitedAt ??= visitedAtMs(state.thread);
+        const baseline = item.visitedAt;
+        item.presenting = true;
+        void getMessages().then((m) => {
+          if (pendingAlerts.get(key) !== item || watched.get(environmentId) !== entry) return;
+          item.presenting = false;
+          const current = entry.previous.get(alert.threadId);
+          if (threads === null || !current) return;
+          finishAlert(key);
+          // Not `latestRunQuiet`: a scheduled run whose only reply was this alert completes quiet.
+          if (
+            current.thread.archivedAt !== null ||
+            current.raw.latestRunStopRequested ||
+            isSnoozedForNotification(current.thread, null, Date.now()) ||
+            visitedAtMs(current.thread) > baseline
+          )
+            return;
+          present(environmentId, current, "input", m, alert);
+        });
       }
-      const state = entry.previous.get(alert.threadId);
-      if (!state || state.thread.archivedAt !== null) return;
-      void getMessages().then((m) => {
-        if (watched.get(environmentId) !== entry) return;
-        const current = entry.previous.get(alert.threadId);
-        // Not `latestRunQuiet`: a scheduled run whose only reply was this alert completes quiet.
-        if (
-          !current ||
-          current.thread.archivedAt !== null ||
-          current.raw.latestRunStopRequested ||
-          isSnoozedForNotification(current.thread, null, Date.now()) ||
-          visitedAtMs(current.thread) > visitedAtMs(state.thread)
-        )
-          return;
-        present(environmentId, current, "input", m, alert);
-      });
+    };
+    const reobserve = () => {
+      if (threads === null) return;
+      observeThreads(environmentId, entry, threads);
+      flushAlerts();
     };
     const unsubscribeShell = registry.subscribe(
       environmentShell.stateValueAtom(environmentId),
@@ -450,8 +474,7 @@ export function startThreadNotifications(
             ? shell.snapshot.value.threads
             : null;
         if (threads !== null) {
-          observeThreads(environmentId, entry, threads);
-          pendingAlerts.splice(0).forEach(receiveAlert);
+          reobserve();
           return;
         }
         entry.reconnecting = true;
@@ -459,9 +482,6 @@ export function startThreadNotifications(
       },
       { immediate: true },
     );
-    const reobserve = () => {
-      if (threads !== null) observeThreads(environmentId, entry, threads);
-    };
     const unsubscribeRequests = registry.subscribe(
       environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
       reobserve,
@@ -473,7 +493,6 @@ export function startThreadNotifications(
     const subscribeAlerts = () => {
       // The atom keeps its last alert, so the one it holds on subscribing is old, and each id
       // is shown once.
-      const recent = new Set<string>();
       let initial = true;
       return registry.subscribe(
         serverEnvironment.agentAlerts({ environmentId, input: {} }),
@@ -484,10 +503,16 @@ export function startThreadNotifications(
           initial = false;
           if (!alert) return;
           const key = JSON.stringify([alert.threadId, alert.id]);
-          if (recent.has(key)) return;
-          if (recent.size === 64) recent.delete(recent.values().next().value!);
-          recent.add(key);
-          if (!replay) receiveAlert(alert);
+          if (recent.has(key) || pendingAlerts.has(key)) return;
+          if (replay) return finishAlert(key);
+          if (pendingAlerts.size === 32) finishAlert(pendingAlerts.keys().next().value!);
+          const state = entry.previous.get(alert.threadId);
+          pendingAlerts.set(key, {
+            alert,
+            visitedAt: state && visitedAtMs(state.thread),
+            presenting: false,
+          });
+          flushAlerts();
         },
         { immediate: true },
       );
@@ -500,6 +525,7 @@ export function startThreadNotifications(
         const advertised = config?.environment.capabilities.agentAlerts === true;
         if (advertised === (unsubscribeAlerts !== null)) return;
         unsubscribeAlerts?.();
+        pendingAlerts.clear();
         unsubscribeAlerts = advertised ? subscribeAlerts() : null;
       },
       { immediate: true },
@@ -510,7 +536,7 @@ export function startThreadNotifications(
       unsubscribeDelegated();
       unsubscribeConfig();
       unsubscribeAlerts?.();
-      pendingAlerts.length = 0;
+      pendingAlerts.clear();
       entry.gate.clear();
     };
     return entry;

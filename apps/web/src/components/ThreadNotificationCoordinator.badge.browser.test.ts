@@ -165,6 +165,7 @@ const thread = {
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
   quiet: false,
+  lastVisitedAt: null as DateTime.Utc | null,
 };
 let focused = false;
 let visibility = "visible";
@@ -221,7 +222,7 @@ function toV2ThreadShell(input: typeof thread) {
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
     settledOverride: null,
     settledAt: null,
-    lastVisitedAt: null,
+    lastVisitedAt: input.lastVisitedAt,
     deletedAt: null,
   };
 }
@@ -561,7 +562,8 @@ it("shows an agent's alert once as a desktop notification that opens its thread"
   app.alert("one", { ...alert });
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   app.alert("one", { ...alert, id: "tool-2", threadId: "gone" });
-  app.alert("two", { ...alert, id: "tool-3" });
+  // An older server must never receive an alert subscription.
+  expect(registry.getNodes().has(alertAtom("two"))).toBe(false);
   state.shells.set("one", shell({ archivedAt: "2026-09-13T07:00:00.000Z" }));
   app.alert("one", { ...alert, id: "tool-4" });
 
@@ -578,10 +580,30 @@ it("shows an agent's alert once as a desktop notification that opens its thread"
   });
 });
 
-it("keeps an agent's alert on screen when its thread then completes", async () => {
+it("skips a buffered alert read on another client during shell sync", async () => {
   await using app = setup();
   app.start();
-  app.alert("one", { id: "tool-1", threadId: "thread", body: "fleet.lock stuck" });
+  state.shells.set("one", { ...shell(), status: "synchronizing" });
+  app.alert("one", { id: "before", threadId: "thread", body: "already read" });
+  state.shells.set("one", shell({ lastVisitedAt: SHELL_NOW }));
+  app.alert("one", { id: "after", threadId: "thread", body: "unread" });
+
+  await vi.waitFor(() =>
+    expect(TestNotification.sent.map((n) => n.options.body)).toContain("unread"),
+  );
+  expect(TestNotification.sent.map((n) => n.options.body)).toEqual(["unread"]);
+});
+
+it("keeps an agent's alert on screen when its thread then completes", async () => {
+  await using app = setup();
+  state.shells.set("one", shell({ id: "other" }));
+  app.start();
+  // The alert stream can beat the batched shell update that adds its thread.
+  const alert = { id: "tool-1", threadId: "thread", body: "fleet.lock stuck" };
+  app.alert("one", alert);
+  state.shells.set("one", shell({ id: "other" }));
+  app.alert("one", { ...alert });
+  state.shells.set("one", shell());
   state.shells.set(
     "one",
     shell({
