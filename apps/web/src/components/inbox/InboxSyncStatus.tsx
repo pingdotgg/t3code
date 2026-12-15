@@ -9,7 +9,18 @@ import { actionKey, useInbox } from "./useInbox";
 export function InboxSyncStatus() {
   const gt = useGT();
   const messages = useMessages();
-  const { sync, loading, offline, error, acting, outboxAction, onDevice, refresh } = useInbox();
+  const {
+    sync,
+    loading,
+    offline,
+    error,
+    canRefresh,
+    rateLimited,
+    acting,
+    outboxAction,
+    onDevice,
+    refresh,
+  } = useInbox();
   const count = sync.reduce((total, source) => total + source.outbox.length, 0);
   const failed = sync.some((source) => source.stale || source.outbox.some((entry) => entry.reason));
   const Icon = offline
@@ -31,7 +42,7 @@ export function InboxSyncStatus() {
           <PopoverTitle>
             <T>Sync status</T>
           </PopoverTitle>
-          <Button variant="outline" size="sm" onClick={refresh} disabled={offline || loading}>
+          <Button variant="outline" size="sm" onClick={refresh} disabled={!canRefresh}>
             <T>Refresh</T>
           </Button>
         </div>
@@ -48,10 +59,16 @@ export function InboxSyncStatus() {
                 {source.label} · @{source.viewer}
               </span>
               <span className="shrink-0">
-                {source.offline ? gt`Offline` : source.stale ? gt`Out of date` : null}
+                {source.rateLimited
+                  ? gt`Rate limited`
+                  : source.offline
+                    ? gt`Offline`
+                    : source.stale
+                      ? gt`Out of date`
+                      : null}
                 {source.syncedAt !== undefined ? (
                   <>
-                    {source.offline || source.stale ? " · " : null}
+                    {source.rateLimited || source.offline || source.stale ? " · " : null}
                     <time dateTime={new Date(source.syncedAt).toISOString()}>
                       {formatRelativeTimeLabel(
                         new Date(source.syncedAt).toISOString(),
@@ -60,19 +77,19 @@ export function InboxSyncStatus() {
                       )}
                     </time>
                   </>
-                ) : source.offline || source.stale ? null : (
+                ) : source.rateLimited || source.offline || source.stale ? null : (
                   gt`Connected`
                 )}
               </span>
             </div>
           ))}
-          {loading ? (
+          {loading && !rateLimited ? (
             <p className="text-muted-foreground">
               <T>Syncing…</T>
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="text-warning-foreground">
+            <p role={rateLimited ? "status" : "alert"} className="text-warning-foreground">
               {error}
             </p>
           ) : null}
@@ -121,7 +138,8 @@ export function InboxSyncStatus() {
                           : gt`Pending`}
                   </span>
                   <div className="flex items-center gap-1">
-                    {entry.reason ? (
+                    {entry.reason &&
+                    !(entry.reason === "rate-limited" && entry.retryAt !== null) ? (
                       <Button
                         size="sm"
                         variant="outline"

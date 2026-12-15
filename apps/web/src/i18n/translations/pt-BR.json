@@ -23732,6 +23732,12 @@
   "fa98c79005d67207": "Caixa de saída",
   "e8e4dcfa02a681c9": "Nenhuma ação pendente",
   "c237763b1075b047": "Marcar como concluído",
+  "75ddd28e7c72d1af": [
+    "Limite de solicitações do GitHub atingido. As tentativas automáticas serão retomadas às ",
+    ["time"],
+    "."
+  ],
+  "f26bbccf40c27760": "Limite de solicitações do GitHub atingido. A caixa de entrada tentará novamente de forma automática.",
   "87c50b51f61a3f93": "A sincronização com o GitHub está atrasada. Uma nova tentativa será feita automaticamente.",
   "b5b2e9c63d4694dc": "As notificações do GitHub estão indisponíveis. Atualize antes de marcar seus itens como concluídos.",
   "6c3c89144d289743": "Alguns dados do GitHub estão indisponíveis. Atualize para tentar novamente.",

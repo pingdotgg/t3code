@@ -28,6 +28,7 @@ import {
   useState,
 } from "react";
 
+import { Alert, AlertDescription } from "../ui/alert";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -289,6 +290,8 @@ export function InboxPage() {
     count,
     loading,
     error,
+    rateLimited,
+    canRefresh,
     refresh,
     done,
     later,
@@ -464,7 +467,7 @@ export function InboxPage() {
             </Badge>
           ) : null}
           <InboxSyncStatus />
-          <InboxButton label={gt`Refresh`} disabled={loading || offline} onClick={refresh}>
+          <InboxButton label={gt`Refresh`} disabled={!canRefresh} onClick={refresh}>
             {loading ? <Spinner /> : <RefreshCwIcon />}
           </InboxButton>
           <InboxButton
@@ -535,13 +538,18 @@ export function InboxPage() {
           )}
         >
           <WorkspacePageContainer className="min-h-full gap-4">
-            {error ? (
+            {rateLimited ? (
+              <Alert variant="warning" size="compact" role="status">
+                <ClockIcon />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : error ? (
               <div
                 role="alert"
                 className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
               >
                 <span className="break-words">{error}</span>
-                <Button variant="outline" size="sm" disabled={loading} onClick={refresh}>
+                <Button variant="outline" size="sm" disabled={!canRefresh} onClick={refresh}>
                   <T>Retry</T>
                 </Button>
               </div>

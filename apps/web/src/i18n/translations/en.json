@@ -23419,6 +23419,8 @@
   "fa98c79005d67207": "Outbox",
   "e8e4dcfa02a681c9": "No pending actions",
   "c237763b1075b047": "Mark as done",
+  "75ddd28e7c72d1af": ["GitHub rate limit reached. Automatic retries resume at ", ["time"], "."],
+  "f26bbccf40c27760": "GitHub rate limit reached. The inbox will retry automatically.",
   "87c50b51f61a3f93": "GitHub sync is delayed. Retrying automatically.",
   "b5b2e9c63d4694dc": "GitHub notifications are unavailable. Refresh before marking your own items done.",
   "6c3c89144d289743": "Some GitHub data is unavailable. Refresh to retry.",

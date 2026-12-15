@@ -565,6 +565,8 @@ function toPullRequestErrorWith(
       operation,
       detail: error.detail,
       ...(error.reason === "not-found" ? { reason: "not-found" as const } : {}),
+      ...(error.reason === "rate-limited" &&
+        error.retryAt !== undefined && { retryAt: error.retryAt }),
       ...(error.refusal === undefined ? {} : { refusal: error.refusal }),
       cause: error,
     });

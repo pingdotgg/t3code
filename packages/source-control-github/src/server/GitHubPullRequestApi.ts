@@ -590,6 +590,7 @@ export interface GitHubPullRequestFileStats {
 }
 
 type VerifiedCredentialInput = {
+  readonly allowReserve?: boolean;
   readonly cwd: string;
   readonly host: string;
 } & (
@@ -1291,7 +1292,12 @@ export const make = Effect.gen(function* () {
                 return { ...credential, ...cached.value };
               // Pin verification so an auth switch cannot poison its cache entry.
               const identity = yield* api
-                .rest({ host, operation: "getRoutingIdentity", path: "user", allowReserve: true })
+                .rest({
+                  host,
+                  operation: "getRoutingIdentity",
+                  path: "user",
+                  allowReserve: input.allowReserve ?? true,
+                })
                 .pipe(
                   Effect.flatMap((response) =>
                     decodeRoutingIdentity(response.body).pipe(Effect.mapError(unavailable)),
@@ -1304,7 +1310,7 @@ export const make = Effect.gen(function* () {
                         GitHubGraphQlClient.call({
                           host,
                           operation: "getRoutingIdentity",
-                          allowReserve: true,
+                          allowReserve: input.allowReserve ?? true,
                         }),
                         Effect.catchTags({
                           GraphQLClientError: () => Effect.fail(unavailable()),

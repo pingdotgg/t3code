@@ -23723,6 +23723,12 @@
   "fa98c79005d67207": "Bandeja de salida",
   "e8e4dcfa02a681c9": "No hay acciones pendientes",
   "c237763b1075b047": "Marcar como hecho",
+  "75ddd28e7c72d1af": [
+    "Se alcanzó el límite de solicitudes de GitHub. Los reintentos automáticos se reanudarán a partir de ",
+    ["time"],
+    "."
+  ],
+  "f26bbccf40c27760": "Se alcanzó el límite de solicitudes de GitHub. La bandeja de entrada lo volverá a intentar automáticamente.",
   "87c50b51f61a3f93": "La sincronización con GitHub se ha retrasado. Se reintentará automáticamente.",
   "b5b2e9c63d4694dc": "Las notificaciones de GitHub no están disponibles. Actualiza antes de marcar tus elementos como hechos.",
   "6c3c89144d289743": "Algunos datos de GitHub no están disponibles. Actualiza para volver a intentarlo.",

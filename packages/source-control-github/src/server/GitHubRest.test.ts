@@ -11,9 +11,11 @@ import * as NodePath from "node:path";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
@@ -42,7 +44,10 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
-function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Response) {
+function harness(
+  respond: (request: HttpClientRequest.HttpClientRequest) => Response,
+  delay: Effect.Effect<void> = Effect.void,
+) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let tokens = ["first", "second"];
   let invalidations = 0;
@@ -73,7 +78,7 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     HttpClient.HttpClient,
     HttpClient.make((request) => {
       requests.push(request);
-      return Effect.succeed(HttpClientResponse.fromWeb(request, respond(request)));
+      return Effect.as(delay, HttpClientResponse.fromWeb(request, respond(request)));
     }),
   );
   const layer = GitHubRest.layer.pipe(
@@ -454,6 +459,45 @@ describe("GitHubRest", () => {
       expect(spans.some((span) => span.attributes.has("url.full"))).toBe(false);
     }).pipe(Effect.provide(layer), Effect.withTracer(tracer));
   });
+
+  it.effect(
+    "checks a new pause before sending queued background reads and keeps interactive capacity",
+    () => {
+      const { layer, requests } = harness(
+        (request) =>
+          request.url.endsWith("/foreground")
+            ? json({ ok: true })
+            : json(
+                { message: "You have exceeded a secondary rate limit." },
+                {
+                  status: 403,
+                  headers: { "retry-after": "120" },
+                },
+              ),
+        Effect.sleep("1 second"),
+      );
+      return Effect.gen(function* () {
+        const api = yield* GitHubRest.GitHubRest;
+        const read = { host: "github.com", operation: "watch", path: "repos/acme/web/pulls" };
+        const pending = yield* Effect.all(
+          [
+            ...Array.from({ length: 8 }, () => api.rest(read).pipe(Effect.flip)),
+            api.rest({ ...read, path: "foreground", allowReserve: true }),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust(0);
+        expect(requests).toHaveLength(3);
+        expect(requests.some((request) => request.url.endsWith("/foreground"))).toBe(true);
+        yield* TestClock.adjust("1 second");
+        const results = yield* Fiber.join(pending);
+        expect(requests).toHaveLength(3);
+        expect(
+          results.filter(Schema.is(SourceControlRateLimit.SourceControlRateLimitPausedError)),
+        ).toHaveLength(6);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("lets an interactive request through a pause a background read recorded", () => {
     const reset = Math.floor(NOW / 1000) + 600;

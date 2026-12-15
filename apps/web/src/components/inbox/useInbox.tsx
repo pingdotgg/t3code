@@ -22,15 +22,17 @@ import {
   type ReactNode,
 } from "react";
 
+import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { getClientSettings } from "~/hooks/useSettings";
+import { getClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
 import { pullRequestEnvironment, useInboxLists } from "~/state/pullRequests";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
+import { formatUpcomingTimestamp } from "~/timestampFormat";
 import {
   groupInboxItems,
   inboxItems,
@@ -167,7 +169,15 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const query = useInboxLists(targets);
   const failed = new Set(query.failed.map((target) => target.environmentId));
   const accessLost = new Set<EnvironmentId>();
+  const limited = new Map<EnvironmentId, number | null>();
+  function pause(id: EnvironmentId, retryAt?: number) {
+    const next = limited.get(id);
+    if (!limited.has(id) || (retryAt !== undefined && (next == null || retryAt < next)))
+      limited.set(id, retryAt ?? null);
+  }
   for (const [target, cause] of query.failures) {
+    if (isInboxError(cause) && cause.reason === "rate-limited")
+      pause(target.environmentId, cause.retryAt);
     if (
       accessError(cause) ||
       (isInboxError(cause) && ["unavailable", "denied", "account-changed"].includes(cause.reason))
@@ -188,6 +198,11 @@ function useInboxData(active: boolean, inSettings: boolean) {
     if (accounts.get(id) !== result.accountId) continue;
     received.set(id, page);
     if (!result.hasMore) exhausted.add(id);
+    if (
+      result.stale === "rate-limited" ||
+      Object.values(result.partial ?? {}).includes("rate-limited")
+    )
+      pause(id, result.retryAt);
     live.push([id, result]);
   }
   const saved = useSavedInboxPages(live, {
@@ -204,7 +219,19 @@ function useInboxData(active: boolean, inSettings: boolean) {
       (allowed.has(id) && failed.has(id) && !accounts.has(id) && !accessLost.has(id)),
   );
   const cachedIds = new Set(cached.map(([id]) => id));
-  const offline = !live.length && (cached.length > 0 || networkStatus === "offline");
+  for (const id of accessLost) limited.delete(id);
+  const offline =
+    !live.length && ((cached.length > 0 && !limited.size) || networkStatus === "offline");
+  const retryAt = Math.min(...[...limited.values()].filter((at) => at !== null));
+  const deadline = Number.isFinite(new Date(retryAt).getTime()) ? retryAt : null;
+  const passed = useDeadlinePassed(deadline);
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const rateLimitNotice =
+    offline || !limited.size
+      ? null
+      : deadline !== null && !passed
+        ? gt`GitHub rate limit reached. Automatic retries resume at ${{ time: formatUpcomingTimestamp(new Date(deadline).toISOString(), timestampFormat, undefined, undefined, m) }}.`
+        : gt`GitHub rate limit reached. The inbox will retry automatically.`;
   const results = [...live, ...cached];
   const firstPages = new Map<EnvironmentId, InboxListResult>();
   for (const [id, page] of results) if (!firstPages.has(id)) firstPages.set(id, page);
@@ -221,7 +248,8 @@ function useInboxData(active: boolean, inSettings: boolean) {
     syncedAt: page.syncedAt,
     stale:
       page.stale ?? page.partial?.notifications ?? page.partial?.authored ?? page.partial?.authors,
-    offline: cachedIds.has(environmentId),
+    rateLimited: limited.has(environmentId),
+    offline: cachedIds.has(environmentId) && !limited.has(environmentId),
     outbox: [
       ...queued
         .filter((row) => row.environmentId === environmentId && row.accountId === page.accountId)
@@ -267,7 +295,10 @@ function useInboxData(active: boolean, inSettings: boolean) {
   }, [query.values]);
   useInboxPrefetch(
     items.filter(
-      (item) => !cachedIds.has(item.environmentId) && !firstPages.get(item.environmentId)?.stale,
+      (item) =>
+        !limited.has(item.environmentId) &&
+        !cachedIds.has(item.environmentId) &&
+        !firstPages.get(item.environmentId)?.stale,
     ),
     backgroundSync,
     offline,
@@ -452,11 +483,13 @@ function useInboxData(active: boolean, inSettings: boolean) {
   function later(item: InboxItem) {
     updateHistory((current) => updateInboxHistory(current, item, "later"));
   }
+  const refreshable = targets.filter(({ environmentId }) => !limited.has(environmentId));
+  const canRefresh = !offline && !query.isPending && refreshable.length > 0;
   function refresh() {
-    if (query.isPending) return false;
+    if (!canRefresh) return false;
     setFailure(null);
-    if (query.failed.length) query.retry();
-    else query.refresh();
+    const retry = query.failed.filter(({ environmentId }) => !limited.has(environmentId));
+    query.refresh(retry.length ? retry : refreshable);
     return true;
   }
 
@@ -465,17 +498,19 @@ function useInboxData(active: boolean, inSettings: boolean) {
     ...targets.filter(({ input }) => !input.watch),
     ...query.failed.filter(({ input }) => input.watch),
   ];
-  const refreshLegacy = useEffectEvent(() => {
-    if (!query.isPending && legacy.length) query.refresh(legacy);
+  function refreshDue() {
+    if (query.isPending) return false;
+    const now = queueTime();
+    const due = legacy.filter(({ environmentId }) => (limited.get(environmentId) ?? 0) <= now);
+    if (!due.length) return false;
+    query.refresh(due);
+    return true;
+  }
+  const refreshLegacy = useEffectEvent(refreshDue);
+  useLiveRefresh(refreshDue, {
+    enabled: active && !backgroundSync && legacy.length > 0,
+    intervalMs: 120_000,
   });
-  useLiveRefresh(
-    () => {
-      if (query.isPending) return false;
-      query.refresh(legacy);
-      return true;
-    },
-    { enabled: active && !backgroundSync && legacy.length > 0, intervalMs: 120_000 },
-  );
   const legacyBackground = backgroundSync && legacy.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Compatibility with hosts predating the shared inbox stream.
   useEffect(() => {
@@ -490,6 +525,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
         ([id, page]) =>
           !cachedIds.has(id) &&
           !failed.has(id) &&
+          !limited.has(id) &&
           !page.stale &&
           page.hasMore &&
           (pages.get(id) ?? 1) < 1000,
@@ -516,12 +552,13 @@ function useInboxData(active: boolean, inSettings: boolean) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load one page at a time so badges and alerts include every group outside Settings.
   useEffect(() => {
     if (nextCountPage === null) return;
-    const timer = setTimeout(advance, ownIssues || ownPullRequests ? 2_000 : 250);
+    const timer = setTimeout(advance, 2_000);
     return () => clearTimeout(timer);
-  }, [nextCountPage, ownIssues, ownPullRequests]);
+  }, [nextCountPage]);
   const error = offline
     ? null
     : (failure ??
+      rateLimitNotice ??
       query.error?.message ??
       (results.some(([, page]) => page.stale)
         ? gt`GitHub sync is delayed. Retrying automatically.`
@@ -567,6 +604,8 @@ function useInboxData(active: boolean, inSettings: boolean) {
     done,
     later,
     refresh,
+    canRefresh,
+    rateLimited: rateLimitNotice !== null && failure === null,
     loading: query.isPending,
     error,
     loadMore: more.length ? loadMore : null,

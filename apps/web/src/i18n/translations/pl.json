@@ -25406,6 +25406,12 @@
   "fa98c79005d67207": "Skrzynka nadawcza",
   "e8e4dcfa02a681c9": "Brak oczekujących działań",
   "c237763b1075b047": "Oznacz jako zrobione",
+  "75ddd28e7c72d1af": [
+    "Osiągnięto limit zapytań do GitHub. Automatyczne ponawianie zostanie wznowione o ",
+    ["time"],
+    "."
+  ],
+  "f26bbccf40c27760": "Osiągnięto limit zapytań do GitHub. Skrzynka odbiorcza automatycznie ponowi próbę.",
   "87c50b51f61a3f93": "Synchronizacja z GitHub jest opóźniona. Próba zostanie ponowiona automatycznie.",
   "b5b2e9c63d4694dc": "Powiadomienia z GitHuba są niedostępne. Odśwież dane, zanim oznaczysz własne elementy jako ukończone.",
   "6c3c89144d289743": "Część danych z GitHuba jest niedostępna. Odśwież dane, aby spróbować ponownie.",

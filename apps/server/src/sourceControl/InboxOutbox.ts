@@ -96,12 +96,14 @@ export const make = Effect.fn("InboxOutbox.make")(function* (
 
   const retry = Effect.fn("InboxOutbox.retry")(function* (input: PendingAction) {
     const now = yield* Clock.currentTimeMillis;
-    yield* sql`
+    const updated = yield* sql`
       UPDATE github_inbox_outbox SET retry_at = ${now}, attempts = 0, reason = NULL
       WHERE account_id = ${input.expectedAccountId} AND thread_id = ${input.threadId}
         AND updated_at = ${input.updatedAt} AND reason IS NOT NULL
+        AND (reason <> 'rate-limited' OR retry_at IS NULL OR retry_at <= ${now})
+      RETURNING thread_id
     `.pipe(Effect.mapError((cause) => new InboxError({ reason: "failed", cause })));
-    yield* changed(input.expectedAccountId);
+    if (updated.length) yield* changed(input.expectedAccountId);
   }, Effect.uninterruptible);
 
   const discard = Effect.fn("InboxOutbox.discard")(function* (input: PendingAction) {
@@ -148,7 +150,10 @@ export const make = Effect.fn("InboxOutbox.make")(function* (
     if (Result.isFailure(result)) {
       const { reason } = result.failure;
       const delay = validVersion ? retryDelay(reason, row.attempts) : null;
-      const next = delay === null ? null : (yield* Clock.currentTimeMillis) + delay;
+      const next =
+        delay === null
+          ? null
+          : Math.max((yield* Clock.currentTimeMillis) + delay, result.failure.retryAt ?? 0);
       yield* sql`
         UPDATE github_inbox_outbox SET retry_at = ${next}, reason = ${reason} WHERE ${claim}
       `;

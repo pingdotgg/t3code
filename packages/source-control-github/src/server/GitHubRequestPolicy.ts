@@ -1,5 +1,6 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -328,6 +329,12 @@ export const make = Effect.gen(function* () {
   const quota = yield* GitHubQuota.GitHubQuota;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const slots = yield* Semaphore.make(CONCURRENCY);
+  // Bound speculative reads before taking a shared slot. Queued work then sees
+  // the last response's quota without blocking other accounts or foreground reads.
+  const background = yield* Cache.make({
+    capacity: 64,
+    lookup: (_key: string) => Semaphore.make(2),
+  });
 
   const personalCredential = (host: string) =>
     credentials.get(host).pipe(
@@ -507,6 +514,12 @@ export const make = Effect.gen(function* () {
         // The rate-limit scope follows the credential, so a pause on one account never blocks another.
         .pipe(
           Effect.provideService(SourceControlRateLimit.CredentialScope, scope || held.fingerprint),
+          (read) =>
+            input.allowReserve
+              ? read
+              : Cache.get(background, `${host}\0${scope || held.fingerprint}`).pipe(
+                  Effect.flatMap((gate) => gate.withPermit(read)),
+                ),
         );
 
     // Only an app credential is handed on, so this runs at most twice.

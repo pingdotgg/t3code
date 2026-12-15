@@ -1,6 +1,8 @@
 import { InboxError, type InboxEntry } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Semaphore from "effect/Semaphore";
 import { GraphQLClient, GraphQLResolver } from "effect/graphql";
 
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
@@ -8,9 +10,11 @@ import {
   InboxGraphQLGroup,
   type InboxActivity,
   type InboxPageInfo,
-  type NodesPullRequestReviewThread,
+  type InboxThreadActivity,
   type PullRequestReviewComment,
 } from "./inbox.graphql.ts";
+
+export const activityBatchSize = 25;
 
 export interface ActivityFields {
   author: string | null;
@@ -56,12 +60,21 @@ export const makeInboxActivity = Effect.gen(function* () {
   const client = yield* GraphQLClient.make(
     InboxGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
   ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+  // Aliases cap the size of a document. Serialize the documents too, so the
+  // next batch observes the previous response's quota before it can be sent.
+  const batches = Semaphore.makeUnsafe(1);
+  const serialize = <A extends Request.Any>(resolver: RequestResolver.RequestResolver<A>) =>
+    RequestResolver.around(
+      resolver,
+      () => batches.take(1),
+      () => batches.release(1),
+    );
   const activity = GraphQLResolver.aliased(client.InboxActivity, {
     batchKey: GitHubGraphQlClient.batchKey,
-  }).pipe(RequestResolver.batchN(25));
+  }).pipe(RequestResolver.batchN(activityBatchSize), serialize);
   const inline = GraphQLResolver.aliased(client.InboxThreadActivity, {
     batchKey: GitHubGraphQlClient.batchKey,
-  }).pipe(RequestResolver.batchN(25));
+  }).pipe(RequestResolver.batchN(100), serialize);
   const call = GitHubGraphQlClient.call({
     host: "github.com",
     operation: "inboxActivity",
@@ -71,20 +84,22 @@ export const makeInboxActivity = Effect.gen(function* () {
   const readThread = Effect.fn("GitHubInbox.readThread")(function* (
     fields: ActivityFields,
     viewer: string,
-    thread: NodesPullRequestReviewThread,
+    id: string,
   ) {
     const seen = new Set<string>();
-    let page = thread.comments;
-    while (true) {
-      for (const message of page.nodes ?? []) {
+    let before: string | null = null;
+    do {
+      const result: InboxThreadActivity.Result = yield* GraphQLResolver.request(
+        { id, before },
+        inline,
+      ).pipe(call);
+      const node = result.node;
+      if (!node || !("comments" in node)) return;
+      for (const message of node.comments.nodes ?? []) {
         if (message) recordMessage(fields, viewer, message);
       }
-      const before = yield* previousPage(page.pageInfo, seen);
-      if (!before) return;
-      const { node } = yield* GraphQLResolver.request({ id: thread.id, before }, inline).pipe(call);
-      if (!node || !("comments" in node)) return;
-      page = node.comments;
-    }
+      before = yield* previousPage(node.comments.pageInfo, seen);
+    } while (before);
   });
 
   return Effect.fn("GitHubInbox.readActivity")(function* (item: InboxEntry, login: string) {
@@ -117,7 +132,7 @@ export const makeInboxActivity = Effect.gen(function* () {
         recordMessage(fields, viewer, node, node.createdAt, true);
       }
       const timeline = node.__typename === "Issue" ? node.issueActivity : node.pullActivity;
-      const threads: NodesPullRequestReviewThread[] = [];
+      const threads: string[] = [];
       for (const event of timeline.nodes ?? []) {
         switch (event?.__typename) {
           case "IssueComment":
@@ -127,7 +142,7 @@ export const makeInboxActivity = Effect.gen(function* () {
             if (event.submittedAt) recordMessage(fields, viewer, event, event.submittedAt);
             break;
           case "PullRequestReviewThread":
-            threads.push(event);
+            threads.push(event.id);
             break;
           case "ReviewRequestedEvent":
             if (
@@ -145,10 +160,19 @@ export const makeInboxActivity = Effect.gen(function* () {
           }
         }
       }
-      yield* Effect.forEach(threads, (thread) => readThread(fields, viewer, thread), {
-        discard: true,
-        concurrency: "unbounded",
-      });
+      // A nested comments connection multiplies the cost of every timeline
+      // slot, even when most events are commits. Batch only real thread IDs.
+      yield* Effect.forEach(
+        threads,
+        (id) =>
+          readThread(fields, viewer, id).pipe(
+            Effect.catchTags({ GitHubApiNotFoundError: () => Effect.void }),
+          ),
+        {
+          discard: true,
+          concurrency: activityBatchSize,
+        },
+      );
       before = yield* previousPage(timeline.pageInfo, seen);
     } while (before);
     return fields;
