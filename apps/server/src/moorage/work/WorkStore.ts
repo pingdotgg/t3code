@@ -89,9 +89,15 @@ export class WorkStore extends Context.Service<
       input: MoorageWorkSetMilestoneInput,
     ) => Change<MoorageWorkMilestone | null>;
     readonly saveMilestone: (input: MoorageWorkSaveMilestoneInput) => Change<MoorageWorkMilestone>;
-    /** Keeps whole records as they were kept elsewhere, numbers and history included. */
-    readonly put: (input: MoorageWorkPutInput) => Change<void>;
-    readonly remove: (input: MoorageWorkRemoveInput) => Change<void>;
+    /** Links a pull request to an item; one already linked stays as it was. */
+    readonly linkPullRequest: (
+      input: { readonly number: number; readonly url: string; readonly title?: string | undefined },
+      by: Actor,
+    ) => Change<MoorageWorkItem>;
+    /** Keeps whole records as they were kept elsewhere, numbers and history included. Only a person. */
+    readonly put: (input: MoorageWorkPutInput, by: Actor) => Change<void>;
+    /** Only a person removes records. */
+    readonly remove: (input: MoorageWorkRemoveInput, by: Actor) => Change<void>;
     /** Ties an item to a thread on any server; an item already tied to it stays as it was. */
     readonly tie: (input: MoorageWorkTieInput, by: Actor) => Change<MoorageWorkThreadTie>;
     readonly untie: (input: MoorageWorkUntieInput) => Change<void>;
@@ -1067,7 +1073,7 @@ const make = Effect.gen(function* () {
     const [known] = yield* sql<{ readonly sequence: number }>`
       SELECT sequence FROM work_development WHERE item_id = ${itemId} AND url = ${link.url}
     `;
-    if (known !== undefined) return;
+    if (known !== undefined) return false;
     yield* sql`
       INSERT INTO work_development ${sql.insert({
         item_id: itemId,
@@ -1080,6 +1086,7 @@ const make = Effect.gen(function* () {
         at: now,
       })}
     `;
+    return true;
   });
 
   const recordLanding = Effect.fn("WorkStore.recordLanding")(
@@ -1139,6 +1146,27 @@ const make = Effect.gen(function* () {
               now,
             );
           yield* settle(row.number, by, now);
+          return yield* readNumber(row.number);
+        }),
+      ),
+  );
+
+  const linkPullRequest = Effect.fn("WorkStore.linkPullRequest")(
+    (
+      input: { readonly number: number; readonly url: string; readonly title?: string | undefined },
+      by: Actor,
+    ) =>
+      committing(
+        Effect.gen(function* () {
+          const row = yield* existingItem(input.number);
+          const now = yield* Clock.currentTimeMillis;
+          const added = yield* addDevelopmentLink(
+            row.id,
+            { kind: "pull_request", url: input.url, state: "open", title: input.title ?? null },
+            by,
+            now,
+          );
+          if (added) yield* touch(row.id, now);
           return yield* readNumber(row.number);
         }),
       ),
@@ -1534,9 +1562,10 @@ const make = Effect.gen(function* () {
     `;
   });
 
-  const put = Effect.fn("WorkStore.put")((input: MoorageWorkPutInput) =>
+  const put = Effect.fn("WorkStore.put")((input: MoorageWorkPutInput, by: Actor) =>
     committing(
       Effect.gen(function* () {
+        yield* personOnly(by);
         for (const word of input.words ?? [])
           yield* sql`
             INSERT INTO work_words ${sql.insert(word)}
@@ -1549,9 +1578,10 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const remove = Effect.fn("WorkStore.remove")((input: MoorageWorkRemoveInput) =>
+  const remove = Effect.fn("WorkStore.remove")((input: MoorageWorkRemoveInput, by: Actor) =>
     committing(
       Effect.gen(function* () {
+        yield* personOnly(by);
         if (input.numbers.length === 0) return;
         const numbers = sql.in([...input.numbers]);
         yield* sql`
@@ -1623,6 +1653,7 @@ const make = Effect.gen(function* () {
     recordLanding,
     recordMerged,
     addNote,
+    linkPullRequest,
     setMilestone,
     saveMilestone,
     put,

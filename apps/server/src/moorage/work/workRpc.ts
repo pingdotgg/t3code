@@ -24,7 +24,7 @@ import * as Stream from "effect/Stream";
 import { keepsProducts } from "../products/home.ts";
 import * as WorkStore from "./WorkStore.ts";
 
-/** A call over the app's connection is the server's own person: agents get no Work calls yet. */
+/** A call over the app's connection is the server's own person; agents use the Work tools. */
 const PERSON: MoorageWorkActor = { type: "person", name: null };
 
 /** The handlers of `moorage.work.*`. They answer also where the storage is not open. */
@@ -66,9 +66,9 @@ export const makeWorkRpcHandlers = Effect.gen(function* () {
     [WS_METHODS.moorageWorkSaveMilestone]: (input: MoorageWorkSaveMilestoneInput) =>
       withStore((service) => service.saveMilestone(input)),
     [WS_METHODS.moorageWorkPut]: (input: MoorageWorkPutInput) =>
-      withStore((service) => service.put(input)),
+      withStore((service) => service.put(input, PERSON)),
     [WS_METHODS.moorageWorkRemove]: (input: MoorageWorkRemoveInput) =>
-      withStore((service) => service.remove(input)),
+      withStore((service) => service.remove(input, PERSON)),
     [WS_METHODS.moorageWorkTie]: (input: MoorageWorkTieInput) =>
       withStore((service) => service.tie(input, PERSON)),
     [WS_METHODS.moorageWorkUntie]: (input: MoorageWorkUntieInput) =>
