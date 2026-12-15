@@ -131,3 +131,37 @@ it("keeps placeholder field text in RTF attachments", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("extracts notebook Markdown instead of the IPython object label", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ipynb-markdown-"));
+  const placeholder = "<IPython.core.display.Markdown object>";
+  try {
+    const path = NodePath.join(folder, "survey.ipynb");
+    await NodeFSP.writeFile(
+      path,
+      JSON.stringify({
+        cells: [
+          {
+            cell_type: "code",
+            source: "display(Markdown('**Total: 120**'))",
+            outputs: [
+              {
+                output_type: "display_data",
+                data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
+                metadata: {},
+              },
+              {
+                output_type: "display_data",
+                data: { "text/plain": placeholder, "text/markdown": " \0" },
+                metadata: {},
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(await extractDocumentText(path, ".ipynb")).toContain(`**Total: 120**\n${placeholder}`);
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});

@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
@@ -112,7 +113,8 @@ describe("AttachmentUpload", () => {
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
-        expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Violet crates: 19");
+        const sidecar = extractedTextPath(path);
+        expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Violet crates: 19");
         const replacement = new TextEncoder().encode(
           new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
         );
@@ -121,7 +123,7 @@ describe("AttachmentUpload", () => {
           status: 409,
         });
         expect(NodeFS.readFileSync(path)).toEqual(Buffer.from(bytes));
-        expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Violet crates: 19");
+        expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Violet crates: 19");
         const claimed = yield* claimPendingAttachments({
           threadId: "document-thread",
           attachments: [
@@ -140,7 +142,7 @@ describe("AttachmentUpload", () => {
         );
         yield* deletePendingAttachment(issued.attachmentId);
         expect(NodeFS.existsSync(path)).toBe(false);
-        expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
+        expect(NodeFS.existsSync(sidecar)).toBe(false);
         expect(NodeFS.existsSync(claimed.claimedPaths[1]!)).toBe(true);
         yield* releaseClaimedAttachments(claimed.claimedPaths);
         expect(NodeFS.existsSync(claimed.claimedPaths[1]!)).toBe(false);

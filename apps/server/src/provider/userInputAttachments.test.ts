@@ -694,9 +694,10 @@ describe("question answer paths", () => {
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
-      const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
+      const sidecar = extractedTextPath(path);
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(sidecar)}`);
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Vessel: Larkspur");
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain("Output:\n301\n");
       expect(extracted).toContain("301\nStatus: Done\nFinished\n");
       expect(extracted).not.toContain("Status: 10%");
@@ -719,23 +720,23 @@ describe("question answer paths", () => {
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const documents = yield* DocumentText.DocumentText;
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
       yield* Effect.gen(function* () {
         const cleanup = yield* Cleanup.ResourceCleanupService;
         yield* cleanup.cleanupAttachments([file.id]);
         expect(NodeFS.existsSync(path)).toBe(false);
-        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
-        NodeFS.writeFileSync(path + ".txt", "orphaned extraction");
+        expect(NodeFS.existsSync(sidecar)).toBe(false);
+        NodeFS.writeFileSync(sidecar, "orphaned extraction");
         yield* cleanup.cleanupAttachments([file.id]);
-        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+        expect(NodeFS.existsSync(sidecar)).toBe(false);
       }).pipe(
         Effect.provide(
           Cleanup.layer.pipe(
@@ -773,7 +774,7 @@ describe("question answer paths", () => {
           });
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
-          expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
+          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
           expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
         }
       }).pipe(Effect.provide(layer)),

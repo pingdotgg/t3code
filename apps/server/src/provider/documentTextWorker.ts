@@ -1392,9 +1392,13 @@ function* notebook(source: string): Generator<TextPart, void> {
         const plain = outputText(
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
-        yield "text/markdown" in output.data && !NOTEBOOK_OUTPUT_TEXT.test(plain)
-          ? outputText(output.data["text/markdown"])
-          : plain;
+        const placeholder = plain === "<IPython.core.display.Markdown object>";
+        if ("text/markdown" in output.data && (placeholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))) {
+          const markdown = outputText(output.data["text/markdown"]);
+          yield placeholder && !NOTEBOOK_OUTPUT_TEXT.test(markdown) ? plain : markdown;
+        } else {
+          yield plain;
+        }
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
