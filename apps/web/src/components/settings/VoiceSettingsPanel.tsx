@@ -27,6 +27,7 @@ import {
   type EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
+  type EnvironmentSpeechProjectWordsResult,
   type ProjectId,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
@@ -42,6 +43,7 @@ import {
   cloudSpeechLanguages,
   chooseSetupSpeechModel,
   recommendSpeechModels,
+  refreshProjectWords,
   speechModelDownloadPercent,
   type SpeechRecommendationRole,
 } from "@t3tools/shared/speech";
@@ -549,23 +551,14 @@ function LearnProjectWords({
   const request = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard results when the user leaves this project
   useEffect(() => () => request.current?.abort(), []);
-  const enabled = words.some((word) => word.learned);
-  const append = useStableCallback((terms: readonly string[]) => {
-    if (enabled || !canWrite) return;
-    const known = spellingsOf(words);
-    const added = terms
-      .flatMap((term) => {
-        const key = term.toLocaleLowerCase();
-        if (known.has(key)) return [];
-        known.add(key);
-        return [{ term, aliases: [], learned: true as const }];
-      })
-      .slice(0, 100 - words.length);
-    if (!added.length) {
+  const enabled = useScopedSettings((settings) => settings.speechProjectWordLearning != null);
+  const save = useStableCallback(({ terms, learning }: EnvironmentSpeechProjectWordsResult) => {
+    if (enabled || !canWrite || !canRead || !canOperate) return;
+    const next = refreshProjectWords(words, terms);
+    if (!next.some((word) => word.learned)) {
       toastManager.add({ type: "info", title: gt`No new words found` });
-      return;
     }
-    update({ speechProjectCustomWords: [...words, ...added] });
+    update({ speechProjectCustomWords: next, speechProjectWordLearning: learning });
   });
   const toggle = (checked: boolean) => {
     if (!checked) {
@@ -575,8 +568,9 @@ function LearnProjectWords({
       }
       const kept = words.filter((word) => !word.learned);
       const shared = environment?.serverConfig?.settings.speechProjectCustomWords;
-      if (shared && sameDictionary(kept, shared)) clear(["speechProjectCustomWords"]);
-      else update({ speechProjectCustomWords: kept });
+      if (shared && sameDictionary(kept, shared))
+        clear(["speechProjectCustomWords", "speechProjectWordLearning"]);
+      else update({ speechProjectCustomWords: kept, speechProjectWordLearning: null });
       return;
     }
     if (!prepared || request.current) return;
@@ -586,8 +580,8 @@ function LearnProjectWords({
     void runEnvironmentSpeech(getEnvironmentProjectWords(prepared, projectId), {
       signal: controller.signal,
     })
-      .then(({ terms }) => {
-        if (!controller.signal.aborted) append(terms);
+      .then((result) => {
+        if (!controller.signal.aborted) save(result);
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
@@ -607,7 +601,7 @@ function LearnProjectWords({
       {...setting("speech-learn-words")}
       managedPaths={["speechProjectCustomWords"]}
       title={gt`Learn words from project`}
-      description={gt`Send file names, doc excerpts, and project and environment names to the text generation model. Turn off to remove learned words. Words with aliases stay.`}
+      description={gt`Send file names, doc excerpts, and project and environment names to the text generation model. Refresh when these change, at most once a day. Turn off to remove learned words and keep aliases.`}
       control={
         <div className="flex items-center gap-2">
           {pending ? <Spinner /> : null}
@@ -640,7 +634,7 @@ function ProjectDictionaryRow() {
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["speechProjectCustomWords"]}
+      settingKeys={["speechProjectCustomWords", "speechProjectWordLearning"]}
       {...setting("speech-project-dictionary")}
       title={isProjectScope ? gt`Project dictionary` : gt`Shared dictionary`}
       description={

@@ -579,7 +579,7 @@ describe("settings mutation authorization", () => {
       }),
   );
 
-  it.effect("saving project scripts needs task operation as well as the settings grant", () =>
+  it.effect("saving host-run scripts or dictionary learning needs authority beyond settings", () =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project-1");
       const scripts = [
@@ -632,6 +632,23 @@ describe("settings mutation authorization", () => {
       expect(settingsOnly.handled()).toBe(1);
 
       const operator = yield* update([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
+      const learning = {
+        projectSettingsOverrides: {
+          [projectId]: {
+            speechProjectWordLearning: { sourceDigest: "0123456789abcdef", attemptedAt: 0 },
+          },
+        },
+      };
+      expect(
+        yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({ patch: learning }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+      expect(
+        yield* operator.client[WS_METHODS.serverUpdateSettings]({ patch: learning }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
       for (const patch of patches) {
         yield* operator.client[WS_METHODS.serverUpdateSettings]({ patch });
       }

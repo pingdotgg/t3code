@@ -1,12 +1,22 @@
-import type { ProjectId } from "@t3tools/contracts";
+import {
+  canonicalJsonDigest,
+  type EnvironmentSpeechProjectWordsResult,
+  ProjectId,
+  type SpeechProjectWordLearning,
+} from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { refreshProjectWords } from "@t3tools/shared/speech";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -25,10 +35,15 @@ export class ProjectDictionary extends Context.Service<
   {
     readonly discover: (
       projectId: ProjectId,
-    ) => Effect.Effect<readonly string[], ProjectDictionaryMissing | SpeechOperationError>;
+    ) => Effect.Effect<
+      EnvironmentSpeechProjectWordsResult,
+      ProjectDictionaryMissing | SpeechOperationError
+    >;
+    readonly refreshDue: Effect.Effect<void>;
   }
 >()("t3/speech/ProjectDictionary") {}
 
+const DAY_MS = 86_400_000;
 const ignore = new Set([".repos", "vendor", "dist", "build", "node_modules", "generated"]);
 const generic = new Set([
   "src",
@@ -99,81 +114,153 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => ""),
   );
 
+  const collect = Effect.fn("ProjectDictionary.collect")(function* (projectId: ProjectId) {
+    const project = yield* projects.getById(projectId);
+    if (Option.isNone(project)) return yield* new ProjectDictionaryMissing({ projectId });
+    const { title, workspaceRoot, repositoryIdentity } = project.value;
+    const [paths, readme, guide, shells, descriptor, links] = yield* Effect.all(
+      [
+        vcs
+          .run({
+            operation: "ProjectDictionary.paths",
+            command: "git",
+            args: ["-c", "core.fsmonitor=false", "ls-files", "-z"],
+            cwd: workspaceRoot,
+            allowNonZeroExit: true,
+            timeoutMs: 10000,
+            maxOutputBytes: 8 * 1024 * 1024,
+          })
+          .pipe(
+            Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
+            Effect.orElseSucceed(() => ""),
+          ),
+        excerpt(path.join(workspaceRoot, "README.md")),
+        excerpt(path.join(workspaceRoot, "AGENTS.md")),
+        projects.listShells(),
+        environment.getDescriptor,
+        peers.disabled ? Effect.succeed([]) : peers.names.pipe(Effect.orElseSucceed(() => [])),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const labels = [
+      title,
+      repositoryIdentity?.displayName ?? repositoryIdentity?.name ?? "",
+      descriptor.label,
+      ...links.map((peer) => peer.label).sort(),
+      ...shells.map((shell) => shell.title).sort(),
+    ];
+    const sources = [...new Set(labels.filter((name) => name.trim() && name.length <= 100))].slice(
+      0,
+      64,
+    );
+    sources.push(...frequentNames(paths), readme, guide);
+    // File frequency and label ordering can change without introducing new vocabulary.
+    const sourceDigest = canonicalJsonDigest(
+      [...new Set(sources.map((source) => source.replace(/\s+/g, " ").trim()))].sort(),
+    );
+    return { sources, sourceDigest };
+  });
+
+  const generate = Effect.fn("ProjectDictionary.generate")(function* (
+    projectId: ProjectId,
+    sources: readonly string[],
+  ) {
+    const { textGenerationModelSelection } = resolveProjectSettings(
+      yield* settings.getSettings,
+      projectId,
+    ).settings;
+    const result = yield* generation.generateTranscriptionPostProcessing({
+      projectId,
+      modelSelection: textGenerationModelSelection,
+      cwd: yield* fs.makeTempDirectoryScoped({ prefix: "t3-dictionary-" }),
+      prompt: projectDictionaryPrompt(sources),
+    });
+    const evidence = sources.join("\n").normalize("NFC");
+    const terms = result.transcription.split(/\r?\n/).map((line) => line.trim().normalize("NFC"));
+    return [
+      ...new Set(
+        terms.filter(
+          (term) =>
+            term.length >= 2 &&
+            term.length <= 50 &&
+            term.split(/\s+/).length <= 4 &&
+            evidence.includes(term),
+        ),
+      ),
+    ].slice(0, 40);
+  }, Effect.scoped);
+
+  const refresh = Effect.fn("ProjectDictionary.refresh")(function* (
+    projectId: ProjectId,
+    previous: SpeechProjectWordLearning,
+  ) {
+    const { sources, sourceDigest } = yield* collect(projectId);
+    if (sourceDigest === previous.sourceDigest) return;
+    // Reserve the attempt before calling the model so failures and restarts respect the limit.
+    const attemptedAt = yield* Clock.currentTimeMillis;
+    const reserved = yield* settings.modifyProjectSettings(projectId, (entry) =>
+      entry.speechProjectWordLearning?.attemptedAt === previous.attemptedAt
+        ? { ...entry, speechProjectWordLearning: { ...previous, attemptedAt } }
+        : entry,
+    );
+    if (
+      reserved.projectSettingsOverrides[projectId]?.speechProjectWordLearning?.attemptedAt !==
+      attemptedAt
+    )
+      return;
+    const terms = yield* generate(projectId, sources);
+    yield* settings.modifyProjectSettings(projectId, (entry) => {
+      if (
+        entry.speechProjectWordLearning?.attemptedAt !== attemptedAt ||
+        !entry.speechProjectCustomWords
+      )
+        return entry;
+      return {
+        ...entry,
+        speechProjectCustomWords: refreshProjectWords(entry.speechProjectCustomWords, terms),
+        speechProjectWordLearning: { sourceDigest, attemptedAt },
+      };
+    });
+  });
+
   return ProjectDictionary.of({
     discover: Effect.fn("ProjectDictionary.discover")(
       function* (projectId: ProjectId) {
-        const project = yield* projects.getById(projectId);
-        if (Option.isNone(project)) return yield* new ProjectDictionaryMissing({ projectId });
-        const { title, workspaceRoot, repositoryIdentity } = project.value;
-        const [paths, readme, guide, shells, descriptor, links] = yield* Effect.all(
-          [
-            vcs
-              .run({
-                operation: "ProjectDictionary.paths",
-                command: "git",
-                args: ["-c", "core.fsmonitor=false", "ls-files", "-z"],
-                cwd: workspaceRoot,
-                allowNonZeroExit: true,
-                timeoutMs: 10000,
-                maxOutputBytes: 8 * 1024 * 1024,
-              })
-              .pipe(
-                Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
-                Effect.orElseSucceed(() => ""),
-              ),
-            excerpt(path.join(workspaceRoot, "README.md")),
-            excerpt(path.join(workspaceRoot, "AGENTS.md")),
-            projects.listShells(),
-            environment.getDescriptor,
-            peers.disabled ? Effect.succeed([]) : peers.names.pipe(Effect.orElseSucceed(() => [])),
-          ],
-          { concurrency: "unbounded" },
-        );
-        const labels = [
-          title,
-          repositoryIdentity?.displayName ?? repositoryIdentity?.name ?? "",
-          descriptor.label,
-          ...links.map((peer) => peer.label),
-          ...shells.map((shell) => shell.title),
-        ];
-        const sources = [
-          ...new Set(labels.filter((name) => name.trim() && name.length <= 100)),
-        ].slice(0, 64);
-        sources.push(...frequentNames(paths), readme, guide);
-        const { textGenerationModelSelection } = resolveProjectSettings(
-          yield* settings.getSettings,
-          projectId,
-        ).settings;
-        const result = yield* generation.generateTranscriptionPostProcessing({
-          projectId,
-          modelSelection: textGenerationModelSelection,
-          cwd: yield* fs.makeTempDirectoryScoped({ prefix: "t3-dictionary-" }),
-          prompt: projectDictionaryPrompt(sources),
-        });
-        const evidence = sources.join("\n").normalize("NFC");
-        const terms = result.transcription
-          .split(/\r?\n/)
-          .map((line) => line.trim().normalize("NFC"));
-        return [
-          ...new Set(
-            terms.filter(
-              (term) =>
-                term.length >= 2 &&
-                term.length <= 50 &&
-                term.split(/\s+/).length <= 4 &&
-                evidence.includes(term),
-            ),
-          ),
-        ].slice(0, 40);
+        const { sources, sourceDigest } = yield* collect(projectId);
+        const terms = yield* generate(projectId, sources);
+        return { terms, learning: { sourceDigest, attemptedAt: yield* Clock.currentTimeMillis } };
       },
-      Effect.scoped,
       Effect.mapError((cause) =>
         isMissing(cause)
           ? cause
           : new SpeechOperationError({ operation: "project dictionary", cause }),
       ),
     ),
+    refreshDue: Effect.gen(function* () {
+      const { projectSettingsOverrides } = yield* settings.getSettings;
+      const now = yield* Clock.currentTimeMillis;
+      for (const [id, entry] of Object.entries(projectSettingsOverrides)) {
+        const learning = entry.speechProjectWordLearning;
+        if (!learning || !entry.speechProjectCustomWords || now - learning.attemptedAt < DAY_MS)
+          continue;
+        yield* refresh(ProjectId.make(id), learning).pipe(
+          Effect.catch(() => Effect.logWarning("Could not refresh project dictionary")),
+        );
+      }
+    }).pipe(Effect.ignore),
   });
 });
 
 export const layer = Layer.effect(ProjectDictionary, make);
+
+export const layerAutoRefresh = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const policy = yield* BackgroundPolicy.BackgroundPolicy;
+    const dictionary = yield* ProjectDictionary;
+    yield* policy.shouldRunHostWork.pipe(
+      Effect.flatMap((allowed) => (allowed ? dictionary.refreshDue : Effect.void)),
+      Effect.repeat(Schedule.spaced("1 hour")),
+      forkParked,
+    );
+  }),
+);

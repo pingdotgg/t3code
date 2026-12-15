@@ -23261,7 +23261,7 @@
   "39f578ddd0f9737c": "No new words found",
   "e21269dce07db59d": "Could not learn words",
   "a6e9a5f28a9a688a": "Learn words from project",
-  "d849e5d2e92f2045": "Send file names, doc excerpts, and project and environment names to the text generation model. Turn off to remove learned words. Words with aliases stay.",
+  "cd3d1125c24a7b95": "Send file names, doc excerpts, and project and environment names to the text generation model. Refresh when these change, at most once a day. Turn off to remove learned words and keep aliases.",
   "3371db3fe3e50894": "Learned",
   "0bbbf11cb77ddc50": [
     [

@@ -164,6 +164,25 @@ export function chooseSetupSpeechModel<
 
 const vocabularyKey = (value: string) => value.trim().normalize("NFC").toLocaleLowerCase();
 
+export function refreshProjectWords(
+  words: SpeechCustomWords,
+  terms: readonly string[],
+): SpeechCustomWords {
+  const manual = words.filter((word) => !word.learned);
+  const known = new Set(
+    manual.flatMap(({ term, aliases }) => [term, ...aliases].map(vocabularyKey)),
+  );
+  const next = [...manual];
+  for (const term of terms) {
+    if (next.length >= 100) break;
+    const key = vocabularyKey(term);
+    if (known.has(key)) continue;
+    known.add(key);
+    next.push({ term, aliases: [], learned: true });
+  }
+  return next;
+}
+
 /**
  * Project spellings win over personal ones. Hint terms, such as the project name or the
  * correction cue, only steer recognition, so they travel apart from the dictionary.

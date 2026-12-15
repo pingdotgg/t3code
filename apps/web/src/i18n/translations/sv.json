@@ -23402,7 +23402,7 @@
   "39f578ddd0f9737c": "Inga nya ord hittades",
   "e21269dce07db59d": "Det gick inte att lära in orden",
   "a6e9a5f28a9a688a": "Lär in ord från projektet",
-  "d849e5d2e92f2045": "Skicka filnamn, utdrag ur dokumentationen samt namn på projekt och miljöer till textgenereringsmodellen. Stäng av för att ta bort inlärda ord. Ord med alias behålls.",
+  "cd3d1125c24a7b95": "Skicka filnamn, utdrag ur dokumentationen samt projekt- och miljönamn till textgenereringsmodellen. Uppdatera vid ändringar, högst en gång om dagen. Stäng av för att ta bort inlärda ord och behålla alias.",
   "3371db3fe3e50894": "Inlärt",
   "0bbbf11cb77ddc50": [
     [

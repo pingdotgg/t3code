@@ -23636,7 +23636,7 @@
   "39f578ddd0f9737c": "Keine neuen Wörter gefunden",
   "e21269dce07db59d": "Wörter konnten nicht gelernt werden",
   "a6e9a5f28a9a688a": "Wörter aus dem Projekt lernen",
-  "d849e5d2e92f2045": "Dateinamen, Auszüge aus der Dokumentation sowie Projekt- und Umgebungsnamen an das Textgenerierungsmodell senden. Beim Ausschalten werden gelernte Wörter entfernt. Wörter mit Aliasen bleiben erhalten.",
+  "cd3d1125c24a7b95": "Dateinamen, Textauszüge aus der Dokumentation sowie Projekt- und Umgebungsnamen an das Textgenerierungsmodell senden. Bei Änderungen höchstens einmal täglich aktualisieren. Beim Ausschalten werden gelernte Wörter entfernt und Aliasse bleiben erhalten.",
   "3371db3fe3e50894": "Gelernt",
   "0bbbf11cb77ddc50": [
     [

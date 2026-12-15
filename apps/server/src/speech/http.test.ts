@@ -140,7 +140,12 @@ const serverConfigLayer = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sp
 const serverSettingsLayer = ServerSettings.ServerSettingsService.layerTest();
 const baseDependencies = Layer.mergeAll(
   Layer.succeed(ProjectDictionary.ProjectDictionary, {
-    discover: () => Effect.succeed(["Harbour"]),
+    discover: () =>
+      Effect.succeed({
+        terms: ["Harbour"],
+        learning: { sourceDigest: "0123456789abcdef", attemptedAt: 0 },
+      }),
+    refreshDue: Effect.void,
   }),
   ProviderRegistry.layerEmpty,
   serverSettingsLayer,
@@ -535,7 +540,10 @@ effectIt.effect(
       expect((yield* discover()).status).toBe(403);
       scopes.add(AuthFilesystemReadScope);
       const found = yield* discover();
-      expect(yield* Effect.promise(() => found.json())).toEqual({ terms: ["Harbour"] });
+      expect(yield* Effect.promise(() => found.json())).toEqual({
+        terms: ["Harbour"],
+        learning: { sourceDigest: "0123456789abcdef", attemptedAt: 0 },
+      });
       scopes.delete(AuthFilesystemReadScope);
       const listed = yield* Effect.promise(() =>
         handler(new Request("http://localhost/api/voice/models"), context),

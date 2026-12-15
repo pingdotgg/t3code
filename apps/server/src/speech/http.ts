@@ -503,7 +503,6 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* requireEnvironmentScope(AuthSettingsWriteScope);
           yield* requireEnvironmentScope(AuthFilesystemReadScope);
           return yield* dictionary.discover(args.payload.projectId).pipe(
-            Effect.map((terms) => ({ terms })),
             Effect.catchTags({
               ProjectDictionaryMissing: () => failEnvironmentInvalidRequest("invalid_command"),
               SpeechOperationError: (error) => failEnvironmentInternal("internal_error", error),

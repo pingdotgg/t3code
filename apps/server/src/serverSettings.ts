@@ -337,6 +337,21 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+type UpdateProjectSettings = (entry: ProjectSettingsOverrides) => ProjectSettingsOverrides;
+
+function modifyProjectSettings(
+  current: ServerSettings,
+  projectId: ProjectId,
+  update: UpdateProjectSettings,
+) {
+  const entry = current.projectSettingsOverrides[projectId];
+  if (!entry) return current;
+  return {
+    ...current,
+    projectSettingsOverrides: { ...current.projectSettingsOverrides, [projectId]: update(entry) },
+  };
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -363,6 +378,12 @@ export class ServerSettingsService extends Context.Service<
       projectId: ProjectId,
       name: McpServerName,
       server: McpServerProjectOverride | null,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Merge background results into an existing project override under the settings write lock. */
+    readonly modifyProjectSettings: (
+      projectId: ProjectId,
+      update: UpdateProjectSettings,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
@@ -435,6 +456,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
+      ),
+    modifyProjectSettings: (projectId, update) =>
+      updateTestSettings((current) =>
+        Effect.succeed(modifyProjectSettings(current, projectId, update)),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -1753,6 +1778,10 @@ const make = Effect.gen(function* () {
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+      ),
+    modifyProjectSettings: (projectId, update) =>
+      updateAndPersistSettings({}, (current) =>
+        Effect.succeed(modifyProjectSettings(current, projectId, update)),
       ),
     withSettingsSnapshot,
     get streamChanges() {

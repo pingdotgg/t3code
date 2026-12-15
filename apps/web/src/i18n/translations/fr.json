@@ -23673,7 +23673,7 @@
   "39f578ddd0f9737c": "Aucun nouveau mot trouvé",
   "e21269dce07db59d": "Impossible d’apprendre les mots",
   "a6e9a5f28a9a688a": "Apprendre les mots du projet",
-  "d849e5d2e92f2045": "Envoie les noms de fichiers, des extraits de documentation et les noms des projets et environnements au modèle de génération de texte. La désactivation supprime les mots appris, sauf ceux qui ont un alias.",
+  "cd3d1125c24a7b95": "Envoie au modèle de génération de texte les noms de fichiers, de projets et d’environnements et des extraits de documentation. Mise à jour en cas de modification, au plus une fois par jour. La désactivation supprime les mots appris et conserve les alias.",
   "3371db3fe3e50894": "Appris",
   "0bbbf11cb77ddc50": [
     [

@@ -389,9 +389,16 @@ export const SpeechPostProcessingOptions = Schema.Struct({
 export type SpeechPostProcessingOptions = typeof SpeechPostProcessingOptions.Type;
 
 export const EnvironmentSpeechProjectWordsRequest = Schema.Struct({ projectId: ProjectId });
+export const SpeechProjectWordLearning = Schema.Struct({
+  sourceDigest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{16}$/)),
+  attemptedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type SpeechProjectWordLearning = typeof SpeechProjectWordLearning.Type;
 export const EnvironmentSpeechProjectWordsResult = Schema.Struct({
   terms: Schema.Array(SpeechCustomWord).check(Schema.isMaxLength(40)),
+  learning: SpeechProjectWordLearning,
 });
+export type EnvironmentSpeechProjectWordsResult = typeof EnvironmentSpeechProjectWordsResult.Type;
 
 export const EnvironmentSpeechPostProcessingRequest = Schema.Struct({
   options: SpeechPostProcessingOptions,
