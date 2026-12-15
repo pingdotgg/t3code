@@ -90,7 +90,7 @@ class HomeWidgetProvider : AppWidgetProvider() {
       if (widget == null) {
         val message = when {
           selectedKey != null && payload != null ->
-            text(payload, "deleted") ?: "This widget was deleted. Hold to choose another."
+            text(payload, "deleted") ?: "This widget was deleted. Tap to choose another."
           else -> text(payload, "empty") ?: context.getString(R.string.widget_home_empty)
         }
         views.setViewVisibility(R.id.home_widget_title, View.GONE)
@@ -98,7 +98,11 @@ class HomeWidgetProvider : AppWidgetProvider() {
         views.setViewVisibility(R.id.home_widget_message, View.VISIBLE)
         views.setTextViewText(R.id.home_widget_message, message)
         views.setTextColor(R.id.home_widget_message, colors.secondary)
-        views.setOnClickPendingIntent(R.id.home_widget_root, openApp(context, widgetId, null))
+        // Android 8–11 can't reconfigure a placed widget, so a deleted choice opens the chooser.
+        views.setOnClickPendingIntent(
+          R.id.home_widget_root,
+          if (selectedKey != null) chooser(context, widgetId) else openApp(context, widgetId, null),
+        )
         manager.updateAppWidget(widgetId, views)
         return
       }
@@ -222,6 +226,15 @@ class HomeWidgetProvider : AppWidgetProvider() {
       }
       return view
     }
+
+    private fun chooser(context: Context, widgetId: Int): PendingIntent =
+      PendingIntent.getActivity(
+        context,
+        widgetId + 30_000,
+        Intent(context, HomeWidgetConfigureActivity::class.java)
+          .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
 
     private fun openApp(context: Context, widgetId: Int, link: String?): PendingIntent {
       val url = if (link != null && link.startsWith("/") && !link.startsWith("//")) {
