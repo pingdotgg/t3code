@@ -154,7 +154,8 @@ function ProjectPageFor({
   const chooseItem = useEffectEvent((row: WorkRowView) => item.choose(row));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists that open items through the panel's ref, such as a Milestone's, reach this page's address from outside React
   useEffect(() => registerPageOpener((row) => chooseItem(row)), []);
-  const shown = sortWork(filterWork(allRows, filter, query, kinds), sort);
+  const sorted = sortWork(allRows, sort);
+  const shown = filterWork(sorted, filter, query, kinds);
   // An address that names one never shows another: without it, the page says that it is gone.
   const milestone =
     (address.milestone === undefined

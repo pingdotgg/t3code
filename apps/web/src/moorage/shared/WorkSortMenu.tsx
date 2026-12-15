@@ -8,6 +8,7 @@ const MENU_KEYS = [
   "number",
   "title",
   "state",
+  "area",
   "priority",
   "size",
   "updated",

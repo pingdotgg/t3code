@@ -31,16 +31,17 @@ const STATUS_ORDER: ReadonlyArray<StatusKey> = [
 ];
 const SIZE_ORDER = ["s", "m", "l", "xl"] as const;
 
-const text = (left: string, right: string) =>
-  left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const text = collator.compare;
 
 /** Each column in the order of its first click: Urgent, the newest change, smallest, A to Z. */
-const COMPARE: Record<WorkSortKey, (left: WorkRowView, right: WorkRowView) => number> = {
+const COMPARE: Record<
+  Exclude<WorkSortKey, "state">,
+  (left: WorkRowView, right: WorkRowView) => number
+> = {
   number: (left, right) => left.number - right.number,
   title: (left, right) => text(left.title, right.title),
   project: (left, right) => text(left.project.name, right.project.name),
-  state: (left, right) =>
-    STATUS_ORDER.indexOf(itemStatus(left).key) - STATUS_ORDER.indexOf(itemStatus(right).key),
   area: (left, right) => text(left.area, right.area),
   priority: (left, right) => text(left.priority, right.priority),
   size: (left, right) =>
@@ -57,10 +58,19 @@ export function sortWork(
   rows: ReadonlyArray<WorkRowView>,
   { key, reversed }: WorkSort,
 ): ReadonlyArray<WorkRowView> {
+  // A row's state walks its whole project, so each row's is worked out once, not per comparison.
+  const rank =
+    key === "state"
+      ? new Map(rows.map((row) => [row, STATUS_ORDER.indexOf(itemStatus(row).key)]))
+      : null;
+  const compare =
+    rank === null
+      ? COMPARE[key as Exclude<WorkSortKey, "state">]
+      : (left: WorkRowView, right: WorkRowView) => (rank.get(left) ?? 0) - (rank.get(right) ?? 0);
   return rows.toSorted(
     (left, right) =>
       Number(blank(left, key)) - Number(blank(right, key)) ||
-      (reversed ? -1 : 1) * COMPARE[key](left, right),
+      (reversed ? -1 : 1) * compare(left, right),
   );
 }
 
@@ -80,7 +90,9 @@ export function readWorkSort(raw: unknown): WorkSort {
   if (typeof raw !== "string") return DEFAULT_WORK_SORT;
   const reversed = raw.startsWith("-");
   const key = reversed ? raw.slice(1) : raw;
-  return Object.hasOwn(COMPARE, key) ? { key: key as WorkSortKey, reversed } : DEFAULT_WORK_SORT;
+  return key === "state" || Object.hasOwn(COMPARE, key)
+    ? { key: key as WorkSortKey, reversed }
+    : DEFAULT_WORK_SORT;
 }
 
 /** Whether the rows run from high to low: a first click on Priority or Updated does. */
