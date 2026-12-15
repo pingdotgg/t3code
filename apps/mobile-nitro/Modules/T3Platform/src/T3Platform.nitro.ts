@@ -299,13 +299,13 @@ export declare class T3Platform extends HybridObject {
 
   /**
    * Taps on interactive Home Screen widgets the server has not seen yet:
-   * `{ [key]: { base, rev, items: { "element.item": done }, counters: { element: value } } }`.
+   * `{ [key]: { rev, items: { "element.item": { text, done } }, counters: { element: { label, value } } } }`.
    */
   readHomeWidgetEdits(): string;
 
   /**
-   * Drops the edits of these widget keys after they synced or went stale, skipping any whose
-   * `rev` moved past the one given because a tap landed meanwhile.
+   * Drops the edits of these widget keys after they synced or their widget was deleted, skipping
+   * any whose `rev` moved past the one given because a tap landed meanwhile.
    */
   removeHomeWidgetEdits(keys: string[], revs: number[]): void;
 }

@@ -14,37 +14,35 @@ import org.json.JSONObject
 class HomeWidgetEditReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val key = intent.getStringExtra(EXTRA_KEY) ?: return
-    val base = intent.getStringExtra(EXTRA_BASE) ?: return
     val element = intent.getIntExtra(EXTRA_ELEMENT, -1).takeIf { it >= 0 } ?: return
+    val name = intent.getStringExtra(EXTRA_NAME) ?: return
     val result = goAsync()
     Thread {
       try {
-        // A tap on a stale rendering would replace the taps made on the version shown now.
-        if (HomeWidgetProvider.currentBase(context, key) != base) return@Thread
         T3AndroidHomeWidgetEdits.update(context) { edits ->
-          val previous = edits.optJSONObject(key)
-          val entry = previous?.takeIf { it.optString("base") == base }
-            ?: JSONObject().put("base", base)
+          val entry = edits.optJSONObject(key) ?: JSONObject()
           // Bumped on every tap, so the app's removal skips an entry tapped again while it synced.
-          entry.put("rev", (previous?.optLong("rev") ?: 0L) + 1)
+          entry.put("rev", entry.optLong("rev") + 1)
           when (intent.action) {
             ACTION_TOGGLE -> {
               val item = intent.getIntExtra(EXTRA_ITEM, -1).takeIf { it >= 0 } ?: return@update
               val items = entry.optJSONObject("items") ?: JSONObject()
-              items.put("$element.$item", intent.getBooleanExtra(EXTRA_VALUE, false))
+              items.put(
+                "$element.$item",
+                JSONObject()
+                  .put("text", name)
+                  .put("done", intent.getBooleanExtra(EXTRA_VALUE, false)),
+              )
               entry.put("items", items)
             }
             ACTION_COUNTER -> {
               val counters = entry.optJSONObject("counters") ?: JSONObject()
-              val current = if (counters.has("$element")) {
-                counters.optLong("$element")
-              } else {
-                intent.getLongExtra(EXTRA_VALUE, 0L)
-              }
+              val current = HomeWidgetProvider.counterEdit(counters, element, name)
+                ?: intent.getLongExtra(EXTRA_VALUE, 0L)
               // The server keeps counters within JavaScript's safe integers.
               val next = (current + intent.getLongExtra(EXTRA_DELTA, 0L))
                 .coerceIn(-MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)
-              counters.put("$element", next)
+              counters.put("$element", JSONObject().put("label", name).put("value", next))
               entry.put("counters", counters)
             }
             else -> return@update
@@ -62,7 +60,8 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
     private const val ACTION_TOGGLE = "com.t3tools.nitrotrial.HOME_WIDGET_TOGGLE"
     private const val ACTION_COUNTER = "com.t3tools.nitrotrial.HOME_WIDGET_COUNTER"
     private const val EXTRA_KEY = "key"
-    private const val EXTRA_BASE = "base"
+    /** The list item text or counter label tapped, so the edit applies only while it matches. */
+    private const val EXTRA_NAME = "name"
     private const val EXTRA_ELEMENT = "element"
     private const val EXTRA_ITEM = "item"
     private const val EXTRA_VALUE = "value"
@@ -74,12 +73,14 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
       target: HomeWidgetProvider.Target,
       element: Int,
       item: Int,
+      text: String,
       done: Boolean,
     ): PendingIntent = broadcast(
       context,
       "${target.widgetId}:toggle:$element.$item".hashCode(),
       Intent(ACTION_TOGGLE)
         .putExtra(EXTRA_ITEM, item)
+        .putExtra(EXTRA_NAME, text)
         .putExtra(EXTRA_VALUE, done),
       target,
       element,
@@ -90,12 +91,16 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
       context: Context,
       target: HomeWidgetProvider.Target,
       element: Int,
+      label: String,
       baseValue: Long,
       delta: Long,
     ): PendingIntent = broadcast(
       context,
       "${target.widgetId}:counter:$element:${delta > 0}".hashCode(),
-      Intent(ACTION_COUNTER).putExtra(EXTRA_VALUE, baseValue).putExtra(EXTRA_DELTA, delta),
+      Intent(ACTION_COUNTER)
+        .putExtra(EXTRA_NAME, label)
+        .putExtra(EXTRA_VALUE, baseValue)
+        .putExtra(EXTRA_DELTA, delta),
       target,
       element,
     )
@@ -109,7 +114,6 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
     ): PendingIntent {
       intent.setClass(context, HomeWidgetEditReceiver::class.java)
         .putExtra(EXTRA_KEY, target.key)
-        .putExtra(EXTRA_BASE, target.base)
         .putExtra(EXTRA_ELEMENT, element)
       return PendingIntent.getBroadcast(
         context,

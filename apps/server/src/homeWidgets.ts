@@ -37,7 +37,7 @@ export class HomeWidgetService extends Context.Service<
     readonly delete: (
       id: HomeWidgetId,
     ) => Effect.Effect<{ readonly id: HomeWidgetId }, HomeWidgetError>;
-    /** Bakes the phone's toggles and counters in, unless an agent rewrote the widget since. */
+    /** Bakes in the phone's toggles and counters whose elements an agent has not moved since. */
     readonly applyEdits: (
       input: HomeWidgetApplyEditsInput,
     ) => Effect.Effect<HomeWidgetApplyEditsResult, HomeWidgetError>;
@@ -75,30 +75,40 @@ const hasPromptButton = (elements: ReadonlyArray<HomeWidgetElement>): boolean =>
         element.items.some((item) => item.type === "button" && item.action.type === "prompt")),
   );
 
+/** Applies each tap whose element (and list item) still has the label (or text) it was made on. */
 const applyPhoneEdits = (
   elements: ReadonlyArray<HomeWidgetElement>,
-  edits: Pick<HomeWidgetApplyEditsInput, "items" | "counters">,
-): ReadonlyArray<HomeWidgetElement> =>
-  elements.map((element, index) => {
+  { items, counters }: Pick<HomeWidgetApplyEditsInput, "items" | "counters">,
+) => {
+  let applied = 0;
+  const next = elements.map((element, index): HomeWidgetElement => {
     if (element.type === "list" && element.toggleable === true) {
-      const toggles = edits.items.filter((edit) => edit.element === index);
-      if (toggles.length === 0) return element;
       return {
         ...element,
         items: element.items.map((item, itemIndex) => {
-          const toggle = toggles.findLast((edit) => edit.item === itemIndex);
-          return toggle === undefined ? item : { ...item, done: toggle.done };
+          const edit = items.findLast(
+            (edit) => edit.element === index && edit.item === itemIndex && edit.text === item.text,
+          );
+          if (edit === undefined) return item;
+          applied++;
+          return { ...item, done: edit.done };
         }),
       };
     }
     if (element.type === "counter") {
-      const counter = edits.counters.findLast((edit) => edit.element === index);
-      return counter === undefined ? element : { ...element, value: counter.value };
+      const edit = counters.findLast(
+        (edit) => edit.element === index && edit.label === element.label,
+      );
+      if (edit === undefined) return element;
+      applied++;
+      return { ...element, value: edit.value };
     }
     return element;
   });
+  return { elements: next, applied };
+};
 
-/** `updated_at` doubles as the version phone edits are checked against, so it must always move. */
+/** `updated_at` is the widget's version, so every change must move it forward. */
 const nextUpdatedAt = (previous: string | undefined, now: string): string => {
   if (previous === undefined || now > previous) return now;
   return DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(previous), { milliseconds: 1 }));
@@ -238,7 +248,7 @@ const make = Effect.gen(function* () {
 
   const applyEdits: HomeWidgetService["Service"]["applyEdits"] = Effect.fn(
     "HomeWidgetService.applyEdits",
-  )(function* ({ id, baseUpdatedAt, elementCount, items, counters }) {
+  )(function* ({ id, items, counters }) {
     const now = DateTime.formatIso(yield* DateTime.now);
     const write = Effect.gen(function* () {
       const rows = yield* sql`
@@ -248,35 +258,25 @@ const make = Effect.gen(function* () {
         WHERE widget_id = ${id}
       `;
       const [row] = yield* decodeRows(rows);
-      // A phone that dropped unknown elements would point its indexes at the wrong ones.
-      if (
-        row === undefined ||
-        row.updatedAt !== baseUpdatedAt ||
-        row.elements.length !== elementCount
-      ) {
-        return undefined;
-      }
-      const elementsJson = yield* encodeElements(
-        applyPhoneEdits(row.elements, { items, counters }),
-      );
-      const updatedAt = nextUpdatedAt(row.updatedAt, now);
+      if (row === undefined) return 0;
+      const { elements, applied } = applyPhoneEdits(row.elements, { items, counters });
+      if (applied === 0) return 0;
+      const elementsJson = yield* encodeElements(elements);
       yield* sql`
         UPDATE home_widgets
-        SET elements_json = ${elementsJson}, updated_at = ${updatedAt}
+        SET elements_json = ${elementsJson}, updated_at = ${nextUpdatedAt(row.updatedAt, now)}
         WHERE widget_id = ${id}
       `;
-      return updatedAt;
+      return applied;
     });
-    const updatedAt = yield* sql
-      .withTransaction(write)
-      .pipe(
-        Effect.mapError((cause) =>
-          fail("Could not save the widget's changes.", { widgetId: id, cause }),
-        ),
-      );
-    if (updatedAt === undefined) return { applied: false };
-    yield* notifyChanged;
-    return { applied: true, updatedAt };
+    const applied = yield* sql.withTransaction(write).pipe(
+      Effect.mapError((cause) =>
+        fail("Could not save the widget's changes.", { widgetId: id, cause }),
+      ),
+      Effect.tap((applied) => (applied === 0 ? Effect.void : notifyChanged)),
+      Effect.uninterruptible,
+    );
+    return { applied };
   });
 
   return HomeWidgetService.of({ list, subscribeList, set, delete: remove, applyEdits });

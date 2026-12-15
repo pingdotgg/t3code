@@ -86,12 +86,20 @@ function loadCache(): HomeWidgetCache {
   return cache;
 }
 
+/** Environments whose live list loaded, so a widget missing from it was really deleted. */
+let liveEnvironments: ReadonlySet<string> = new Set();
+
 export function publishHomeWidgets(
   sources: HomeWidgetSources,
   theme: ReturnType<typeof createWidgetTheme>,
   resolve: MessageResolver,
 ): void {
   cache = mergeHomeWidgetCache(loadCache(), sources.catalog, sources.environments);
+  liveEnvironments = new Set(
+    sources.environments.flatMap(({ environmentId, widgets }) =>
+      widgets === null ? [] : [environmentId],
+    ),
+  );
   const cacheJson = encodeCache(cache);
   if (cacheJson !== lastCacheJson) {
     lastCacheJson = cacheJson;
@@ -114,12 +122,10 @@ export function publishHomeWidgets(
 const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(HomeWidgetEdits));
 let syncing = false;
 let syncAgain = false;
-/** The version each key's taps produced on its server, while the snapshot still shows the old one. */
-const ownVersions = new Map<string, { base: string; rev: number; updatedAt: string }>();
 
 /**
- * Sends the phone's toggles and counters to their servers. Taps made against a widget an agent
- * has since rewritten are dropped, as the server would drop them.
+ * Sends the phone's toggles and counters to their servers, which skip taps on elements an agent
+ * has since moved or renamed.
  */
 export async function syncHomeWidgetEdits(): Promise<void> {
   if (syncing) {
@@ -138,7 +144,7 @@ export async function syncHomeWidgetEdits(): Promise<void> {
 }
 
 async function syncHomeWidgetEditsOnce(): Promise<void> {
-  // Until the first publication the cache may not have loaded, and every widget would look gone.
+  // Until the first publication the cache may not have loaded, so widgets cannot be resolved.
   if (cache === undefined) return;
   let raw: string;
   try {
@@ -151,22 +157,10 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
   const entries = new Map(homeWidgetPayloadWidgets(cache).map((entry) => [entry.key, entry]));
   const done = new Map<string, number>();
   for (const [key, edit] of Object.entries(edits.value)) {
-    const rev = edit.rev ?? 0;
     const entry = entries.get(key);
-    const own = ownVersions.get(key);
-    const ownVersion = own?.base === edit.base ? own : undefined;
-    const sent = ownVersion?.rev === rev;
     if (entry === undefined) {
-      done.set(key, rev);
-      continue;
-    }
-    if (entry.updatedAt !== edit.base) {
-      // Already in the version the snapshot moved to, or made before an agent rewrite.
-      if (ownVersion === undefined || sent) {
-        done.set(key, rev);
-        continue;
-      }
-    } else if (sent) {
+      // Widget ids have no slash, so the rest of the key is the environment id.
+      if (liveEnvironments.has(key.slice(0, key.lastIndexOf("/")))) done.set(key, edit.rev);
       continue;
     }
     if (entry.widgetId === undefined || entry.environmentId === undefined) continue;
@@ -175,26 +169,12 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
       serverEnvironment.applyHomeWidgetEdits,
       {
         environmentId: entry.environmentId,
-        input: {
-          id: entry.widgetId,
-          // Values are absolute, so resending taps on top of the phone's own version is harmless.
-          baseUpdatedAt: ownVersion?.updatedAt ?? edit.base,
-          elementCount: entry.elements.length,
-          ...homeWidgetEditInput(edit),
-        },
+        input: { id: entry.widgetId, ...homeWidgetEditInput(edit) },
       },
       { label: serverEnvironment.applyHomeWidgetEdits.label, reportFailure: false },
     );
     // A failure keeps the taps for the next sync, as when the environment is offline.
-    if (outcome._tag !== "Success") continue;
-    const { updatedAt } = outcome.value;
-    if (updatedAt === undefined) {
-      done.set(key, rev);
-      continue;
-    }
-    // Kept until the snapshot catches up, so the widget does not flash back to the old values.
-    ownVersions.set(key, { base: edit.base, rev, updatedAt });
-    if (entry.updatedAt !== edit.base) done.set(key, rev);
+    if (outcome._tag === "Success") done.set(key, edit.rev);
   }
   if (done.size > 0) t3Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);
 }

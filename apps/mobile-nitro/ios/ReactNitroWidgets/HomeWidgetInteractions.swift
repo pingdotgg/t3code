@@ -46,67 +46,49 @@ struct HomeWidgetCounterElement: Decodable, Sendable, Hashable {
 // MARK: - Edits store
 
 /// Taps the server has not seen yet. The app syncs them and drops them; see `readHomeWidgetEdits`.
+/// Each records the item text or counter label it was made on, so it applies only while that matches.
 struct HomeWidgetEdits: Codable, Sendable, Hashable {
-  /// The widget's `updatedAt` when tapped. An agent rewrite changes it, which makes these stale.
-  var base: String
+  struct Item: Codable, Sendable, Hashable {
+    var text: String
+    var done: Bool
+  }
+
+  struct Counter: Codable, Sendable, Hashable {
+    var label: String
+    var value: Int
+  }
+
   /// Bumped on every tap, so the app's removal skips an entry tapped again while it synced.
-  var rev: Int
-  var items: [String: Bool]
-  var counters: [String: Int]
+  var rev = 0
+  var items: [String: Item] = [:]
+  var counters: [String: Counter] = [:]
 
-  init(base: String, rev: Int) {
-    self.base = base
-    self.rev = rev
-    items = [:]
-    counters = [:]
+  func done(element: Int, item: Int, text: String) -> Bool? {
+    items["\(element).\(item)"].flatMap { $0.text == text ? $0.done : nil }
   }
 
-  private enum CodingKeys: String, CodingKey { case base, rev, items, counters }
-
-  init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    base = try container.decode(String.self, forKey: .base)
-    rev = (try? container.decode(Int.self, forKey: .rev)) ?? 0
-    items = (try? container.decode([String: Bool].self, forKey: .items)) ?? [:]
-    counters = (try? container.decode([String: Int].self, forKey: .counters)) ?? [:]
+  func value(element: Int, label: String) -> Int? {
+    counters[String(element)].flatMap { $0.label == label ? $0.value : nil }
   }
-
-  static func itemKey(element: Int, item: Int) -> String { "\(element).\(item)" }
 }
 
 enum HomeWidgetEditStore {
-  static let storageKey = "t3.widget.HomeWidget.edits"
+  /// One key per widget, so a write here never rewrites another widget's taps the app is syncing.
+  static let storagePrefix = "t3.widget.HomeWidget.edits."
 
   private static var defaults: UserDefaults? { UserDefaults(suiteName: WidgetAppGroup.suiteName) }
 
-  static func all() -> [String: HomeWidgetEdits] {
-    guard
-      let raw = defaults?.string(forKey: storageKey),
-      let all = try? JSONDecoder().decode([String: HomeWidgetEdits].self, from: Data(raw.utf8))
-    else { return [:] }
-    return all
+  static func edits(key: String) -> HomeWidgetEdits? {
+    guard let raw = defaults?.string(forKey: storagePrefix + key) else { return nil }
+    return try? JSONDecoder().decode(HomeWidgetEdits.self, from: Data(raw.utf8))
   }
 
-  /// The edits that still apply to this version of the widget.
-  static func edits(key: String, base: String) -> HomeWidgetEdits? {
-    guard let edits = all()[key], edits.base == base else { return nil }
-    return edits
-  }
-
-  static func update(key: String, base: String, _ change: (inout HomeWidgetEdits) -> Void) {
-    // A tap on a stale rendering would replace the taps made on the version the widget shows now.
-    let current = HomeWidgetStore.payload()?.widgets.values.first { $0.key == key }?.updatedAt
-    guard current == base else { return }
-    var all = all()
-    let previous = all[key]
-    var edits =
-      previous.flatMap { $0.base == base ? $0 : nil }
-      ?? HomeWidgetEdits(base: base, rev: previous?.rev ?? 0)
+  static func update(key: String, _ change: (inout HomeWidgetEdits) -> Void) {
+    var edits = edits(key: key) ?? HomeWidgetEdits()
     edits.rev += 1
     change(&edits)
-    all[key] = edits
-    guard let data = try? JSONEncoder().encode(all) else { return }
-    defaults?.set(String(decoding: data, as: UTF8.self), forKey: storageKey)
+    guard let data = try? JSONEncoder().encode(edits) else { return }
+    defaults?.set(String(decoding: data, as: UTF8.self), forKey: storagePrefix + key)
   }
 }
 
@@ -118,24 +100,24 @@ struct ToggleHomeWidgetItemIntent: AppIntent {
   static let isDiscoverable = false
 
   @Parameter(title: "Widget") var key: String
-  @Parameter(title: "Version") var base: String
   @Parameter(title: "Element") var element: Int
   @Parameter(title: "Item") var item: Int
+  @Parameter(title: "Text") var text: String
   @Parameter(title: "Done") var done: Bool
 
   init() {}
 
-  init(key: String, base: String, element: Int, item: Int, done: Bool) {
+  init(key: String, element: Int, item: Int, text: String, done: Bool) {
     self.key = key
-    self.base = base
     self.element = element
     self.item = item
+    self.text = text
     self.done = done
   }
 
   func perform() async throws -> some IntentResult {
-    HomeWidgetEditStore.update(key: key, base: base) {
-      $0.items[HomeWidgetEdits.itemKey(element: element, item: item)] = done
+    HomeWidgetEditStore.update(key: key) {
+      $0.items["\(element).\(item)"] = .init(text: text, done: done)
     }
     WidgetCenter.shared.reloadTimelines(ofKind: HomeWidgetStore.kind)
     return .result()
@@ -148,27 +130,28 @@ struct StepHomeWidgetCounterIntent: AppIntent {
   static let isDiscoverable = false
 
   @Parameter(title: "Widget") var key: String
-  @Parameter(title: "Version") var base: String
   @Parameter(title: "Element") var element: Int
+  @Parameter(title: "Label") var label: String
   @Parameter(title: "Value") var baseValue: Int
   @Parameter(title: "Change") var delta: Int
 
   init() {}
 
-  init(key: String, base: String, element: Int, baseValue: Int, delta: Int) {
+  init(key: String, element: Int, label: String, baseValue: Int, delta: Int) {
     self.key = key
-    self.base = base
     self.element = element
+    self.label = label
     self.baseValue = baseValue
     self.delta = delta
   }
 
   func perform() async throws -> some IntentResult {
-    HomeWidgetEditStore.update(key: key, base: base) {
+    HomeWidgetEditStore.update(key: key) {
       // The server keeps counters within JavaScript's safe integers.
       let limit = 9_007_199_254_740_991
-      let current = $0.counters[String(element)] ?? baseValue
-      $0.counters[String(element)] = max(-limit, min(limit, current + delta))
+      let current = $0.value(element: element, label: label) ?? baseValue
+      $0.counters[String(element)] = .init(
+        label: label, value: max(-limit, min(limit, current + delta)))
     }
     WidgetCenter.shared.reloadTimelines(ofKind: HomeWidgetStore.kind)
     return .result()

@@ -55,9 +55,11 @@ class HomeWidgetProvider : AppWidgetProvider() {
         .filter { it.optString("key").isNotBlank() }
     }
 
-    /** The `updatedAt` of the entry the widget currently draws for `key`. */
-    fun currentBase(context: Context, key: String): String? =
-      widgets(readPayload(context)).firstOrNull { it.optString("key") == key }?.optString("updatedAt")
+    /** A counter's pending value when it was tapped under the same label. */
+    fun counterEdit(counters: JSONObject?, element: Int, label: String): Long? =
+      counters?.optJSONObject("$element")
+        ?.takeIf { it.optString("label") == label && it.has("value") }
+        ?.optLong("value")
 
     fun text(payload: JSONObject?, key: String): String? =
       payload?.optJSONObject("text")?.optString(key)?.takeIf { it.isNotBlank() }
@@ -264,9 +266,10 @@ class HomeWidgetProvider : AppWidgetProvider() {
     ): RemoteViews {
       val view = RemoteViews(context.packageName, R.layout.widget_home_counter)
       val stored = element.optLong("value", 0L)
-      val value = target.counterValue(index, stored)
+      val label = element.optString("label")
+      val value = target.counterValue(index, label, stored)
       val step = element.optLong("step", 1L).coerceAtLeast(1L)
-      view.setTextViewText(R.id.home_counter_label, element.optString("label"))
+      view.setTextViewText(R.id.home_counter_label, label)
       view.setTextColor(R.id.home_counter_label, colors.secondary)
       view.setTextViewText(R.id.home_counter_value, value.toString())
       view.setTextColor(R.id.home_counter_value, colors.tone(element.optString("tone", "primary")))
@@ -274,11 +277,11 @@ class HomeWidgetProvider : AppWidgetProvider() {
       view.setTextColor(R.id.home_counter_plus, colors.foreground)
       view.setOnClickPendingIntent(
         R.id.home_counter_minus,
-        HomeWidgetEditReceiver.counterIntent(context, target, index, stored, -step),
+        HomeWidgetEditReceiver.counterIntent(context, target, index, label, stored, -step),
       )
       view.setOnClickPendingIntent(
         R.id.home_counter_plus,
-        HomeWidgetEditReceiver.counterIntent(context, target, index, stored, step),
+        HomeWidgetEditReceiver.counterIntent(context, target, index, label, stored, step),
       )
       return view
     }
@@ -333,16 +336,19 @@ class HomeWidgetProvider : AppWidgetProvider() {
       toggle: Pair<Int, Int>?,
     ): RemoteViews {
       val view = RemoteViews(context.packageName, R.layout.widget_home_list_item)
+      val text = item.optString("text")
       val stored = if (item.has("done")) item.optBoolean("done") else null
       val done = if (toggle != null) {
-        target.itemDone(toggle.first, toggle.second, stored ?: false)
+        target.itemDone(toggle.first, toggle.second, text, stored ?: false)
       } else {
         stored
       }
       if (toggle != null) {
         view.setOnClickPendingIntent(
           R.id.home_item_root,
-          HomeWidgetEditReceiver.toggleIntent(context, target, toggle.first, toggle.second, done != true),
+          HomeWidgetEditReceiver.toggleIntent(
+            context, target, toggle.first, toggle.second, text, done != true,
+          ),
         )
       }
       if (done != null) {
@@ -350,7 +356,7 @@ class HomeWidgetProvider : AppWidgetProvider() {
         view.setTextViewText(R.id.home_item_check, if (done) "☑" else "☐")
         view.setTextColor(R.id.home_item_check, if (done) colors.secondary else colors.foreground)
       }
-      view.setTextViewText(R.id.home_item_text, item.optString("text"))
+      view.setTextViewText(R.id.home_item_text, text)
       view.setTextColor(R.id.home_item_text, if (done == true) colors.secondary else colors.foreground)
       val detail = item.optString("detail").takeIf { it.isNotBlank() }
       if (detail != null) {
@@ -390,39 +396,32 @@ class HomeWidgetProvider : AppWidgetProvider() {
     }
   }
 
-  /** The placed widget's entry, with taps the app has not synced yet when they match its version. */
+  /** The placed widget's entry, with taps the app has not synced yet. */
   class Target(
     val widgetId: Int,
     val key: String,
-    val base: String,
     val environmentId: String?,
     val threadId: String?,
     private val edits: JSONObject?,
   ) {
-    fun itemDone(element: Int, item: Int, stored: Boolean): Boolean {
-      val items = edits?.optJSONObject("items") ?: return stored
-      val path = "$element.$item"
-      return if (items.has(path)) items.optBoolean(path) else stored
-    }
+    fun itemDone(element: Int, item: Int, text: String, stored: Boolean): Boolean =
+      edits?.optJSONObject("items")?.optJSONObject("$element.$item")
+        ?.takeIf { it.optString("text") == text && it.has("done") }
+        ?.optBoolean("done")
+        ?: stored
 
-    fun counterValue(element: Int, stored: Long): Long {
-      val counters = edits?.optJSONObject("counters") ?: return stored
-      return if (counters.has("$element")) counters.optLong("$element") else stored
-    }
+    fun counterValue(element: Int, label: String, stored: Long): Long =
+      counterEdit(edits?.optJSONObject("counters"), element, label) ?: stored
 
     companion object {
       fun of(context: Context, widgetId: Int, widget: JSONObject): Target {
         val key = widget.optString("key")
-        val base = widget.optString("updatedAt")
-        val edits = T3AndroidHomeWidgetEdits.read(context).optJSONObject(key)
-          ?.takeIf { it.optString("base") == base }
         return Target(
           widgetId = widgetId,
           key = key,
-          base = base,
           environmentId = widget.optString("environmentId").takeIf { it.isNotBlank() },
           threadId = widget.optString("threadId").takeIf { it.isNotBlank() },
-          edits = edits,
+          edits = T3AndroidHomeWidgetEdits.read(context).optJSONObject(key),
         )
       }
     }

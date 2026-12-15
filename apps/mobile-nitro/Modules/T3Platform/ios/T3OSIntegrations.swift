@@ -71,27 +71,33 @@ enum T3AppGroupStore {
     #endif
   }
 
-  /// Written by the widget extension's toggle and counter intents; see `readHomeWidgetEdits` in the spec.
-  static let homeWidgetEditsKey = "t3.widget.HomeWidget.edits"
+  /// One key per widget, written by the widget extension's toggle and counter intents, so a write
+  /// never rewrites another widget's taps. See `readHomeWidgetEdits` in the spec.
+  static let homeWidgetEditsPrefix = "t3.widget.HomeWidget.edits."
 
   static func readHomeWidgetEdits() -> String {
-    UserDefaults(suiteName: suiteName)?.string(forKey: homeWidgetEditsKey) ?? "{}"
+    guard let defaults = UserDefaults(suiteName: suiteName) else { return "{}" }
+    var edits: [String: Any] = [:]
+    for (name, value) in defaults.dictionaryRepresentation()
+    where name.hasPrefix(homeWidgetEditsPrefix) {
+      guard let raw = value as? String,
+        let edit = try? JSONSerialization.jsonObject(with: Data(raw.utf8))
+      else { continue }
+      edits[String(name.dropFirst(homeWidgetEditsPrefix.count))] = edit
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: edits) else { return "{}" }
+    return String(decoding: data, as: UTF8.self)
   }
 
   static func removeHomeWidgetEdits(_ keys: [String], revs: [Double]) {
-    guard !keys.isEmpty, let defaults = UserDefaults(suiteName: suiteName) else { return }
-    lock.withLock {
-      guard
-        let raw = defaults.string(forKey: homeWidgetEditsKey),
-        var edits = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
-      else { return }
-      for (key, rev) in zip(keys, revs) {
-        let stored = (edits[key] as? [String: Any])?["rev"] as? NSNumber
-        if (stored?.doubleValue ?? 0) == rev { edits.removeValue(forKey: key) }
-      }
-      if let data = try? JSONSerialization.data(withJSONObject: edits) {
-        defaults.set(String(decoding: data, as: UTF8.self), forKey: homeWidgetEditsKey)
-      }
+    guard let defaults = UserDefaults(suiteName: suiteName) else { return }
+    for (key, rev) in zip(keys, revs) {
+      let name = homeWidgetEditsPrefix + key
+      guard let raw = defaults.string(forKey: name),
+        let edit = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+        (edit["rev"] as? NSNumber)?.doubleValue == rev
+      else { continue }
+      defaults.removeObject(forKey: name)
     }
   }
 

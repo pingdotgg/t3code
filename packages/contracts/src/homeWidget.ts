@@ -150,28 +150,27 @@ export type HomeWidgetDeleteInput = typeof HomeWidgetDeleteInput.Type;
 export const HomeWidgetDeleteResult = Schema.Struct({ id: HomeWidgetId });
 export type HomeWidgetDeleteResult = typeof HomeWidgetDeleteResult.Type;
 
-/** Taps on the phone since `baseUpdatedAt`; indexes point into the widget's top-level elements. */
+/**
+ * Taps on the phone, as absolute values. Each names the element it was made on, so the server
+ * skips a tap once an agent has moved or renamed that element.
+ */
 export const HomeWidgetApplyEditsInput = Schema.Struct({
   id: HomeWidgetId,
-  baseUpdatedAt: IsoDateTime,
-  elementCount: Schema.Int.annotate({
-    description: "Elements the phone drew; an older app drops kinds it does not know.",
-  }),
   items: Schema.Array(
-    Schema.Struct({ element: Schema.Int, item: Schema.Int, done: Schema.Boolean }),
+    Schema.Struct({
+      element: Schema.Int,
+      item: Schema.Int,
+      text: Schema.String,
+      done: Schema.Boolean,
+    }),
   ),
-  counters: Schema.Array(Schema.Struct({ element: Schema.Int, value: Schema.Int })),
+  counters: Schema.Array(
+    Schema.Struct({ element: Schema.Int, label: Schema.String, value: Schema.Int }),
+  ),
 });
 export type HomeWidgetApplyEditsInput = typeof HomeWidgetApplyEditsInput.Type;
 
-/**
- * `applied: false` when an agent rewrote the widget after the taps; they are dropped. Otherwise
- * `updatedAt` is the version the taps produced, which later taps on the same phone build on.
- */
-export const HomeWidgetApplyEditsResult = Schema.Struct({
-  applied: Schema.Boolean,
-  updatedAt: Schema.optionalKey(IsoDateTime),
-});
+export const HomeWidgetApplyEditsResult = Schema.Struct({ applied: Schema.Int });
 export type HomeWidgetApplyEditsResult = typeof HomeWidgetApplyEditsResult.Type;
 
 export class HomeWidgetError extends Schema.TaggedError<HomeWidgetError>()("HomeWidgetError", {

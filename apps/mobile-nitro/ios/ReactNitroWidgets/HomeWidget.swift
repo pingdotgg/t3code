@@ -328,7 +328,7 @@ private struct HomeWidgetView: View {
       case .widget(let item):
         HomeWidgetBody(
           item: item,
-          edits: HomeWidgetEditStore.edits(key: item.key, base: item.updatedAt),
+          edits: HomeWidgetEditStore.edits(key: item.key),
           colors: colors,
           family: family,
           updatedTemplate: entry.payload?.text?.updated
@@ -420,12 +420,12 @@ private struct HomeWidgetBody: View {
     case .list(let items, let toggleable):
       VStack(alignment: .leading, spacing: small ? 2 : 4) {
         ForEach(Array(items.prefix(listLimit).enumerated()), id: \.offset) { position, listItem in
-          let key = HomeWidgetEdits.itemKey(element: index, item: position)
-          let done = edits?.items[key] ?? listItem.done
+          let done =
+            edits?.done(element: index, item: position, text: listItem.text) ?? listItem.done
           if toggleable {
             Button(
               intent: ToggleHomeWidgetItemIntent(
-                key: item.key, base: item.updatedAt, element: index, item: position,
+                key: item.key, element: index, item: position, text: listItem.text,
                 done: !(done ?? false))
             ) {
               listItemView(listItem, done: done ?? false)
@@ -504,7 +504,7 @@ private struct HomeWidgetBody: View {
   }
 
   private func counterView(_ counter: HomeWidgetCounterElement, index: Int) -> some View {
-    let value = edits?.counters[String(index)] ?? counter.value
+    let value = edits?.value(element: index, label: counter.label) ?? counter.value
     let step = max(counter.step ?? 1, 1)
     let tint = colors.tone(counter.tone, fallback: colors.tone("accent"))
     return VStack(alignment: .leading, spacing: 2) {
@@ -531,7 +531,8 @@ private struct HomeWidgetBody: View {
   ) -> some View {
     Button(
       intent: StepHomeWidgetCounterIntent(
-        key: item.key, base: item.updatedAt, element: index, baseValue: counter.value, delta: delta)
+        key: item.key, element: index, label: counter.label, baseValue: counter.value,
+        delta: delta)
     ) {
       Image(systemName: symbol)
         .font(.footnote.weight(.bold))

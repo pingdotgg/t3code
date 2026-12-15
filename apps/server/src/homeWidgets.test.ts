@@ -66,7 +66,7 @@ it.layer(layer)("HomeWidgetService", (it) => {
     }),
   );
 
-  it.effect("bakes in phone edits only against the version they were made on", () =>
+  it.effect("bakes in phone edits only on the elements they were made on", () =>
     Effect.gen(function* () {
       const widgets = yield* HomeWidgets.HomeWidgetService;
       const refusal = yield* widgets
@@ -91,16 +91,18 @@ it.layer(layer)("HomeWidgetService", (it) => {
         },
         threadId: ThreadId.make("thread-2"),
       });
-      const edits = {
+      const result = yield* widgets.applyEdits({
         id: created.id,
-        baseUpdatedAt: created.updatedAt,
-        elementCount: 2,
-        items: [{ element: 1, item: 0, done: true }],
-        counters: [{ element: 0, value: 4 }],
-      };
-      const result = yield* widgets.applyEdits(edits);
+        items: [
+          { element: 1, item: 0, text: "Warm up", done: true },
+          // The agent renamed or reordered this item since the tap.
+          { element: 1, item: 1, text: "Stretch", done: true },
+        ],
+        counters: [{ element: 0, label: "Home", value: 4 }],
+      });
+      assert.deepStrictEqual(result, { applied: 2 });
       const [edited] = (yield* widgets.list()).widgets;
-      assert.deepStrictEqual(result, { applied: true, updatedAt: edited!.updatedAt });
+      assert.isTrue(edited!.updatedAt > created.updatedAt);
       assert.deepStrictEqual(edited?.elements, [
         { type: "counter", label: "Home", value: 4 },
         {
@@ -109,8 +111,12 @@ it.layer(layer)("HomeWidgetService", (it) => {
           items: [{ text: "Warm up", done: true }, { text: "Play" }],
         },
       ]);
-      // The same taps against the old version would overwrite what the agent or phone wrote since.
-      assert.deepStrictEqual(yield* widgets.applyEdits(edits), { applied: false });
+      const skipped = yield* widgets.applyEdits({
+        id: created.id,
+        items: [],
+        counters: [{ element: 0, label: "Away", value: 9 }],
+      });
+      assert.deepStrictEqual(skipped, { applied: 0 });
     }),
   );
 });

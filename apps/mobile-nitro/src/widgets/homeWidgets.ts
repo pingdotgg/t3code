@@ -94,25 +94,28 @@ export function homeWidgetPayloadWidgets(cache: HomeWidgetCache): ReadonlyArray<
 export const HomeWidgetEdits = Schema.Record(
   Schema.String,
   Schema.Struct({
-    base: Schema.String,
     /** Bumped on every tap, so removal can skip an entry tapped again since it was read. */
-    rev: Schema.optionalKey(Schema.Number),
-    items: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
-    counters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+    rev: Schema.Number,
+    items: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Struct({ text: Schema.String, done: Schema.Boolean })),
+    ),
+    counters: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, value: Schema.Number })),
+    ),
   }),
 );
 export type HomeWidgetEdits = typeof HomeWidgetEdits.Type;
 
 export function homeWidgetEditInput(edit: HomeWidgetEdits[string]) {
-  const items = Object.entries(edit.items ?? {}).flatMap(([path, done]) => {
+  const items = Object.entries(edit.items ?? {}).flatMap(([path, { text, done }]) => {
     const [element, item] = path.split(".").map(Number);
     return Number.isInteger(element) && Number.isInteger(item)
-      ? [{ element: element!, item: item!, done }]
+      ? [{ element: element!, item: item!, text, done }]
       : [];
   });
-  const counters = Object.entries(edit.counters ?? {}).flatMap(([path, value]) => {
+  const counters = Object.entries(edit.counters ?? {}).flatMap(([path, { label, value }]) => {
     const element = Number(path);
-    return Number.isInteger(element) && Number.isInteger(value) ? [{ element, value }] : [];
+    return Number.isInteger(element) && Number.isInteger(value) ? [{ element, label, value }] : [];
   });
   return { items, counters };
 }
