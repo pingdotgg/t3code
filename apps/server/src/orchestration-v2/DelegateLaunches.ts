@@ -129,7 +129,7 @@ interface Job {
   readonly model: string | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
-  readonly slot: LaunchSlot;
+  readonly capacity: number;
   readonly ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
@@ -195,7 +195,41 @@ interface Account {
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
   readonly pending: Map<ThreadId, Set<Job>>;
-  readonly launches: Map<RunAttemptId, { launchedAt: number; expires: number }>;
+  readonly launches: Map<RunAttemptId, { launchedAt: number; acceptedAt?: number }>;
+}
+
+function enqueue(parent: ThreadId, job: Job) {
+  const { pending } = job.account;
+  const jobs = pending.get(parent);
+  if (jobs) jobs.add(job);
+  else pending.set(parent, new Set([job]));
+  return job;
+}
+
+function limit(account: Account, now: number, until = now) {
+  account.pressure = transition(account.pressure, now, {
+    type: "limited",
+    until,
+    recent: account.launches.size,
+  });
+}
+
+function nextJob({ pending, modelResets }: Account) {
+  for (const [parent, jobs] of pending) {
+    for (const job of jobs) {
+      const { model } = job;
+      if (
+        model &&
+        modelResets.size &&
+        (modelResets.has(model) ||
+          modelResets
+            .values()
+            .some((hold) => typeof hold.model === "object" && windowLimitsModel(hold.model, model)))
+      )
+        continue;
+      return { parent, jobs, job };
+    }
+  }
 }
 
 export class DelegateLaunches extends Context.Service<
@@ -230,10 +264,12 @@ const make = Effect.gen(function* () {
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
-  const starting = new Map<Job, number>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
-  const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (id: ProviderInstanceId) {
+  const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
+    id: ProviderInstanceId,
+    cached?: ServerProvider,
+  ) {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
@@ -248,7 +284,8 @@ const make = Effect.gen(function* () {
       if (known) return known;
       // Startup recovery precedes the first CLI probe. The registry can
       // already have the cached auth classification for this instance.
-      if (providers)
+      if (cached) auth = cached.auth;
+      else if (providers)
         auth = (yield* providers.getProviders).find((p) => p.instanceId === id)?.auth ?? auth;
     }
     const key =
@@ -275,6 +312,28 @@ const make = Effect.gen(function* () {
     accounts.set(key, account);
     return account;
   };
+
+  // Several instances can share a login. Reconcile it once so an older
+  // alias cannot undo a newer usage report in the same registry update.
+  const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
+    snapshots: readonly ServerProvider[],
+  ) {
+    const keys = new Map<ProviderInstanceId, string>();
+    const latest = new Map<string, ServerProvider>();
+    for (const snapshot of snapshots) {
+      const key = yield* accountKey(snapshot.instanceId, snapshot);
+      keys.set(snapshot.instanceId, key);
+      const previous = latest.get(key);
+      // A cached status without usage cannot supersede an allowance probe.
+      if (
+        !previous ||
+        (snapshot.usageLimits?.checkedAt ?? "") > (previous.usageLimits?.checkedAt ?? "") ||
+        (!previous.usageLimits && snapshot.checkedAt > previous.checkedAt)
+      )
+        latest.set(key, snapshot);
+    }
+    return { keys, latest };
+  });
 
   const reconcileModels = (
     account: Account,
@@ -311,16 +370,10 @@ const make = Effect.gen(function* () {
     yield* providers.streamChanges.pipe(
       Stream.runForEach((snapshots) =>
         Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          if (
-            ![...accounts.values()].some(
-              (account) => account.quota || account.modelResets.size || account.pending.size,
-            )
-          )
+          if (!accounts.values().some((a) => a.quota || a.modelResets.size || a.pending.size))
             return;
-          const keys = new Map<ProviderInstanceId, string>();
-          for (const snapshot of snapshots)
-            keys.set(snapshot.instanceId, yield* accountKey(snapshot.instanceId));
+          const now = yield* Clock.currentTimeMillis;
+          const { keys, latest } = yield* accountSnapshots(snapshots);
           for (const [key, account] of accounts) {
             for (const [parent, jobs] of account.pending) {
               for (const job of jobs) {
@@ -328,21 +381,13 @@ const make = Effect.gen(function* () {
                 if (!next || next === key) continue;
                 jobs.delete(job);
                 job.account = accountFor(next);
-                const queue = job.account.pending.get(parent) ?? new Set<Job>();
-                queue.add(job);
-                job.account.pending.set(parent, queue);
+                enqueue(parent, job);
               }
               if (!jobs.size) account.pending.delete(parent);
             }
           }
-          // A shared login can appear several times in a registry update. Its
-          // newest allowance must win even if an older alias reports capacity.
-          for (const provider of snapshots.toSorted(
-            (a, b) =>
-              Date.parse(b.usageLimits?.checkedAt ?? b.checkedAt) -
-              Date.parse(a.usageLimits?.checkedAt ?? a.checkedAt),
-          )) {
-            const account = accounts.get(keys.get(provider.instanceId)!);
+          for (const [key, provider] of latest) {
+            const account = accounts.get(key);
             if (!account) continue;
             const hold = account.quota;
             reconcileModels(account, provider, now, hold?.at ?? Infinity);
@@ -351,12 +396,7 @@ const make = Effect.gen(function* () {
             if (quota === hold) continue;
             if (quota) {
               account.quota = quota;
-              if (quota.reset && account.pressure.phase === "healthy")
-                account.pressure = transition(account.pressure, now, {
-                  type: "limited",
-                  until: now,
-                  recent: account.launches.size,
-                });
+              if (quota.reset && account.pressure.phase === "healthy") limit(account, now);
             } else {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
@@ -377,30 +417,27 @@ const make = Effect.gen(function* () {
     // escape time, but still counts against its own account until acceptance.
     let occupied = 0;
     const slow = new Map<Account, number>();
-    for (const [job, until] of starting) {
-      if (until <= now) slow.set(job.account, (slow.get(job.account) ?? 0) + 1);
-      else {
-        occupied++;
-        deadline = Math.min(deadline, until);
+    for (const account of accounts.values()) {
+      for (const [id, { launchedAt, acceptedAt }] of account.launches) {
+        const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
+        if (until > now) {
+          deadline = Math.min(deadline, until);
+          if (acceptedAt === undefined) occupied++;
+        } else if (acceptedAt === undefined) {
+          slow.set(account, (slow.get(account) ?? 0) + 1);
+        } else {
+          account.launches.delete(id);
+          account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
+        }
       }
     }
     for (const [key, account] of accounts) {
       const { launches, pending } = account;
-      for (const [id, { expires, launchedAt }] of launches) {
-        if (expires <= now) {
-          launches.delete(id);
-          account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
-        } else deadline = Math.min(deadline, expires);
-      }
       for (const [model, { reset }] of account.modelResets) {
         if (reset > now) deadline = Math.min(deadline, reset);
         else {
           account.modelResets.delete(model);
-          account.pressure = transition(account.pressure, now, {
-            type: "limited",
-            until: now,
-            recent: launches.size,
-          });
+          limit(account, now);
         }
       }
       if (account.quota?.probeUntil && account.quota.probeUntil > now) {
@@ -427,41 +464,22 @@ const make = Effect.gen(function* () {
         }
         continue;
       }
-      let selected: { parent: ThreadId; jobs: Set<Job>; job: Job } | undefined;
-      for (const [parent, jobs] of pending) {
-        for (const job of jobs) {
-          const model = job.model;
-          if (
-            model &&
-            account.modelResets.size &&
-            (account.modelResets.has(model) ||
-              [...account.modelResets.values()].some(
-                (hold) => typeof hold.model === "object" && windowLimitsModel(hold.model, model),
-              ))
-          )
-            continue;
-          selected = { parent, jobs, job };
-          break;
-        }
-        if (selected) break;
-      }
-      if (!selected || occupied + (slow.get(account) ?? 0) >= selected.job.slot.capacity) continue;
-      const { parent, jobs, job } = selected;
       if (pressure.phase === "recovering" && launches.size >= pressure.limit) continue;
       if (pressure.phase === "recovering" && pressure.nextAt > now) {
         deadline = Math.min(deadline, pressure.nextAt);
         continue;
       }
+      const selected = nextJob(account);
+      if (!selected || occupied + (slow.get(account) ?? 0) >= selected.job.capacity) continue;
+      const { parent, jobs, job } = selected;
       jobs.delete(job);
       pending.delete(parent);
       if (jobs.size) pending.set(parent, jobs);
       accounts.delete(key);
       accounts.set(key, account);
-      const expires = now + OBSERVATION_MS;
       occupied++;
-      starting.set(job, expires);
-      launches.set(job.attemptId, { launchedAt: now, expires: Infinity });
-      deadline = Math.min(deadline, expires);
+      launches.set(job.attemptId, { launchedAt: now });
+      deadline = Math.min(deadline, now + OBSERVATION_MS);
       account.pressure = transition(pressure, now, { type: "launch" });
       yield* Deferred.succeed(job.ready, undefined);
     }
@@ -478,21 +496,21 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model) {
         const ready = yield* Deferred.make<void>();
         const key = yield* accountKey(instanceId);
+        const capacity = slot.capacity;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             const account = accountFor(key);
-            const job = { instanceId, model, account, attemptId, slot, ready };
-            const jobs = account.pending.get(parent) ?? new Set<Job>();
-            jobs.add(job);
-            account.pending.set(parent, jobs);
-            return job;
+            return enqueue(parent, { instanceId, model, account, attemptId, capacity, ready });
           }),
           (job) =>
             Effect.gen(function* () {
               const { account } = job;
               const jobs = account.pending.get(parent);
-              if (jobs?.delete(job) && !jobs.size) account.pending.delete(parent);
-              if (starting.delete(job)) account.launches.delete(attemptId);
+              if (jobs?.delete(job)) {
+                if (!jobs.size) account.pending.delete(parent);
+              } else if (account.launches.get(attemptId)?.acceptedAt === undefined) {
+                account.launches.delete(attemptId);
+              }
               yield* signal;
             }),
         );
@@ -504,14 +522,11 @@ const make = Effect.gen(function* () {
       },
     ),
     accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {
-      for (const job of starting.keys()) {
-        if (job.attemptId !== attemptId) continue;
-        const now = yield* Clock.currentTimeMillis;
-        starting.delete(job);
-        const launch = job.account.launches.get(attemptId);
-        if (launch) launch.expires = now + OBSERVATION_MS;
-        yield* signal;
-        return;
+      for (const account of accounts.values()) {
+        const launch = account.launches.get(attemptId);
+        if (!launch || launch.acceptedAt !== undefined) continue;
+        launch.acceptedAt = yield* Clock.currentTimeMillis;
+        return yield* signal;
       }
     }),
     observe: Effect.fn("DelegateLaunches.observe")(function* (
@@ -526,14 +541,19 @@ const make = Effect.gen(function* () {
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
-      const key = yield* accountKey(instanceId);
       const now = yield* Clock.currentTimeMillis;
       const checkQuota =
         reset > now ||
         modelCooldown?.accountResetAt === null ||
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
-      const snapshots =
-        (checkQuota || modelCooldown) && providers ? yield* providers.getProviders : [];
+      if (!checkQuota && !modelCooldown) {
+        limit(accountFor(yield* accountKey(instanceId)), now, until);
+        return yield* signal;
+      }
+      const snapshots = providers ? yield* providers.getProviders : [];
+      const { keys, latest } = yield* accountSnapshots(snapshots);
+      const key = keys.get(instanceId) ?? (yield* accountKey(instanceId));
+      const current = latest.get(key);
       const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
@@ -551,14 +571,6 @@ const make = Effect.gen(function* () {
         at,
         reset: restoring ? 0 : reset,
       };
-      let latest = provider;
-      for (const snapshot of snapshots) {
-        if (snapshot === provider || !snapshot.usageLimits || snapshot.driver !== provider?.driver)
-          continue;
-        if (latest?.usageLimits && latest.usageLimits.checkedAt >= snapshot.usageLimits.checkedAt)
-          continue;
-        if ((yield* accountKey(snapshot.instanceId)) === key) latest = snapshot;
-      }
       const account = accountFor(key);
       if (modelCooldown) {
         const { model, resetAt } = modelCooldown;
@@ -566,11 +578,11 @@ const make = Effect.gen(function* () {
         if (end > Math.max(now, account.modelResets.get(model)?.reset ?? 0))
           account.modelResets.set(model, { model, reset: end, at, auth: provider?.auth });
       }
-      if (latest) reconcileModels(account, latest, now, at);
-      if (modelCooldown && !checkQuota) return yield* signal;
-      const quota = latest ? reconcileQuota(hold, latest, now) : hold;
+      if (current) reconcileModels(account, current, now, at);
+      if (!checkQuota) return yield* signal;
+      const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (restoring && !quota) return yield* signal;
-      if (checkQuota && quota) {
+      if (quota) {
         const previous = account.quota;
         if (!previous || quota.reset > previous.reset) account.quota = quota;
         else if (!previous.reset && !quota.reset) {
@@ -581,11 +593,7 @@ const make = Effect.gen(function* () {
           };
         }
       }
-      account.pressure = transition(account.pressure, now, {
-        type: "limited",
-        until,
-        recent: account.launches.size,
-      });
+      limit(account, now, until);
       yield* signal;
     }),
     finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
