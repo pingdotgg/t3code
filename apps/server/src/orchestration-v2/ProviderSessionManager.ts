@@ -380,6 +380,8 @@ interface LiveSessionEntry {
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
+  /** Native threads already archived; the provider rejects a second archive of the same rollout. */
+  readonly archivedProviderThreadKeys: ReadonlySet<string>;
 }
 
 interface IdleThreadUnload {
@@ -466,9 +468,12 @@ function isLoadKeyFor(
 ): boolean {
   return (
     loadKey === undefined ||
-    (JSON.parse(loadKey) as { providerThread: string }).providerThread ===
-      providerThreadRuntimeKey(providerThread)
+    providerThreadRuntimeKeyOfLoadKey(loadKey) === providerThreadRuntimeKey(providerThread)
   );
+}
+
+function providerThreadRuntimeKeyOfLoadKey(loadKey: string): string {
+  return (JSON.parse(loadKey) as { providerThread: string }).providerThread;
 }
 
 function providerThreadLoadKey(input: {
@@ -2235,9 +2240,33 @@ export const layerWithOptions = (
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
           loadedProviderThreadKeyByThread.set(input.threadId, input.providerThreadKey);
+          // A reloaded thread can be archived again once it finishes.
+          const archivedProviderThreadKeys = new Set(entry.archivedProviderThreadKeys);
+          archivedProviderThreadKeys.delete(
+            providerThreadRuntimeKeyOfLoadKey(input.providerThreadKey),
+          );
           const updated = new Map(current);
-          updated.set(key, { ...entry, loadedProviderThreadKeyByThread });
+          updated.set(key, {
+            ...entry,
+            loadedProviderThreadKeyByThread,
+            archivedProviderThreadKeys,
+          });
           return updated;
+        });
+
+      // Recorded after a failed archive too: a retry fails the same way once the rollout moved.
+      const markProviderThreadArchived = (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
+        readonly providerThread: OrchestrationV2ProviderThread;
+      }) =>
+        Ref.update(sessions, (current) => {
+          const key = sessionKey(input.providerSessionId);
+          const entry = current.get(key);
+          if (entry?.runtime !== input.runtime) return current;
+          const archivedProviderThreadKeys = new Set(entry.archivedProviderThreadKeys);
+          archivedProviderThreadKeys.add(providerThreadRuntimeKey(input.providerThread));
+          return new Map(current).set(key, { ...entry, archivedProviderThreadKeys });
         });
 
       const ensureThreadAttached = (input: {
@@ -2563,12 +2592,23 @@ export const layerWithOptions = (
                 return;
               }
               // An unattached child has no idle unload of its own, so archive a delivered one here.
-              const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
+              const archive =
+                !entry.archivedProviderThreadKeys.has(providerThreadRuntimeKey(providerThread)) &&
+                (yield* delegatedChildArchive(ownerThreadId)) === "ready";
               const unload = (archiveThread: boolean) =>
                 unloadThread({ providerThread, archive: archiveThread }).pipe(
                   Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
                 );
               yield* unload(archive).pipe(
+                Effect.ensuring(
+                  archive
+                    ? markProviderThreadArchived({
+                        providerSessionId: input.providerSessionId,
+                        runtime: input.runtime,
+                        providerThread,
+                      })
+                    : Effect.void,
+                ),
                 Effect.catch((cause) =>
                   archive
                     ? Effect.logWarning("orchestration-v2.driver-session.detach-archive-failed", {
@@ -2679,6 +2719,15 @@ export const layerWithOptions = (
                   archive: archiveThread,
                 }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
               yield* unload(archive).pipe(
+                Effect.ensuring(
+                  archive
+                    ? markProviderThreadArchived({
+                        providerSessionId: input.providerSessionId,
+                        runtime: entry.runtime,
+                        providerThread: pending.providerThread,
+                      })
+                    : Effect.void,
+                ),
                 // A failed or timed-out archive may have left the thread loaded.
                 Effect.catch((cause) =>
                   archive
@@ -3772,6 +3821,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
+                archivedProviderThreadKeys: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
