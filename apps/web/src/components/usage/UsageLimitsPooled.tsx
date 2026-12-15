@@ -1,3 +1,14 @@
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "../ui/select";
+import type { LimitOrder } from "./usagePagePreferences";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -16,10 +27,15 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import {
+  GripVerticalIcon,
+  AlertTriangleIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
-  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -752,22 +768,79 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
+function orderedPools(pools: readonly LimitPool[], order: LimitOrder, now: number) {
+  const rank = (pool: LimitPool) => {
+    if (order.sort === "manual") {
+      const index = order.drivers.indexOf(pool.driver);
+      return index < 0 ? order.drivers.length : index;
+    }
+    const windows = displayLimitWindows(pool);
+    if (order.sort === "soonest" || order.sort === "latest") {
+      const next = Math.min(
+        ...windows.flatMap((window) =>
+          window.resets.filter((reset) => reset.at > now).map((reset) => reset.at),
+        ),
+      );
+      return order.sort === "latest" && Number.isFinite(next) ? -next : next;
+    }
+    if (windows.length === 0) return Infinity;
+    const remaining = Math.min(...windows.map((window) => window.remainingPercent));
+    return order.sort === "most" ? -remaining : remaining;
+  };
+  return pools
+    .map((pool) => ({ pool, rank: rank(pool) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.pool);
+}
+
 function PoolSection({
+  position,
+  onMove,
   pool,
   now,
   links,
 }: {
+  readonly position: number;
+  readonly onMove: ((delta: number) => void) | undefined;
   readonly pool: LimitPool;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
+  const gt = useGT();
+  const { setNodeRef, setActivatorNodeRef, listeners, transform, transition, isDragging } =
+    useSortable({ id: pool.driver, disabled: !onMove });
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
-    <section className="flex flex-col gap-3">
+    <section
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn(
+        "flex flex-col gap-3",
+        isDragging && "relative z-10 rounded-xl bg-background shadow-lg",
+      )}
+    >
       <div className="flex items-center gap-1">
+        {onMove ? (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...listeners}
+            aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
+            aria-keyshortcuts="ArrowUp ArrowDown"
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+              event.preventDefault();
+              event.stopPropagation();
+              onMove(event.key === "ArrowUp" ? -1 : 1);
+            }}
+            className="flex size-7 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+          >
+            <GripVerticalIcon className="size-4" />
+          </button>
+        ) : null}
         <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
           <ProviderInstanceIcon
             driverKind={pool.driver}
@@ -801,9 +874,13 @@ function PoolSection({
 }
 
 export function UsageLimitsPooled({
+  order = { sort: "manual", drivers: [] },
+  onOrderChange,
   presentations,
   now,
 }: {
+  readonly order: LimitOrder | undefined;
+  readonly onOrderChange: (order: LimitOrder) => void;
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
 }) {
@@ -812,7 +889,31 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const pools = orderedPools(
+    collectLimitPools(collectLimitAccounts(presentations), now),
+    order,
+    now,
+  );
+  const drivers = pools.map((pool) => pool.driver);
+  const move = (from: number, to: number) => {
+    if (from < 0 || from >= drivers.length || to < 0 || to >= drivers.length || from === to) return;
+    const moved = arrayMove(drivers, from, to).values();
+    const all = [...new Set([...order.drivers, ...drivers])];
+    onOrderChange({
+      sort: "manual",
+      drivers: all.map((driver) =>
+        drivers.includes(driver) ? (moved.next().value ?? driver) : driver,
+      ),
+    });
+  };
+  const options = {
+    manual: gt`Manual`,
+    soonest: gt`Soonest reset`,
+    latest: gt`Latest reset`,
+    most: gt`Most remaining`,
+    least: gt`Least remaining`,
+  };
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -830,15 +931,53 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
-        ))}
+        {pools.length > 1 ? (
+          <div className="-mb-6 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+            <T>Sort by</T>
+            <Select<LimitOrder["sort"]>
+              value={order.sort}
+              onValueChange={(sort) => {
+                if (sort) onOrderChange({ ...order, sort });
+              }}
+            >
+              <SelectTrigger size="compact" variant="ghost" aria-label={gt`Sort by`}>
+                <SelectValue>{options[order.sort]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {Object.entries(options).map(([key, label]) => (
+                  <SelectItem key={key} value={key}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        ) : null}
+        <DndContext
+          sensors={sensors}
+          modifiers={[restrictToVerticalAxis]}
+          collisionDetection={closestCenter}
+          onDragEnd={({ active, over }) => {
+            if (over)
+              move(
+                drivers.findIndex((id) => id === active.id),
+                drivers.findIndex((id) => id === over.id),
+              );
+          }}
+        >
+          <SortableContext items={drivers} strategy={verticalListSortingStrategy}>
+            {pools.map((pool, index) => (
+              <PoolSection
+                key={pool.driver}
+                position={index + 1}
+                onMove={pools.length > 1 ? (delta) => move(index, index + delta) : undefined}
+                pool={pool}
+                now={now}
+                links={externalLinks.filter((link) => link.driver === pool.driver)}
+              />
+            ))}
+          </SortableContext>
+        </DndContext>
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>

@@ -33,6 +33,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
+- **Order providers** (web/desktop): Drag a provider by its handle or focus the handle and press ↑ or ↓. To sort automatically, choose the soonest or latest upcoming reset, or the most or least quota remaining. Usage compares each provider’s next known reset or its lowest remaining percentage across displayed windows. Unknown reset times come last. Choose **Manual** to return to your saved order. Dragging while sorted starts a new manual order from the current list. These choices stay on this device and only affect **Limits**.
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:

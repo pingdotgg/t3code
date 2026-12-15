@@ -559,6 +559,8 @@ export function UsagePage() {
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
+                order={preferences.limitOrder}
+                onOrderChange={(limitOrder) => updatePreferences({ limitOrder })}
               />
             ) : shown === null ? (
               <UsageSkeleton />
