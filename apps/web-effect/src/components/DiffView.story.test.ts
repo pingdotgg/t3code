@@ -393,7 +393,8 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
     const s = Story.start(DiffViewNoDeps, props)
       .shared(RightPanelStore, emptyStore("rightPanel"))
       .keepPending("config")
-      .keepPending("diffContext");
+      .keepPending("diffContext")
+      .keepPending("checkout");
     assert.deepStrictEqual(
       s.current.model.surfaces.map((surface) => surface.id),
       ["diff", "file:README.md"],
@@ -586,6 +587,8 @@ it("a file browsed to replaces the last one's preview tab until that tab is kept
   };
 
   browse("a.ts");
+  // An open workspace file reads the checkout, which this story leaves loading.
+  s.keepPending("checkout");
   browse("b.ts");
   assert.deepStrictEqual(tabs(), ["b.ts*"]);
   // A double click keeps the file, and the next one browsed to opens beside it.

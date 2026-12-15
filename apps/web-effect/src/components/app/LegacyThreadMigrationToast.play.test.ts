@@ -33,7 +33,7 @@ it.effect(
       yield* play
         .expect(
           Locator.text(
-            "Migrating 1.234 threads from the previous version. You can keep working while this finishes.",
+            "1.234 Threads werden aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft.",
           ),
         )
         .toExist();
