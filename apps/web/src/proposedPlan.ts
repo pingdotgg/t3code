@@ -21,7 +21,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;
-  let openFence: { marker: string; indent: string } | null = null;
+  let openFence: { marker: string; indent: string; closerIndent: number } | null = null;
 
   for (const [index, line] of lines.entries()) {
     const isVisibleLine = index !== separatorLine && line.trim().length > 0;
@@ -40,14 +40,19 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
       );
       const fence = match?.[2] ?? match?.[3];
       if (match !== null && fence !== undefined) {
-        openFence = { marker: fence, indent: " ".repeat(match[1]?.length ?? 0) };
+        const prefix = match[1] ?? "";
+        openFence = {
+          marker: fence,
+          indent: " ".repeat(prefix.length),
+          closerIndent: (prefix.trim().length > 0 ? prefix.length : 0) + 3,
+        };
       }
       continue;
     }
     const closer = /^( *)(`{3,}|~{3,})\s*$/.exec(line);
     if (
       closer !== null &&
-      (closer[1]?.length ?? 0) <= openFence.indent.length + 3 &&
+      (closer[1]?.length ?? 0) <= openFence.closerIndent &&
       closer[2]?.[0] === openFence.marker[0] &&
       (closer[2]?.length ?? 0) >= openFence.marker.length
     ) {

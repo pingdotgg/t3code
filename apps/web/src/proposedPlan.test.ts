@@ -38,9 +38,12 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
   it.each([
     [["- ```sh", "  npm i", "  ```", "- Next"], "- More"],
     [["10. ```sh", "    npm i", "    ```", "11. Next"], "12. More"],
-  ])("tracks a code block opened on a list item's marker line: %j", (shown, rest) => {
+    [["  ~~~md", "    ~~~sh", "    echo ok", "    ~~~", "  ~~~", "Step 1"], "Step 2"],
+  ])("finds where a fenced code block closes: %j", (shown, rest) => {
     expect(
-      buildCollapsedProposedPlanPreviewMarkdown([...shown, rest].join("\n"), { maxLines: 4 }),
+      buildCollapsedProposedPlanPreviewMarkdown([...shown, rest].join("\n"), {
+        maxLines: shown.length,
+      }),
     ).toBe([...shown, "", "..."].join("\n"));
   });
 
