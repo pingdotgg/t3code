@@ -175,6 +175,8 @@ function reconcileQuota(
   now: number,
 ): QuotaHold | undefined {
   const { model } = hold;
+  let next: QuotaHold | undefined = hold;
+  let confirmedAt = hold.at;
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
@@ -190,20 +192,21 @@ function reconcileQuota(
           );
     // Only a matching allowance can lift a gateway's model cooldown.
     if (model !== undefined && !window) continue;
+    if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
     if (!window || window.usedPercent < 100 || reset <= now) {
-      if (!confirmed) continue;
-      return;
+      if (confirmed) next = undefined;
+      continue;
     }
-    if (!Number.isFinite(reset) || (!confirmed && reset <= hold.reset)) return hold;
-    return {
-      at: Date.parse(usageLimits.checkedAt),
+    if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
+    next = {
+      at: confirmedAt,
       auth,
       reset,
       ...(model !== undefined && { model }),
     };
   }
-  return hold;
+  return next;
 }
 
 interface Account {
@@ -358,18 +361,17 @@ const make = Effect.gen(function* () {
       const login = reports
         .filter((p) => p.auth.status === "authenticated")
         .sort((a, b) => checkedAt(b) - checkedAt(a))[0];
-      // Newer partial reports can prove exhaustion but cannot hide a full
-      // refill on another instance. Ignore older reports once we have a full one.
+      // Start with the last complete probe. Later ticks can extend the wait
+      // but cannot prove that another allowance has refilled.
       const current = reports
         .filter((p) => !login || !loginChanged(p.auth, login.auth))
         .sort((a, b) =>
-          (b.usageLimits?.checkedAt ?? "").localeCompare(a.usageLimits?.checkedAt ?? ""),
+          (a.usageLimits?.checkedAt ?? "").localeCompare(b.usageLimits?.checkedAt ?? ""),
         );
-      const full = current.findIndex(
+      const full = current.findLastIndex(
         (p) => p.usageLimits?.windows.length && !p.partial && !p.usageLimits.unavailable,
       );
-      if (full >= 0) current.length = full + 1;
-      latest.set(key, current);
+      latest.set(key, full > 0 ? current.slice(full) : current);
     }
     return { keys, latest };
   });
@@ -398,14 +400,13 @@ const make = Effect.gen(function* () {
       if (!usageLimits || Date.parse(usageLimits.checkedAt) <= since) continue;
       for (const window of usageLimits.windows) {
         if (windowLimitsModel(window, null) || window.usedPercent < 100) continue;
-        const reset = Date.parse(window.resetsAt ?? "");
-        if (!(reset > now) || modelResets.has(window.id)) continue;
-        modelResets.set(window.id, {
-          model: { id: window.id },
-          auth: provider.auth,
-          at: Date.parse(usageLimits.checkedAt),
-          reset,
-        });
+        if (modelResets.has(window.id)) continue;
+        const next = reconcileQuota(
+          { model: { id: window.id }, auth: undefined, at: since, reset: 0 },
+          reports,
+          now,
+        );
+        if (next?.reset) modelResets.set(window.id, next);
       }
     }
   };
