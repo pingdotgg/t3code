@@ -110,6 +110,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   const scope = yield* Effect.scope;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
+  const executableBit = (yield* HostProcess.Platform) !== "win32";
   const builds = yield* Semaphore.make(1);
   const pendingBuilds = new Set<string>();
   // Bumped by `clear`, so a build that started before it does not publish its result.
@@ -320,7 +321,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     if (parsed === null) return null;
     const paths = parsed.entries.map((entry) => entry.path);
     const stats = yield* statEntries(input.root, paths);
-    const restated = restatIndex(parsed, stats, { verify: input.verify });
+    const restated = restatIndex(parsed, stats, { verify: input.verify, executableBit });
     if (restated === null) return null;
     const temporary = `${input.target}.t3-${NodeCrypto.randomUUID()}`;
     yield* Effect.uninterruptible(

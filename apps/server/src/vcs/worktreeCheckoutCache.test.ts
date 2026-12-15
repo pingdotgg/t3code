@@ -73,9 +73,12 @@ const setup = Effect.gen(function* () {
     return delegate.spawn(command);
   });
   const clone = yield* testCloner;
-  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  const provide = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    options?: { readonly cloner: (typeof CheckoutCloner.CheckoutCloner)["Service"] },
+  ) =>
     effect.pipe(
-      Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
+      Effect.provideService(CheckoutCloner.CheckoutCloner, options ? options.cloner : clone),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
@@ -106,6 +109,7 @@ const setup = Effect.gen(function* () {
   return {
     root,
     repo,
+    provide,
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
@@ -323,34 +327,21 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const stock = yield* fixture.create("stock", "main", false);
       yield* fixture.build(stock);
 
-      const spawned: Array<ReadonlyArray<string>> = [];
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(CheckoutCloner.CheckoutCloner, cloner),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make((command) => {
-            if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-            return delegate.spawn(command);
-          }),
+      // Run under the fixture's environment too: global Git config would change the fingerprint.
+      const driver = yield* fixture.provide(makeGitVcsDriverCore(), { cloner });
+      const { worktree } = yield* fixture.provide(
+        driver.createWorktree(
+          {
+            cwd: fixture.repo,
+            refName: "main",
+            newRefName: "moved",
+            path: NodePath.join(fixture.root, "moved"),
+          },
+          { fastCheckout: true },
         ),
-        Effect.provideService(HostProcess.Environment, {
-          ...process.env,
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_NOSYSTEM: "1",
-        }),
+        { cloner },
       );
-      const target = NodePath.join(fixture.root, "moved");
-      const { worktree } = yield* driver.createWorktree(
-        { cwd: fixture.repo, refName: "main", newRefName: "moved", path: target },
-        { fastCheckout: true },
-      );
-      assert.isFalse(
-        spawned.some(
-          (args) =>
-            args.includes("add") && args.includes(target) && !args.includes("--no-checkout"),
-        ),
-      );
+      assert.isFalse(fixture.checkedOutWithGit("moved"));
       assert.deepStrictEqual(snapshot(worktree.path), snapshot(stock));
       assert.equal(sh(worktree.path, ["status", "--porcelain"]), "");
       assert.equal(sh(worktree.path, ["rev-parse", "--abbrev-ref", "HEAD"]), "moved");
