@@ -293,6 +293,27 @@ it.each([["e", false, false]])(
   },
 );
 
+it("leaves an Escape the composer does not handle unclaimed for app commands", async () => {
+  const reached: boolean[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") reached.push(event.defaultPrevented);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+  let composerClaims = false;
+  await using screen = await mountEditor("", true, [], undefined, () => composerClaims);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus();
+  });
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  await userEvent.keyboard("{Escape}");
+  expect(reached).toEqual([false]);
+  composerClaims = true;
+  await userEvent.keyboard("{Escape}");
+  expect(reached).toEqual([false]);
+});
+
 it.each([true])(
   "composes an umlaut without wrapping the preedit text (rich text: %s)",
   async (richTextEnabled) => {
