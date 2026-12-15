@@ -173,10 +173,12 @@ private constructor(
         val links = parseLinkVariants(linksJson)
         val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
         val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
+        val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
           when (segment) {
             is TextSegment -> if (widthPx > 0 && segment.blockImages.isEmpty() && segment.text.isNotEmpty()) {
-              segment.layoutFor(widthPx, textSizePx, style.bodyColor, style.linkColor, density, exact = true)
+              val segWidth = (widthPx - segment.quoteDepth * quoteIndent).coerceAtLeast(1)
+              segment.layoutFor(segWidth, textSizePx, style.bodyColor, style.linkColor, density, exact = false)
             }
             is CodeSegment -> segment.layout
             is TableSegment -> segment.grid

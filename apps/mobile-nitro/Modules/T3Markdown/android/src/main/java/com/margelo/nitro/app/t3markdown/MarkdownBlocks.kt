@@ -60,7 +60,6 @@ internal class TextSegment(
   @Volatile private var cachedTextSizePx = -1f
   @Volatile private var cachedColor = 0
   @Volatile private var cachedLinkColor = 0
-  @Volatile private var cachedExact = false
   @Volatile private var cachedMeasuredWidth = 0
 
   fun layoutFor(
@@ -71,14 +70,14 @@ internal class TextSegment(
     density: Float,
     exact: Boolean,
   ): StaticLayout {
+    val keyWidth = if (availablePx > 0) availablePx else 0
     val existing = cachedLayout
     if (
       existing != null &&
-      cachedWidthPx == availablePx &&
+      cachedWidthPx == keyWidth &&
       cachedTextSizePx == textSizePx &&
       cachedColor == color &&
-      cachedLinkColor == linkColor &&
-      cachedExact == exact
+      cachedLinkColor == linkColor
     ) {
       return existing
     }
@@ -86,11 +85,10 @@ internal class TextSegment(
       val recheck = cachedLayout
       if (
         recheck != null &&
-        cachedWidthPx == availablePx &&
+        cachedWidthPx == keyWidth &&
         cachedTextSizePx == textSizePx &&
         cachedColor == color &&
-        cachedLinkColor == linkColor &&
-        cachedExact == exact
+        cachedLinkColor == linkColor
       ) {
         return recheck
       }
@@ -102,29 +100,34 @@ internal class TextSegment(
       paint.textSize = textSizePx
       paint.color = color
       paint.linkColor = linkColor
-      val layoutWidth = if (exact) {
-        availablePx.coerceAtLeast(1)
+      val layoutWidth = if (availablePx > 0) {
+        availablePx
       } else {
-        val desired = ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
-        if (availablePx > 0) min(availablePx, desired) else desired
+        ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
       }
-      val built = StaticLayout.Builder.obtain(text, 0, text.length, paint, layoutWidth)
+      var built = StaticLayout.Builder.obtain(text, 0, text.length, paint, layoutWidth)
         .setIncludePad(false)
         .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
         .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         .build()
       var widest = 0f
-      if (!exact) {
-        for (i in 0 until built.lineCount) {
-          widest = max(widest, built.getLineWidth(i))
-        }
+      for (i in 0 until built.lineCount) {
+        widest = max(widest, built.getLineWidth(i))
       }
-      cachedMeasuredWidth = if (exact) availablePx else ceil(widest).toInt().coerceIn(0, layoutWidth)
-      cachedWidthPx = availablePx
+      val measuredW = ceil(widest).toInt().coerceIn(0, layoutWidth)
+      // For narrow pure-RTL paragraphs, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
+      if (!exact && measuredW in 1 until layoutWidth && built.lineCount > 0 && built.getParagraphDirection(0) < 0) {
+        built = StaticLayout.Builder.obtain(text, 0, text.length, paint, measuredW)
+          .setIncludePad(false)
+          .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+          .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+          .build()
+      }
+      cachedMeasuredWidth = measuredW
+      cachedWidthPx = keyWidth
       cachedTextSizePx = textSizePx
       cachedColor = color
       cachedLinkColor = linkColor
-      cachedExact = exact
       cachedLayout = built
       return built
     }
