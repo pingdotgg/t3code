@@ -18,6 +18,7 @@ import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
+import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
@@ -166,6 +167,7 @@ type LoadedCliSubcommand =
   | typeof pairCommand
   | typeof authCommand
   | typeof environmentCommand
+  | typeof mcpCommand
   | typeof browserCommand
   | typeof projectCommand
   | typeof threadCommand
@@ -248,6 +250,11 @@ function makeSubcommandEntries(
       description:
         "Name this environment, or link other T3 Code environments so agents here can work there.",
       load: () => import("./cli/environment.ts").then((m) => m.environmentCommand),
+    },
+    {
+      name: "mcp",
+      description: "Connect outside agents to this environment over MCP.",
+      load: () => import("./cli/connect.ts").then((m) => m.mcpCommand),
     },
     {
       name: "browser",
