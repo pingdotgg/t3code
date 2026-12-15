@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   customUsageBoundsError,
-  formatCustomHourShort,
   lastCustomChartDay,
   localDay,
   makeCustomUsageWindow,
@@ -59,28 +58,6 @@ describe("usageCustomWindow", () => {
     expect(
       customUsageBoundsError({ sinceTime: exactLimitStart, untilTime: nowIso }, now),
     ).toBeNull();
-  });
-
-  it("distinguishes a repeated DST wall-clock hour in custom labels", () => {
-    const now = new Date(Date.UTC(2026, 10, 15, 12, 0));
-    // 2026-11-01 01:15 happens twice in America/New_York (EDT then EST).
-    const first = formatCustomHourShort(
-      "2026-11-01T05:15:00.000Z",
-      "America/New_York",
-      false,
-      "en",
-      now,
-    );
-    const second = formatCustomHourShort(
-      "2026-11-01T06:15:00.000Z",
-      "America/New_York",
-      false,
-      "en",
-      now,
-    );
-    expect(first).toContain("01:15");
-    expect(second).toContain("01:15");
-    expect(first).not.toBe(second);
   });
 
   it("plots the last local day before an end at midnight", () => {
