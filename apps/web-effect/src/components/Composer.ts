@@ -2809,8 +2809,12 @@ function AttachButton(
       align: "start",
     },
     onEmit: Menu.events(h, {
-      onOpen: () => ComposerMessage.ToggledAttachMenu({ open: true }),
-      onClose: () => ComposerMessage.ToggledAttachMenu({ open: false }),
+      onOpen: () => ComposerMessage.ToggledAttachMenu({ open: true, refocus: false }),
+      onClose: (reason) =>
+        ComposerMessage.ToggledAttachMenu({
+          open: false,
+          refocus: reason === "escape-key" || reason === "item-press",
+        }),
       onPick: (value) =>
         value === "folder" ? ComposerMessage.PressedPickFolder() : ComposerMessage.PressedAttach(),
     }),
@@ -9108,12 +9112,15 @@ export const ComposerNoDeps = ComposerDef.make({
         : step.evolve({ previewing: id });
     },
     ClosedAttachmentPreview: ($) => $.evolve({ previewing: null }),
-    ToggledAttachMenu: ($, { open }) =>
-      open
-        ? $.evolve({ panel: "attach" })
-        : $.model.panel === "attach"
-          ? $.evolve({ panel: "none" })
-          : $.model,
+    ToggledAttachMenu: ($, { open, refocus }) => {
+      if (open) return $.evolve({ panel: "attach" });
+      if (refocus) {
+        return $.model.panel === "attach"
+          ? $.evolve({ panel: "none" }).run(focusPrompt())
+          : $.run(focusPrompt());
+      }
+      return $.model.panel === "attach" ? $.evolve({ panel: "none" }) : $.model;
+    },
     PressedPickFolder: ($) =>
       $.evolve({ panel: "none" }).run(
         PickComposerFolder.make({ environmentId: $.props.environmentId, cwd: $.props.cwd }),

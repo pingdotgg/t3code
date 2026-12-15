@@ -1051,7 +1051,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ClosedContextDetails: {},
   /** The replaced message's own attachment removed from the edit. */
   RemovedReplacedAttachment: { id: ChatAttachmentId },
-  ToggledAttachMenu: { open: Schema.Boolean },
+  /** Closing by Escape or a pick hands focus back to the prompt. */
+  ToggledAttachMenu: { open: Schema.Boolean, refocus: Schema.Boolean },
   PressedPickFolder: {},
   ReceivedFolderPickable: { pickable: Schema.Boolean },
   FailedFolderPicker: {},

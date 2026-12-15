@@ -1797,7 +1797,10 @@ const PickerPermissionsMenu = (
     },
     onEmit: Menu.events(h, {
       onOpen: () => ComposerMessage.ToggledPickerPermissions({ open: true }),
-      onClose: () => ComposerMessage.ToggledPickerPermissions({ open: false }),
+      onClose: (reason) =>
+        reason === "escape-key" || reason === "item-press"
+          ? ComposerMessage.ClosedComposerMenu({ refocus: true })
+          : ComposerMessage.ToggledPickerPermissions({ open: false }),
       onPick: pickRuntimeMode,
     }),
     view: (menu) =>

@@ -2008,6 +2008,19 @@ it.effect("Escape on a composer menu hands focus back to the prompt, as apps/web
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("Escape on the picker's Permissions menu hands focus back to the prompt", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      runtimeMode: "full-access",
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
+    yield* play.keydown(HtmlLocator.role("menuitemradio", { name: "Full access" }), "Escape");
+    yield* play.expect(Locator.attr("data-composer-prompt", "true")).toBeFocused();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("typing saves the draft once it pauses", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
