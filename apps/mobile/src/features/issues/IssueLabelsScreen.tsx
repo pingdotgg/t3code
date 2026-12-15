@@ -5,14 +5,14 @@ import {
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
+  matchingIssueLabels,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useMessages, msg, useGT } from "gt-react-native";
+import { useEffectEvent, useEffect, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
@@ -25,6 +25,8 @@ import { issueLabelPicksFamily } from "./issuePicks";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
 export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const navigation = useNavigation();
   const target = issueTarget(route.params);
@@ -46,11 +48,8 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const draft = current.draft;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  const needle = query.trim().toLowerCase();
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (result.data?.labels ?? []).filter((label) =>
-    `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingIssueLabels(result.data?.labels ?? [], query);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
@@ -65,11 +64,11 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
         const sent = { ...current, written: labels };
         setStored(sent);
         void update({ ...target, input: { ...target.input, labels } }).then((response) => {
-          const failure = issueCommandError(response);
+          const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
           setStored((latest) => issuePicksAfterFailedWrite(latest, sent));
-          Dialog.alert(m(msg("Couldn't change labels")), failure);
+          Dialog.alert(readMessages()(msg("Couldn't change labels")), failure);
         });
       }),
     [navigation, detail, draft, current, setStored, update, target],

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -13,9 +14,11 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
+  dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
@@ -174,6 +177,7 @@ const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
 const NO_PEER_LINK_NAMES = Atom.make(
   AsyncResult.initial<{
@@ -187,12 +191,17 @@ const NO_PEER_LINK_NAMES = Atom.make(
 /** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
 function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
   if (!skill.enabled) return null;
+  const normalizedQuery = providerSkillSearchText(query);
   const skillQuery =
-    query === "skill" ? "" : query.startsWith("skill:") ? query.slice("skill:".length) : query;
+    normalizedQuery === "skill"
+      ? ""
+      : normalizedQuery.startsWith("skill:")
+        ? normalizedQuery.slice("skill:".length)
+        : normalizedQuery;
   if (!skillQuery) return 0;
   const scores = [
     scoreQueryMatch({
-      value: skill.name.toLowerCase(),
+      value: providerSkillSearchText(skill.name),
       query: skillQuery,
       exactBase: 0,
       prefixBase: 2,
@@ -201,7 +210,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: skill.displayName?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.displayName),
       query: skillQuery,
       exactBase: 1,
       prefixBase: 3,
@@ -209,7 +218,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 7,
     }),
     scoreQueryMatch({
-      value: skill.shortDescription?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.shortDescription),
       query: skillQuery,
       exactBase: 20,
       prefixBase: 22,
@@ -217,7 +226,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 26,
     }),
     scoreQueryMatch({
-      value: skill.description?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.description),
       query: skillQuery,
       exactBase: 30,
       prefixBase: 32,
@@ -249,6 +258,7 @@ const PULL_REQUEST_STATE_LABELS = {
 /** `/`: apps/mobile's T3 and provider commands, then skills. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
@@ -281,17 +291,18 @@ function slashItems(input: {
     }
   };
   // Providers expand commands only at the start of a message, and T3's own run only there too.
-  if (input.trigger.rangeStart === 0 && input.local.sideChatUnavailableReason === null) {
+  if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
-  if (input.trigger.rangeStart === 0 && input.local.offersFreshSession) {
+  if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-  if (input.trigger.rangeStart === 0 && input.provider) {
+  if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
+      input.provider.driver,
     );
     for (const command of commands) {
       if (!command.name.toLowerCase().includes(query)) continue;
@@ -321,7 +332,7 @@ function slashItems(input: {
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return [...items, ...ranked];
+  return dedupeSlashMenuItems([...items, ...ranked]);
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
@@ -331,16 +342,18 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
       isProviderSkillUserInvocable,
     ),
   );
-  const query = normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u });
+  const query = providerSkillSearchText(
+    normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
+  );
   if (!query) {
     return skills.slice(0, 20).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
   }
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
   for (const skill of skills) {
-    const displayLabel = (skill.displayName ?? skill.name).toLowerCase();
+    const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
     const scores = [
       scoreQueryMatch({
-        value: skill.name.toLowerCase(),
+        value: providerSkillSearchText(skill.name),
         query,
         exactBase: 0,
         prefixBase: 2,
@@ -359,7 +372,7 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         fuzzyBase: 110,
       }),
       scoreQueryMatch({
-        value: skill.shortDescription?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.shortDescription),
         query,
         exactBase: 20,
         prefixBase: 22,
@@ -367,7 +380,7 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         includesBase: 26,
       }),
       scoreQueryMatch({
-        value: skill.description?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.description),
         query,
         exactBase: 30,
         prefixBase: 32,
@@ -412,6 +425,7 @@ function modelItems(
     query,
     (option) => ({
       name: option.label,
+      slug: option.selection.model,
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
@@ -628,10 +642,22 @@ function Row(props: {
       <ItemIcon item={item} theme={theme} />
       {props.slashSkill && item.type === "skill" ? (
         <View layout={{ flexDirection: "row", flexShrink: 0 }}>
-          <Text fontSize={16} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             skill:
           </Text>
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {formatProviderSkillDisplayName(item.skill)}
           </Text>
         </View>
@@ -641,6 +667,7 @@ function Row(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
@@ -651,6 +678,7 @@ function Row(props: {
           fontSize={13}
           color={theme.muted}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >
@@ -665,6 +693,7 @@ function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
@@ -704,6 +733,11 @@ function MenuPopover(props: {
       ? environmentThreadShells.threadShellsAtom
       : NO_SHELLS,
   );
+  const projects = useAtomValue(
+    trigger.kind === "path" && trigger.query.trim() !== ""
+      ? environmentProjects.projectsAtom
+      : NO_PROJECTS,
+  );
   const presentations = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
       ? environmentPresentations.presentationsAtom
@@ -731,6 +765,7 @@ function MenuPopover(props: {
     trigger.kind === "slash-command"
       ? slashItems({
           trigger,
+          atPromptStart: props.atPromptStart,
           provider: props.provider,
           cwd: props.cwd,
           hasThread: props.hasThread,
@@ -781,6 +816,11 @@ function MenuPopover(props: {
                 m,
               ),
               ...modelItems(props.options, props.providers, trigger.query),
+              ...matchComposerProjectItems({
+                projects,
+                environmentId,
+                query: trigger.query,
+              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
               ...pathEntries.map((entry): CommandItem => {
                 const parts = entry.path.normalize("NFC").split("/");
                 return {
@@ -936,6 +976,8 @@ export const ComposerCommandMenu = memo(
     readonly draftKey: string;
     /** Null hides the popover. */
     readonly trigger: ComposerTrigger | null;
+    /** Whether only whitespace comes before the trigger in the draft. */
+    readonly atPromptStart: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
     /** Must keep its identity across renders. */
@@ -959,6 +1001,7 @@ export const ComposerCommandMenu = memo(
         threadRef={props.threadRef}
         draftKey={props.draftKey}
         trigger={props.trigger}
+        atPromptStart={props.atPromptStart}
         provider={provider}
         providers={providers}
         options={picks.options}
@@ -974,6 +1017,7 @@ export const ComposerCommandMenu = memo(
   },
   (previous, next) =>
     previous.trigger === next.trigger &&
+    previous.atPromptStart === next.atPromptStart &&
     previous.hasThread === next.hasThread &&
     previous.onEdit === next.onEdit &&
     previous.draftKey === next.draftKey &&

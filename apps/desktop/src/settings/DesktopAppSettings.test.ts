@@ -115,6 +115,23 @@ describe("DesktopSettings", () => {
       ),
   );
 
+  it.effect("restores only the selected frontend and forgets its trust when reset", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const server = { server: "https://dev.example.ts.net", publicKey: "pinned" };
+        yield* settings.setCustomFrontend(server);
+        yield* settings.setWslBackendEnabled(true);
+        assert.deepEqual((yield* settings.load).customFrontend, server);
+        const folder = { directory: "/path/with spaces" };
+        yield* settings.setCustomFrontend(folder);
+        assert.deepEqual((yield* settings.load).customFrontend, folder);
+        yield* settings.setCustomFrontend(null);
+        assert.isNull((yield* settings.load).customFrontend);
+      }),
+    ),
+  );
+
   it.effect("falls back to defaults when the settings file is malformed", () =>
     withSettings(
       Effect.gen(function* () {
@@ -233,6 +250,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -262,6 +280,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -277,6 +296,25 @@ describe("DesktopSettings", () => {
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
       { appVersion: "0.0.17-nightly.20260415.1" },
+    ),
+  );
+
+  it.effect("saves a chosen Nightly track on a nightly build so a stable build keeps it", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setUpdateChannel("latest");
+        yield* settings.setUpdateChannel("nightly");
+
+        const persisted = yield* decodeDesktopSettingsPatch(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.equal(persisted.updateChannel, "nightly");
+        assert.isTrue(persisted.updateChannelConfiguredByUser);
+      }),
+      { appVersion: "0.1.16-nightly.20261211.6081" },
     ),
   );
 

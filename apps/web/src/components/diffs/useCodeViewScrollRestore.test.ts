@@ -3,23 +3,52 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createCodeViewScrollRestore } from "./useCodeViewScrollRestore";
 
-function viewer(scrollHeight: number, height = 500) {
+const rect = (top: number, bottom = top + 20) => ({ top, bottom, left: 0, width: 600 }) as DOMRect;
+
+// A file whose first readable row under the sticky header is `topLineNumber`.
+function renderedFile(topLineNumber: number) {
+  const row = {
+    getAttribute: (name: string) =>
+      name === "data-line" ? String(topLineNumber) : "change-addition",
+    getBoundingClientRect: () => rect(33),
+    nextElementSibling: null,
+  };
+  return {
+    id: "notes.txt",
+    element: {
+      getBoundingClientRect: () => rect(-500, 2000),
+      shadowRoot: { elementFromPoint: () => ({ closest: () => row }) },
+    } as unknown as HTMLElement,
+  };
+}
+
+function viewer(scrollHeight: number, height = 500, topLineNumber: number | null = null) {
   const instance = {
     scrollHeight,
     height,
+    scrollTop: 0,
     getHeight: () => instance.height,
     getScrollHeight: () => instance.scrollHeight,
-    getRenderedItems: () => [{ id: "notes.txt" }],
+    getScrollTop: () => instance.scrollTop,
+    getRenderedItems: () =>
+      topLineNumber === null ? [{ id: "notes.txt" }] : [renderedFile(topLineNumber)],
     getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+    getContainerElement: () =>
+      topLineNumber === null
+        ? undefined
+        : ({ getBoundingClientRect: () => rect(0) } as unknown as HTMLElement),
   };
   // Where Pierre lands each request: an item target at its top less the offset, clamped.
   const scrolls: number[] = [];
+  const targets: CodeViewScrollTarget[] = [];
   return {
     instance,
     scrolls,
+    targets,
     getInstance: () => instance,
     scrollTo: (target: CodeViewScrollTarget) => {
-      if (target.type !== "item") throw new Error(`unexpected ${target.type} target`);
+      targets.push(target);
+      if (target.type !== "item") return;
       const top = 120 - (target.offset ?? 0);
       scrolls.push(Math.max(0, Math.min(top, instance.scrollHeight - instance.height)));
     },
@@ -53,4 +82,19 @@ describe("createCodeViewScrollRestore", () => {
       expect(again.scrolls).toEqual([scrollTop]);
     },
   );
+
+  // Rows not drawn since the remount, such as review threads, have estimated heights.
+  it("puts a remounted viewer back at the line it left, not the same offset", () => {
+    const first = viewer(10_000, 500, 18);
+    const left = mount("line-scope", first);
+    first.instance.scrollTop = 644;
+    left.onScroll(644, first.instance);
+    left.leave();
+
+    const again = viewer(10_160);
+    mount("line-scope", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 import {
-  resolveThreadListV2SnoozeMenuSelection,
-  resolveThreadListV2SnoozePresets,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { BulkThreadActionsPlan } from "@t3tools/client-runtime/state/thread-selection";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -106,7 +106,7 @@ export function ThreadListSelectionBar(props: {
 
   const displayedSnoozePresets =
     plan.snooze.length > 0
-      ? resolveThreadListV2SnoozePresets(
+      ? resolveThreadListSnoozePresets(
           { secondary: "snooze", now: props.now, presets: props.snoozePresetSettings },
           m,
         )
@@ -136,7 +136,7 @@ export function ThreadListSelectionBar(props: {
       });
       return;
     }
-    const selection = resolveThreadListV2SnoozeMenuSelection({
+    const selection = resolveThreadListSnoozeMenuSelection({
       event: id,
       displayedPresets: displayedSnoozePresets,
       now: new Date(),
@@ -324,6 +324,7 @@ export function ThreadListSelectionBar(props: {
             fontWeight="semibold"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1, minWidth: 0 }}
           >
             {countLabel}
@@ -337,7 +338,13 @@ export function ThreadListSelectionBar(props: {
             }}
             style={{ opacity: selectAllEnabled ? 1 : 0.45 }}
           >
-            <Text fontSize={14} fontWeight="medium" color={theme.primaryText} numberOfLines={1}>
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.primaryText}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {selectAllLabel}
             </Text>
             {selectAllEnabled ? (
@@ -378,6 +385,7 @@ export function ThreadListSelectionBar(props: {
               fontWeight="medium"
               color={primaryMeta.disabled ? theme.muted : theme.primaryForeground}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={{ flexShrink: 1 }}
             >
               {primaryMeta.label}
@@ -418,6 +426,7 @@ export function ThreadListSelectionBar(props: {
               fontWeight="medium"
               color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={{ flexShrink: 1 }}
             >
               {secondaryLabel}

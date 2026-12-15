@@ -1,9 +1,9 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 import type { CONTEXT_CHIP_ICON_SOURCES } from "./contextChipIcons.generated";
 import { resolveMarkdownFileIcon, type MarkdownFileIcon } from "./markdownLinks";
@@ -26,9 +26,10 @@ interface ContextChipPresentation {
  * surface. See `ContextChip.tsx`.
  */
 const CONTEXT_CHIP_PRESENTATIONS = {
-  image: { accent: "#0090cd", icon: "image" },
-  video: { accent: "#d06217", icon: "film" },
-  file: { accent: "#0090cd", icon: null },
+  // Attachments take the text's color: their tiles show them, the words only name them.
+  image: { icon: "image" },
+  video: { icon: "film" },
+  file: { icon: null },
   mention: { accent: "#0096af", icon: null },
   terminal: { accent: "#009f6e", icon: "terminal" },
   element: { accent: "#b87501", icon: "mouse-pointer-click" },
@@ -96,7 +97,7 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
 export function contextChipLabel(
   label: string,
   available: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return available
     ? label
@@ -109,7 +110,7 @@ export function contextChipLabel(
 
 export function composerChipSizeSuffix(
   record?: { readonly kind?: string; readonly sizeBytes?: number },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale?: string,
 ): string {
   if (record?.kind !== "file" && record?.kind !== "image") return "";

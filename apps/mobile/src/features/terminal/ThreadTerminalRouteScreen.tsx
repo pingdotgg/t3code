@@ -1,6 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m } from "../../i18n/messages";
 import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
@@ -10,6 +9,13 @@ import {
   ThreadId,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import {
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
@@ -17,7 +23,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomMount } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { type M, msg, T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -85,13 +91,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu";
-import {
-  hostPlatformFromOs,
-  resolveModifiedTerminalInput,
-  type HostPlatform,
-  type PendingModifier,
-} from "./terminalInput";
-import { createTerminalPasteSession } from "./terminalPaste";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
 
@@ -388,6 +387,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
 function readLiveTerminalSessions(
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  m: M,
 ): ReadonlyArray<TerminalMenuSession> {
   if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return [];
   const result = appAtomRegistry.get(terminalEnvironment.metadata({ environmentId, input: null }));
@@ -488,7 +488,11 @@ function ThreadTerminal(props: {
     threadId: String(selectedThread.id),
     readFallbackTerminalId: () =>
       previousLiveTerminalId({
-        sessions: readLiveTerminalSessions(selectedThread.environmentId, selectedThread.id),
+        sessions: readLiveTerminalSessions(
+          selectedThread.environmentId,
+          selectedThread.id,
+          messages,
+        ),
         exitedTerminalId: terminalId,
       }),
   });
@@ -760,7 +764,7 @@ function ThreadTerminal(props: {
 
   const handleCloseTerminal = () => {
     Dialog.confirm({
-      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary) }}"?`,
+      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary, messages) }}"?`,
       message: gt`This stops the running process and clears its history.`,
       confirmText: gt`Confirm`,
       destructive: true,
@@ -1014,8 +1018,8 @@ function ThreadTerminal(props: {
                     if (text.trim()) setCapturedOutput(text);
                     else
                       Dialog.alert(
-                        m(msg("No terminal output")),
-                        m(msg("There is no visible output to attach.")),
+                        messages(msg("No terminal output")),
+                        messages(msg("There is no visible output to attach.")),
                       );
                   }}
                   onInput={handleInput}

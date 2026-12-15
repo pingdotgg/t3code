@@ -37,6 +37,7 @@ const relaySettings = (
 const fakeT3Chat = (body: unknown, status = 200) => {
   const requests: Array<{ url: string; authorization: string | undefined; body: unknown }> = [];
   const client = HttpClient.make((request) =>
+    // oxlint-disable-next-line eslint/require-yield -- a fake HTTP handler: the generator turns a throwing JSON.parse of the request body into a defect and needs no effect to yield
     Effect.gen(function* () {
       requests.push({
         url: request.url,

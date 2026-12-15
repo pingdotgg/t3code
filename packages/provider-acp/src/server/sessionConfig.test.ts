@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { ACP_SESSION_MODE_OPTION_ID, acpProviderOptionDescriptors } from "./sessionConfig.ts";
+import {
+  ACP_EMPTY_OPTION_VALUE,
+  ACP_SESSION_MODE_OPTION_ID,
+  acpProviderOptionDescriptors,
+} from "./sessionConfig.ts";
 
 describe("acpProviderOptionDescriptors", () => {
   it("maps non-model select options and excludes model and collaboration categories", () => {
@@ -103,5 +107,64 @@ describe("acpProviderOptionDescriptors", () => {
         role: "mode",
       },
     ]);
+  });
+
+  it("keeps an active choice past the cap as an extra row", () => {
+    const ids = Array.from({ length: 80 }, (_, index) => `level-${index}`);
+    const effort = {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level",
+      type: "select" as const,
+      options: ids.map((id) => ({ value: id, name: id })),
+    };
+    const modeState = {
+      currentModeId: "level-70",
+      availableModes: ids.map((id) => ({ id, name: id })),
+    };
+    const shown = (currentValue: string) => {
+      const descriptors = acpProviderOptionDescriptors({
+        configOptions: [{ ...effort, currentValue }],
+        modeState,
+      });
+      // The mode list mirrors the option whichever choice each has active, so it is not shown twice.
+      expect(descriptors).toHaveLength(1);
+      const [descriptor] = descriptors;
+      if (descriptor?.type !== "select") throw new Error("Expected a select descriptor");
+      return { currentValue: descriptor.currentValue, ids: descriptor.options.map(({ id }) => id) };
+    };
+
+    expect(shown("level-79")).toEqual({
+      currentValue: "level-79",
+      ids: [...ids.slice(0, 64), "level-79"],
+    });
+    expect(shown("level-63")).toEqual({ currentValue: "level-63", ids: ids.slice(0, 64) });
+    expect(shown("unadvertised")).toEqual({ currentValue: undefined, ids: ids.slice(0, 64) });
+
+    const [mode] = acpProviderOptionDescriptors({ configOptions: [], modeState });
+    expect(mode?.type === "select" && mode.currentValue).toBe("level-70");
+    expect(mode?.type === "select" && mode.options).toHaveLength(65);
+  });
+
+  it("selects the empty choice only when it is the current value", () => {
+    const option = {
+      id: "effort",
+      name: "Effort",
+      type: "select" as const,
+      options: [
+        { value: "", name: "Off" },
+        { value: "high", name: "High" },
+      ],
+    };
+    const currentValueFor = (configOption: typeof option & { currentValue?: string }) => {
+      const [descriptor] = acpProviderOptionDescriptors({
+        configOptions: [configOption],
+        modeState: undefined,
+      });
+      return descriptor?.currentValue;
+    };
+
+    expect(currentValueFor(option)).toBeUndefined();
+    expect(currentValueFor({ ...option, currentValue: "" })).toBe(ACP_EMPTY_OPTION_VALUE);
   });
 });
