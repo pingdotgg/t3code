@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
@@ -20,7 +21,6 @@ const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
-const antigravityNoBrowser = process.env.T3_ACP_ANTIGRAVITY_NO_BROWSER === "1";
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
@@ -485,6 +485,10 @@ function modelState(): AcpCompat.SessionModelState {
 
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
+  const antigravityNoBrowser = yield* Config.String("T3_ACP_ANTIGRAVITY_NO_BROWSER").pipe(
+    Config.withDefault(""),
+    Config.map((value) => value === "1"),
+  );
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const delayedLoadReplied = yield* Deferred.make<void>();
