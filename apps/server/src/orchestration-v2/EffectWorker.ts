@@ -986,10 +986,23 @@ export const layerWithOptions = (
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
 
+          const slot =
+            launchSlot &&
+            effect.request.type === "provider-turn.start" &&
+            effect.attemptCount === 1 &&
+            effect.commandId === `command:restart-resend:${effect.request.runId}`
+              ? {
+                  ...launchSlot,
+                  setResendWaiting: (waiting: boolean) =>
+                    retryWhileLocked(
+                      outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
+                    ),
+                }
+              : launchSlot;
           const execution = executor
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
-              ...(launchSlot && { launchSlot }),
+              ...(slot && { launchSlot: slot }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(

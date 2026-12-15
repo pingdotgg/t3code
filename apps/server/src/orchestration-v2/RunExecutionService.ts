@@ -2347,6 +2347,7 @@ export const layer: Layer.Layer<
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
+                  yield* launches.finish(input.attempt.id, false);
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2674,6 +2675,7 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>

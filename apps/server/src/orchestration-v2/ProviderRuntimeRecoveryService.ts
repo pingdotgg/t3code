@@ -1119,7 +1119,7 @@ export const make = Effect.gen(function* () {
     trigger: "startup" | "shutdown",
   ) {
     if (trigger === "startup" && Option.isSome(launches)) {
-      // A parked child has no provider turn. Restore its account's hold before resending it.
+      // Check the current allowance before resending a parked child on this instance.
       const now = yield* DateTime.now;
       const limited = yield* projections
         .getLimitRecoveryCandidates({

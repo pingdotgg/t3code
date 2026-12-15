@@ -5,20 +5,21 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
+import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
 // beyond that receipt, but never hold a permit for the lifetime of a waiting parent.
@@ -114,6 +115,7 @@ function transition(
 export interface LaunchSlot {
   readonly release: Effect.Effect<unknown>;
   readonly capacity: number;
+  readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
 interface Job {
@@ -137,7 +139,9 @@ function reconcileQuota(
   if (
     auth.status === "authenticated" &&
     hold.auth &&
-    ((auth.email && hold.auth.email && auth.email !== hold.auth.email) ||
+    ((auth.type && hold.auth.type && auth.type !== hold.auth.type) ||
+      auth.endpoint !== hold.auth.endpoint ||
+      (auth.email && hold.auth.email && auth.email !== hold.auth.email) ||
       (auth.profileId && hold.auth.profileId && auth.profileId !== hold.auth.profileId) ||
       (auth.workspaceId && hold.auth.workspaceId && auth.workspaceId !== hold.auth.workspaceId))
   )
@@ -145,24 +149,24 @@ function reconcileQuota(
   if (
     !usageLimits ||
     Date.parse(usageLimits.checkedAt) <= hold.at ||
-    usageLimits.unavailable ||
     usageLimits.zeroSpendCap ||
     !usageLimits.windows.length
   )
     return hold;
-  if (!exhaustedUsageWindow(provider, now)) return;
-  // Codex can publish the allowance after the failed turn's subscription has closed.
-  if (provider.driver === "codex") {
-    let reset = hold.reset;
-    for (const window of usageLimits.windows) {
-      if (window.usedPercent < 100 || window.modelIds || window.providerIds || !window.resetsAt)
-        continue;
-      const end = Date.parse(window.resetsAt);
-      if (end > now && end > reset) reset = end;
-    }
-    if (reset !== hold.reset) return { ...hold, reset };
+  // A failed probe can still have newer, incremental window updates. They can
+  // establish exhaustion but cannot prove that every allowance has recovered.
+  let reset = hold.reset;
+  let exhausted = false;
+  for (const window of planUsageWindows(provider.driver, usageLimits.windows)) {
+    if (window.usedPercent < 100) continue;
+    const end = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    if (end <= now) continue;
+    exhausted = true;
+    if (!window.modelIds && !window.providerIds && windowLimitsModel(window, null) && end > reset)
+      reset = end;
   }
-  return hold;
+  if (!exhausted && !usageLimits.unavailable) return;
+  return reset === hold.reset ? hold : { ...hold, auth, reset };
 }
 
 interface Account {
@@ -180,7 +184,8 @@ export class DelegateLaunches extends Context.Service<
       parent: ThreadId,
       attemptId: RunAttemptId,
       slot: LaunchSlot,
-    ) => Effect.Effect<void, never, Scope.Scope>;
+    ) => Effect.Effect<void, EffectOutboxError, Scope.Scope>;
+    readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly observe: (
       instanceId: ProviderInstanceId,
       item: LimitSignal,
@@ -202,9 +207,23 @@ const make = Effect.gen(function* () {
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (id: ProviderInstanceId) {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
-    return binding && instance
-      ? `binding:\0${instance.driverKind}\0${binding.owner}\0${binding.key}`
-      : `instance:\0${id}`;
+    if (instance && binding) {
+      const { auth } = yield* instance.snapshot.getSnapshot;
+      // A CLI home identifies the shared login, but instances can override it
+      // with their own API key, cloud credentials or gateway.
+      if (
+        binding.owner === "t3" ||
+        (!auth.endpoint &&
+          auth.type !== "apiKey" &&
+          auth.type !== "customEndpoint" &&
+          auth.type !== "bedrock" &&
+          auth.type !== "vertex" &&
+          (auth.status === "unknown" || auth.email || auth.workspaceId || auth.profileId))
+      ) {
+        return `binding:\0${instance.driverKind}\0${binding.owner}\0${binding.key}`;
+      }
+    }
+    return `instance:\0${id}`;
   });
   const accountFor = (key: string) => {
     const existing = accounts.get(key);
@@ -323,17 +342,27 @@ const make = Effect.gen(function* () {
           account.pending.set(parent, jobs);
           return account;
         }),
-        (account, exit) =>
+        (account) =>
           Effect.gen(function* () {
             const jobs = account.pending.get(parent);
             if (jobs?.delete(job) && !jobs.size) account.pending.delete(parent);
-            if (starting.delete(job) && Exit.isFailure(exit)) account.launches.delete(attemptId);
+            if (starting.delete(job)) account.launches.delete(attemptId);
             yield* signal;
           }),
       );
+      if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
       yield* slot.release;
       yield* signal;
       yield* Deferred.await(ready);
+      if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
+    }),
+    accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {
+      for (const job of starting.keys()) {
+        if (job.attemptId !== attemptId) continue;
+        starting.delete(job);
+        yield* signal;
+        return;
+      }
     }),
     observe: Effect.fn("DelegateLaunches.observe")(function* (
       instanceId,
@@ -350,15 +379,24 @@ const make = Effect.gen(function* () {
         checkQuota && providers
           ? (yield* providers.getProviders).find((snapshot) => snapshot.instanceId === instanceId)
           : undefined;
+      // Persisted failures identify an instance, not its current login. After a
+      // restart only the current account's own exhausted windows can set a deadline.
+      const restoring = "resetAt" in item;
+      const awaitingProbe = restoring && !provider?.usageLimits;
+      const hold = {
+        instanceId,
+        auth: awaitingProbe ? undefined : provider?.auth,
+        at,
+        reset: restoring ? 0 : reset,
+      };
+      const quota = checkQuota && provider ? reconcileQuota(hold, provider, now) : hold;
+      if (restoring && !awaitingProbe && !quota?.reset) return;
       const account = accountFor(key);
-      if (checkQuota && (!account.quota || reset > account.quota.reset)) {
-        const hold = { instanceId, auth: provider?.auth, at, reset };
-        const quota = provider ? reconcileQuota(hold, provider, now) : hold;
-        if (quota) account.quota = quota;
-      }
+      if (checkQuota && quota && (!account.quota || quota.reset > account.quota.reset))
+        account.quota = quota;
       account.pressure = transition(account.pressure, now, {
         type: "limited",
-        until,
+        until: awaitingProbe ? now + BACKOFF_MS : until,
         recent: account.launches.size,
       });
       yield* signal;

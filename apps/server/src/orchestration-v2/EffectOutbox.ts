@@ -330,6 +330,11 @@ export interface EffectOutboxV2Shape {
   readonly nextClaimableAt: (input?: {
     readonly lane?: EffectLane;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
+  readonly setResendWaiting: (input: {
+    readonly effectId: string;
+    readonly workerId: string;
+    readonly waiting: boolean;
+  }) => Effect.Effect<void, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -824,6 +829,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ? cause
             : new EffectOutboxError({ operation: "next-claimable", cause }),
         ),
+      ),
+      setResendWaiting: Effect.fn("EffectOutbox.setResendWaiting")(
+        function* ({ effectId, workerId, waiting }) {
+          // Recovery counts resends that reached startup. Keep the lease while
+          // waiting for admission, without spending a crash retry on the wait.
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET attempt_count = ${waiting ? 0 : 1}
+            WHERE effect_id = ${effectId} AND status = 'running' AND lease_owner = ${workerId}
+              AND attempt_count = ${waiting ? 1 : 0}
+            RETURNING effect_id
+          `;
+          if (!rows.length) return yield* Effect.interrupt;
+        },
+        (effect, { effectId }) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "resend-wait", effectId, cause }),
+            ),
+          ),
       ),
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
