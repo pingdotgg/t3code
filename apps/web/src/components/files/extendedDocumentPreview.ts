@@ -811,6 +811,12 @@ const RTF_CHARACTERS = new Map([
   ["rtlmark", "\u200f"],
 ]);
 
+// LibreOffice writes Word's Symbol and Wingdings list bullets as private-use characters, which no system font draws.
+const RTF_SYMBOL_BULLETS = new Map([
+  ["\uf0b7", "\u2022"],
+  ["\uf0a7", "\u25aa"],
+]);
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -1172,8 +1178,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "u") {
         fallback = 0;
         // Chromium does not break lines at Unicode line and paragraph separators.
-        if (arg !== 0x2028 && arg !== 0x2029)
-          emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
+        const char = String.fromCharCode(arg < 0 ? arg + 65536 : arg);
+        if (char !== "\u2028" && char !== "\u2029") emit(RTF_SYMBOL_BULLETS.get(char) ?? char);
         else if (!hidden()) {
           flush();
           startParagraph();
