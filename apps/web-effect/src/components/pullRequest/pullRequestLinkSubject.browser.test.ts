@@ -56,3 +56,14 @@ it("reads a linked comment's direction from its prose, not its inline code, as a
     ),
   ).toMatchObject({ direction: "rtl" });
 });
+
+it.each(["🇺🇸", "👩‍💻", "e\u0301"])(
+  "cuts a long linked comment's excerpt without splitting %s, as apps/web (#56264)",
+  (grapheme) => {
+    for (let pad = 270; pad < 282; pad++) {
+      const excerpt = markdownExcerpt(`${"a".repeat(pad)}${grapheme.repeat(8)}`, false).excerpt;
+      const kept = excerpt?.slice(0, -1) ?? "";
+      expect(kept.replace(/^a*/u, "").length % grapheme.length).toBe(0);
+    }
+  },
+);
