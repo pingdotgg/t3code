@@ -216,7 +216,7 @@ export function resolveTranscriptCommit(
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
     const leftNeedsBoundary =
       (!auto ||
-        /^[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
+        /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
       leftEdge.test(left) &&
