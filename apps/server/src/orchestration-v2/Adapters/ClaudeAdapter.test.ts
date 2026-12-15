@@ -2948,8 +2948,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       line("r2", "r1", "user", [res("tool-b")]),
       line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
     ];
-    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+    assert.equal(claudeCompactionCutPoint(parallel), "a0");
+    assert.equal(claudeCompactionCutPoint(finished), "a2");
 
     const copyAt = (cutPoint: string) =>
       [
@@ -2975,14 +2975,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           isCompactSummary: true,
           sessionId: copySessionId,
         },
-      ]
-        .map((entry) => encodeJsonString(entry))
-        .join("\n");
+      ].map((entry) => encodeJsonString(entry));
     let next = 0;
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
         settledCursor,
-        source: source.join("\n"),
+        source,
         copy: copyAt(cutPoint),
         sourceSessionId: sessionId,
         copySessionId,
@@ -3023,12 +3021,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       (tail(source, "a0") ?? []).map((entry) => JSON.parse(entry).forkedFrom.messageUuid);
     assert.deepEqual(copied(branched), ["u1", "b1", "b2", "b3", "rd", "re", "rc", "a3"]);
     const [rd, re, rc] = branched.slice(6, 9);
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc!].join("\n")), "a0");
-    assert.equal(
-      claudeCompactionCutPoint([...branched.slice(0, 6), rc!, rd!, re!].join("\n")),
-      "a0",
-    );
-    assert.equal(claudeCompactionCutPoint(branched.join("\n")), "a3");
+    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc!]), "a0");
+    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc!, rd!, re!]), "a0");
+    assert.equal(claudeCompactionCutPoint(branched), "a3");
     assert.deepEqual(
       copied([
         ...parallel.slice(0, 3),

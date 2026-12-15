@@ -2,6 +2,7 @@ import { field } from "../unknownField.ts";
 
 // Reads Claude Code's undocumented session transcript. Anything this does not recognize makes
 // the callers give up, so a format change falls back to a blocking /compact instead of losing turns.
+// A transcript is passed as its lines split on "\n": the whole file can exceed V8's string limit.
 
 const CHAIN_TYPES: ReadonlySet<unknown> = new Set(["user", "assistant", "attachment", "system"]);
 
@@ -54,8 +55,10 @@ const blockIds = (entry: Entry, type: "tool_use" | "tool_result") => {
 };
 
 /** Only a running writer can still complete an unfinished final line. */
-function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | undefined {
-  const lines = text.split("\n");
+function parseTranscript(
+  lines: ReadonlyArray<string>,
+  live = false,
+): ReadonlyArray<Entry> | undefined {
   const entries: Array<Entry> = [];
   for (const [index, line] of lines.entries()) {
     if (line.trim() === "") continue;
@@ -73,8 +76,8 @@ function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | und
 }
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
-export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
-  const entries = parseTranscript(text);
+export function isUnusedClaudeCompaction(lines: ReadonlyArray<string>, interruptedCut?: string) {
+  const entries = parseTranscript(lines);
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
   return entries.every((entry, index) => {
@@ -122,10 +125,13 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
 
 // On resume Claude queues a notification for inherited background tasks. Its result can
 // arrive before /compact's boundary. Only the parent session owns those tasks.
-export function detachClaudeCompactionTasks(copy: string, sourceSessionId: string) {
+export function detachClaudeCompactionTasks(
+  copy: ReadonlyArray<string>,
+  sourceSessionId: string,
+): ReadonlyArray<string> | undefined {
   if (!isUnusedClaudeCompaction(copy)) return undefined;
-  const lines = copy.split("\n");
-  for (const [index, line] of lines.entries()) {
+  let lines: Array<string> | undefined;
+  for (const [index, line] of copy.entries()) {
     if (!line.includes('"backgroundTaskId"')) continue;
     const entry: unknown = JSON.parse(line);
     if (
@@ -141,9 +147,10 @@ export function detachClaudeCompactionTasks(copy: string, sourceSessionId: strin
     )
       continue;
     Reflect.deleteProperty(result, "backgroundTaskId");
+    lines ??= [...copy];
     lines[index] = JSON.stringify(entry);
   }
-  return lines.join("\n");
+  return lines ?? copy;
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
@@ -278,7 +285,7 @@ function tailWithParallelCalls(
 }
 
 /** The newest completed entry on the session's active branch, the point to copy it at. */
-export function claudeCompactionCutPoint(transcript: string): string | undefined {
+export function claudeCompactionCutPoint(transcript: ReadonlyArray<string>): string | undefined {
   const entries = parseTranscript(transcript, true);
   const chain = entries === undefined ? undefined : activeChain(entries);
   if (entries === undefined || chain === undefined) return undefined;
@@ -328,10 +335,10 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
  * the source entry it came from, as Claude's own fork does.
  */
 export function claudePreparedCompactionTail(input: {
-  readonly source: string;
+  readonly source: ReadonlyArray<string>;
   readonly sourceLive?: boolean;
   readonly settledCursor?: string | null | undefined;
-  readonly copy: string;
+  readonly copy: ReadonlyArray<string>;
   readonly sourceSessionId: string;
   readonly copySessionId: string;
   readonly cutPoint: string;
@@ -445,7 +452,7 @@ export function claudePreparedCompactionTail(input: {
  * neither is here; `sources` lists the sessions this one copied entries from.
  */
 export function claudeCursorInTranscript(
-  transcript: string,
+  transcript: ReadonlyArray<string>,
   cursor: string,
 ): { readonly uuid: string | undefined; readonly sources: ReadonlyArray<string> } {
   const entries = parseTranscript(transcript) ?? [];
@@ -464,7 +471,7 @@ export function claudeCursorInTranscript(
 
 /** The entry copied from `sourceUuid` of `sourceSessionId`, when this transcript holds one. */
 export function claudeCopyOf(
-  transcript: string,
+  transcript: ReadonlyArray<string>,
   sourceSessionId: string,
   sourceUuid: string,
 ): string | undefined {

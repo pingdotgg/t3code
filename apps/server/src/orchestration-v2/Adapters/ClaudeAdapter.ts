@@ -17035,13 +17035,40 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
         });
 
+        // The lines of `text.split("\n")`, without the whole file as one string: a long
+        // session's transcript can pass V8's string limit.
+        const readTranscriptLines = (filePath: string) =>
+          fileSystem.stream(filePath).pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => ({ lines: new Array<string>(), pending: new Array<string>() }),
+              (state, chunk) => {
+                const parts = chunk.split("\n");
+                state.pending.push(parts[0]!);
+                for (const part of parts.slice(1)) {
+                  state.lines.push(state.pending.join(""));
+                  state.pending = [part];
+                }
+                return state;
+              },
+            ),
+            Effect.map((state) => [...state.lines, state.pending.join("")]),
+          );
+
+        const writeTranscriptLines = (filePath: string, lines: ReadonlyArray<string>) =>
+          Stream.fromIterable(lines).pipe(
+            Stream.intersperse("\n"),
+            Stream.encodeText,
+            Stream.run(fileSystem.sink(filePath)),
+          );
+
         const readTranscript = Effect.fn("ClaudeAdapter.readTranscript")(function* (
           nativeThreadId: string,
         ) {
           const transcriptPath = yield* locateClaudeTranscript(nativeThreadId);
           return transcriptPath === undefined
             ? undefined
-            : { path: transcriptPath, text: yield* fileSystem.readFileString(transcriptPath) };
+            : { path: transcriptPath, lines: yield* readTranscriptLines(transcriptPath) };
         });
 
         // A background compaction moves the thread to a copy whose entries have new ids, so a
@@ -17056,14 +17083,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const seen = new Set(visited).add(nativeThreadId);
             const transcript = yield* readTranscript(nativeThreadId);
             if (transcript === undefined) return undefined;
-            const found = claudeCursorInTranscript(transcript.text, cursor);
+            const found = claudeCursorInTranscript(transcript.lines, cursor);
             if (found.uuid !== undefined) return found.uuid;
             for (const source of found.sources) {
               const sourceCursor = yield* resolveCopiedCursor(source, cursor, seen);
               const copy =
                 sourceCursor === undefined
                   ? undefined
-                  : claudeCopyOf(transcript.text, source, sourceCursor);
+                  : claudeCopyOf(transcript.lines, source, sourceCursor);
               if (copy !== undefined) return copy;
             }
             return undefined;
@@ -17075,7 +17102,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           function* (prepared: ProviderAdapter.ProviderAdapterPreparedCompaction) {
             if (prepared.nativeThreadId === prepared.sourceNativeThreadId) return;
             const copy = yield* readTranscript(prepared.nativeThreadId);
-            if (!copy || !isUnusedClaudeCompaction(copy.text, prepared.cutPoint)) return;
+            if (!copy || !isUnusedClaudeCompaction(copy.lines, prepared.cutPoint)) return;
             yield* fileSystem.remove(copy.path);
             yield* fileSystem.remove(copy.path.replace(/\.jsonl$/, ""), {
               recursive: true,
@@ -17253,7 +17280,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const source = yield* readTranscript(sourceNativeThreadId);
             const cutPoint =
-              source === undefined ? undefined : claudeCompactionCutPoint(source.text);
+              source === undefined ? undefined : claudeCompactionCutPoint(source.lines);
             if (cutPoint === undefined) return null;
             const prepared = yield* Effect.acquireRelease(
               queryRunner
@@ -17275,15 +17302,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
             if (prepared.nativeThreadId === sourceNativeThreadId) return null;
-            if (source?.text.includes('"backgroundTaskId"')) {
+            if (source?.lines.some((line) => line.includes('"backgroundTaskId"'))) {
               const copy = yield* readTranscript(prepared.nativeThreadId);
-              const contents = copy && detachClaudeCompactionTasks(copy.text, sourceNativeThreadId);
+              const contents =
+                copy && detachClaudeCompactionTasks(copy.lines, sourceNativeThreadId);
               if (!copy || contents === undefined) {
                 return yield* backgroundCompactionError(
                   "Claude could not detach background tasks from the copy",
                 );
               }
-              if (contents !== copy.text) yield* fileSystem.writeFileString(copy.path, contents);
+              if (contents !== copy.lines) yield* writeTranscriptLines(copy.path, contents);
             }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
@@ -17350,16 +17378,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             if (yield* sourceBusy) return null;
             const copyTranscript = yield* readTranscript(prepared.nativeThreadId);
-            if (copyTranscript === undefined || !isUnusedClaudeCompaction(copyTranscript.text))
+            if (copyTranscript === undefined || !isUnusedClaudeCompaction(copyTranscript.lines))
               return null;
-            const planTail = (sourceText: string, newUuid: () => string, sourceLive = false) =>
+            const planTail = (
+              sourceLines: ReadonlyArray<string>,
+              newUuid: () => string,
+              sourceLive = false,
+            ) =>
               claudePreparedCompactionTail({
-                source: sourceText,
+                source: sourceLines,
                 sourceLive,
                 settledCursor: sourceLive
                   ? null
                   : settledTurnByNativeThread.get(source)?.nativeMessageCursor,
-                copy: copyTranscript.text,
+                copy: copyTranscript.lines,
                 sourceSessionId: source,
                 copySessionId: prepared.nativeThreadId,
                 cutPoint: prepared.cutPoint,
@@ -17368,7 +17400,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const openSource = yield* readTranscript(source);
             if (
               openSource === undefined ||
-              planTail(openSource.text, () => "", true) === undefined
+              planTail(openSource.lines, () => "", true) === undefined
             ) {
               return null;
             }
@@ -17387,18 +17419,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const sourceTranscript = yield* readTranscript(source);
             if (sourceTranscript === undefined) return null;
-            const planned = planTail(sourceTranscript.text, () => "");
+            const planned = planTail(sourceTranscript.lines, () => "");
             if (planned === undefined) return null;
             const uuids = yield* Effect.forEach(planned.lines, () => random.uuidV4());
             let nextUuid = 0;
-            const tail = planTail(sourceTranscript.text, () => uuids[nextUuid++]!);
+            const tail = planTail(sourceTranscript.lines, () => uuids[nextUuid++]!);
             if (tail === undefined) return null;
-            if ((yield* fileSystem.readFileString(copyTranscript.path)) !== copyTranscript.text)
+            const copyNow = yield* readTranscriptLines(copyTranscript.path);
+            if (
+              copyNow.length !== copyTranscript.lines.length ||
+              copyNow.some((line, index) => line !== copyTranscript.lines[index])
+            )
               return null;
             if (tail.lines.length > 0) {
               yield* fileSystem.writeFileString(
                 copyTranscript.path,
-                `${copyTranscript.text.endsWith("\n") ? "" : "\n"}${tail.lines.join("\n")}\n`,
+                `${copyTranscript.lines.at(-1) === "" ? "" : "\n"}${tail.lines.join("\n")}\n`,
                 { flag: "a" },
               );
             }
