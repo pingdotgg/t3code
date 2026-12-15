@@ -171,15 +171,29 @@ interface Tokenized {
   readonly root: Root;
   /** Elements with a `data-sourcepos`, which raw HTML can write too. */
   readonly positioned: Element[];
+  /** `<br />` elements followed by `\n`; raw `<br />\n` can match this shape until filtered. */
+  readonly hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }>;
+}
+
+const markdownHardBreaks = new WeakSet<Element>();
+
+/** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
+export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
+  return node?.type === "element" && markdownHardBreaks.has(node);
 }
 
 /**
  * Hast for Words' HTML. Its own markup is well formed; raw HTML closes where its end tags say,
  * and is sanitized afterwards, so a misnested tag can only change structure, never safety.
  */
-function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
+function tokenize(
+  html: string,
+  offsetOf: (byte: number) => number,
+  rawBreakTag?: string,
+): Tokenized {
   const root: Root = { type: "root", children: [] };
   const positioned: Element[] = [];
+  const hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }> = [];
   const stack: Array<Root | Element> = [root];
   let svgDepth = 0;
   let last = 0;
@@ -336,6 +350,15 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
+    if (
+      !inSvg &&
+      !endBreak &&
+      tagName === "br" &&
+      html[last] === "\n" &&
+      (match[0] === "<br />" || (rawBreakTag !== undefined && match[0] === rawBreakTag))
+    ) {
+      hardBreaks.push({ element, raw: match[0] !== "<br />" });
+    }
     if (tagName === "a") {
       if (attributed && !inSvg) link = element;
       if (attributed) links.push(anchors.length);
@@ -387,7 +410,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     end.value = end.value.replace(/\n$/, "");
     if (end.value.trim() === "") root.children.pop();
   }
-  return { root, positioned };
+  return { root, positioned, hardBreaks };
 }
 
 const positionKey = (node: Element) =>
@@ -446,7 +469,28 @@ function parseSource(
       ),
       offsetOf,
     );
-  const { root, positioned } = render();
+  const { root, positioned, hardBreaks } = render();
+  if (hardBreaks.length > 0) {
+    if (options.escapeHtml || options.skipHtml || !source.includes("<br />")) {
+      for (const { element } of hardBreaks) markdownHardBreaks.add(element);
+    } else {
+      const rawBreakTag = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
+      const probed = tokenize(
+        decoder.decode(
+          renderToHtml(
+            source.replaceAll("<br />", rawBreakTag),
+            { ...options, sourcePositions: true },
+            markdown,
+          ),
+        ),
+        offsetOf,
+        rawBreakTag,
+      ).hardBreaks;
+      for (let index = 0; index < hardBreaks.length; index++) {
+        if (probed[index]?.raw === false) markdownHardBreaks.add(hardBreaks[index]!.element);
+      }
+    }
+  }
   if (options.escapeHtml || options.skipHtml || !/data-sourcepos/i.test(markdown)) return root;
   const generated = new Map<string, number>();
   for (const node of render(true).positioned) {
@@ -969,7 +1013,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         const hardBreak =
           alert !== null &&
           !/[\r\n]$/.test(alert[0]) &&
-          isElement(paragraph.children[leadingSpace + 1], "br");
+          isMarkdownHardBreak(paragraph.children[leadingSpace + 1]);
         // An alert marker followed by more inline content on its line is text, as remarkGithubAlerts reads it.
         const match = insight
           ? ([insight[0], "insight"] as const)

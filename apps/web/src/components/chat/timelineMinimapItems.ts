@@ -12,7 +12,7 @@ import {
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
-import { markdownTree } from "~/markdown/wordsHast";
+import { isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -146,14 +146,13 @@ function markdownNodeText(node: Nodes): string {
     const paragraph = node.children.find((child) => child.type === "element");
     const first = paragraph?.type === "element" && paragraph.tagName === "p" ? paragraph : null;
     const opening = first?.children[0];
-    const second = first?.children[1];
     const alert = opening?.type === "text" ? GITHUB_ALERT_MARKER.exec(opening.value) : null;
     if (
       opening?.type === "text" &&
       alert &&
       (alert[0].endsWith("\n") ||
         first?.children.length === 1 ||
-        (second?.type === "element" && second.tagName === "br"))
+        isMarkdownHardBreak(first?.children[1]))
     ) {
       opening.value = opening.value.slice(alert[0].length);
     }
