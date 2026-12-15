@@ -31,7 +31,7 @@ export class OpenFileInEditor extends Command.Service<OpenFileInEditor>()(
       return ({ cwd, relativePath, editor, line, reveal }) =>
         files.openInEditor({
           // A workspace path starting with `~` is a literal folder there, not the home directory.
-          path: joinPath(cwd, relativePath, isWindowsAbsolutePath(cwd) ? "\\" : "/"),
+          path: workspaceHostPath(cwd, relativePath),
           editor,
           projectRoot: cwd,
           ...(line > 0 ? { line } : {}),
@@ -50,7 +50,9 @@ export const isMarkdownPath = (path: string) => /\.(md|mdx|markdown)$/i.test(pat
 
 /** apps/web's "Copy path": the workspace file's host path, in the workspace's separators. */
 export const workspaceHostPath = (cwd: string, relativePath: string) =>
-  joinPath(cwd, relativePath, isWindowsAbsolutePath(cwd) ? "\\" : "/");
+  isWindowsAbsolutePath(cwd)
+    ? joinPath(cwd.replaceAll("/", "\\"), relativePath, "\\")
+    : joinPath(cwd, relativePath, "/");
 
 /** apps/web's tree "Download": saves a workspace file through its attachment URL. */
 export class DownloadWorkspaceFile extends Command.Service<DownloadWorkspaceFile>()(
