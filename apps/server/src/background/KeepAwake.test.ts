@@ -1,12 +1,22 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as FfiRs from "ffi-rs";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as KeepAwake from "./KeepAwake.ts";
+import {
+  ES_CONTINUOUS,
+  ES_CONTINUOUS_SYSTEM_REQUIRED,
+  NativeBinding,
+  holdWindowsSleepInhibitorNative,
+} from "./windowsKeepAwake.ts";
 
 describe("KeepAwake.holdWhileWanted", () => {
   it.effect("keeps one hold across a gap shorter than the grace and releases after it", () =>
@@ -34,6 +44,51 @@ describe("KeepAwake.holdWhileWanted", () => {
       expect(yield* Queue.take(transitions)).toBe("released");
       expect(yield* Queue.size(transitions)).toBe(0);
     }),
+  );
+});
+
+describe("holdWindowsSleepInhibitorNative", () => {
+  const binding = (calls: Array<number>, result: (flags: number) => number) =>
+    ({
+      DataType: FfiRs.DataType,
+      load: ({ paramsValue }: { readonly paramsValue: ReadonlyArray<number> }) => {
+        calls.push(paramsValue[0]!);
+        return result(paramsValue[0]!);
+      },
+    }) as unknown as typeof FfiRs;
+
+  it.effect(
+    "holds until interrupted, then clears it; a rejected hold falls back without clearing",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<number> = [];
+        const acquired = yield* Deferred.make<void>();
+        const fiber = yield* holdWindowsSleepInhibitorNative().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(
+            NativeBinding,
+            binding(calls, () => {
+              Deferred.doneUnsafe(acquired, Effect.void);
+              return ES_CONTINUOUS;
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(acquired);
+        yield* Fiber.interrupt(fiber);
+        expect(calls).toEqual([ES_CONTINUOUS_SYSTEM_REQUIRED, ES_CONTINUOUS]);
+
+        const rejected: Array<number> = [];
+        const held = yield* holdWindowsSleepInhibitorNative().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(
+            NativeBinding,
+            binding(rejected, () => 0),
+          ),
+        );
+        expect(held).toBe(false);
+        expect(rejected).toEqual([ES_CONTINUOUS_SYSTEM_REQUIRED]);
+      }),
   );
 });
 
