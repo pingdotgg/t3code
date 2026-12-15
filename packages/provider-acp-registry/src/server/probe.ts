@@ -223,6 +223,9 @@ export interface AcpRegistryLiveConfiguration {
   // A single model from an explicit select is the agent's deliberate catalog
   // (e.g. an entitlement change), not a cold-start placeholder.
   readonly modelsFromModelSelect?: boolean;
+  // The agent stated its option set (a model select, or a `config_option_update`), so an
+  // empty list means none. Setup may omit `configOptions`, which says nothing.
+  readonly optionsReported?: boolean;
 }
 
 export function acpRegistryLiveCatalogKey(
@@ -284,6 +287,7 @@ export function normalizeAcpRegistryLiveConfiguration(
       .filter((descriptor) => modelOptionIds.has(descriptor.id))
       .map((descriptor) => descriptor.id),
     modelsFromModelSelect: modelOption !== undefined,
+    optionsReported: modelOption !== undefined,
   };
 }
 
@@ -424,6 +428,7 @@ export interface AcpRegistryConfigurationProbeResult {
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly modelsFromModelSelect?: boolean;
+  readonly optionsReported?: boolean;
 }
 
 export type AcpRegistryConfigurationProbe<Requirements = never> = (
@@ -682,11 +687,17 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
 
       // config_option_update replaces the full option set, so an empty notice is authoritative.
-      const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
-        (yield* Ref.get(configOptionsRef)) ?? (yield* runtime.getConfigOptions),
+      const replacedConfigOptions = yield* Ref.get(configOptionsRef);
+      const normalizedConfiguration = normalizeAcpRegistryLiveConfiguration(
+        replacedConfigOptions ?? (yield* runtime.getConfigOptions),
         (yield* runtime.getModeState) ?? parseSessionModeState(started.sessionSetupResult),
         started.sessionSetupResult.models,
       );
+      const liveConfiguration = {
+        ...normalizedConfiguration,
+        optionsReported:
+          normalizedConfiguration.optionsReported === true || replacedConfigOptions !== undefined,
+      };
 
       return {
         resolved,
@@ -725,6 +736,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         supportsAudioInput:
           session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
+        optionsReported: session.liveConfiguration.optionsReported,
       };
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {

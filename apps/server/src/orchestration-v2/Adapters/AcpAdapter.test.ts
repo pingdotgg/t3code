@@ -3014,6 +3014,35 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("marks options from config_option_update as replaced, unlike setup's", () =>
+    Effect.gen(function* () {
+      const published: Array<{ readonly count: number; readonly replaced: boolean }> = [];
+      const acp = yield* openAcpHarness({
+        flavor: {
+          onSessionConfigurationUpdate: (configOptions, _mode, _models, options) =>
+            Effect.sync(() => {
+              published.push({
+                count: configOptions.length,
+                replaced: options?.configOptionsReplaced === true,
+              });
+            }),
+        },
+        runtime: {
+          configOptions: [],
+          onStart: () => Effect.succeed(acpStartResult(SESSION_ID, { configOptions: [] })),
+          onPrompt: (_prompt, _options, ctrl) =>
+            ctrl
+              .emitSessionUpdate({ sessionUpdate: "config_option_update", configOptions: [] })
+              .pipe(Effect.as({ stopReason: "end_turn" as const })),
+        },
+      });
+      assert.isAbove(published.length, 0);
+      assert.isFalse(published.some((entry) => entry.replaced));
+      yield* acp.thread.turn("go");
+      assert.deepEqual(published.at(-1), { count: 0, replaced: true });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>
     Effect.gen(function* () {
       let newCalls = 0;

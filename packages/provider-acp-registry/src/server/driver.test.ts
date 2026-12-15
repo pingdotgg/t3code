@@ -32,7 +32,10 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import {
+  normalizeAcpRegistryLiveConfiguration,
+  type AcpRegistryLiveConfiguration,
+} from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -283,7 +286,7 @@ describe("acpRegistrySnapshotReadiness", () => {
     });
 
     // A report with only the model select removes the current model's options, also when
-    // the adapter dropped its unchanged catalog. One without a select says nothing.
+    // the adapter dropped its unchanged catalog.
     const modelSelectOnly = {
       ...normalizeAcpRegistryLiveConfiguration([
         {
@@ -299,20 +302,27 @@ describe("acpRegistrySnapshotReadiness", () => {
         },
       ]),
       models: [],
+      modelsFromModelSelect: false,
     };
-    expect(modelSelectOnly).toMatchObject({ currentModelId: "glm", modelsFromModelSelect: true });
-    expect(
-      applyAcpRegistryLiveConfiguration(afterGlm, modelSelectOnly, []).models.map(
+    const optionsAfter = (configuration: AcpRegistryLiveConfiguration) =>
+      applyAcpRegistryLiveConfiguration(afterGlm, configuration, []).models.map(
         (model) => model.capabilities,
-      ),
-    ).toEqual([{ optionDescriptors: [] }, afterGlm.models[1]?.capabilities]);
-    expect(
-      applyAcpRegistryLiveConfiguration(
-        afterGlm,
-        { ...modelSelectOnly, modelsFromModelSelect: false },
-        [],
-      ).models,
-    ).toEqual(afterGlm.models);
+      );
+    const glmCleared = [{ optionDescriptors: [] }, afterGlm.models[1]?.capabilities];
+    expect(optionsAfter(modelSelectOnly)).toEqual(glmCleared);
+    // Without a model select, `config_option_update` with no options clears them too, while
+    // a setup that left `configOptions` out says nothing.
+    const listedModels = normalizeAcpRegistryLiveConfiguration([], undefined, {
+      currentModelId: "glm",
+      availableModels: twoModelList.map((model) => ({ modelId: model.id, name: model.name })),
+    });
+    expect(listedModels.optionsReported).toBe(false);
+    // `null` leaves the registry's cached options in place.
+    expect(optionsAfter(listedModels)).toEqual([null, afterGlm.models[1]?.capabilities]);
+    expect(optionsAfter({ ...listedModels, optionsReported: true })).toEqual(glmCleared);
+    expect(optionsAfter({ ...listedModels, models: [], optionsReported: true })).toEqual(
+      glmCleared,
+    );
 
     // Other models take the levels they advertise in `_meta`.
     const effort = {

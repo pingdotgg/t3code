@@ -150,10 +150,10 @@ export function acpRegistryCurrentModelOptions(
 ):
   | { readonly modelId: string; readonly options: ReadonlyArray<ProviderOptionDescriptor> }
   | undefined {
-  // An empty report without a model select is a placeholder, not a statement about the model.
+  // An empty list the agent did not state is a placeholder, not a statement about the model.
   if (
     configuration.currentModelId === null ||
-    (configuration.configOptions.length === 0 && configuration.modelsFromModelSelect !== true)
+    (configuration.configOptions.length === 0 && configuration.optionsReported !== true)
   ) {
     return undefined;
   }

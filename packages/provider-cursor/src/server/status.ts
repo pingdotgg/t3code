@@ -31,10 +31,6 @@ const CURSOR_PRESENTATION = {
   supportsConversationRollback: true,
   showInteractionModeToggle: true,
 } as const;
-const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
-  optionDescriptors: [],
-});
-
 const CURSOR_SDK_CATALOG_TIMEOUT_MS = 15_000;
 const CURSOR_SDK_VERSION = packageJson.dependencies["@cursor/sdk"];
 
@@ -238,7 +234,8 @@ function buildCursorProviderSnapshot(input: {
     models: providerModelsFromSettings(
       input.discoveredModels ?? [],
       input.cursorSettings.customModels,
-      input.discoveredModels === undefined ? null : EMPTY_CAPABILITIES,
+      // The SDK never describes a slug the user typed in, so its cached options stay.
+      null,
     ),
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe: {

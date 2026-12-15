@@ -536,7 +536,12 @@ export interface AcpAdapterFlavor {
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     modeState: AcpSessionModeState | undefined,
     modelState: EffectAcpSchema.SessionModelState | null | undefined,
-    options?: { readonly lastCatalogKey?: string | null; readonly supportsAudioInput?: boolean },
+    options?: {
+      readonly lastCatalogKey?: string | null;
+      readonly supportsAudioInput?: boolean;
+      /** A `config_option_update` delivered these options, so they are the full set even when empty. */
+      readonly configOptionsReplaced?: boolean;
+    },
   ) => Effect.Effect<string | null | void>;
   readonly onUrlElicitation?: (input: {
     readonly elicitationId: string;
@@ -3121,6 +3126,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Per-update session config publication shares the enclosing session update/config span.
         const publishSessionConfiguration = Effect.fnUntraced(function* (
           targetRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+          configOptionsReplaced = false,
         ) {
           const onSessionConfigurationUpdate = flavor.onSessionConfigurationUpdate;
           if (onSessionConfigurationUpdate === undefined) return;
@@ -3137,6 +3143,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 setup.sessionSetupResult.models,
                 {
                   lastCatalogKey: key,
+                  configOptionsReplaced,
                   supportsAudioInput:
                     setup.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
                 },
@@ -9697,7 +9704,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 notification.update.sessionUpdate === "config_option_update" ||
                 notification.update.sessionUpdate === "current_mode_update"
               ) {
-                yield* publishSessionConfiguration(runtime);
+                yield* publishSessionConfiguration(
+                  runtime,
+                  notification.update.sessionUpdate === "config_option_update",
+                );
               }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
               // Turn projection misses compactions that finish while idle or after settlement.

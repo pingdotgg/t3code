@@ -251,6 +251,30 @@ describe("Antigravity model catalog", () => {
       },
     });
     expect(models).toMatchObject([{ slug: "gemini", isDefault: true, capabilities: null }]);
+    // Levels the session does list are the current model's, however its ID was supplied.
+    const withLevels = buildAntigravityModelsFromSession({
+      models: {
+        currentModelId: "gemini",
+        availableModels: [{ modelId: "gemini", name: "Gemini" }],
+      },
+      configOptions: [
+        {
+          id: "thinking_level",
+          name: "Thinking Level",
+          category: "thought_level",
+          type: "select",
+          currentValue: "low",
+          options: [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ],
+    });
+    expect(withLevels[0]?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+      id: "thinking_level",
+      options: [{ id: "low" }, { id: "high" }],
+    });
   });
 
   it("offers each model only the thinking levels it reported when selected", () => {

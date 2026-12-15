@@ -406,9 +406,10 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             return runtimeCoordinator
               .publishLiveConfiguration(options.instanceId, {
                 ...normalized,
-                // Only the unchanged catalog is dropped. The model select still came with this
-                // report, which is what makes its option list complete.
-                ...(includeCatalog ? {} : { models: [] }),
+                ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
+                optionsReported:
+                  normalized.optionsReported === true ||
+                  updateOptions?.configOptionsReplaced === true,
                 supportsAudioInput: updateOptions?.supportsAudioInput === true,
               })
               .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));

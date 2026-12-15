@@ -155,6 +155,38 @@ describe("checkCursorProviderStatus", () => {
     }),
   );
 
+  it.effect("reports unknown options for custom models when the catalog comes back empty", () =>
+    Effect.gen(function* () {
+      const provider = yield* checkCursorProviderStatus(
+        { ...baseCursorSettings, customModels: ["internal/cursor-model"] },
+        { CURSOR_API_KEY: "test-cursor-key" },
+      ).pipe(
+        Effect.provide(
+          CursorSdkCatalog.layerTest(() =>
+            Effect.succeed({
+              user: {
+                apiKeyName: "test-key",
+                userEmail: "cursor@example.com",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              models: [],
+            }),
+          ),
+        ),
+      );
+
+      expect(provider.message).toContain("returned no built-in models");
+      expect(provider.models).toEqual([
+        {
+          slug: "internal/cursor-model",
+          name: "internal/cursor-model",
+          isCustom: true,
+          capabilities: null,
+        },
+      ]);
+    }),
+  );
+
   it.effect("reports the bundled Cursor SDK version once the SDK answers", () =>
     Effect.gen(function* () {
       const provider = yield* checkCursorProviderStatus(baseCursorSettings, {

@@ -168,7 +168,7 @@ function modelsFromDiscovery(
   discovery:
     | Pick<
         AcpRegistryLiveConfiguration,
-        "models" | "currentModelId" | "configOptions" | "modelOptionIds" | "modelsFromModelSelect"
+        "models" | "currentModelId" | "configOptions" | "modelOptionIds" | "optionsReported"
       >
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
@@ -176,10 +176,10 @@ function modelsFromDiscovery(
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
   // Setup may omit `configOptions`, so a report without them says nothing (`null`, and the
-  // registry keeps the cached options). One with only a model select says the model has none.
+  // registry keeps the cached options). An option set the agent stated can be empty.
   const capabilities =
     discovery === undefined ||
-    (discovery.configOptions.length === 0 && discovery.modelsFromModelSelect !== true)
+    (discovery.configOptions.length === 0 && discovery.optionsReported !== true)
       ? null
       : createModelCapabilities({ optionDescriptors: discovery.configOptions });
   // Model-specific options describe only the session's current model; other
@@ -347,7 +347,7 @@ function baseSnapshot(
       modelsFromDiscovery(
         input.probe && {
           ...input.probe.probe,
-          modelsFromModelSelect: input.probe.modelsFromModelSelect === true,
+          optionsReported: input.probe.optionsReported === true,
         },
         input.settings.customModels,
       ),
@@ -416,8 +416,8 @@ export function applyAcpRegistryLiveConfiguration(
         })),
         currentModelId: selectedProbedModelId,
         // The report describes the session's own model, which the kept catalog may not list.
-        modelsFromModelSelect:
-          configuration.modelsFromModelSelect === true &&
+        optionsReported:
+          configuration.optionsReported === true &&
           configuration.currentModelId === selectedProbedModelId,
       };
   return {
@@ -426,7 +426,7 @@ export function applyAcpRegistryLiveConfiguration(
     models: withAudioInput(
       !useLiveCatalog &&
         configuration.configOptions.length === 0 &&
-        discovery.modelsFromModelSelect !== true
+        discovery.optionsReported !== true
         ? withAcpRegistryDefaultModel(provider.models, selectedProbedModelId)
         : modelsFromDiscovery(
             discovery,
