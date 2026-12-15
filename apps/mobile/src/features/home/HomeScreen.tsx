@@ -497,6 +497,8 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
+  // Each No project thread has a project of its own, so that tab never groups by project.
+  const projectFoldersEnabled = boringSidebarEnabled && listTab.tab === "projects";
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
   const {
@@ -506,7 +508,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled && listTab.tab === "projects",
+    enabled: projectFoldersEnabled,
     projectScopes: projectsTabScopes,
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
@@ -619,7 +621,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0 ||
-    (boringSidebarEnabled &&
+    (projectFoldersEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         v2ScopedProjectGroup !== null ||
         (threadListV2Layout.projectFolders?.length ?? 0) > 0));
