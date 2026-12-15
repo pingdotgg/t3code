@@ -209,7 +209,18 @@ function sameRecordExcept(
   }
   let rightCount = 0;
   for (const key in rightObj) {
-    if (Object.hasOwn(rightObj, key)) rightCount++;
+    if (!Object.hasOwn(rightObj, key)) continue;
+    rightCount++;
+    if (
+      key !== ignore1 &&
+      key !== ignore2 &&
+      key !== ignore3 &&
+      key !== ignore4 &&
+      key !== ignore5 &&
+      !Object.hasOwn(leftObj, key)
+    ) {
+      return false;
+    }
   }
   return leftCount === rightCount;
 }

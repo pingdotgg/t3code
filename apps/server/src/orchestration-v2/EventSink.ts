@@ -312,20 +312,19 @@ const layerBase: Layer.Layer<
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-    const subscribedThreads = new Set<ThreadId>();
+    // Channels per thread, counted rather than set: a released channel can close after its replacement opens.
+    const threadChannelCounts = new Map<ThreadId, number>();
     const liveEventsByThread = yield* RcMap.make({
       lookup: (threadId: ThreadId) =>
         Effect.acquireRelease(
-          PubSub.unbounded<OrchestrationV2StoredEvent>().pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                subscribedThreads.add(threadId);
-              }),
-            ),
-          ),
+          Effect.sync(() => {
+            threadChannelCounts.set(threadId, (threadChannelCounts.get(threadId) ?? 0) + 1);
+          }).pipe(Effect.andThen(PubSub.unbounded<OrchestrationV2StoredEvent>())),
           (pubsub) =>
             Effect.sync(() => {
-              subscribedThreads.delete(threadId);
+              const count = (threadChannelCounts.get(threadId) ?? 1) - 1;
+              if (count > 0) threadChannelCounts.set(threadId, count);
+              else threadChannelCounts.delete(threadId);
             }).pipe(Effect.andThen(PubSub.shutdown(pubsub))),
         ),
     });
@@ -338,38 +337,11 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         if (events.length === 0) return;
         yield* PubSub.publishAll(liveEvents, events);
-        if (liveEventsByType.size > 0) {
-          if (events.length === 1) {
-            const first = events[0]!;
-            const pubsub = liveEventsByType.get(first.event.type);
-            if (pubsub !== undefined) yield* PubSub.publish(pubsub, first);
-          } else {
-            for (const [type, pubsub] of liveEventsByType) {
-              const matched = events.filter((stored) => stored.event.type === type);
-              if (matched.length > 0) yield* PubSub.publishAll(pubsub, matched);
-            }
-          }
+        for (const [type, pubsub] of liveEventsByType) {
+          const matched = events.filter((stored) => stored.event.type === type);
+          if (matched.length > 0) yield* PubSub.publishAll(pubsub, matched);
         }
-        if (subscribedThreads.size === 0) return;
-        if (events.length === 1) {
-          const first = events[0]!;
-          if (!subscribedThreads.has(first.event.threadId)) return;
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const channel = yield* RcMap.getOption(liveEventsByThread, first.event.threadId);
-              if (Option.isSome(channel)) yield* PubSub.publish(channel.value, first);
-            }),
-          );
-          return;
-        }
-        let anySubscribed = false;
-        for (const stored of events) {
-          if (subscribedThreads.has(stored.event.threadId)) {
-            anySubscribed = true;
-            break;
-          }
-        }
-        if (!anySubscribed) return;
+        if (!events.some((stored) => threadChannelCounts.has(stored.event.threadId))) return;
         // Only subscribers create a channel. Borrow it for this publication if it exists.
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -377,7 +349,7 @@ const layerBase: Layer.Layer<
               events,
               (stored) => stored.event.threadId,
             )) {
-              if (!subscribedThreads.has(threadId)) continue;
+              if (!threadChannelCounts.has(threadId)) continue;
               const channel = yield* RcMap.getOption(liveEventsByThread, threadId);
               if (Option.isSome(channel)) yield* PubSub.publishAll(channel.value, batch);
             }

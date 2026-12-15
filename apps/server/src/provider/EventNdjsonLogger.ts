@@ -44,6 +44,7 @@ const MAX_RECORD_FIELDS = 1_024;
 const MAX_RECORD_DEPTH = 16;
 const GLOBAL_THREAD_SEGMENT = "_global";
 const LOG_SCOPE = "provider-observability";
+const encodeUnknownJsonString = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const transientCanonicalEventTypes = new Set([
   "content.delta",
@@ -191,32 +192,29 @@ export function providerThreadLogPath(providerEventLogPath: string, threadId: st
   );
 }
 
-function prop(obj: object, key: string): unknown {
-  return (obj as Record<string, unknown>)[key];
-}
-
 export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unknown): boolean {
   if (stream === "orchestration" || typeof event !== "object" || event === null) {
     return true;
   }
   try {
-    const type = prop(event, "type");
+    const type = Reflect.get(event, "type");
     if (typeof type === "string" && transientCanonicalEventTypes.has(type)) {
       return false;
     }
     if (stream !== "native") return true;
 
-    const nested = prop(event, "event");
+    const nested = Reflect.get(event, "event");
     const envelope = typeof nested === "object" && nested !== null ? nested : event;
     // Decoded frames preserve raw-frame information without duplicating every token delta.
-    const stage = prop(envelope, "stage");
-    if (stage === "raw") return false;
-    const decodedPayload = prop(envelope, "payload");
+    if (Reflect.get(envelope, "stage") === "raw") return false;
+    const decodedPayload = Reflect.get(envelope, "payload");
     const nativeEvent =
-      stage === "decoded" && typeof decodedPayload === "object" && decodedPayload !== null
+      Reflect.get(envelope, "stage") === "decoded" &&
+      typeof decodedPayload === "object" &&
+      decodedPayload !== null
         ? decodedPayload
         : envelope;
-    const method = prop(nativeEvent, "method");
+    const method = Reflect.get(nativeEvent, "method");
     if (
       typeof method === "string" &&
       (transientNativeMethods.has(method) ||
@@ -225,56 +223,56 @@ export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unk
       return false;
     }
 
-    const nativeType = prop(nativeEvent, "type");
-    if (nativeType === "system" && prop(nativeEvent, "subtype") === "thinking_tokens") {
+    const nativeType = Reflect.get(nativeEvent, "type");
+    if (nativeType === "system" && Reflect.get(nativeEvent, "subtype") === "thinking_tokens") {
       return false;
     }
     if (nativeType === "message.part.delta") return false;
     if (nativeType === "stream_event") {
-      const streamEvent = prop(nativeEvent, "event");
+      const streamEvent = Reflect.get(nativeEvent, "event");
       if (
         typeof streamEvent === "object" &&
         streamEvent !== null &&
-        prop(streamEvent, "type") === "content_block_delta"
+        Reflect.get(streamEvent, "type") === "content_block_delta"
       ) {
         return false;
       }
     }
 
     if (nativeType === "interaction.update") {
-      let update = prop(nativeEvent, "update");
+      let update = Reflect.get(nativeEvent, "update");
       if (typeof update !== "object" || update === null) return true;
       // Subagent updates arrive wrapped; keep the wrapper when it carries a lifecycle record.
-      if (prop(update, "type") === "tool-call-delta") {
-        update = prop(update, "taskUpdate");
+      if (Reflect.get(update, "type") === "tool-call-delta") {
+        update = Reflect.get(update, "taskUpdate");
         if (typeof update !== "object" || update === null) return true;
       }
-      const updateType = prop(update, "type");
+      const updateType = Reflect.get(update, "type");
       return typeof updateType !== "string" || !transientCursorUpdates.has(updateType);
     }
 
-    const payload = prop(nativeEvent, "payload");
+    const payload = Reflect.get(nativeEvent, "payload");
     if (typeof payload !== "object" || payload === null) return true;
 
     if (method === "session/update") {
-      const update = prop(payload, "update");
+      const update = Reflect.get(payload, "update");
       if (typeof update !== "object" || update === null) return true;
-      const updateType = prop(update, "sessionUpdate");
+      const updateType = Reflect.get(update, "sessionUpdate");
       return typeof updateType !== "string" || !transientAcpUpdates.has(updateType);
     }
 
     if (nativeType === "message.part.updated") {
-      const properties = prop(payload, "properties");
+      const properties = Reflect.get(payload, "properties");
       if (typeof properties !== "object" || properties === null) return true;
-      const part = prop(properties, "part");
+      const part = Reflect.get(properties, "part");
       if (typeof part !== "object" || part === null) return true;
-      const partType = prop(part, "type");
+      const partType = Reflect.get(part, "type");
       if (partType === "text" || partType === "reasoning") return false;
       if (partType === "tool") {
         // Running snapshots repeat growing output.
-        const state = prop(part, "state");
+        const state = Reflect.get(part, "state");
         if (typeof state === "object" && state !== null) {
-          return prop(state, "status") !== "running";
+          return Reflect.get(state, "status") !== "running";
         }
       }
       return true;
@@ -644,25 +642,14 @@ const drainPending = Effect.fnUntraced(function* (input: {
   };
 });
 
-function tryStringifyEvent(
-  event: unknown,
-):
-  | { readonly ok: true; readonly value: string | undefined }
-  | { readonly ok: false; readonly error: unknown } {
-  try {
-    return { ok: true, value: JSON.stringify(event) };
-  } catch (error) {
-    return { ok: false, error };
-  }
-}
-
 const serializeEvent = Effect.fnUntraced(function* (event: unknown) {
-  const result = tryStringifyEvent(event);
-  if (result.ok) return result.value;
-  yield* logWarning("failed to serialize provider event log record", {
-    errorTag: errorTag(result.error),
-  });
-  return undefined;
+  return yield* encodeUnknownJsonString(event).pipe(
+    Effect.catch((error) =>
+      logWarning("failed to serialize provider event log record", {
+        errorTag: errorTag(error),
+      }).pipe(Effect.as(undefined)),
+    ),
+  );
 });
 
 export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
