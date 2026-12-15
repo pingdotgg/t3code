@@ -34,6 +34,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironment } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import {
+  hasPeerLinkAddress,
   peerLinkEnvironment,
   useLinkableMachines,
   useLinkBackOffers,
@@ -286,11 +287,11 @@ export interface LinkEnvironmentPrefill {
  * links there, it mints the code itself; otherwise it asks for one.
  */
 export function LinkEnvironmentDialog({
-  environmentId,
+  environmentId: initialEnvironmentId,
   open,
   onOpenChange,
   trigger = null,
-  prefill,
+  prefill: initialPrefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
@@ -300,7 +301,9 @@ export function LinkEnvironmentDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const setOpen = onOpenChange;
+  const [reverseFrom, setReverseFrom] = useState<EnvironmentId | null>(null);
+  const environmentId = reverseFrom ?? initialEnvironmentId;
+  const prefill = reverseFrom === null ? initialPrefill : undefined;
   // Named in the title: from the map, nothing else on screen says which machine is linking.
   const source = useEnvironment(environmentId);
   const saved = useLinkableMachines(environmentId, open);
@@ -364,7 +367,7 @@ export function LinkEnvironmentDialog({
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
-  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  const needsAddress = selected !== null && (machine === null || !hasPeerLinkAddress(machine.urls));
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -411,24 +414,29 @@ export function LinkEnvironmentDialog({
     through === null && (pairing.kind === "checking" || pairing.kind === "unavailable")
       ? pairing
       : null;
-  const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
-  const backOffer = linkBack.offerFor(targetId);
+  const backTarget = reverseFrom === null ? targetId : null;
+  const linkBack = useLinkBackOffers(environmentId, backTarget === null ? [] : [backTarget], open);
+  const backOffer = linkBack.offerFor(backTarget);
   const ready =
     through !== null ||
     (selected !== null &&
       (!needsAddress || address.trim().length > 0) &&
       (canMint || pairingCode.trim().length > 0));
+  const resetTarget = (next: LinkEnvironmentPrefill | undefined) => {
+    setChoice(next?.choice ?? null);
+    setAddress(next?.address ?? "");
+    setPasted({ key: "", code: "" });
+    setManualFor(null);
+    setMintFailed(new Set());
+    setThroughFailed(new Set());
+    setAlsoLinkBack(false);
+  };
   const handleOpenChange = (next: boolean) => {
-    setOpen(next);
+    onOpenChange(next);
     if (!next) {
-      setChoice(prefill?.choice ?? null);
-      setAddress(prefill?.address ?? "");
-      setPasted({ key: "", code: "" });
-      setManualFor(null);
+      setReverseFrom(null);
+      resetTarget(initialPrefill);
       setAccess("approval-required");
-      setMintFailed(new Set());
-      setThroughFailed(new Set());
-      setAlsoLinkBack(false);
     }
   };
   // Settles to what to link with, or null after reporting why the linked machine gave no code.
@@ -500,9 +508,8 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses, or the machine the
-                // dialog opened for at its address, name a machine.
-                ...(machine !== null && !needsAddress
+                // A proxy typed for a selected machine must still answer as that machine.
+                ...(machine !== null
                   ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
                   : prefilledExpected !== null
                     ? {
@@ -515,23 +522,26 @@ export function LinkEnvironmentDialog({
               },
             });
     // The link back is its own link, made on the other machine: it never undoes this one.
-    const back =
+    const reverse =
       result?._tag === "Success" &&
       alsoLinkBack &&
       backOffer.kind === "offered" &&
       linkBack.source !== null &&
       targetId !== null &&
-      // A typed address can answer as another machine: the picked one links back only if it did.
       result.value.environmentId === targetId
+        ? { from: targetId, to: linkBack.source }
+        : null;
+    const back =
+      reverse !== null && hasPeerLinkAddress(reverse.to.urls)
         ? await linkWithMintedCode({
-            machine: linkBack.source,
+            machine: reverse.to,
             access,
             mint: mintPairingCodeOn,
             link: async (input) => {
-              const reverse = await linkOnTarget({ environmentId: targetId, input });
-              return reverse._tag === "Success"
-                ? Result.succeed(reverse.value)
-                : Result.fail(squashAtomCommandFailure(reverse));
+              const linked = await linkOnTarget({ environmentId: reverse.from, input });
+              return linked._tag === "Success"
+                ? Result.succeed(linked.value)
+                : Result.fail(squashAtomCommandFailure(linked));
             },
           })
         : null;
@@ -547,6 +557,12 @@ export function LinkEnvironmentDialog({
             ? gt`Linked ${{ source: names.source }} and ${{ target: names.target }} both ways`
             : gt`Linked ${{ label: result.value.label }}`,
       });
+      if (reverse !== null && back === null) {
+        // A typed address needs a pasted code. Keep the first link even if the user cancels here.
+        setReverseFrom(reverse.from);
+        resetTarget({ choice: initialEnvironmentId });
+        return;
+      }
       if (back?.kind === "failed") {
         failureToast(
           gt`Could not link ${{ target: names.target }} back to ${{ source: names.source }}`,

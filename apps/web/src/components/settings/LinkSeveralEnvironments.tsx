@@ -19,7 +19,12 @@ import { useId, useRef, useState } from "react";
 
 import { useEnvironments } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
-import { peerLinkEnvironment, useLinkableMachines, useLinkBackOffers } from "~/state/peerLinks";
+import {
+  hasPeerLinkAddress,
+  peerLinkEnvironment,
+  useLinkableMachines,
+  useLinkBackOffers,
+} from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -128,7 +133,11 @@ export function LinkSeveralEnvironmentsDialog({
   );
   const canLinkBack = (machine: { readonly environmentId: EnvironmentId }) =>
     linkBack.offerFor(machine.environmentId).kind === "offered";
-  const backOffered = linkBack.source !== null && selectable.some(canLinkBack);
+  // A batch cannot reuse a pasted one-time code across machines.
+  const backOffered =
+    linkBack.source !== null &&
+    hasPeerLinkAddress(linkBack.source.urls) &&
+    selectable.some(canLinkBack);
   const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
@@ -170,7 +179,7 @@ export function LinkSeveralEnvironmentsDialog({
           ? Result.succeed(result.value)
           : Result.fail(squashAtomCommandFailure(result));
       },
-      ...(alsoLinkBack && linkBack.source !== null
+      ...(alsoLinkBack && backOffered && linkBack.source !== null
         ? {
             back: {
               source: linkBack.source,

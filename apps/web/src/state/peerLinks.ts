@@ -10,6 +10,7 @@ import {
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
@@ -142,6 +143,20 @@ export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) 
     now: DateTime.makeUnsafe(nowMinute),
   });
 }
+
+// PeerLinks rejects plain HTTP outside Tailscale, even on a LAN the client itself can use.
+export const hasPeerLinkAddress = (urls: ReadonlyArray<string>) =>
+  urls.some((url) => {
+    try {
+      const { protocol, hostname } = new URL(url);
+      return (
+        !isLocalLoopbackHost(hostname) &&
+        (protocol === "https:" || (protocol === "http:" && isTailnetHost(hostname)))
+      );
+    } catch {
+      return false;
+    }
+  });
 
 const NOT_OFFERED: LinkBackOffer = { kind: "hidden" };
 
