@@ -686,7 +686,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @media (prefers-reduced-motion: no-preference) {
   :root:is([data-music-playing], :has([data-audible]), :has(audio:playing:not(:muted, :buffering)))
     [data-persistent-gutter="true"]:not(:hover, :focus-within)
-    .minimap-wave {
+    .minimap-wave[data-in-view] {
     mask-image: linear-gradient(black 2px, transparent 2px);
     &::before {
       content: "";
@@ -699,7 +699,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       background-size: 100% 96px;
       color: color-mix(in oklab, var(--muted-foreground) 25%, transparent);
       animation: minimap-wave 2.4s steps(12) infinite;
-      animation-play-state: var(--visible-animation-state, paused);
     }
   }
 }

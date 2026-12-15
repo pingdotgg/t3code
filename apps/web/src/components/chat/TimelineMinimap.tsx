@@ -16,21 +16,24 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { observeResize } from "~/lib/observeResize";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 function observeMinimapWave(wave: HTMLSpanElement | null) {
   const view = wave?.ownerDocument.defaultView;
   if (!wave || !view) return;
   const update = () => {
-    wave.hidden = !getDocumentActivity(view).focused;
+    const { visible, focused } = getDocumentActivity(view);
+    wave.hidden = !visible || !focused;
   };
   update();
   const unsubscribe = subscribeDocumentActivity(update, view);
-  const stop = observeVisibleAnimation(wave);
+  const observer = new view.IntersectionObserver((entries) => {
+    wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
+  });
+  observer.observe(wave);
   return () => {
     unsubscribe();
-    stop?.();
+    observer.disconnect();
   };
 }
 
