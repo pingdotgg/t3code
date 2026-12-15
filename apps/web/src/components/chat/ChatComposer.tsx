@@ -2303,6 +2303,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     commitDraft: (text, selection) => {
       const snapshot = readComposerSnapshot();
+      if (selection.start !== selection.end) {
+        composerEditorRef.current?.requestSelectionRange(text, selection);
+      }
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
         expandedCursorAfterReplace: selection.start,
@@ -2381,7 +2384,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
-    menuOpen: composerMenuOpen,
+    menuOpen: composerMenuOpen && !hiddenThread && !speechInput.freezesEditor,
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
@@ -3134,7 +3137,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
-  const composerMenusClosed = composerControlsHidden || hiddenThread;
+  const composerMenusClosed = composerControlsHidden || hiddenThread || speechInput.freezesEditor;
   if (composerMenusClosed && isComposerModelPickerOpen) {
     setIsComposerModelPickerOpen(false);
   }

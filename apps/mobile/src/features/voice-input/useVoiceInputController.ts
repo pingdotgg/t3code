@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
+  type VoiceDraftSnapshot,
 } from "@t3tools/client-runtime/voice-input";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
@@ -36,6 +37,15 @@ export function useVoiceInputController(input: {
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
   const mounted = useRef(true);
+  // An edit already made on the native side can still be in flight when the transcript arrives.
+  const transcript = useRef<{
+    id: number;
+    ownerKey: string;
+    generation: number;
+    text: string;
+    rebase: NonNullable<Parameters<VoiceInputTarget["commitDraft"]>[2]>;
+  } | null>(null);
+  const nextTranscriptId = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount so async transcription results skip a composer that has unmounted
   useEffect(() => {
     mounted.current = true;
@@ -70,7 +80,16 @@ export function useVoiceInputController(input: {
       ...createVoiceInputTarget(
         ownerKey,
         captured.readDraftMessage,
-        (text, selection) => {
+        (text, selection, rebase) => {
+          if (rebase && captured.readResetGeneration && ownsDraft()) {
+            transcript.current = {
+              id: ++nextTranscriptId.current,
+              ownerKey,
+              generation: captured.readResetGeneration(),
+              text,
+              rebase,
+            };
+          }
           captured.onChangeDraftMessage(text);
           if (ownsDraft()) {
             latestInput.current.onChangeSelection(selection);
@@ -142,6 +161,43 @@ export function useVoiceInputController(input: {
     }, [micVisible, prewarmConnection]),
   );
   return {
+    dictationEdit: {
+      idFor: (value: string) => {
+        const pending = transcript.current;
+        return pending &&
+          pending.ownerKey === input.ownerKey &&
+          pending.generation === input.readResetGeneration?.() &&
+          pending.text === value
+          ? pending.id
+          : undefined;
+      },
+      rebase: (event: {
+        value: string;
+        selection: VoiceDraftSnapshot["selection"];
+        dictationId?: number;
+      }) => {
+        const pending = transcript.current;
+        if (!pending) return;
+        if (
+          event.dictationId === undefined ||
+          event.dictationId === pending.id ||
+          pending.ownerKey !== input.ownerKey ||
+          pending.generation !== input.readResetGeneration?.() ||
+          pending.text !== input.readDraftMessage()
+        ) {
+          transcript.current = null;
+          return;
+        }
+        const result = pending.rebase({
+          ownerKey: pending.ownerKey,
+          text: event.value,
+          selection: event.selection,
+        });
+        if (result.kind !== "commit") return;
+        pending.text = result.text;
+        return { value: result.text, selection: result.selection };
+      },
+    },
     isAvailable,
     state,
     audioLevels: global.audioLevels,

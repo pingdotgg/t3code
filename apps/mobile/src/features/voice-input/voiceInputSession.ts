@@ -127,7 +127,7 @@ export class VoiceInputSession {
         const revision = this.target?.readResetGeneration?.() ?? draft?.text;
         return revision === this.startRevision ? draft : null;
       },
-      commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
+      commitDraft: (text, selection, rebase) => this.target?.commitDraft(text, selection, rebase),
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
       },

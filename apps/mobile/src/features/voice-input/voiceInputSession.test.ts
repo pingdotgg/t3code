@@ -22,6 +22,7 @@ import {
   createVoiceInputTarget,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
+  type VoiceInputTarget,
   type VoiceRecordingSample,
 } from "./voiceInputSession";
 
@@ -133,10 +134,14 @@ describe("global voice input", () => {
         createVoiceInputTarget("second", () => "other prompt", vi.fn(), { start: 12, end: 12 }),
       );
       await session.controller.stop();
-      expect(commit).toHaveBeenCalledWith(expected, {
-        start: cursor,
-        end: cursor,
-      });
+      expect(commit).toHaveBeenCalledWith(
+        expected,
+        {
+          start: cursor,
+          end: cursor,
+        },
+        expect.any(Function),
+      );
     },
   );
 
@@ -192,7 +197,7 @@ describe("global voice input", () => {
     const { session } = createSession();
     let text = "";
     let generation = 0;
-    const commit = vi.fn();
+    const commit = vi.fn<VoiceInputTarget["commitDraft"]>();
     await session.start({
       ...createVoiceInputTarget(
         "first",
@@ -209,7 +214,21 @@ describe("global voice input", () => {
     if (reset) generation++;
     await session.controller.stop();
     if (reset) expect(commit).not.toHaveBeenCalled();
-    else expect(commit).toHaveBeenCalledWith("typed spoken text", { start: 17, end: 17 });
+    else {
+      expect(commit).toHaveBeenCalledWith(
+        "typed spoken text",
+        { start: 17, end: 17 },
+        expect.any(Function),
+      );
+      const rebase = commit.mock.calls[0]![2]!;
+      expect(
+        rebase({ ownerKey: "first", text: "typed!", selection: { start: 1, end: 3 } }),
+      ).toEqual({
+        kind: "commit",
+        text: "typed! spoken text",
+        selection: { start: 1, end: 3 },
+      });
+    }
   });
 
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {
@@ -291,7 +310,11 @@ describe("global voice input", () => {
       error: null,
       url: recorder.uri,
     });
-    expect(commit).toHaveBeenCalledWith("first spoken text", { start: 17, end: 17 });
+    expect(commit).toHaveBeenCalledWith(
+      "first spoken text",
+      { start: 17, end: 17 },
+      expect.any(Function),
+    );
     expect(session.controller.currentState.phase).toBe("idle");
   });
 

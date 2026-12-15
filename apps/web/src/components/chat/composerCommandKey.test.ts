@@ -39,6 +39,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,
+        requestSelectionRange: vi.fn(),
         requestCitationComment: vi.fn(),
         readSnapshot: () => ({
           value: prompt,

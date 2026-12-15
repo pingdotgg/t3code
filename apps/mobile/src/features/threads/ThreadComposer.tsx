@@ -610,7 +610,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
   const canTapSend = isRecordingDictation
-    ? canSendAfterDictation && !voiceInput.sendPending
+    ? canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending
     : canSend;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
@@ -739,7 +739,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendAfterDictation(releasedDictationSend.followUp);
   }, [composerDraftKey, releasedDictationSend, voiceInput.blocksSubmission]);
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
-    if (!canSendAfterDictation) return;
+    if (!canTapSend) return;
     const draftKey = composerDraftKey;
     voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
   };
@@ -1044,6 +1044,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   readOnly={isEditorLocked}
                   skills={composerMenu.skills}
                   selection={composerMenu.selection}
+                  dictationEdit={voiceInput.dictationEdit}
                   onChangeText={(text) => {
                     perfProbe?.key();
                     if (isEditorLocked) return;

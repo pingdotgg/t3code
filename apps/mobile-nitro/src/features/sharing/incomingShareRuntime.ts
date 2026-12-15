@@ -48,7 +48,7 @@ async function applyShareToTarget(
   const key = `${target.environmentId}:${target.threadId}`;
   if (share.text) {
     const merged = mergeSharedText(readComposerDraft(key).text, share.text);
-    queueComposerDraft(target, merged);
+    queueComposerDraft(target, merged, "append");
   }
   const { warnings } = await addSharedAttachmentFiles({
     key,

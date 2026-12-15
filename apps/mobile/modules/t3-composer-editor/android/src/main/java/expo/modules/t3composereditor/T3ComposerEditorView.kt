@@ -94,6 +94,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var autoCorrect = true
   private var spellCheck = true
   private var nativeEventCount = 0
+  private var dictationId = 0
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -206,6 +207,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           onComposerChange(
             mapOf(
               "value" to nextValue,
+              "dictationId" to dictationId,
               "selection" to selection,
               "eventCount" to nativeEventCount,
             ),
@@ -237,6 +239,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val value = document.optString("value")
     if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
 
+    dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
     val nextTokens = if (nextTokensJson == tokensJson) tokens else parseTokens(nextTokensJson)
     val requestedSelection = document.optJSONObject("selection")
@@ -462,6 +465,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerSelectionChange(
       mapOf(
         "value" to editor.text.toString(),
+        "dictationId" to dictationId,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
       ),

@@ -33,6 +33,7 @@ private struct ComposerControlledDocumentPayload: Decodable {
   let tokensJson: String
   let mostRecentEventCount: Int
   let isNativeEcho: Bool
+  let dictationId: Int?
   let resetGeneration: Int
 }
 
@@ -550,6 +551,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var isReadOnly = false
   private var isApplyingControlledValue = false
   private var nativeEventCount = 0
+  private var dictationId = 0
   // Count of the latest intercepted paste, so a flush can tell whether JS has received it.
   private var lastPasteEventCount = 0
   private var hasControlledDocument = false
@@ -793,6 +795,12 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     if document.isNativeEcho && !isReset && hasControlledDocument && textView.serializedText() != document.value {
       return
     }
+    // A transcript based on this revision includes the marked text. Commit it before rebuilding
+    // so the next IME update cannot republish the pre-dictation document.
+    if let id = document.dictationId, id != dictationId {
+      endComposition()
+    }
+    dictationId = document.dictationId ?? 0
     hasControlledDocument = true
     if tokensJson != document.tokensJson {
       tokensJson = document.tokensJson
@@ -968,6 +976,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       "selection": ["start": selection.start, "end": selection.end],
       "eventCount": nativeEventCount,
       "resetGeneration": resetGeneration,
+      "dictationId": dictationId,
       "pasteEventCount": lastPasteEventCount,
     ]
   }
@@ -1316,6 +1325,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       "selection": ["start": selection.start, "end": selection.end],
       "eventCount": nativeEventCount,
       "resetGeneration": resetGeneration,
+      "dictationId": dictationId,
     ])
     updatePlaceholderVisibility()
     emitContentSizeIfNeeded()
@@ -1333,6 +1343,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       "selection": ["start": selection.start, "end": selection.end],
       "eventCount": nativeEventCount,
       "resetGeneration": resetGeneration,
+      "dictationId": dictationId,
     ])
   }
 

@@ -601,6 +601,18 @@ export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
   );
 }
 
+export function backgroundVoiceInput() {
+  for (const session of sessions.keys()) {
+    if (
+      session.ownerKey !== null &&
+      !presentedOwners.has(session.ownerKey) &&
+      voiceInputBlocksSubmission(session.state)
+    )
+      return session;
+  }
+  return null;
+}
+
 export function hasPresentedActiveVoiceInput(): boolean {
   for (const session of sessions.keys()) {
     if (

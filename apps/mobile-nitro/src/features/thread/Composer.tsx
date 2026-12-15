@@ -154,6 +154,7 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -498,14 +499,22 @@ const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadI
 
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  draftLoaders.get(draftKeyOf(ref))?.replace(text);
+  const key = draftKeyOf(ref);
+  globalVoiceSession.cancel(key);
+  draftLoaders.get(key)?.replace(text);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
-export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const loader = draftLoaders.get(draftKeyOf(ref));
+export function queueComposerDraft(
+  ref: ScopedThreadRef,
+  text: string,
+  mode: "replace" | "append" = "replace",
+): void {
+  const key = draftKeyOf(ref);
+  if (mode === "replace") globalVoiceSession.cancel(key);
+  const loader = draftLoaders.get(key);
   if (loader) loader.replace(text);
-  else setComposerDraftText(draftKeyOf(ref), text);
+  else setComposerDraftText(key, text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */

@@ -50,6 +50,7 @@ const EMPTY_MODELS: NonNullable<ComposerEditorProps["models"]> = [];
 const NO_RESET = () => 0;
 
 type NativeEditorEvent = NativeSyntheticEvent<{
+  readonly dictationId?: number;
   readonly value: string;
   readonly selection: ComposerEditorSelection;
   readonly eventCount: number;
@@ -57,6 +58,7 @@ type NativeEditorEvent = NativeSyntheticEvent<{
 }>;
 
 type NativeSelectionEvent = NativeSyntheticEvent<{
+  readonly dictationId?: number;
   readonly value: string;
   readonly selection: ComposerEditorSelection;
   readonly eventCount: number;
@@ -276,6 +278,7 @@ export function ComposerEditor({
     selection: isNativeEcho ? null : (selection ?? null),
     tokensJson,
     mostRecentEventCount: controlledEventCount,
+    dictationId: props.dictationEdit?.idFor(props.value),
     isNativeEcho,
     resetGeneration,
   });
@@ -331,8 +334,9 @@ export function ComposerEditor({
   const applyNativeChange = (event: NativeEditorEvent["nativeEvent"]) => {
     const acknowledgedEventCount = acceptNativeEvent(event);
     if (acknowledgedEventCount === false) return;
-    onChangeText(event.value);
-    onSelectionChange?.(event.selection);
+    const edit = props.dictationEdit?.rebase(event) ?? event;
+    onChangeText(edit.value);
+    onSelectionChange?.(edit.selection);
     setMostRecentEventCount(acknowledgedEventCount);
     forceNativeEventRender((sequence) => sequence + 1);
   };
@@ -394,10 +398,11 @@ export function ComposerEditor({
         const acknowledgedEventCount = acceptNativeEvent(event.nativeEvent);
         if (acknowledgedEventCount === false) return;
         // Selection events may carry post-edit text; publish it with its revision or stale drafts can overwrite native text.
-        if (event.nativeEvent.value !== props.value) {
-          onChangeText(event.nativeEvent.value);
+        const edit = props.dictationEdit?.rebase(event.nativeEvent) ?? event.nativeEvent;
+        if (edit.value !== props.value) {
+          onChangeText(edit.value);
         }
-        onSelectionChange?.(event.nativeEvent.selection);
+        onSelectionChange?.(edit.selection);
         setMostRecentEventCount(acknowledgedEventCount);
         forceNativeEventRender((sequence) => sequence + 1);
       }}

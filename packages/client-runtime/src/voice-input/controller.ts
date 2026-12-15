@@ -142,7 +142,8 @@ export type VoiceInputControllerDependencies = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (
     text: string,
-    selection: { readonly start: number; readonly end: number },
+    selection: VoiceDraftSnapshot["selection"],
+    rebase?: (draft: VoiceDraftSnapshot) => TranscriptCommitResult,
   ) => void;
   /** Fires before returning to idle, only after a recording or transcript reached the draft. */
   readonly onDraftCommitted?: () => void;
@@ -747,7 +748,10 @@ export class VoiceInputController {
         return;
       }
 
-      this.dependencies.commitDraft(result.text, result.selection);
+      const { locale } = transcription;
+      this.dependencies.commitDraft(result.text, result.selection, (draft) =>
+        resolveTranscriptCommit(capturedDraft, draft, transcript, locale),
+      );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
     } catch (error) {

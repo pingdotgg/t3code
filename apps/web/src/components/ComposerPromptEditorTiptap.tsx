@@ -193,6 +193,7 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
     value: string;
@@ -1393,6 +1394,7 @@ function ComposerPromptEditorTiptapInner(
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
+  const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -2226,10 +2228,13 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor: normalizedExpandedCursor,
       contextIds: collectInlineContextIds(value),
     };
-    selectionRangeRef.current = {
-      start: normalizedExpandedCursor,
-      end: normalizedExpandedCursor,
-    };
+    const requested = requestedRangeRef.current;
+    requestedRangeRef.current = null;
+    const selectionEnd =
+      !draftChanged && requested?.value === value && requested.start === normalizedExpandedCursor
+        ? requested.end
+        : normalizedExpandedCursor;
+    selectionRangeRef.current = { start: normalizedExpandedCursor, end: selectionEnd };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
     const isFocused = Boolean(rootElement && document.activeElement === rootElement);
@@ -2330,7 +2335,7 @@ function ComposerPromptEditorTiptapInner(
         },
       );
     }
-    selectMarkdownOffset(editor, value, normalizedExpandedCursor);
+    selectMarkdownOffset(editor, value, normalizedExpandedCursor, selectionEnd);
     const map = serializeEditorDoc(editor.state.doc);
     if (isFocused) scrollTiptapCaretIntoView(editor);
     // A redraw later in this commit drops the editor's scroll offset, so reveal on the next frame.
@@ -2526,6 +2531,9 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
+      requestSelectionRange: (value, range) => {
+        requestedRangeRef.current = { value, ...range };
+      },
       requestCitationComment: (request) => {
         citationRequestRef.current = request;
         if (!editor) return;
@@ -2736,16 +2744,21 @@ function indentListItems(node: JSONContent, indent: string): JSONContent {
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
-function selectMarkdownOffset(editor: TiptapEditor, source: string, offset: number): void {
+function selectMarkdownOffset(
+  editor: TiptapEditor,
+  source: string,
+  offset: number,
+  end = offset,
+): void {
   for (let pass = 0; pass < 2; pass += 1) {
     const map = serializeEditorDoc(editor.state.doc);
-    const pos = flatToPm(
-      map,
-      markdownToFlat(map, serializedMarkdownOffset(source, map.value, offset)),
-    );
+    const position = (at: number) =>
+      flatToPm(map, markdownToFlat(map, serializedMarkdownOffset(source, map.value, at)));
+    const from = position(offset);
+    const to = offset === end ? from : position(end);
     const { selection } = editor.state;
-    if (pass > 0 && selection.empty && selection.from === pos) return;
-    editor.commands.setTextSelection(pos);
+    if (pass > 0 && selection.from === from && selection.to === to) return;
+    editor.commands.setTextSelection({ from, to });
   }
 }
 

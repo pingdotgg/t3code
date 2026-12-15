@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { useOwnerWindow } from "../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { shouldRedirectInputToComposer } from "../components/chat/composerFocusRedirect";
 
@@ -21,7 +21,7 @@ export function useDictationSubmissionShortcut(input: {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
       const target = event.target;
-      if (!(target instanceof Element)) return;
+      if (!isElementOfAnyWindow(target)) return;
       if (
         target !== view.document.body &&
         target !== view.document.documentElement &&
