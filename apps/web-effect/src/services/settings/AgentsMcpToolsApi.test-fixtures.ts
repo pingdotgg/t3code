@@ -69,6 +69,7 @@ export const makeMemory = Effect.gen(function* () {
       Ref.update(signedIn, (names) => new Set([...names].filter((name) => name !== server))),
     removeProjectMcpServer: () => Effect.void,
     setAgentMcpServerOff: () => Effect.void,
+    turnAgentMcpServerOn: () => Effect.void,
   };
   return api;
 });

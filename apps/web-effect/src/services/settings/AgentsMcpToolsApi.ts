@@ -6,9 +6,11 @@ import {
   WS_METHODS,
   type AgentMcpServers,
   type McpGatewayServers,
+  type ServerConfig as ServerConfigValue,
 } from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../ServerConfig.ts";
@@ -60,6 +62,23 @@ export const agentsMcpToolsRequestErrorText = (error: AgentsMcpToolsRequestError
 
 type McpToolsError = AgentsMcpToolsRequestError | AgentsConnectionError;
 
+/**
+ * The settings patch that turns an agent's server back on. A server without per-server updates
+ * takes the whole list of servers that stay off instead, as apps/web writes it.
+ */
+export const agentMcpServerOnPatch = (config: Option.Option<ServerConfigValue>, name: string) =>
+  Option.match(config, {
+    onNone: () => ({ setAgentMcpServerOff: { name, off: false } }),
+    onSome: ({ environment, settings }) =>
+      environment.capabilities.agentMcpServerUpdates === true
+        ? { setAgentMcpServerOff: { name, off: false } }
+        : {
+            disabledAgentMcpServers: settings.disabledAgentMcpServers.filter(
+              (server) => server !== name,
+            ),
+          },
+  });
+
 /** Settings → Tools' half of SettingsAgentsApi. */
 export interface AgentsMcpToolsApi {
   readonly mcpServerSettings: Effect.Effect<
@@ -94,8 +113,10 @@ export interface AgentsMcpToolsApi {
     name: string,
     projectId: ProjectId,
   ) => Effect.Effect<void, McpToolsError>;
-  /** Turns an agent's own server off, or back on, for agents in T3 Code. */
+  /** Turns an agent's own server off for agents in T3 Code. */
   readonly setAgentMcpServerOff: (name: string, off: boolean) => Effect.Effect<void, McpToolsError>;
+  /** Turns an agent's own server back on, on servers with or without per-server updates. */
+  readonly turnAgentMcpServerOn: (name: string) => Effect.Effect<void, McpToolsError>;
 }
 
 export const make = Effect.gen(function* () {
@@ -189,6 +210,15 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    turnAgentMcpServerOn: Effect.fn("SettingsAgentsApi.turnAgentMcpServerOn")(function* (name) {
+      const client = yield* getClient;
+      const patch = agentMcpServerOnPatch(yield* Effect.option(serverConfig.current), name);
+      yield* serverConfig.saved(
+        client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(
+          Effect.mapError(fail("setAgentMcpServerOff", name)),
+        ),
+      );
+    }),
   };
   return api;
 });

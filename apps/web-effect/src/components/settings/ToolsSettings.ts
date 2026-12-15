@@ -239,7 +239,7 @@ class TurnOnAgentServer extends Command.Service<TurnOnAgentServer>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ name }) => api.setAgentMcpServerOff(name, false);
+      return ({ name }) => api.turnAgentMcpServerOn(name);
     }),
   );
 }
