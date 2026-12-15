@@ -1,3 +1,9 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated launcher script with a real shell.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -259,6 +265,42 @@ describe("DesktopLinuxUrlHandler", () => {
       assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
       assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
     });
+  });
+
+  it.effect("a cold start from the launcher entry keeps the T3 home the app ran with", () => {
+    const recorded = emptyRecording();
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-url-handler-"));
+    const appImagePath = NodePath.join(dir, "T3-Code.AppImage");
+    NodeFS.writeFileSync(appImagePath, '#!/bin/sh\nprintf %s "$T3CODE_HOME"\n', { mode: 0o755 });
+
+    return Effect.gen(function* () {
+      yield* runRegister(recorded, {
+        existingHandler: "",
+        environment: {
+          appImagePath: Option.some(appImagePath),
+          homeDirectory: "/home/alice",
+          baseDir: "/home/alice/.t3-desktop",
+        },
+      });
+
+      const script = recorded.files.find(({ path }) => path.startsWith(HANDLER_PATH));
+      const entry = recorded.files.find(({ path }) => path.endsWith(".desktop"));
+      assert.isDefined(script);
+      assert.isDefined(entry);
+      const scriptPath = NodePath.join(dir, "open-url");
+      NodeFS.writeFileSync(scriptPath, script.content, { mode: 0o755 });
+      const exec = /^Exec=(.*) %U$/mu.exec(entry.content)?.[1] ?? "";
+
+      // A pinned panel icon starts the entry with the session's environment, not the wrapper's.
+      const { T3CODE_HOME: _, ...sessionEnv } = process.env;
+      const launchedHome = NodeChildProcess.execFileSync(
+        "/bin/sh",
+        ["-c", exec.replaceAll(HANDLER_PATH, scriptPath)],
+        { env: sessionEnv, encoding: "utf8" },
+      );
+
+      assert.equal(launchedHome, "/home/alice/.t3-desktop");
+    }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true }))));
   });
 
   it.effect("falls back to the process executable outside an AppImage", () => {
