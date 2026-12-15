@@ -131,7 +131,7 @@ it.effect(
             ["archived", "union", "t3/bfc349ae", "/worktree"],
           ],
         );
-        assert.deepEqual(realPathCalls.toSorted(), ["/link/worktree", "/other"]);
+        assert.deepEqual(realPathCalls.toSorted(), ["/link/worktree", "/link/worktree", "/other"]);
       }).pipe(Effect.provide(layer));
     }),
 );

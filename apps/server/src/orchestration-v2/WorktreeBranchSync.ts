@@ -63,6 +63,12 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
     // Status events may queue behind a generated rename or another checkout.
     if ((yield* currentBranch(input.cwd)) !== input.refName) return;
     for (const thread of sharing) {
+      const path = thread.worktreePath;
+      if (
+        path === null ||
+        (path !== input.cwd && (yield* Cache.refresh(cache, path)) !== input.cwd)
+      )
+        continue;
       yield* threads
         .dispatch({
           type: "thread.metadata.update",
