@@ -113,6 +113,7 @@ function makeFakeSdkClient() {
   let listener: (next: SessionEvent) => void = () => undefined;
   let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
   let connected = true;
+  let commandsGate: { entered: () => void; released: Promise<void> } | undefined;
   const session: CopilotSdkSession = {
     sessionId: "copilot-session-1",
     on: (handler) => {
@@ -152,7 +153,11 @@ function makeFakeSdkClient() {
       return { success: true };
     },
     reloadSkills: async () => ({ errors: [], warnings: [] }),
-    commands: async () => [{ name: "grilling", kind: "skill", description: "" }],
+    commands: async () => {
+      commandsGate?.entered();
+      await commandsGate?.released;
+      return [{ name: "grilling", kind: "skill", description: "" }];
+    },
     resetSessionApprovals: async () => {
       calls.push("reset-approvals");
       return { success: true };
@@ -213,6 +218,12 @@ function makeFakeSdkClient() {
     steerInterrupted,
     disconnect: () => {
       connected = false;
+    },
+    holdCommands: () => {
+      const entered = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      commandsGate = { entered: entered.resolve, released: released.promise };
+      return { entered: entered.promise, release: released.resolve };
     },
     emit: (next: SessionEvent) => listener(next),
     sessionConfig: () => sessionConfig!,
@@ -434,6 +445,10 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           }
 
           // Copilot ignores a skill sent mid-turn, so the orchestrator has to queue it.
+          // The skills it listed before still count while it lists them again.
+          const listed = fake.holdCommands();
+          fake.emit(event("commands.changed"));
+          yield* Effect.promise(() => listed.entered);
           const declined = yield* session
             .steerTurn({
               threadId,
@@ -449,6 +464,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
               },
             })
             .pipe(Effect.flip);
+          listed.release();
           assert.strictEqual(declined._tag, "ProviderAdapterSteerDeclinedError");
           assert.notInclude(fake.calls.join(), "grilling again");
 
@@ -554,6 +570,16 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             assert.strictEqual(next.failure?.class, "usage_limit");
             break;
           }
+
+          fake.disconnect();
+          yield* session.ensureThread({
+            threadId,
+            providerSessionId,
+            modelSelection: MODEL_SELECTION,
+            runtimePolicy: RUNTIME_POLICY,
+            forceNewNativeThread: true,
+          });
+          assert.strictEqual(runtimes, 3);
 
           yield* Fiber.interrupt(drain);
         }).pipe(Effect.scoped),

@@ -687,13 +687,16 @@ it.effect("says once that an MCP server needs a sign-in", () =>
         { name: "tracker", status: "needs-auth" },
       ],
     });
-    const prompt = yield* startPrompt(runtime);
+    yield* runtime.start();
+    // Nothing shows a notice between turns, so the next turn does.
     fakes.emit(loaded);
-    fakes.emit(loaded);
-    fakes.emit(event("user.message", { messageId: "message:go" }));
-    fakes.emit(event("session.idle"));
-    yield* Fiber.join(prompt);
-    assert.deepEqual(notices, ['MCP server "tracker" needs you to sign in']);
+    for (const reload of [false, true]) {
+      const prompt = yield* startPrompt(runtime);
+      if (reload) fakes.emit(loaded);
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(prompt);
+      assert.deepEqual(notices, ['MCP server "tracker" needs you to sign in']);
+    }
   }).pipe(Effect.scoped),
 );
 
@@ -848,15 +851,25 @@ it.effect("answers the commands T3 Code owns without running them in Copilot", (
   Effect.gen(function* () {
     const fakes = makeFakes();
     const replies: Array<string> = [];
+    const turnIds = new Set<string | undefined>();
     const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-    yield* runtime.handleSessionUpdate(({ update }) =>
+    yield* runtime.handleSessionUpdate((notification) =>
       Effect.sync(() => {
+        const { update } = notification;
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
           replies.push(update.content.text);
+        }
+        if (update.sessionUpdate === "session_info_update") {
+          turnIds.add(copilotSdkForkFromTurn.nativeTurnId(notification));
         }
       }),
     );
     yield* runtime.start();
+    fakes.setHistory([
+      { ...event("user.message"), id: "first" },
+      { ...event("user.message"), id: "second" },
+      { ...event("user.message", {}, "agent-1"), id: "child" },
+    ] as ReadonlyArray<SessionEvent>);
     const say = (text: string) => runtime.prompt({ prompt: [{ type: "text", text }] });
 
     for (const text of [
@@ -877,6 +890,8 @@ it.effect("answers the commands T3 Code owns without running them in Copilot", (
     assert.include(replies[0], "set to Supervised");
     assert.include(replies[4], "3: say hi");
     assert.include(replies[5], "did not schedule this");
+    // Rewinding to one of these turns keeps everything up to the prompt before it.
+    assert.deepEqual([...turnIds], ["second"]);
   }).pipe(Effect.scoped),
 );
 
@@ -985,6 +1000,12 @@ it.effect("does not report a capped or blocked prompt as finished", () =>
     fakes.emit(event("session.warning", { ...warning, originatingMessageId: "message:go" }));
     fakes.emit(event("session.idle"));
     assert.strictEqual((yield* Fiber.join(blocked).pipe(Effect.flip)).message, "Company rule");
+
+    const stopped = yield* startPrompt(runtime);
+    yield* runtime.cancel;
+    fakes.emit(event("session.warning", { ...warning, originatingMessageId: "message:go" }));
+    fakes.emit(event("session.idle", { mode: "autopilot" }));
+    assert.strictEqual((yield* Fiber.join(stopped)).stopReason, "cancelled");
   }).pipe(Effect.scoped),
 );
 

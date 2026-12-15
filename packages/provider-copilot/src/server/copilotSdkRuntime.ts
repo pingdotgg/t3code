@@ -352,6 +352,23 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   };
 
   const signInNotices = new Set<string>();
+  // Servers can report outside a turn, where the thread would drop the notice.
+  let unannouncedSignIns: ReadonlyArray<string> = [];
+  let inTurn = false;
+  const announceSignIns = Effect.suspend(() => {
+    const active = session;
+    if (!inTurn || active === undefined) return Effect.void;
+    const names = unannouncedSignIns;
+    unannouncedSignIns = [];
+    return Effect.forEach(
+      names,
+      (name) => {
+        signInNotices.add(name);
+        return emit(active.sessionId, mcpSignInNotice(name));
+      },
+      { discard: true },
+    );
+  });
   const settlePrompt = (result: Effect.Effect<AcpSchema.PromptResponse, AcpErrors.AcpError>) => {
     const prompt = activePrompt;
     if (prompt === undefined) return Effect.void;
@@ -362,8 +379,6 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const refreshCommands = Effect.gen(function* () {
     const active = session;
     if (active === undefined) return;
-    commands = [];
-    options.onCommands?.(active.sessionId, commands);
     const listed = yield* boundedRpc("session/commands", () => active.commands());
     if (session !== active) return;
     commands = listed;
@@ -413,13 +428,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       };
     }
     if (event.type === "commands.changed") yield* refreshCommands.pipe(Effect.ignore);
-    // Copilot connects MCP servers during a prompt and reports here once all have settled.
-    if (event.type === "session.mcp_servers_loaded" && event.agentId === undefined && prompt) {
-      for (const { name, status } of event.data.servers) {
-        if (status !== "needs-auth" || signInNotices.has(name)) continue;
-        signInNotices.add(name);
-        yield* emit(sessionId, mcpSignInNotice(name));
-      }
+    // Copilot reports here once all MCP servers have settled.
+    if (event.type === "session.mcp_servers_loaded" && event.agentId === undefined) {
+      unannouncedSignIns = event.data.servers.flatMap(({ name, status }) =>
+        status === "needs-auth" && !signInNotices.has(name) ? [name] : [],
+      );
+      yield* announceSignIns;
     }
     if (event.type === "session.model_change" || event.type === "session.auto_tier_switch_failed") {
       const current = yield* sdk("session/model", () => source.currentModel()).pipe(Effect.option);
@@ -477,10 +491,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     if (
       event.type === "session.warning" &&
       event.data.warningType === "policy_blocked" &&
-      event.data.originatingMessageId === messageId &&
-      !prompt.userCancelled
+      event.data.originatingMessageId === messageId
     ) {
-      yield* settlePrompt(Effect.fail(requestError("session/prompt", event.data.message)));
+      yield* settlePrompt(
+        prompt.userCancelled
+          ? Effect.succeed({ stopReason: "cancelled" })
+          : Effect.fail(requestError("session/prompt", event.data.message)),
+      );
       return;
     }
     if (event.type === "session.autopilot_stopped" && event.data.reason === "error") {
@@ -751,6 +768,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       promptUsage = undefined;
       translate = makeCopilotSdkEventTranslator();
       signInNotices.clear();
+      unannouncedSignIns = [];
     }
     const off = next.on((event) => observe(next, event));
     unsubscribe = () => {
@@ -1176,7 +1194,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         yield* resetApprovals(active);
         return "Cleared this session's Always allow answers.";
       case "plan":
-        return "T3 Code did not run this. Switch the thread to Plan mode in the composer, then send your request.";
+        return "T3 Code did not run this. Use Plan mode in the composer and send your request without `/plan`.";
       case "fleet":
         return "T3 Code cannot follow the agents /fleet starts, so it did not run this. Ask Copilot to use background agents instead.";
       case "schedule":
@@ -1202,6 +1220,19 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         yield* emit(active.sessionId, {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text },
+        }).pipe(Effect.ignore);
+      }
+      // Copilot keeps no record of this turn, so rewinding to it means the prompt before it.
+      const history = yield* boundedRpc("session/prompt", () => active.history()).pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      const previous = history.findLast(
+        ({ type, agentId }) => type === "user.message" && agentId === undefined,
+      );
+      if (previous !== undefined) {
+        yield* emit(active.sessionId, {
+          sessionUpdate: "session_info_update",
+          _meta: { [COPILOT_META_KEY]: { eventId: previous.id } },
         }).pipe(Effect.ignore);
       }
       if (promptOptions?.dispatched !== undefined) {
@@ -1363,7 +1394,17 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     setProvider: () => unsupported("providers/set"),
     disableProvider: () => unsupported("providers/disable"),
     logout: unsupported("logout"),
-    prompt,
+    prompt: (payload, promptOptions) =>
+      Effect.suspend(() => {
+        inTurn = true;
+        return announceSignIns.pipe(Effect.andThen(prompt(payload, promptOptions)));
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            inTurn = false;
+          }),
+        ),
+      ),
     cancel: requireSession.pipe(
       Effect.tap(() =>
         Effect.sync(() => {

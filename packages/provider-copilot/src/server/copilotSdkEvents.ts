@@ -685,6 +685,7 @@ export function copilotSessionApproval(
     });
   }
   if (prompt?.kind === "url") {
+    if (request.kind === "shell" && !request.canOfferSessionApproval) return undefined;
     const origin = urlOrigin(prompt.url);
     return origin === undefined ? undefined : remember(origin, { domain: origin });
   }
