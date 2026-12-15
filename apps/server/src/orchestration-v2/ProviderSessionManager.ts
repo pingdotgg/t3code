@@ -712,6 +712,78 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
+      const archivedNativeThreadKey = (
+        providerInstanceId: ProviderInstanceId,
+        providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
+      ) => {
+        const nativeId = providerThread.nativeThreadRef?.nativeId;
+        return nativeId == null ? undefined : `${providerInstanceId}\u0000${nativeId}`;
+      };
+      // Persists across idle closes; a confirmed archive stays archived on disk until resumed.
+      const archivedNativeThreads = new Set<string>();
+      const inFlightArchiveTokens = new Map<string, Set<symbol>>();
+      const isProviderThreadArchived = (
+        providerInstanceId: ProviderInstanceId,
+        providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
+      ) => {
+        const key = archivedNativeThreadKey(providerInstanceId, providerThread);
+        return key !== undefined && archivedNativeThreads.has(key);
+      };
+      const invalidateInFlightArchive = (
+        providerInstanceId: ProviderInstanceId,
+        providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
+      ) =>
+        Effect.sync(() => {
+          const key = archivedNativeThreadKey(providerInstanceId, providerThread);
+          if (key !== undefined) inFlightArchiveTokens.delete(key);
+        });
+      const clearProviderThreadArchived = (
+        providerInstanceId: ProviderInstanceId,
+        providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
+      ) =>
+        Effect.sync(() => {
+          const key = archivedNativeThreadKey(providerInstanceId, providerThread);
+          if (key === undefined) return;
+          archivedNativeThreads.delete(key);
+          inFlightArchiveTokens.delete(key);
+        });
+      const withConfirmedArchive = <A, E, R>(
+        providerInstanceId: ProviderInstanceId,
+        providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
+        effect: Effect.Effect<A, E, R>,
+      ): Effect.Effect<A, E, R> => {
+        const key = archivedNativeThreadKey(providerInstanceId, providerThread);
+        if (key === undefined) return effect;
+        return Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const token = Symbol("provider-thread-archive");
+            let tokens = inFlightArchiveTokens.get(key);
+            if (tokens === undefined) {
+              tokens = new Set();
+              inFlightArchiveTokens.set(key, tokens);
+            }
+            tokens.add(token);
+            return token;
+          }),
+          (token) =>
+            effect.pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (inFlightArchiveTokens.get(key)?.has(token) === true) {
+                    archivedNativeThreads.add(key);
+                  }
+                }),
+              ),
+            ),
+          (token) =>
+            Effect.sync(() => {
+              const tokens = inFlightArchiveTokens.get(key);
+              if (tokens === undefined) return;
+              tokens.delete(token);
+              if (tokens.size === 0) inFlightArchiveTokens.delete(key);
+            }),
+        );
+      };
       const isViewed = (entry: LiveSessionEntry, providerThreadId?: ProviderThreadId) => {
         if (providerThreadId === undefined) {
           return [...entry.loadedProviderThreadKeyByThread.keys()].some(threadViewers.isViewed);
@@ -2549,7 +2621,14 @@ export const layerWithOptions = (
             }),
             Effect.gen(function* () {
               const entry = (yield* Ref.get(sessions)).get(key);
-              if (entry?.runtime !== input.runtime || entry.attachedThreadIds.has(ownerThreadId)) {
+              if (
+                entry?.runtime !== input.runtime ||
+                entry.attachedThreadIds.has(ownerThreadId) ||
+                ((ownerThreadId !== input.threadId ||
+                  (input.keepWithPendingWork && providerThread.ownerNodeId !== null)) &&
+                  hasBusyTurn(entry, providerThread.id)) ||
+                isProviderThreadArchived(entry.runtime.instanceId, providerThread)
+              ) {
                 return;
               }
               if (
@@ -2568,7 +2647,11 @@ export const layerWithOptions = (
                 unloadThread({ providerThread, archive: archiveThread }).pipe(
                   Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
                 );
-              yield* unload(archive).pipe(
+              yield* (
+                archive
+                  ? withConfirmedArchive(entry.runtime.instanceId, providerThread, unload(true))
+                  : unload(false)
+              ).pipe(
                 Effect.catch((cause) =>
                   archive
                     ? Effect.logWarning("orchestration-v2.driver-session.detach-archive-failed", {
@@ -2673,12 +2756,25 @@ export const layerWithOptions = (
                 },
               );
               if (unloadsLoadedThread === null) return "skipped" as const;
+              const alreadyArchived =
+                archive &&
+                isProviderThreadArchived(entry.runtime.instanceId, pending.providerThread);
               const unload = (archiveThread: boolean) =>
                 unloadThread({
                   providerThread: pending.providerThread,
                   archive: archiveThread,
                 }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
-              yield* unload(archive).pipe(
+              yield* (
+                alreadyArchived
+                  ? Effect.void
+                  : archive
+                    ? withConfirmedArchive(
+                        entry.runtime.instanceId,
+                        pending.providerThread,
+                        unload(true),
+                      )
+                    : unload(false)
+              ).pipe(
                 // A failed or timed-out archive may have left the thread loaded.
                 Effect.catch((cause) =>
                   archive
@@ -2890,7 +2986,13 @@ export const layerWithOptions = (
                         ),
                   ),
                 ),
-                run,
+                () =>
+                  invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+                    Effect.andThen(run()),
+                    Effect.tap(() =>
+                      clearProviderThreadArchived(runtime.instanceId, input.providerThread),
+                    ),
+                  ),
                 (_, exit) =>
                   Exit.isFailure(exit)
                     ? observeActivity(
@@ -2932,22 +3034,33 @@ export const layerWithOptions = (
             ).pipe(
               Effect.andThen(runtime.ensureThread(input)),
               Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
-                  providerSessionId,
-                  threadId: input.threadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    runtime,
-                    providerThread,
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                  }),
-                }),
+                clearProviderThreadArchived(runtime.instanceId, providerThread).pipe(
+                  Effect.andThen(
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId: input.threadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        runtime,
+                        providerThread,
+                        modelSelection: input.modelSelection,
+                        runtimePolicy: input.runtimePolicy,
+                      }),
+                    }),
+                  ),
+                ),
               ),
             ),
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
+              return invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+                Effect.andThen(runtime.resumeThread(input)),
+                Effect.tap((providerThread) =>
+                  clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
+                    Effect.andThen(clearProviderThreadArchived(runtime.instanceId, providerThread)),
+                  ),
+                ),
+              );
             }
             const providerThreadKey = providerThreadLoadKey({
               runtime,
@@ -2976,23 +3089,32 @@ export const layerWithOptions = (
                 isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
               ),
               Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
+                loaded
+                  ? Effect.succeed(input.providerThread)
+                  : invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+                      Effect.andThen(runtime.resumeThread(input)),
+                    ),
               ),
               Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
-                  providerSessionId,
-                  threadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    runtime,
-                    providerThread,
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
-                    ...(input.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: input.runtimePolicy }),
-                  }),
-                }),
+                clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
+                  Effect.andThen(clearProviderThreadArchived(runtime.instanceId, providerThread)),
+                  Effect.andThen(
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        runtime,
+                        providerThread,
+                        ...(input.modelSelection === undefined
+                          ? {}
+                          : { modelSelection: input.modelSelection }),
+                        ...(input.runtimePolicy === undefined
+                          ? {}
+                          : { runtimePolicy: input.runtimePolicy }),
+                      }),
+                    }),
+                  ),
+                ),
               ),
             );
           },
@@ -3005,22 +3127,41 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
+              Effect.andThen(
+                invalidateInFlightArchive(runtime.instanceId, input.sourceProviderThread),
+              ),
               Effect.andThen(runtime.forkThread(input)),
               Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
-                  providerSessionId,
-                  threadId: input.targetThreadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    runtime,
-                    providerThread,
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
-                    ...(input.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: input.runtimePolicy }),
-                  }),
-                }),
+                clearProviderThreadArchived(runtime.instanceId, input.sourceProviderThread).pipe(
+                  Effect.andThen(clearProviderThreadArchived(runtime.instanceId, providerThread)),
+                  Effect.andThen(
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId: input.targetThreadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        runtime,
+                        providerThread,
+                        ...(input.modelSelection === undefined
+                          ? {}
+                          : { modelSelection: input.modelSelection }),
+                        ...(input.runtimePolicy === undefined
+                          ? {}
+                          : { runtimePolicy: input.runtimePolicy }),
+                      }),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          rollbackThread: (input) =>
+            invalidateInFlightArchive(runtime.instanceId, input.providerThread).pipe(
+              Effect.andThen(runtime.rollbackThread(input)),
+              Effect.tap((snapshot) =>
+                clearProviderThreadArchived(runtime.instanceId, input.providerThread).pipe(
+                  Effect.andThen(
+                    clearProviderThreadArchived(runtime.instanceId, snapshot.providerThread),
+                  ),
+                ),
               ),
             ),
           startTurn: (input) =>
