@@ -833,6 +833,49 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
+/**
+ * How a move from a linked environment gets its repository here. `ensure` answers `cloning`
+ * after a bounded wait so the caller asks again; `cancel` drops the move's claim by its
+ * `handoffId` alone, stopping the clone only when no other caller needs it; `preview` changes
+ * nothing.
+ */
+export const OrchestratorMcpProjectCloneForMoveInput = Schema.Struct({
+  mode: Schema.Literals(["preview", "ensure", "status", "cancel"]),
+  /** The move asking; required for every mode but `preview`. */
+  handoffId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  /** Required for every mode but `cancel`, as are `canonicalKey` and `title`. */
+  remoteUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))),
+  canonicalKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  /** The upstream's key when the repository is a fork. */
+  originKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  title: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  /** `/`-separated folder below the repository root that the project opens at. */
+  subdirectory: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+  /** What the user accepted from `preview`; `ensure` refuses when this side changed since. */
+  expectedAction: Schema.optionalKey(Schema.Literals(["clone", "adopt"])),
+  expectedWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
+});
+export type OrchestratorMcpProjectCloneForMoveInput =
+  typeof OrchestratorMcpProjectCloneForMoveInput.Type;
+
+export const OrchestratorMcpProjectCloneForMoveResult = Schema.Struct({
+  /**
+   * `ready`: `projectId` takes the import. `cloning`: ask again. `released`: after `cancel`.
+   * `failed`: the clone ended for good, with `detail` saying why; asking again starts over.
+   */
+  status: Schema.Literals(["ready", "cloning", "released", "failed"]),
+  action: Schema.Literals(["existing", "adopt", "clone"]),
+  projectId: Schema.NullOr(ProjectId),
+  repository: Schema.String,
+  workspaceRoot: Schema.String,
+  repositoryRoot: Schema.String,
+  subdirectory: Schema.optionalKey(Schema.String),
+  /** Clone progress while `cloning`; the reason when `failed`. */
+  detail: Schema.optionalKey(Schema.String),
+});
+export type OrchestratorMcpProjectCloneForMoveResult =
+  typeof OrchestratorMcpProjectCloneForMoveResult.Type;
+
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({

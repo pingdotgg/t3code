@@ -9,7 +9,9 @@ import {
   ThreadId,
   threadMoveMessageId,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -104,6 +106,11 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const imports = yield* ThreadImportService.ThreadImportService;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
 
+      // A project still being cloned takes no new thread.
+      const cloning = Effect.fail("still cloning" as const);
+      const early = yield* imports.importThread({ ...request, admit: cloning }).pipe(Effect.flip);
+      assert.equal(early, "still cloning");
+
       const first = yield* imports.importThread(request);
       assert.isTrue(first.created);
       assert.equal(first.runId, RunId.make("run:continued"));
@@ -115,8 +122,9 @@ it.effect("an import writes the conversation as imported history, once", () =>
         history.map((message) => [message.role, message.text, null]),
       );
 
-      // A retry returns the same thread, writes nothing, and replays the same command.
-      const retried = yield* imports.importThread(request);
+      // A retry returns the same thread, writes nothing, and replays the same command, even
+      // where it would no longer be admitted.
+      const retried = yield* imports.importThread({ ...request, admit: cloning });
       assert.deepEqual(retried, { ...first, created: false });
       const after = yield* projections.getThreadProjection(first.threadId);
       assert.equal(after.messages.length, history.length);
@@ -163,5 +171,87 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
+
+it.effect(
+  "rechecks admission inside the write transaction and undoes the workspace on failure",
+  () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        let deleted = false;
+        let undone = false;
+        const failure = yield* imports
+          .importThread({
+            ...request,
+            admit: Effect.suspend(() =>
+              deleted ? Effect.fail("project deleted" as const) : Effect.void,
+            ),
+            workspace: Effect.sync(() => {
+              deleted = true;
+              return {
+                worktreePath: "/tmp/imported-worktree",
+                branch: "handoff/branch",
+                undo: Effect.sync(() => {
+                  undone = true;
+                }),
+              };
+            }),
+          })
+          .pipe(Effect.flip);
+        assert.equal(failure, "project deleted");
+        assert.isTrue(undone);
+        const snapshot = yield* Effect.flatten(projections.readShellSnapshot());
+        assert.equal(snapshot.threads.length, 0);
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
+);
+
+it.effect("completes workspace undo uninterruptibly when cancelled after admission rejection", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const undoStarted = yield* Deferred.make<void>();
+      const releaseUndo = yield* Deferred.make<void>();
+      let deleted = false;
+      let undoCompleted = false;
+      const fiber = yield* imports
+        .importThread({
+          ...request,
+          admit: Effect.suspend(() =>
+            deleted ? Effect.fail("project deleted" as const) : Effect.void,
+          ),
+          workspace: Effect.sync(() => {
+            deleted = true;
+            return {
+              worktreePath: "/tmp/imported-worktree",
+              branch: "handoff/branch",
+              undo: Deferred.succeed(undoStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseUndo)),
+                Effect.andThen(
+                  Effect.sync(() => {
+                    undoCompleted = true;
+                  }),
+                ),
+              ),
+            };
+          }),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(undoStarted);
+      const interrupting = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      assert.isFalse(undoCompleted);
+      yield* Deferred.succeed(releaseUndo, undefined);
+      yield* Fiber.join(interrupting);
+      assert.isTrue(undoCompleted);
+      const snapshot = yield* Effect.flatten(projections.readShellSnapshot());
+      assert.equal(snapshot.threads.length, 0);
+    }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

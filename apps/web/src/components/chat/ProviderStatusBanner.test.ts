@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import {
   dismissProviderStatusBannerForSession,
+  getProviderStatusAlert,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
   isProviderStatusBannerDismissedForSession,
@@ -57,6 +58,42 @@ describe("compatibility banners", () => {
         compatibilityAdvisory: { ...provider.compatibilityAdvisory!, status: "graceful" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("Antigravity send blockers", () => {
+  const { compatibilityAdvisory: _advisory, ...healthy } = provider;
+  const antigravity = {
+    ...healthy,
+    driver: ProviderDriverKind.make("antigravity"),
+    instanceId: ProviderInstanceId.make("google-work"),
+  };
+
+  it("explains an empty authenticated catalog until refresh brings back models", () => {
+    const refreshed = {
+      ...antigravity,
+      models: [{ slug: "model", name: "Model", isCustom: false, capabilities: null }],
+    };
+    expect(shouldShowProviderStatusBanner(antigravity, false)).toBe(true);
+    expect(getProviderStatusAlert(antigravity)).toMatchObject({
+      title: "Antigravity models unavailable",
+      message: expect.stringContaining("Refresh"),
+      isWarning: true,
+    });
+    expect(shouldShowProviderStatusBanner(refreshed, false)).toBe(false);
+    expect(
+      shownAfterDismissing({ ...provider, ...refreshed }, { ...provider, ...antigravity }),
+    ).toBe(true);
+    expect(shouldShowProviderStatusBanner(healthy, false)).toBe(false);
+  });
+
+  it("waits for the auth check before prompting for sign-in", () => {
+    const checking = { ...antigravity, status: "warning", auth: { status: "unknown" } } as const;
+    const signedOut = { ...checking, auth: { status: "unauthenticated" } } as const;
+    expect(shouldShowProviderStatusBanner(checking, false)).toBe(false);
+    expect(shouldShowProviderStatusBanner({ ...checking, status: "ready" }, false)).toBe(false);
+    expect(shouldShowProviderStatusBanner(signedOut, false)).toBe(true);
+    expect(getProviderStatusAlert(signedOut).title).toBe("Antigravity is unauthenticated");
   });
 });
 

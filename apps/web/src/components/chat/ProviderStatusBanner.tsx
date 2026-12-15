@@ -1,3 +1,4 @@
+import { hasEmptyAntigravityCatalog } from "@t3tools/client-runtime/state/modelSelectionAvailability";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -23,11 +24,17 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+function isUnauthenticated(status: ServerProvider) {
+  return status.installed && status.auth.status === "unauthenticated";
+}
+
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
-  if (status.status === "error" && status.auth.status === "unauthenticated") return null;
+  if (isUnauthenticated(status)) return null;
   return compatibility?.status === "broken" ||
-    (status.status === "ready" && compatibility?.status === "unsupported")
+    (status.status === "ready" &&
+      compatibility?.status === "unsupported" &&
+      !hasEmptyAntigravityCatalog(status))
     ? compatibility
     : null;
 }
@@ -43,7 +50,13 @@ export function getProviderStatusBannerKey(status: ServerProvider | null): strin
       incompatible.message ?? "",
     ].join("\u0000");
   }
-  if (status.status === "ready") return null;
+  if (
+    status.status === "ready" &&
+    !hasEmptyAntigravityCatalog(status) &&
+    !isUnauthenticated(status)
+  ) {
+    return null;
+  }
   // Antigravity validates credentials at session start; unknown restart auth is not failure.
   if (
     status.driver === "antigravity" &&
@@ -130,6 +143,9 @@ export function getProviderStatusMessage(
   ) {
     return status.compatibilityAdvisory.message;
   }
+  if (status.status === "ready" && hasEmptyAntigravityCatalog(status)) {
+    return resolve(msg("Refresh the model list or choose another model."));
+  }
   if (status.message) return status.message;
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
@@ -150,6 +166,29 @@ export function getProviderStatusMessage(
     : status.status === "error"
       ? resolve(msg`${{ provider: providerName }} provider is unavailable.`)
       : resolve(msg`${{ provider: providerName }} provider has limited availability.`);
+}
+
+export function getProviderStatusAlert(status: ServerProvider, resolve: MessageResolver = m) {
+  const provider = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  const incompatible = getIncompatibleVersion(status);
+  const emptyCatalog = hasEmptyAntigravityCatalog(status);
+  const title = isUnauthenticated(status)
+    ? resolve(msg`${{ provider }} is unauthenticated`)
+    : incompatible
+      ? incompatible.status === "broken"
+        ? resolve(msg`${{ provider }} ${{ version: status.version ?? "" }} is known to be broken`)
+        : resolve(msg`${{ provider }} ${{ version: status.version ?? "" }} is unsupported`)
+      : emptyCatalog
+        ? resolve(msg`${{ provider }} models unavailable`)
+        : resolve(msg`${{ provider }} provider status`);
+  return {
+    title,
+    message: incompatible?.message ?? getProviderStatusMessage(status, resolve),
+    isWarning:
+      incompatible?.status !== "broken" &&
+      (status.status === "warning" || status.status === "ready"),
+    role: incompatible && incompatible.status !== "broken" ? "status" : "alert",
+  } as const;
 }
 
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
@@ -252,24 +291,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       </div>
     );
   }
-  const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
-  const incompatible = getIncompatibleVersion(status);
-  const title = isUnauthenticated
-    ? gt`${{ provider: providerName }} is unauthenticated`
-    : incompatible
-      ? incompatible.status === "broken"
-        ? gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is known to be broken`
-        : gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is unsupported`
-      : gt`${{ provider: providerName }} provider status`;
-  const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
-  const isWarning =
-    incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
+  const { title, message, isWarning, role } = getProviderStatusAlert(status, messages);
 
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
       <Alert
         variant={isWarning ? "warning" : "error"}
-        role={incompatible && incompatible.status !== "broken" ? "status" : "alert"}
+        role={role}
         surface="glass"
         controlAlignment="first-line"
       >
@@ -306,13 +334,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertAction>
           <Button
             aria-label={
-              status.status === "error"
-                ? gt`Dismiss ${{ provider: providerName }} provider error`
-                : status.status === "warning"
-                  ? gt`Dismiss ${{ provider: providerName }} provider warning`
-                  : status.status === "ready"
-                    ? gt`Dismiss ${{ provider: providerName }} provider ready`
-                    : gt`Dismiss ${{ provider: providerName }} provider disabled`
+              isWarning
+                ? gt`Dismiss ${{ provider: providerName }} provider warning`
+                : gt`Dismiss ${{ provider: providerName }} provider error`
             }
             onClick={onDismiss}
             size="icon-xs"

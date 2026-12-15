@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
@@ -6,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
@@ -76,11 +77,15 @@ function AdoptMovedThread(props: {
  */
 export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThreadShell }) {
   const gt = useGT();
+  const resolve = useMessages();
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
   const openLinkedRead = useOpenLinkedThreadRead();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const canMove = useCanMoveThreads(thread.environmentId);
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(thread.environmentId),
+  );
   // Adopting is local to this machine, so it does not need linked environments switched on.
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
@@ -133,7 +138,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     setCancelling(true);
     const result = await cancel({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id },
+      input: { threadId: thread.id, handoffId: handoff.handoffId },
     });
     setCancelling(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -158,16 +163,17 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     );
   };
 
-  const title =
-    handoff.state === "pending"
-      ? gt`Moving to ${{ machine }} when this turn ends`
-      : handoff.state === "departing"
-        ? gt`Moving to ${{ machine }}…`
-        : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
-            ? gt`Connecting to ${{ machine }}…`
-            : gt`This thread continues on ${{ machine }}`
-          : gt`Could not move to ${{ machine }}`;
+  const progress =
+    handoff.state === "pending" || handoff.state === "departing"
+      ? handoffProgress(handoff, resolve)
+      : null;
+  const title = progress
+    ? progress.title
+    : handoff.state === "departed"
+      ? connection.state.phase === "connecting"
+        ? gt`Connecting to ${{ machine }}…`
+        : gt`This thread continues on ${{ machine }}`
+      : gt`Could not move to ${{ machine }}`;
   const detail =
     handoff.state === "pending"
       ? gt`Sending a message keeps it here instead.`
@@ -188,12 +194,12 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         {title}
       </Text>
       {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
-      {handoff.state === "pending" ? (
+      {progress?.canCancel ? (
         <Button
-          label={gt`Keep it here`}
+          label={handoff.state === "pending" ? gt`Keep it here` : gt`Cancel`}
           size="compact"
           loading={cancelling}
-          disabled={!canMove}
+          disabled={!canCancel}
           onPress={() => void keepHere()}
         />
       ) : handoff.state === "departed" ? (

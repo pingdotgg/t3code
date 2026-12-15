@@ -110,7 +110,8 @@ export interface AntigravityAuthOptions<
     result: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     runtime: Runtime,
   ) => Effect.Effect<void>;
-  readonly onSignedOut: Effect.Effect<void>;
+  readonly beforeLogout?: Effect.Effect<void, ProviderSetupError>;
+  readonly onSignedOut: Effect.Effect<void, ProviderSetupError>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
   readonly usesBrowser?: boolean;
   /** Undefined when the runtime signs in through ACP `authenticate` and T3's browser helper. */
@@ -616,6 +617,9 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
           const result = yield* restore(
             Effect.gen(function* () {
               yield* stopSessions.pipe(Effect.ensuring(stopRemaining));
+              if (options.beforeLogout) {
+                yield* options.beforeLogout;
+              }
               const runtime = yield* options.makeRuntime({});
               const initialized = yield* runtime.initialize();
               if (!initialized.agentCapabilities?.auth?.logout) {

@@ -16,8 +16,9 @@ import {
   type ThreadEnvMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -251,6 +252,65 @@ function AutoSettleDaysField(props: {
       >
         <Icon name="plus" size={14} color={theme.foreground} />
       </Pressable>
+    </View>
+  );
+}
+
+function ProjectBaseDirectoryRow(props: {
+  readonly value: string | null;
+  readonly description: string;
+  readonly disabled: boolean;
+  readonly onChange: (value: string) => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const [draft, setDraft] = useState<{ over: string | null; text: string } | null>(null);
+  const value = draft?.over === props.value ? draft.text.trim() : props.value;
+  const commit = () => {
+    if (value !== null && value !== props.value) props.onChange(value);
+  };
+  const saveOnExit = useEffectEvent(commit);
+  // Nitro text inputs have no end-editing event.
+  useEffect(() => () => saveOnExit(), []);
+  return (
+    <View layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}>
+      <Text fontSize={16} color={theme.foreground}>
+        {m(msg("Add project starts in"))}
+      </Text>
+      <Text fontSize={14} color={theme.muted}>
+        {props.description}
+      </Text>
+      <View
+        layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
+        style={{
+          background: theme.inputBackground,
+          cornerRadius: 12,
+          opacity: props.disabled ? 0.5 : 1,
+        }}
+      >
+        <TextInput
+          key={props.value}
+          defaultValue={props.value ?? ""}
+          placeholder={props.value === null ? m(msg("Mixed")) : "~/"}
+          onBeforeTextChange={(edit) =>
+            props.disabled ? edit.text : resolvePastedPath(edit.text, edit.proposedText)
+          }
+          onTextChanged={({ text }) => setDraft({ over: props.value, text })}
+          layout={{ minHeight: 36 }}
+        />
+      </View>
+      {value !== props.value ? (
+        <View layout={{ alignItems: "flex-end" }}>
+          <Button
+            label={m(msg("Save folder"))}
+            disabled={props.disabled}
+            onPress={() => {
+              commit();
+              setDraft(null);
+            }}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -826,11 +886,27 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <GroupedSection title={m(msg("Clones"))}>
+              <ProjectBaseDirectoryRow
+                key={targetsKey}
+                value={uniform("addProjectBaseDirectory")}
+                description={
+                  managed("addProjectBaseDirectory") ??
+                  (projectSelected
+                    ? m(msg("Environment-wide setting. Select All projects to change it."))
+                    : m(
+                        msg(
+                          "This folder is the default for new projects and for repositories cloned when you move a thread here. Leave it blank to use your home folder.",
+                        ),
+                      ))
+                }
+                disabled={disabledFor("addProjectBaseDirectory")}
+                onChange={(value) => write({ addProjectBaseDirectory: value })}
+              />
               {toggle(
                 "ghqCloneLayout",
                 m(msg("Clone into host folders")),
                 m(
-                  msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
+                  msg`Organize clones under the folder above by host and owner, like ${{ path: "github.com/owner/repo" }}.`,
                 ),
               )}
             </GroupedSection>

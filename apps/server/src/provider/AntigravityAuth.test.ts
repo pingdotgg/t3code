@@ -61,6 +61,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly authorizationUrls?: ReadonlyArray<string>;
     readonly supportsLogout?: boolean;
     readonly beforeInitialize?: Effect.Effect<void>;
+    readonly beforeLogout?: Effect.Effect<void, ProviderSetupError>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
     readonly codeLogin?: boolean;
   } = {},
@@ -128,6 +129,13 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
         catalog = ["gemini-test"];
         events.push("catalog-published");
       }),
+    ...(options.beforeLogout
+      ? {
+          beforeLogout: Effect.sync(() => {
+            events.push("before-logout");
+          }).pipe(Effect.andThen(options.beforeLogout)),
+        }
+      : {}),
     onSignedOut: Effect.sync(() => {
       catalog = [];
       events.push("catalog-cleared");
@@ -431,5 +439,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.deepEqual(harness.catalog(), []);
       yield* harness.auth.withProcess(Effect.void, Effect.void).pipe(Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "runs beforeLogout after stopping processes and fails logout before spawning runtime if it fails",
+    () =>
+      Effect.gen(function* () {
+        const okHarness = yield* makeHarness({ beforeLogout: Effect.void });
+        const okResult = yield* okHarness.auth.controller.logout(
+          Effect.sync(() => {
+            okHarness.events.push("sessions-stop");
+          }),
+        );
+        assert.equal(okResult.phase, "idle");
+        assert.deepEqual(okHarness.events, [
+          "sessions-stop",
+          "before-logout",
+          "process-open",
+          "initialize",
+          "logout",
+          "catalog-cleared",
+          "process-close",
+        ]);
+
+        const failingHarness = yield* makeHarness({
+          beforeLogout: Effect.fail(
+            new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: "Could not record Antigravity sign-out state.",
+            }),
+          ),
+        });
+        const failed = yield* failingHarness.auth.controller
+          .logout(
+            Effect.sync(() => {
+              failingHarness.events.push("sessions-stop");
+            }),
+          )
+          .pipe(Effect.flip);
+        assert.equal(failed.detail, "Could not record Antigravity sign-out state.");
+        assert.deepEqual(failingHarness.events, ["sessions-stop", "before-logout"]);
+        assert.deepEqual(failingHarness.catalog(), ["previous-account-model"]);
+      }),
   );
 });

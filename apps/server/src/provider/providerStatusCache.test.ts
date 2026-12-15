@@ -91,4 +91,70 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+
+  it("ignores cached auth and models when both snapshots declare different auth.type values", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const cachedPersonal = makeProvider(antigravity, {
+      auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+      models: [
+        {
+          slug: "gemini-personal",
+          name: "Gemini Personal",
+          isCustom: false,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const fallbackApiKey = makeProvider(antigravity, {
+      status: "warning",
+      auth: { status: "unknown", type: "gemini-api-key" },
+      models: [],
+      message: "Checking Antigravity availability.",
+    });
+
+    assert.deepStrictEqual(
+      hydrateCachedProvider({
+        cachedProvider: cachedPersonal,
+        fallbackProvider: fallbackApiKey,
+      }),
+      fallbackApiKey,
+    );
+
+    // Matching auth.type hydrates normally.
+    const fallbackPersonal = makeProvider(antigravity, {
+      status: "warning",
+      auth: { status: "unknown", type: "oauth-personal" },
+      models: [],
+    });
+    const hydratedPersonal = hydrateCachedProvider({
+      cachedProvider: cachedPersonal,
+      fallbackProvider: fallbackPersonal,
+    });
+    assert.deepStrictEqual(hydratedPersonal.auth, cachedPersonal.auth);
+    assert.deepStrictEqual(hydratedPersonal.models, cachedPersonal.models);
+
+    // Drivers without auth.type on fallback continue to hydrate normally.
+    const fallbackUntyped = makeProvider(CODEX_DRIVER, {
+      status: "warning",
+      auth: { status: "unknown" },
+      models: [],
+    });
+    const cachedTyped = makeProvider(CODEX_DRIVER, {
+      auth: { status: "authenticated", type: "chatgpt" },
+      models: [
+        {
+          slug: "gpt-5",
+          name: "GPT-5",
+          isCustom: false,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const hydratedCodex = hydrateCachedProvider({
+      cachedProvider: cachedTyped,
+      fallbackProvider: fallbackUntyped,
+    });
+    assert.deepStrictEqual(hydratedCodex.auth, cachedTyped.auth);
+    assert.deepStrictEqual(hydratedCodex.models, cachedTyped.models);
+  });
 });

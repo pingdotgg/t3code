@@ -145,12 +145,18 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
-  const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
+  const initialProbe = yield* Deferred.make<
+    EffectAcpSchema.InitializeResponse & { readonly missingPersonalToken?: boolean },
+    ProbeError
+  >();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
-  const probe = yield* Ref.make<Effect.Effect<EffectAcpSchema.InitializeResponse, ProbeError>>(
-    Deferred.await(initialProbe),
-  );
+  const probe = yield* Ref.make<
+    Effect.Effect<
+      EffectAcpSchema.InitializeResponse & { readonly missingPersonalToken?: boolean },
+      ProbeError
+    >
+  >(Deferred.await(initialProbe));
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
@@ -824,16 +830,126 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
         // Subscribers see the old account's limits removed too, not only getSnapshot.
         expect((yield* cleared)?.usageLimits).toBeUndefined();
+        const readsAfterSignOut = yield* Ref.get(reads);
         yield* Ref.set(usage, {
           checkedAt: "2026-10-09T12:02:00.000Z",
           windows: [],
           unavailable: { reason: "unsupported" },
         });
+        // Signed-out health checks must not invoke the usage probe.
+        yield* harness.provider.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(reads)).toBe(readsAfterSignOut);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+
+        // Once signed back in, an unsupported usage response clears windows cleanly.
         const unsupported = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.unavailable?.reason === "unsupported",
         );
-        yield* harness.provider.snapshot.refresh;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "preserves auth.type on sign-out and marks missingPersonalToken unauthenticated without usage probe",
+    () =>
+      Effect.gen(function* () {
+        const usageReads = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          auth: { type: "oauth-personal", label: "Google account" },
+          probeUsage: Ref.update(usageReads, (count) => count + 1).pipe(
+            Effect.as({
+              checkedAt: "2026-10-09T12:00:00.000Z",
+              windows: [],
+            }),
+          ),
+        });
+        yield* Deferred.succeed(harness.initialProbe, {
+          ...initializeResult,
+          missingPersonalToken: true,
+        });
+        yield* harness.initialUpdate;
+        const missingSnapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(missingSnapshot).toMatchObject({
+          installed: true,
+          status: "warning",
+          auth: { status: "unauthenticated", type: "oauth-personal" },
+          message: "Sign in with Google to use Antigravity.",
+          supportsTextGeneration: false,
+        });
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(usageReads)).toBe(0);
+
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        yield* harness.provider.onSignedOut;
+        const afterSignOut = yield* harness.provider.snapshot.getSnapshot;
+        expect(afterSignOut.auth).toEqual({
+          status: "unauthenticated",
+          type: "oauth-personal",
+        });
+      }),
+  );
+
+  it.effect(
+    "discards stale onSessionStarted and onAuthRequiredForRevision when authRevision advances",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          auth: { type: "oauth-personal", label: "Google account" },
+        });
+        yield* harness.initialize;
+        const staleRevision = yield* harness.provider.getAuthRevision;
+
+        // A newer login advances authRevision and publishes its own models.
+        yield* harness.provider.onSignedIn;
+        const freshStarted: AcpSessionRuntime.AcpSessionRuntimeStartResult = {
+          ...started,
+          sessionSetupResult: {
+            sessionId: "fresh-session",
+            configOptions: [
+              {
+                ...modelConfig,
+                currentValue: "gemini-3.8-flash-high",
+                options: [
+                  { value: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
+                  { value: "gemini-pro-agent", name: "Gemini 3.1 Pro (High)" },
+                ],
+              },
+            ],
+          },
+        };
+        const freshRevision = yield* harness.provider.onSessionStarted(freshStarted);
+        expect(freshRevision).toBeDefined();
+
+        // A stale probe finishing from staleRevision must not overwrite snapshot or defaultModelSlug.
+        const applied = yield* harness.provider.onSessionStarted(started, undefined, {
+          expectedAuthRevision: staleRevision,
+        });
+        expect(applied).toBeUndefined();
+        const snapshotAfterStaleStart = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshotAfterStaleStart.auth.status).toBe("authenticated");
+        expect(snapshotAfterStaleStart.models.map((model) => model.slug)).toEqual([
+          "gemini-3.8-flash-high",
+          "gemini-pro-agent",
+        ]);
+        expect(snapshotAfterStaleStart.models.find((model) => model.isDefault)?.slug).toBe(
+          "gemini-3.8-flash-high",
+        );
+
+        // A stale auth-required failure from staleRevision must not wipe the fresh login.
+        yield* harness.provider.onAuthRequiredForRevision(staleRevision);
+        const snapshotAfterStaleFailure = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshotAfterStaleFailure.auth.status).toBe("authenticated");
+        expect(snapshotAfterStaleFailure.models).toHaveLength(2);
+
+        // Matching revision clears the account cleanly.
+        const currentRevision = yield* harness.provider.getAuthRevision;
+        yield* harness.provider.onAuthRequiredForRevision(currentRevision);
+        expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+          status: "unauthenticated",
+          type: "oauth-personal",
+        });
       }),
   );
 

@@ -84,6 +84,11 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        /**
+         * Refuses the import, only when it would create the thread, such as for a project
+         * still being cloned; a retry of a landed import is answered regardless.
+         */
+        readonly admit?: Effect.Effect<void, E>;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
       },
@@ -136,6 +141,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
         if (existing === null) {
+          if (input.admit !== undefined) yield* input.admit;
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
@@ -176,22 +182,33 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
-          landed = yield* sink
-            .write({
-              events: [
-                {
-                  id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
-                  type: "thread.created",
-                  threadId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  occurredAt: now,
-                  payload: thread,
-                },
-                ...historyEvents(threadId, input.messages),
-              ],
-            })
-            .pipe(
-              Effect.as(null),
+          const outcome = yield* Effect.uninterruptibleMask((restore) =>
+            restore(
+              sink.withProviderBatch(
+                Effect.gen(function* () {
+                  if (input.admit !== undefined) {
+                    const admitted = yield* Effect.result(input.admit);
+                    if (admitted._tag === "Failure") {
+                      return { _tag: "rejected", error: admitted.failure } as const;
+                    }
+                  }
+                  yield* sink.write({
+                    events: [
+                      {
+                        id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+                        type: "thread.created",
+                        threadId,
+                        providerInstanceId: input.modelSelection.instanceId,
+                        occurredAt: now,
+                        payload: thread,
+                      },
+                      ...historyEvents(threadId, input.messages),
+                    ],
+                  });
+                  return { _tag: "written" } as const;
+                }),
+              ),
+            ).pipe(
               // A concurrent retry may have written the same events first.
               Effect.catchCause((cause) =>
                 threads.getThreadShell(threadId).pipe(
@@ -200,6 +217,7 @@ const make = Effect.gen(function* () {
                     (raced): raced is NonNullable<typeof raced> => raced !== null,
                     () => Effect.failCause(cause),
                   ),
+                  Effect.map((raced) => ({ _tag: "raced", landed: raced }) as const),
                 ),
               ),
               // The checkout was made for a thread that now does not exist.
@@ -214,8 +232,16 @@ const make = Effect.gen(function* () {
                   Effect.ignore,
                 ),
               ),
+              Effect.tap((result) =>
+                result._tag === "rejected" ? (workspace?.undo ?? Effect.void) : Effect.void,
+              ),
               Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
-            );
+            ),
+          );
+          if (outcome._tag === "rejected") {
+            return yield* Effect.fail(outcome.error);
+          }
+          landed = outcome._tag === "raced" ? outcome.landed : null;
         }
         // A retry, or the loser of a race, continues the thread only as the import that made it.
         if (landed !== null) {

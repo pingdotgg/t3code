@@ -13,7 +13,7 @@ import type {
 import { FilesystemBrowseError, SourceControlProviderKind } from "@t3tools/contracts";
 import {
   cloneUrlProtocol,
-  cloneUrlRepositoryPath,
+  cloneUrlDestinationPath,
   isScpLikeCloneUrl,
   withoutScpQuery,
 } from "@t3tools/shared/cloneUrl";
@@ -322,9 +322,8 @@ export function getCloneDirectoryPath(
   ghqCloneLayout: boolean,
   repository = remoteUrl,
 ): string {
-  return (
-    (ghqCloneLayout ? cloneUrlRepositoryPath(remoteUrl) : null) ?? getCloneDirectoryName(repository)
-  );
+  if (!ghqCloneLayout && repository !== remoteUrl) return getCloneDirectoryName(repository);
+  return cloneUrlDestinationPath(remoteUrl, ghqCloneLayout) ?? getCloneDirectoryName(repository);
 }
 
 /** The clone's own folder, which folder browsing keeps at the end of the destination. */

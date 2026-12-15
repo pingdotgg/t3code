@@ -537,6 +537,131 @@ it.layer(layerTest)("ProjectService", (it) => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a finished clone leaves its project where the user moved it as it cloned", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const checkout = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-" }),
+      );
+      const elsewhere = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-elsewhere-" }),
+      );
+      yield* fileSystem.makeDirectory(`${checkout}/apps/web`, { recursive: true });
+      const projectId = ProjectId.make("project:clone-moved");
+      yield* service.create({
+        commandId: CommandId.make("command:clone-moved:create"),
+        projectId,
+        title: "Clone",
+        workspaceRoot: checkout,
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:clone-moved:move"),
+        projectId,
+        workspaceRoot: elsewhere,
+      });
+      const refused = yield* service
+        .finishClone({ projectId, workspaceRoot: checkout, subdirectory: "apps/web" })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "ProjectInvalidError");
+      const project = yield* service.getById(projectId);
+      assert.equal(Option.getOrThrow(project).workspaceRoot, elsewhere);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "finishClone without a subdirectory rejects when a concurrent move changes the workspace before commit",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ProjectService.ProjectService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const checkout = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-root-" }),
+        );
+        const elsewhere = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-elsewhere-root-" }),
+        );
+        const projectId = ProjectId.make("project:clone-moved-root");
+        yield* service.create({
+          commandId: CommandId.make("command:clone-moved-root:create"),
+          projectId,
+          title: "Clone",
+          workspaceRoot: checkout,
+        });
+        // Run a root-only settlement concurrently with a user move; whichever runs second must
+        // respect the expectedWorkspaceRoot guard rather than treating current === current as ok.
+        const [moved, settled] = yield* Effect.all(
+          [
+            service
+              .update({
+                commandId: CommandId.make("command:clone-moved-root:move"),
+                projectId,
+                workspaceRoot: elsewhere,
+              })
+              .pipe(Effect.result),
+            service
+              .finishClone({ projectId, workspaceRoot: checkout, subdirectory: null })
+              .pipe(Effect.result),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(moved._tag, "Success");
+        if (settled._tag === "Success") {
+          assert.equal(settled.success.workspaceRoot, checkout);
+        } else {
+          assert.equal(settled.failure._tag, "ProjectInvalidError");
+        }
+        // After the move has committed, a root-only finishClone must always fail with ProjectInvalidError.
+        const afterMove = yield* service
+          .finishClone({ projectId, workspaceRoot: checkout, subdirectory: null })
+          .pipe(Effect.flip);
+        assert.equal(afterMove._tag, "ProjectInvalidError");
+        assert.equal(Option.getOrThrow(yield* service.getById(projectId)).workspaceRoot, elsewhere);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("a finished clone settles on retry once a project in its folder moves away", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-" }),
+      );
+      const elsewhere = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-elsewhere-" }),
+      );
+      const folder = path.join(checkout, "apps/web");
+      yield* fileSystem.makeDirectory(folder, { recursive: true });
+      const projectId = ProjectId.make("project:clone-blocked");
+      const blockerId = ProjectId.make("project:clone-blocker");
+      yield* service.create({
+        commandId: CommandId.make("command:clone-blocked:create"),
+        projectId,
+        title: "Clone",
+        workspaceRoot: checkout,
+      });
+      yield* service.create({
+        commandId: CommandId.make("command:clone-blocker:create"),
+        projectId: blockerId,
+        title: "Blocker",
+        workspaceRoot: folder,
+      });
+      const finish = service.finishClone({
+        projectId,
+        workspaceRoot: checkout,
+        subdirectory: "apps/web",
+      });
+      assert.equal((yield* Effect.flip(finish))._tag, "ProjectConflictError");
+      yield* service.update({
+        commandId: CommandId.make("command:clone-blocker:move"),
+        projectId: blockerId,
+        workspaceRoot: elsewhere,
+      });
+      assert.equal((yield* finish).workspaceRoot, folder);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("auto-bootstraps a workspace exactly once", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

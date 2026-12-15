@@ -1,4 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import {
+  handoffAction,
+  type HandoffProjectSelection,
+} from "@t3tools/client-runtime/handoff-request";
 import {
   linkableMachines,
   type LinkableMachine,
@@ -21,6 +25,7 @@ import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
+import { useMessages } from "../i18n/messages.ts";
 import { relayEnvironmentDiscovery } from "./cloud.ts";
 import {
   connectExpectedPairingUrl,
@@ -32,6 +37,22 @@ import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
+
+export function useHandoffAction(selection: HandoffProjectSelection, canChooseFolder: boolean) {
+  const m = useMessages();
+  const { threadRef, previewTargetId } = selection;
+  const previewAtom = threadHandoffEnvironment.previewProvisionAtom(threadRef, previewTargetId);
+  const preview = useAtomValue(previewAtom);
+  const retryPreview = useAtomRefresh(previewAtom);
+  const action = handoffAction(selection, canChooseFolder, preview, m);
+  const permitted = useAtomValue(
+    threadHandoffEnvironment.start.permissionAtom(
+      threadRef.environmentId,
+      action.kind === "move" ? action.input : undefined,
+    ),
+  );
+  return { action, permitted, retryPreview };
+}
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 

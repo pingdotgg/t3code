@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -92,6 +93,9 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const screenFocused = useIsFocused();
   const canMove = useCanMoveThreads(thread.environmentId);
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(thread.environmentId),
+  );
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
   );
@@ -149,7 +153,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
       threadHandoffEnvironment.cancel,
       {
         environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+        input: { threadId: thread.id, handoffId: handoff.handoffId },
       },
       { reportFailure: false },
     );
@@ -182,16 +186,17 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
     });
   };
 
-  const title =
-    handoff.state === "pending"
-      ? m(msg`Moving to ${{ machine }} when this turn ends`)
-      : handoff.state === "departing"
-        ? m(msg`Moving to ${{ machine }}…`)
-        : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
-            ? m(msg`Connecting to ${{ machine }}…`)
-            : m(msg`This thread continues on ${{ machine }}`)
-          : m(msg`Could not move to ${{ machine }}`);
+  const progress =
+    handoff.state === "pending" || handoff.state === "departing"
+      ? handoffProgress(handoff, m)
+      : null;
+  const title = progress
+    ? progress.title
+    : handoff.state === "departed"
+      ? connection.state.phase === "connecting"
+        ? m(msg`Connecting to ${{ machine }}…`)
+        : m(msg`This thread continues on ${{ machine }}`)
+      : m(msg`Could not move to ${{ machine }}`);
   const detail =
     handoff.state === "pending"
       ? m(msg("Sending a message keeps it here instead."))
@@ -218,11 +223,17 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
           {detail}
         </Text>
       )}
-      {handoff.state === "pending" ? (
+      {progress?.canCancel ? (
         <Button
-          label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
+          label={
+            cancelling
+              ? m(msg("Cancelling…"))
+              : handoff.state === "pending"
+                ? m(msg("Keep it here"))
+                : m(msg("Cancel"))
+          }
           compact
-          disabled={cancelling || !canMove}
+          disabled={cancelling || !canCancel}
           onPress={() => void keepHere()}
         />
       ) : handoff.state === "departed" ? (

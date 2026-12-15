@@ -9,6 +9,7 @@ import {
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import { modelSelectionRecovery } from "@t3tools/client-runtime/state/modelSelectionAvailability";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -19,6 +20,7 @@ import {
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
@@ -60,7 +62,7 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import { classifyModelSelectionAvailability } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { armLiveActivityForLocalWork } from "../notifications/pushRegistration.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -737,8 +739,18 @@ export function Composer(props: {
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
-  const modelUnavailable =
-    connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canRefreshProviders = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(environmentId),
+  );
+  const modelUnavailable = connected
+    ? classifyModelSelectionAvailability(picks.config, picks.selection, picks.projectId)
+    : null;
+  const recovery = modelSelectionRecovery(
+    modelUnavailable,
+    { canManageProviders, canRefreshProviders },
+    m,
+  );
   const attachments = useDraftAttachments(composerKey);
   const uploadStatuses = useAttachmentUploadStatuses();
   const hasServerConfig = useAtomValue(
@@ -794,7 +806,7 @@ export function Composer(props: {
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
-    !modelUnavailable &&
+    modelUnavailable === null &&
     !savingEdit &&
     !uploading &&
     !handingOff;
@@ -1376,13 +1388,16 @@ export function Composer(props: {
           {advisory.message}
         </Text>
       ) : null}
-      {modelUnavailable ? (
+      {recovery ? (
         <Pressable
-          onPress={() => openModelPicker(props.threadRef)}
+          onPress={() => {
+            if (recovery.instanceId === null) return openModelPicker(props.threadRef);
+            navigation.push("ThreadProviders", { environmentId, instanceId: recovery.instanceId });
+          }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
         >
-          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
-            {m(msg("Model unavailable. Open model settings."))}
+          <Text fontSize={13} fontWeight="medium" color={theme.primaryText} numberOfLines={0}>
+            {recovery.label}
           </Text>
         </Pressable>
       ) : null}

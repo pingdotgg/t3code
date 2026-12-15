@@ -170,6 +170,76 @@ describe("mobile model options", () => {
     },
   );
 
+  it("keeps a saved Antigravity model sendable until the first auth check", () => {
+    const selection = { instanceId: ProviderInstanceId.make("google_work"), model: "saved-model" };
+    const provider = {
+      instanceId: selection.instanceId,
+      driver: "antigravity",
+      installed: true,
+      enabled: true,
+      models: [],
+    };
+    const config = {
+      providers: [{ ...provider, auth: { status: "unknown" } }],
+    } as unknown as ServerConfig;
+    expect(isModelSelectionUnavailable(config, selection, null)).toBe(false);
+    const [option] = buildModelOptions(config, selection, selection.instanceId, null);
+    expect(option?.selection).toEqual(selection);
+    expect(option?.isUnavailable).toBeFalsy();
+  });
+
+  it.each([
+    [
+      "unauthenticated",
+      true,
+      [],
+      "Sign in to Antigravity",
+      "Sign in to Antigravity in provider settings, or choose another model.",
+    ],
+    [
+      "authenticated",
+      true,
+      [],
+      "Antigravity models unavailable",
+      "Refresh Antigravity models in provider settings, or choose another model.",
+    ],
+    [
+      "authenticated",
+      true,
+      [{ slug: "other" }],
+      "Antigravity model unavailable",
+      "Choose another model to continue.",
+    ],
+    [
+      "unknown",
+      false,
+      [],
+      "Antigravity not installed",
+      "Install Antigravity on this machine, or choose another model.",
+    ],
+  ] as const)(
+    "explains a blocked draft or queued send with %s auth, installed=%s and models=%j",
+    (status, installed, models, title, detail) => {
+      const selection = {
+        instanceId: ProviderInstanceId.make("google_work"),
+        model: "saved-model",
+      };
+      const config = {
+        providers: [
+          {
+            instanceId: selection.instanceId,
+            driver: "antigravity",
+            enabled: true,
+            installed,
+            auth: { status },
+            models,
+          },
+        ],
+      } as unknown as ServerConfig;
+      expect(describeUnavailableModelSelection(config, selection, null)).toEqual({ title, detail });
+    },
+  );
+
   it("rejects stored selections whose provider is not usable", () => {
     const config = {
       providers: [

@@ -5,6 +5,7 @@ import {
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
+  handoffTargetMode,
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import {
@@ -16,7 +17,7 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-  type ProjectId,
+  type ThreadHandoffStartInput,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react";
@@ -107,18 +108,14 @@ function PendingHandoffRequest(props: {
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
-  const suggestedProject =
-    target?.environmentId === item.environmentId ? item.projectId : undefined;
-  const needsProject =
-    suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
-    target?.environmentId,
-    needsProject,
-    submitting || !canMove,
-    chosen?.projectChoices,
+    chosen,
+    submitting || !canMove || (toLink !== undefined && targets.isPending),
+    { item, toLink, access },
   );
+  const move = (input: ThreadHandoffStartInput) =>
+    start({ environmentId: props.environmentId, input });
 
   const answer = async (send: () => ReturnType<typeof start> | ReturnType<typeof cancel>) => {
     if (inFlight.current) return;
@@ -134,17 +131,6 @@ function PendingHandoffRequest(props: {
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };
   const disabled = submitting || !canMove;
-
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
-    start({
-      environmentId: props.environmentId,
-      input: {
-        threadId: item.threadId,
-        environmentId,
-        turnItemId: item.id,
-        ...(projectId === undefined ? {} : { projectId }),
-      },
-    });
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
   const linkTo = async (machine: (typeof linkable)[number]): Promise<unknown> => {
@@ -167,8 +153,10 @@ function PendingHandoffRequest(props: {
     return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 
-  /** Links to a machine this client is connected to, then moves the thread there. */
-  const linkAndMove = async (machine: (typeof linkable)[number], projectId?: ProjectId) => {
+  const linkAndMove = async (
+    machine: (typeof linkable)[number],
+    input?: ThreadHandoffStartInput,
+  ) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -181,12 +169,12 @@ function PendingHandoffRequest(props: {
       return;
     }
     targets.refresh();
-    await answer(() => move(machine.environmentId, projectId));
+    if (input) await answer(() => move(input));
   };
 
-  const moveToTarget = (projectId?: ProjectId) => {
-    if (toLink !== undefined) void linkAndMove(toLink, projectId);
-    else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
+  const moveToTarget = (input: ThreadHandoffStartInput) => {
+    if (toLink) void linkAndMove(toLink, input);
+    else void answer(() => move(input));
   };
 
   return (
@@ -211,7 +199,10 @@ function PendingHandoffRequest(props: {
         value={target?.environmentId ?? null}
         disabled={disabled || (options.length === 0 && linkable.length === 0)}
         onValueChange={(value) => {
-          if (value) setPicked(value);
+          if (value) {
+            setPicked(value);
+            setError(null);
+          }
         }}
       >
         <SelectTrigger size="sm" aria-label={gt`Machine to continue on`}>
@@ -227,9 +218,9 @@ function PendingHandoffRequest(props: {
             <SelectItem
               key={option.environmentId}
               value={option.environmentId}
-              disabled={option.reason !== null && !option.projectSelectionRequired}
+              disabled={handoffTargetMode(option) === "disabled"}
             >
-              {option.reason === null || option.projectSelectionRequired
+              {handoffTargetMode(option) !== "disabled"
                 ? option.label
                 : `${option.label}: ${option.reason}`}
             </SelectItem>
@@ -249,11 +240,20 @@ function PendingHandoffRequest(props: {
           <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} forWriting />
         </div>
       ) : null}
+      {project.details}
       {project.picker}
-      {needsProject && project.picker === null && project.clone === undefined ? (
-        <p className="text-xs text-muted-foreground">
-          {chosen?.reason ?? gt`No project is available on this machine.`}
-        </p>
+      {project.action.chooseFolder ? (
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost-muted"
+            disabled={project.disabled}
+            onClick={() => project.clone?.(moveToTarget)}
+          >
+            <T>Choose folder…</T>
+          </Button>
+        </div>
       ) : null}
       {(error ?? targets.error) !== null ? (
         <p role="alert" className="text-xs text-destructive">
@@ -264,7 +264,7 @@ function PendingHandoffRequest(props: {
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </p>
       ) : null}
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           type="button"
           size="sm"
@@ -284,23 +284,15 @@ function PendingHandoffRequest(props: {
         <Button
           type="button"
           size="sm"
-          disabled={
-            disabled ||
-            target === undefined ||
-            (needsProject && !project.projectId && !project.clone)
-          }
+          disabled={project.disabled}
           onClick={() => {
-            if (project.clone) project.clone(moveToTarget);
-            else moveToTarget(project.projectId ?? suggestedProject);
+            const { action } = project;
+            if (action.kind === "link" && toLink) void linkAndMove(toLink);
+            else if (action.kind === "folder") project.clone?.(moveToTarget);
+            else if (action.kind === "move") moveToTarget(action.input);
           }}
         >
-          {project.clone ? (
-            gt`Add project and move`
-          ) : toLink === undefined ? (
-            <T>Move</T>
-          ) : (
-            <T>Link and move</T>
-          )}
+          {project.action.label}
         </Button>
       </div>
     </section>

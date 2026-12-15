@@ -1,6 +1,10 @@
+import {
+  handoffProjectSelection,
+  type HandoffRequestSelection,
+} from "@t3tools/client-runtime/handoff-request";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  getCloneDirectoryName,
+  getCloneDirectoryPath,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -9,8 +13,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
-  type ThreadHandoffProjectChoice,
-  type TurnItemId,
+  type ThreadHandoffOption,
 } from "@t3tools/contracts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { msg } from "gt-i18n";
@@ -20,12 +23,14 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useHandoffAction } from "../../state/peerLinks.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadShells,
   projectAtomOrNone,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -81,81 +86,93 @@ function ProjectChoiceRow(props: {
  */
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
-  targetId: EnvironmentId | undefined,
-  needsProject: boolean,
+  chosen: ThreadHandoffOption | undefined,
   disabled: boolean,
-  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
-  turnItemId?: TurnItemId,
+  request?: HandoffRequestSelection,
 ) {
   const m = useMessages();
+  const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const source = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
+  const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
+  const selection = handoffProjectSelection({
+    threadRef,
+    chosen,
+    request,
+    projects,
+    picked,
+    repositoryKey: source?.repositoryIdentity?.canonicalKey,
+  });
+  const { candidates, project, needsProject, start } = selection;
+  const targetId = start?.environmentId;
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
-  const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches =
-    key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-      : [];
-  const project =
-    candidates.find(
-      (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
   const remoteUrl = withoutRemoteUrlCredentials(
     source?.repositoryIdentity?.origin?.remoteUrl ??
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
 
+  const turnItemId = request?.item.id;
+  const clone =
+    needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
+      ? () =>
+          navigation.push("AddProjectDestination", {
+            environmentId: targetId,
+            remoteUrl,
+            repositoryTitle: source?.title ?? getCloneDirectoryPath(remoteUrl, false),
+            repositoryName: getCloneDirectoryPath(remoteUrl, false),
+            subdirectory: source
+              ? projectSubdirectory(source.repositoryIdentity?.rootPath, source.workspaceRoot)
+              : "",
+            handoff: {
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+              ...(turnItemId === undefined ? {} : { turnItemId }),
+            },
+          })
+      : undefined;
+  const { action, permitted, retryPreview } = useHandoffAction(selection, clone !== undefined);
+  const showPicker = action.showPicker && candidates.length > 0;
   return {
-    projectId: project?.id,
-    clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
-            navigation.push("AddProjectDestination", {
-              environmentId: targetId,
-              remoteUrl,
-              repositoryTitle: source?.title ?? getCloneDirectoryName(remoteUrl),
-              repositoryName: getCloneDirectoryName(remoteUrl),
-              subdirectory: source
-                ? projectSubdirectory(source.repositoryIdentity?.rootPath, source.workspaceRoot)
-                : "",
-              handoff: {
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-                ...(turnItemId === undefined ? {} : { turnItemId }),
-              },
-            })
-        : undefined,
-    picker:
-      needsProject && candidates.length > 0 ? (
-        <GroupedSection title={m(msg("Choose a project"))}>
-          {candidates.map((candidate) => (
-            <ProjectChoiceRow
-              key={candidate.id}
-              label={candidate.title}
-              description={candidate.workspaceRoot}
-              selected={project?.id === candidate.id}
-              disabled={disabled}
-              onPress={() => {
-                if (targetId) setPicked({ environmentId: targetId, projectId: candidate.id });
-              }}
-            />
-          ))}
-        </GroupedSection>
-      ) : null,
+    action,
+    disabled: disabled || !permitted || action.kind === "disabled",
+    clone,
+    details: action.error ? (
+      <>
+        <Text fontSize={14} color={theme.danger}>
+          {action.error}
+        </Text>
+        <Button
+          tone="text"
+          compact
+          disabled={disabled || !permitted}
+          label={m(msg("Try again"))}
+          onPress={retryPreview}
+        />
+      </>
+    ) : action.note ? (
+      <Text fontSize={14} color={theme.secondary}>
+        {action.note}
+      </Text>
+    ) : null,
+    picker: showPicker ? (
+      <GroupedSection title={m(msg("Choose a project"))}>
+        {candidates.map((candidate) => (
+          <ProjectChoiceRow
+            key={candidate.id}
+            label={candidate.title}
+            description={candidate.workspaceRoot}
+            selected={project?.id === candidate.id}
+            disabled={disabled || !permitted}
+            onPress={() => {
+              if (targetId) setPicked({ environmentId: targetId, projectId: candidate.id });
+            }}
+          />
+        ))}
+      </GroupedSection>
+    ) : null,
   };
 }

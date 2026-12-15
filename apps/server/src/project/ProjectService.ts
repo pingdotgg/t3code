@@ -11,10 +11,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { normalizeRepositorySubdirectory } from "@t3tools/shared/cloneUrl";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -62,6 +64,11 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
   readonly expectedMissingWorkspaceRoot?: string;
+  /**
+   * Moves the project only from this folder, checked under its lock: one moved elsewhere since
+   * keeps its folder, and the update fails. One already at the new folder stays there.
+   */
+  readonly expectedWorkspaceRoot?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   /** Added to, and removed by path from, the list the project has when the update commits. */
@@ -75,6 +82,14 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  /**
+   * Deletes only while the project is still at this clone's checkout or the subdirectory it
+   * was cloned for, checked under the project's lock: one moved since is no longer the clone's.
+   */
+  readonly onlyAtClone?: {
+    readonly repositoryRoot: string;
+    readonly subdirectory: string | null;
+  };
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -158,14 +173,16 @@ export class ProjectService extends Context.Service<
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     /**
-     * Settles a freshly cloned project on its folder: `subdirectory` when the checkout has it,
-     * the checkout itself otherwise.
+     * Settles a freshly cloned project on its folder: `subdirectory` when the checkout has it
+     * inside itself, the checkout itself otherwise. `strict` refuses a missing subdirectory.
      */
     readonly finishClone: (input: {
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
       readonly subdirectory: string | null;
+      readonly strict?: boolean;
     }) => Effect.Effect<Project, ProjectServiceError>;
+
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -205,6 +222,37 @@ export class ProjectService extends Context.Service<
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
+/** The folder `subdirectory` names in a checkout at `root`: null for the root or an unsafe path. */
+function cloneSubdirectoryPath(path: Path.Path, root: string, subdirectory: string | null) {
+  const normalized = subdirectory === null ? null : normalizeRepositorySubdirectory(subdirectory);
+  if (normalized === null || normalized === "") return null;
+  return path.join(root, ...normalized.split("/"));
+}
+
+/**
+ * The directory `subdirectory` names inside the checkout at `root`, or null when it has none.
+ * Resolved, so a symlink in the checkout cannot point outside it.
+ */
+export const checkoutSubdirectory = Effect.fn("ProjectService.checkoutSubdirectory")(function* (
+  root: string,
+  subdirectory: string | null,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folder = cloneSubdirectoryPath(path, root, subdirectory);
+  if (folder === null) return null;
+  const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+  const inside = yield* fileSystem.realPath(folder).pipe(
+    Effect.flatMap((real) =>
+      real !== realRoot && isWithinRoot(path, real, realRoot)
+        ? fileSystem.stat(real).pipe(Effect.map((stat) => stat.type === "Directory"))
+        : Effect.succeed(false),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+  return inside ? folder : null;
+});
+
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -215,6 +263,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -490,15 +539,18 @@ export const make = Effect.gen(function* () {
       });
       return { receipt };
     });
+    // Threads commit without the project's lock, so a deletion plans in its own write
+    // transaction: no thread lands between its refine finding the project empty and the commit.
+    const planned =
+      initial.type === "project.delete"
+        ? eventSink.withProviderBatch(planAndCommit)
+        : planAndCommit;
     const outcome = yield* projectLocks
       .withLock(
         projectId,
         workspaceRoot === undefined
-          ? planAndCommit
-          : workspaceLocks.withLock(
-              normalizeProjectPathForComparison(workspaceRoot),
-              planAndCommit,
-            ),
+          ? planned
+          : workspaceLocks.withLock(normalizeProjectPathForComparison(workspaceRoot), planned),
       )
       .pipe(Effect.mapError(dispatchError));
     if (outcome === null) return;
@@ -744,6 +796,19 @@ export const make = Effect.gen(function* () {
             }
           }
           const root = command.workspaceRoot ?? current.workspaceRoot;
+          if (
+            input.expectedWorkspaceRoot !== undefined &&
+            ![input.expectedWorkspaceRoot, workspaceRoot].some(
+              (folder) =>
+                normalizeProjectPathForComparison(folder) ===
+                normalizeProjectPathForComparison(current.workspaceRoot),
+            )
+          ) {
+            return yield* new ProjectInvalidError({
+              projectId: input.projectId,
+              detail: `The project moved to ${current.workspaceRoot}, so it stays there.`,
+            });
+          }
           // Moving the project's folder re-checks the folders it keeps tracking.
           const untracked = new Set(
             (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
@@ -787,21 +852,25 @@ export const make = Effect.gen(function* () {
   const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
     "ProjectService.finishClone",
   )(function* (input) {
-    const nested =
-      input.subdirectory === null ? null : path.join(input.workspaceRoot, input.subdirectory);
-    const inside =
-      nested !== null &&
-      isWithinRoot(path, nested, input.workspaceRoot) &&
-      (yield* fileSystem.stat(nested).pipe(
-        Effect.map((stat) => stat.type === "Directory"),
-        Effect.orElseSucceed(() => false),
-      ));
-    const workspaceRoot = inside ? nested : input.workspaceRoot;
+    const nested = yield* checkoutSubdirectory(input.workspaceRoot, input.subdirectory).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    if (input.strict === true && input.subdirectory !== null && nested === null) {
+      return yield* new ProjectInvalidError({
+        projectId: input.projectId,
+        detail: `The cloned repository has no folder ${input.subdirectory}.`,
+      });
+    }
+    const workspaceRoot = nested ?? input.workspaceRoot;
     yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
     const project = yield* update({
-      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
+      // Fresh each time: a retry after a conflict cleared must not replay its rejection.
+      commandId: CommandId.make(`project-clone-done:${input.projectId}:${yield* random.uuidV4()}`),
       projectId: input.projectId,
       workspaceRoot,
+      // The project opened at the empty checkout; one the user moved since stays where they put it.
+      expectedWorkspaceRoot: input.workspaceRoot,
     });
     // The folder was empty when the project was created, so the cached
     // enrichment says "no repository" and clients cannot group it yet.
@@ -866,19 +935,20 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  const listProjectThreads = (projectId: ProjectId) =>
+    threadProjections.getShellSnapshot({ projectId }).pipe(
+      Effect.map((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
+      Effect.mapError(
+        (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
+      ),
+    );
+
   const deleteChildThreads = Effect.fn("ProjectService.deleteChildThreads")(function* (
     input: ProjectDeleteInput,
   ) {
     const { projectId } = input;
-    const snapshot = yield* threadProjections
-      .getShellSnapshot({ projectId })
-      .pipe(
-        Effect.mapError(
-          (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
-        ),
-      );
     // Newest first: a source deleted while its fork lives keeps the pages that fork shows.
-    const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
+    const projectThreads = (yield* listProjectThreads(projectId)).sort(
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
     if (projectThreads.length > 0 && input.force !== true) {
@@ -929,10 +999,47 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
-      yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+      const clone = input.onlyAtClone;
+      const cloneFolders =
+        clone === undefined
+          ? []
+          : [
+              clone.repositoryRoot,
+              cloneSubdirectoryPath(path, clone.repositoryRoot, clone.subdirectory),
+            ]
+              .filter((folder) => folder !== null)
+              .map(normalizeProjectPathForComparison);
+      const movedFromClone = (workspaceRoot: string) =>
+        clone !== undefined &&
+        !cloneFolders.includes(normalizeProjectPathForComparison(workspaceRoot));
+      const moved = new ProjectInvalidError({
+        projectId,
+        detail: "The project moved from its clone's folder, so it stays.",
+      });
+      if (isFirstDelete && movedFromClone(existing.value.workspaceRoot)) return yield* moved;
+      const command = { type: "project.delete", commandId: input.commandId, projectId } as const;
+      const cascadeAndCommit = (isFirstDelete ? deleteChildThreads(input) : Effect.void).pipe(
+        Effect.andThen(
+          commit(
+            command,
+            Effect.fnUntraced(function* (current) {
+              if (current === undefined || current.deletedAt !== null) return command;
+              if (movedFromClone(current.workspaceRoot)) return yield* moved;
+              // Checked in the deletion's transaction: a thread created since the cascade stays.
+              if ((yield* listProjectThreads(projectId)).length > 0) {
+                return yield* new ProjectNotEmptyError({ projectId });
+              }
+              return command;
+            }),
+          ),
+        ),
+      );
+      // A forced delete cascades again over threads created as it ran.
+      yield* input.force === true
+        ? cascadeAndCommit.pipe(
+            Effect.retry({ while: (error) => error._tag === "ProjectNotEmptyError", times: 2 }),
+          )
+        : cascadeAndCommit;
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }

@@ -1,3 +1,4 @@
+import { handoffTargetMode } from "@t3tools/client-runtime/handoff-request";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -5,7 +6,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadHandoffStartInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -14,9 +15,8 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -25,18 +25,13 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { impactHaptic } from "../../ui/uikit.ts";
+import { alert, impactHaptic } from "../../ui/uikit.ts";
 import { useHandoffProject } from "./useHandoffProject.tsx";
 
-/**
- * apps/mobile's ThreadHandoffSheet: lists the linked machines a thread can move to.
- * Picking one starts the move and closes the sheet; the thread's own notice shows progress.
- */
 export function ThreadHandoffSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
   const targets = useAtomValue(
@@ -49,49 +44,33 @@ export function ThreadHandoffSheet() {
         m(msg("Could not load linked machines.")))
       : null;
   const [picked, setPicked] = useState<EnvironmentId>();
-  const [starting, setStarting] = useState<EnvironmentId | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const canMove = useCanMoveThreads(environmentId);
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
 
-  const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
+  // The RPC can wait for the clone. Return to the thread so the user can cancel it.
+  const choose = async (input: ThreadHandoffStartInput) => {
+    if (!navigation.isFocused()) return;
     impactHaptic();
-    setStarting(target);
-    setError(null);
+    navigation.goBack();
     const result = await runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
-      {
-        environmentId,
-        input: {
-          threadId,
-          environmentId: target,
-          ...(projectId === undefined ? {} : { projectId }),
-        },
-      },
+      { environmentId, input },
       { reportFailure: false },
     );
-    setStarting(null);
-    if (result._tag === "Success") {
-      if (focused) navigation.goBack();
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : mNow(msg("Could not move the thread.")));
+    alert(
+      mNow(msg("Could not move the thread.")),
+      failure instanceof Error ? failure.message : mNow(msg("Try again.")),
+    );
   };
 
   const options = targetsData?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
-  const needsProject = chosen?.projectSelectionRequired === true;
-  const project = useHandoffProject(
-    { environmentId, threadId },
-    picked,
-    needsProject,
-    starting !== null || outboxWaiting,
-    chosen?.projectChoices,
-  );
+  const project = useHandoffProject({ environmentId, threadId }, chosen, !canMove || outboxWaiting);
 
   return (
     <ScrollPage
@@ -124,18 +103,17 @@ export function ThreadHandoffSheet() {
       ) : (
         <GroupedSection>
           {options.map((option) => {
-            const disabled =
-              (option.reason !== null && !option.projectSelectionRequired) ||
-              starting !== null ||
-              outboxWaiting;
+            const mode = handoffTargetMode(option);
+            const disabled = mode === "disabled" || !canMove || outboxWaiting;
             const selected = picked === option.environmentId;
             return (
               <Pressable
                 key={option.environmentId}
                 onPress={() => {
                   if (disabled) return;
-                  if (option.projectSelectionRequired) setPicked(option.environmentId);
-                  else void choose(option.environmentId);
+                  if (mode === "project") setPicked(option.environmentId);
+                  else if (mode === "move")
+                    void choose({ threadId, environmentId: option.environmentId });
                 }}
                 layout={{
                   flexDirection: "row",
@@ -151,11 +129,9 @@ export function ThreadHandoffSheet() {
               >
                 <View layout={{ flex: 1, gap: 2 }}>
                   <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-                    {starting === option.environmentId
-                      ? m(msg`Moving to ${{ machine: option.label }}…`)
-                      : option.label}
+                    {option.label}
                   </Text>
-                  {option.reason === null ? null : (
+                  {option.reason === null || option.canProvisionProject ? null : (
                     <Text fontSize={12} color={theme.muted}>
                       {option.reason}
                     </Text>
@@ -167,24 +143,31 @@ export function ThreadHandoffSheet() {
           })}
         </GroupedSection>
       )}
-      {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
-        <Button
-          label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
-          tone="primary"
-          fullWidth
-          disabled={starting !== null || outboxWaiting}
-          onPress={() => {
-            if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
-          }}
-        />
+      {chosen ? (
+        <View layout={{ gap: 12 }}>
+          {project.details}
+          {project.picker}
+          <Button
+            label={project.action.label}
+            tone="primary"
+            fullWidth
+            disabled={project.disabled}
+            onPress={() => {
+              if (project.action.kind === "folder") project.clone?.();
+              else if (project.action.kind === "move") void choose(project.action.input);
+            }}
+          />
+          {project.action.chooseFolder ? (
+            <Button
+              tone="text"
+              fullWidth
+              label={m(msg("Choose folder…"))}
+              disabled={project.disabled}
+              onPress={() => project.clone?.()}
+            />
+          ) : null}
+        </View>
       ) : null}
-      {error === null ? null : (
-        <Text fontSize={14} color={theme.danger}>
-          {error}
-        </Text>
-      )}
     </ScrollPage>
   );
 }

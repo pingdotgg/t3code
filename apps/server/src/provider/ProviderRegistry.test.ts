@@ -1941,6 +1941,22 @@ it.layer(
           merged,
         );
       });
+
+      it("drops previous auth and models across a live authMethod switch", () => {
+        const switchedProbe = {
+          ...signedIn,
+          status: "warning",
+          auth: { status: "unknown", type: "gemini-api-key" },
+          checkedAt: "2026-09-05T00:02:00.000Z",
+          message: "Antigravity is installed. Connect with Gemini API key to load models.",
+          models: [],
+        } as const satisfies ServerProvider;
+
+        const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, switchedProbe);
+        assert.deepStrictEqual(merged.auth, switchedProbe.auth);
+        assert.equal(merged.status, "warning");
+        assert.deepStrictEqual(merged.models, []);
+      });
     });
 
     it("fills missing capabilities from the previous provider snapshot", () => {

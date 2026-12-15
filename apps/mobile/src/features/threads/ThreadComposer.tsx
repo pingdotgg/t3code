@@ -6,6 +6,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { modelSelectionRecovery } from "@t3tools/client-runtime/state/modelSelectionAvailability";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +14,7 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type EnvironmentId,
@@ -57,7 +59,7 @@ import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -89,9 +91,10 @@ import {
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
-  isModelSelectionUnavailable,
+  classifyModelSelectionAvailability,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
+import type { SettingsProviderAccountsParams } from "../settings/settings-navigation";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
@@ -342,13 +345,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
+  const canManageProviders = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+  const canRefreshProviders = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(props.environmentId),
+  );
   const modelUnavailable =
-    props.connectionState === "connected" &&
-    isModelSelectionUnavailable(
-      props.serverConfig,
-      currentModelSelection,
-      props.selectedThread.projectId,
-    );
+    props.connectionState === "connected"
+      ? classifyModelSelectionAvailability(
+          props.serverConfig,
+          currentModelSelection,
+          props.selectedThread.projectId,
+        )
+      : null;
+  const recovery = modelSelectionRecovery(
+    modelUnavailable,
+    { canManageProviders, canRefreshProviders },
+    messages,
+  );
   const selectedProviderStatus = (() => {
     if (!props.serverConfig) return null;
     return (
@@ -537,7 +550,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.interactionLocked !== true &&
     queuedEdit?.saving !== true &&
     sendBlockedReason === null &&
-    !modelUnavailable;
+    modelUnavailable === null;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
   const canTapSend = isRecordingDictation
     ? canSendAfterDictation && !voiceInput.sendPending
@@ -871,11 +884,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {dictationError}
           </ComposerPopoverAnchor>
         ) : null}
-        {modelUnavailable ? (
+        {recovery ? (
           <Button
-            label={gt`Model unavailable. Open model settings.`}
+            label={recovery.label}
             tone="text"
-            onPress={openSettings}
+            onPress={() => {
+              if (recovery.instanceId === null) return openSettings();
+              Keyboard.dismiss();
+              navigation.dispatch(
+                StackActions.push("SettingsProviderAccounts", {
+                  environmentId: props.environmentId,
+                  instanceId: recovery.instanceId,
+                } satisfies Required<SettingsProviderAccountsParams>),
+              );
+            }}
           />
         ) : null}
 

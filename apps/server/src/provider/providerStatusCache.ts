@@ -70,7 +70,10 @@ export const hydrateCachedProvider = (input: {
 
   if (
     !input.fallbackProvider.enabled ||
-    input.cachedProvider.enabled !== input.fallbackProvider.enabled
+    input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
+    (input.fallbackProvider.auth.type !== undefined &&
+      input.cachedProvider.auth.type !== undefined &&
+      input.fallbackProvider.auth.type !== input.cachedProvider.auth.type)
   ) {
     return input.fallbackProvider;
   }

@@ -166,6 +166,14 @@ export class HandoffGit extends Context.Service<
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
     /**
+     * The remote `pack` builds the bundle on, with its address as configured, so commits it
+     * has are left out: the peer must get the repository from exactly this address. Null when
+     * none applies and the bundle carries all.
+     */
+    readonly baseRemote: (
+      cwd: string,
+    ) => Effect.Effect<{ readonly name: string; readonly url: string } | null, HandoffGitError>;
+    /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
      */
@@ -1363,12 +1371,8 @@ const make = Effect.gen(function* () {
       message: `T3 Code handoff ${input.handoffId}`,
       env: packNoHooksEnv,
     });
-    // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
-    const baseRemote = yield* readFirstRemote(topLevel, [
-      "origin",
-      yield* readConfiguredRemote(topLevel, branch),
-    ]);
-    const remote = baseRemote?.name ?? null;
+    const base = yield* readPackBaseRemote(topLevel, branch);
+    const remote = base?.name ?? null;
     const lfs = yield* requireLfsOnRemote(topLevel, tip, remote, [tipTree, indexTree, tree], {
       index: indexTree,
       working: tree,
@@ -1498,7 +1502,7 @@ const make = Effect.gen(function* () {
       branch,
       tip,
       snapshot,
-      baseRemoteUrl: baseRemote?.url ?? null,
+      baseRemoteUrl: base?.url ?? null,
       lfs,
       extras,
     };
@@ -1539,6 +1543,20 @@ const make = Effect.gen(function* () {
     }
     return null;
   });
+
+  // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
+  const readPackBaseRemote = (repoRoot: string, branch: string | null) =>
+    readConfiguredRemote(repoRoot, branch).pipe(
+      Effect.flatMap((configured) => readFirstRemote(repoRoot, ["origin", configured])),
+    );
+
+  const baseRemote: HandoffGit["Service"]["baseRemote"] = Effect.fn("HandoffGit.baseRemote")(
+    function* (cwd) {
+      const head = yield* git(cwd, ["symbolic-ref", "--quiet", "HEAD"], { allowNonZeroExit: true });
+      const branch = head.exitCode === 0 ? branchNameFromHeadRef(head.stdout) : null;
+      return yield* readPackBaseRemote(cwd, branch);
+    },
+  );
 
   /** The branch's upstream remote, else `origin`. */
   const readBaseRemoteUrl = Effect.fn("HandoffGit.readBaseRemoteUrl")(function* (
@@ -2335,7 +2353,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, baseRemote, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

@@ -37,6 +37,7 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -763,7 +764,14 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         Stream.unwrap,
         Stream.runCollect,
         Effect.provide(
-          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+          Layer.mergeAll(
+            dependencies,
+            imports,
+            Layer.mock(HandoffImport.HandoffImport)({}),
+            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
+              get: () => Effect.succeed(null),
+            }),
+          ),
         ),
       );
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
@@ -984,11 +992,47 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
             dependencies,
             Layer.mock(ThreadImportService.ThreadImportService)({}),
             Layer.mock(HandoffImport.HandoffImport)({}),
+            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
           ),
         ),
       );
     expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
   }),
+);
+
+it.effect("a client that is not a linked environment cannot clone a repository for a move", () =>
+  Effect.gen(function* () {
+    const { dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_project_clone_for_move", {
+        mode: "ensure",
+        handoffId: "handoff-1",
+        remoteUrl: "git@github.com:octocat/t3code.git",
+        canonicalKey: "github.com/octocat/t3code",
+        title: "t3code",
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(
+            dependencies,
+            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+            Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+          ),
+        ),
+      );
+    expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a client launches with the fallback for an exhausted default", () =>

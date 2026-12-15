@@ -601,3 +601,53 @@ it.effect("force-deletes a project without reading its threads' finished-run his
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect.each([
+  { force: false, outcome: "keeps the project and the thread" },
+  { force: true, outcome: "cascades again and deletes both" },
+])("a thread created after a deletion found the project empty $outcome", ({ force }) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:concurrent-thread");
+    const threadId = ThreadId.make("thread:concurrent-thread");
+    yield* seedProject(projectId);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      let created = false;
+      // The thread commits right after the deletion's first look found no threads.
+      const racing = ProjectionStore.ProjectionStoreV2.of({
+        ...projections,
+        getShellSnapshot: (options) =>
+          projections.getShellSnapshot(options).pipe(
+            Effect.tap(() =>
+              created
+                ? Effect.void
+                : Effect.sync(() => {
+                    created = true;
+                  }).pipe(
+                    Effect.andThen(
+                      eventSink.write({ events: [nativeThreadCreated(projectId, threadId)] }),
+                    ),
+                    Effect.orDie,
+                  ),
+            ),
+          ),
+      });
+      const service = yield* ProjectService.make.pipe(
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, racing),
+      );
+      const input = { commandId: CommandId.make("command:concurrent-thread"), projectId, force };
+      if (force) {
+        yield* service.delete(input);
+        assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+        assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      } else {
+        const refused = yield* service.delete(input).pipe(Effect.flip);
+        assert.equal(refused._tag, "ProjectNotEmptyError");
+        assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+        assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+      }
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadAwaitsAdoption,
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -80,6 +81,7 @@ export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
+  const resolve = useMessages();
   const navigate = useNavigate();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
@@ -89,6 +91,9 @@ export function useThreadHandoffBannerItem(
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
   const canMove = useAtomValue(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
+  );
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(shell?.environmentId ?? null),
   );
   // Adopting is local to this machine, so it does not need linked environments switched on.
   const canAdopt = useAtomValue(
@@ -142,22 +147,25 @@ export function useThreadHandoffBannerItem(
   const machine = handoff.label;
   switch (handoff.state) {
     case "pending":
+    case "departing": {
+      const progress = handoffProgress(handoff, resolve);
       return {
         id,
         variant: "info",
         icon,
-        title: gt`Moving to ${{ machine }} when this turn ends`,
-        description: gt`Sending a message keeps it here instead.`,
-        actions: (
+        title: progress.title,
+        description:
+          handoff.state === "pending" ? gt`Sending a message keeps it here instead.` : null,
+        actions: progress.canCancel ? (
           <Button
             size="xs"
             variant="ghost"
-            disabled={cancelling || !canMove}
+            disabled={cancelling || !canCancel}
             onClick={() => {
               setCancelling(true);
               void cancel({
                 environmentId: shell.environmentId,
-                input: { threadId: shell.id },
+                input: { threadId: shell.id, handoffId: handoff.handoffId },
               }).then((result) => {
                 setCancelling(false);
                 if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -172,12 +180,11 @@ export function useThreadHandoffBannerItem(
               });
             }}
           >
-            {gt`Keep it here`}
+            {handoff.state === "pending" ? gt`Keep it here` : gt`Cancel`}
           </Button>
-        ),
+        ) : null,
       };
-    case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+    }
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

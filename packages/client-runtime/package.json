@@ -345,6 +345,10 @@
       "types": "./src/state/itemSupport.ts",
       "default": "./src/state/itemSupport.ts"
     },
+    "./state/modelSelectionAvailability": {
+      "types": "./src/state/modelSelectionAvailability.ts",
+      "default": "./src/state/modelSelectionAvailability.ts"
+    },
     "./state/models": {
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"

@@ -231,11 +231,17 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
   { version: Schema.String, detail: Schema.String },
 ) {}
 
+export type AntigravityProbeResult = EffectAcpSchema.InitializeResponse & {
+  readonly invalidatedVersion?: string;
+  readonly missingPersonalToken?: boolean;
+  readonly signedOut?: boolean;
+};
+
 interface AntigravityProviderOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
   readonly probe: Effect.Effect<
-    EffectAcpSchema.InitializeResponse & { readonly invalidatedVersion?: string },
+    AntigravityProbeResult,
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
@@ -352,6 +358,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
+  const getAuthRevision = SubscriptionRef.get(metadata).pipe(
+    Effect.map((state) => state.authRevision),
+  );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
@@ -390,16 +399,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((probed) =>
-          SubscriptionRef.update(metadata, (state) => ({
-            ...state,
-            draft: {
-              ...state.draft,
-              usageLimits: resolveUsageLimitsAfterProbe({
-                published: state.draft.usageLimits,
-                probed,
-              }),
-            },
-          })),
+          SubscriptionRef.update(metadata, (state) =>
+            state.draft.auth.status === "unauthenticated"
+              ? state
+              : {
+                  ...state,
+                  draft: {
+                    ...state.draft,
+                    usageLimits: resolveUsageLimitsAfterProbe({
+                      published: state.draft.usageLimits,
+                      probed,
+                    }),
+                  },
+                },
+          ),
         ),
         // Enrichment cannot change published limits; a health check publishes them.
         Effect.andThen(
@@ -474,12 +487,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const { email: _previousEmail, ...auth } = draft.auth;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
-      const authenticated = draft.auth.status === "authenticated";
+      const signedOut = initialized?.signedOut === true;
+      const nextAuthStatus =
+        signedOut || (draft.auth.status === "unknown" && initialized?.missingPersonalToken === true)
+          ? "unauthenticated"
+          : draft.auth.status;
+      const authenticated = nextAuthStatus === "authenticated";
       const message =
         errorMessage ??
         (authenticated
           ? undefined
-          : draft.auth.status === "unauthenticated"
+          : nextAuthStatus === "unauthenticated"
             ? signInMessage
             : authUncheckedMessage);
       return {
@@ -488,8 +506,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           ...draft,
           auth: {
             ...auth,
+            status: nextAuthStatus,
             // Usage access can be revoked while this check runs; a denied instance shows no address.
-            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
+            ...(email &&
+            nextAuthStatus !== "unauthenticated" &&
+            !draft.usageLimits?.needsUsageAccess
               ? { email }
               : {}),
           },
@@ -499,10 +520,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
           usageLimits:
-            missingInstallation || isOtherAccount(draft.auth.email, email)
+            missingInstallation || signedOut || isOtherAccount(draft.auth.email, email)
               ? undefined
               : draft.usageLimits,
-          ...(missingInstallation
+          ...(missingInstallation || signedOut
             ? {
                 models: [],
                 slashCommands: [],
@@ -514,7 +535,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           ...(initialized !== undefined
             ? {
                 supportsTextGeneration:
-                  supportsTextGeneration && draft.auth.status !== "unauthenticated",
+                  supportsTextGeneration && nextAuthStatus !== "unauthenticated",
               }
             : {}),
           ...(message ? { message } : {}),
@@ -528,7 +549,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
+    if (initialized !== undefined && next.draft.auth.status !== "unauthenticated") {
+      yield* refreshUsage(!accountChanged);
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -565,82 +588,120 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
-    session?: { readonly resumed?: boolean },
-  ) {
-    if (!settings.enabled) return;
+    session?: { readonly resumed?: boolean; readonly expectedAuthRevision?: number },
+  ): Effect.fn.Return<number | undefined> {
+    if (!settings.enabled) return undefined;
     const authoritative = session?.resumed !== true;
-    if (authoritative) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
+    if (
+      session?.expectedAuthRevision !== undefined &&
+      before.authRevision !== session.expectedAuthRevision
+    ) {
+      return undefined;
+    }
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const email = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     if (accountChanged) yield* resetUsage;
-    const storeSession = SubscriptionRef.modify(metadata, (state) => {
-      if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
-      ) {
-        return [supportedRuntimeModes, state] as const;
-      }
-      const { message: _previousMessage, ...draft } = state.draft;
-      const workspaces = draft.workspaceSnapshots ?? [];
-      const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
-      const skills = cwd ? discoveredSkills.get(cwd) : undefined;
-      const next = {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...draft,
-          installed: true,
-          status: "ready",
-          version: started.initializeResult.agentInfo?.version || draft.version,
-          auth: {
-            status: "authenticated",
-            type: options.auth?.type ?? "oauth-personal",
-            label: options.auth?.label ?? "Google account",
-            ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
-          },
-          checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-          }),
-          supportedRuntimeModes,
-          supportsTextGeneration,
-          ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
-          ...(cwd
-            ? {
-                workspaceSnapshots: [
-                  ...workspaces.filter((entry) => entry.cwd !== cwd),
-                  {
-                    cwd,
-                    checkedAt: updatedAt,
-                    slashCommands:
-                      workspace?.slashCommands ?? workspaceCommands.get(cwd) ?? draft.slashCommands,
-                    skills: skills ?? workspace?.skills ?? [],
-                    ...(skills ? {} : { slashCommandsPending: true }),
-                  },
-                ].slice(-MAX_WORKSPACE_SNAPSHOTS),
-              }
-            : {}),
+    const storeSession = SubscriptionRef.modify(
+      metadata,
+      (
+        state,
+      ): readonly [
+        {
+          readonly applied: boolean;
+          readonly authRevision: number | undefined;
+          readonly previousModes: ReadonlyArray<RuntimeMode> | undefined;
         },
-      } satisfies AntigravityProviderState;
-      return [draft.supportedRuntimeModes, next] as const;
-    });
+        AntigravityProviderState,
+      ] => {
+        if (
+          (session?.expectedAuthRevision !== undefined &&
+            state.authRevision !== session.expectedAuthRevision) ||
+          (state.authRevision !== before.authRevision &&
+            state.draft.auth.status === "unauthenticated")
+        ) {
+          return [
+            {
+              applied: false,
+              authRevision: undefined,
+              previousModes: state.draft.supportedRuntimeModes,
+            },
+            state,
+          ];
+        }
+        if (authoritative) {
+          const modelSlug = sessionModelSlug(started.sessionSetupResult);
+          if (modelSlug) defaultModelSlug = modelSlug;
+        }
+        observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
+        const { message: _previousMessage, ...draft } = state.draft;
+        const workspaces = draft.workspaceSnapshots ?? [];
+        const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
+        const skills = cwd ? discoveredSkills.get(cwd) : undefined;
+        const nextAuthRevision = state.authRevision + 1;
+        const next: AntigravityProviderState = {
+          authRevision: nextAuthRevision,
+          draft: {
+            ...draft,
+            installed: true,
+            status: "ready",
+            version: started.initializeResult.agentInfo?.version || draft.version,
+            auth: {
+              status: "authenticated",
+              type: options.auth?.type ?? "oauth-personal",
+              label: options.auth?.label ?? "Google account",
+              ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            },
+            checkedAt: updatedAt,
+            models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+              defaultModel: defaultModelSlug,
+              authoritative,
+            }),
+            supportedRuntimeModes,
+            supportsTextGeneration,
+            ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
+            ...(cwd
+              ? {
+                  workspaceSnapshots: [
+                    ...workspaces.filter((entry) => entry.cwd !== cwd),
+                    {
+                      cwd,
+                      checkedAt: updatedAt,
+                      slashCommands:
+                        workspace?.slashCommands ??
+                        workspaceCommands.get(cwd) ??
+                        draft.slashCommands,
+                      skills: skills ?? workspace?.skills ?? [],
+                      ...(skills ? {} : { slashCommandsPending: true }),
+                    },
+                  ].slice(-MAX_WORKSPACE_SNAPSHOTS),
+                }
+              : {}),
+          },
+        };
+        return [
+          {
+            applied: true,
+            authRevision: nextAuthRevision,
+            previousModes: draft.supportedRuntimeModes,
+          },
+          next,
+        ];
+      },
+    );
     // Only a health check publishes limits. Publish the cleared ones before any read of the new
     // account, so a failed read cannot leave the previous account's windows under this address.
     // Reads wait from the moment the address is stored; a sign-out meanwhile cancels the read.
     // Forked: a health check can take 90 seconds and the session has already started.
-    const previousModes = yield* accountChanged
+    const stored = yield* accountChanged
       ? Effect.uninterruptible(
           Effect.gen(function* () {
+            const outcome = yield* storeSession;
+            if (!outcome.applied) return outcome;
             pendingAccountClears += 1;
-            const modes = yield* storeSession;
             yield* Effect.interruptible(
               Deferred.await(republish).pipe(
                 Effect.flatten,
@@ -655,29 +716,38 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ),
               Effect.forkIn(scope),
             );
-            return modes;
+            return outcome;
           }),
         )
       : storeSession;
-    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (!stored.applied) return undefined;
+    yield* rememberRuntimeModes(stored.previousModes, supportedRuntimeModes);
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
+    return stored.authRevision;
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-    update?: { readonly fromCatalogProbe?: boolean },
+    update?: { readonly fromCatalogProbe?: boolean; readonly expectedAuthRevision?: number },
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
-    observeThinkingLevels(configOptions, authoritative);
-    const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
-      defaultModel: defaultModelSlug,
-      authoritative,
-    });
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+      if (
+        state.draft.auth.status !== "authenticated" ||
+        (update?.expectedAuthRevision !== undefined &&
+          state.authRevision !== update.expectedAuthRevision)
+      ) {
+        return Option.none();
+      }
+      observeThinkingLevels(configOptions, authoritative);
+      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+        defaultModel: defaultModelSlug,
+        authoritative,
+      });
+      if (Equal.equals(state.draft.models, models)) {
         return Option.none();
       }
       return Option.some({ ...state, draft: { ...state.draft, models } });
@@ -687,13 +757,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const onAvailableCommands = Effect.fn("AntigravityProvider.onAvailableCommands")(function* (
     commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
     cwd?: string,
+    commandOptions?: { readonly expectedAuthRevision?: number },
   ) {
     if (!settings.enabled) return;
     const slashCommands = nativeCommands(commands);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const skills = cwd ? discoveredSkills.get(cwd) : undefined;
     yield* SubscriptionRef.update(metadata, (state) => {
-      if (state.draft.auth.status === "unauthenticated") return state;
+      if (
+        state.draft.auth.status === "unauthenticated" ||
+        (commandOptions?.expectedAuthRevision !== undefined &&
+          state.authRevision !== commandOptions.expectedAuthRevision)
+      ) {
+        return state;
+      }
       return {
         ...state,
         draft: {
@@ -721,34 +798,63 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
-    yield* resetUsage;
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    expectedAuthRevision?: number,
+  ) {
+    if (expectedAuthRevision === undefined) {
+      yield* resetUsage;
+    }
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
-          },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-          usageLimits: undefined,
+    const cleared = yield* SubscriptionRef.modify(
+      metadata,
+      (
+        state,
+      ): readonly [
+        {
+          readonly applied: boolean;
+          readonly previousModes: ReadonlyArray<RuntimeMode> | undefined;
         },
-      } satisfies AntigravityProviderState,
-    ]);
-    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
+        AntigravityProviderState,
+      ] => {
+        if (expectedAuthRevision !== undefined && state.authRevision !== expectedAuthRevision) {
+          return [{ applied: false, previousModes: state.draft.supportedRuntimeModes }, state];
+        }
+        discoveredSkills.clear();
+        workspaceCommands.clear();
+        thinkingLevels.clear();
+        defaultModelSlug = undefined;
+        return [
+          { applied: true, previousModes: state.draft.supportedRuntimeModes },
+          {
+            authRevision: state.authRevision + 1,
+            draft: {
+              ...state.draft,
+              auth: {
+                status: "unauthenticated",
+                ...(options.auth ? { type: options.auth.type } : {}),
+                ...(usesCredentials ? { label: options.auth.label } : {}),
+              },
+              status: "warning",
+              message: signInMessage,
+              checkedAt: updatedAt,
+              models: [],
+              slashCommands: [],
+              skills: [],
+              workspaceSnapshots: [],
+              supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+              supportsTextGeneration: false,
+              usageLimits: undefined,
+            },
+          },
+        ];
+      },
+    );
+    if (!cleared.applied) return;
+    if (expectedAuthRevision !== undefined) {
+      yield* resetUsage;
+    }
+    yield* rememberRuntimeModes(cleared.previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
       Effect.flatten,
@@ -756,10 +862,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(scope),
     );
-    discoveredSkills.clear();
-    workspaceCommands.clear();
-    thinkingLevels.clear();
-    defaultModelSlug = undefined;
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
@@ -808,6 +910,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
         ),
     } satisfies ManagedServerProvider,
+    getAuthRevision,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
@@ -817,7 +920,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return { authRevision: state.authRevision + 1, draft };
         }),
       ),
       Effect.andThen(
@@ -830,6 +933,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
+    onAuthRequiredForRevision: (expectedAuthRevision: number) =>
+      clearAccountMetadata(expectedAuthRevision),
     snapshotForCwd,
   };
 });

@@ -4,6 +4,7 @@ import type {
   AssetResource,
   EnvironmentId,
   ProjectId,
+  ProviderInstanceId,
   PullRequestActor,
   PullRequestListEntry,
   PullRequestReviewPosition,
@@ -67,6 +68,10 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly subtitle: string;
+  };
+  ThreadProviders: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
   };
   PullRequest: {
     readonly environmentId: EnvironmentId;
@@ -325,7 +330,7 @@ export type SettingsRoutes = {
   VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
-  Providers: undefined;
+  Providers: Partial<DetailRoutes["ThreadProviders"]> | undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

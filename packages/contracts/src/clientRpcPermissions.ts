@@ -119,6 +119,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
   // Moving a thread ends its work here and starts it on the linked environment.
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
+  // Previewing asks the linked environment to plan a clone; starting one adds the clone itself.
+  [WS_METHODS.threadHandoffPreviewProvision]: AuthSourceControlWriteScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
@@ -154,6 +156,19 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  // A move that clones its repository there also writes source control there.
+  if (method === WS_METHODS.threadHandoffPreviewProvision) {
+    return [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
+  }
+  if (
+    method === WS_METHODS.threadHandoffStart &&
+    typeof input === "object" &&
+    input !== null &&
+    "provisionProject" in input &&
+    input.provisionProject !== undefined
+  ) {
+    return [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {

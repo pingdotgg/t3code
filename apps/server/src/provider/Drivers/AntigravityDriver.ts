@@ -28,13 +28,17 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -59,12 +63,25 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityOAuthTokenPath,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
+import {
+  importAntigravityCliTokenIfEligible,
+  isAntigravityCliImportEligible,
+  readAntigravityProfileAuthState,
+  readAntigravityTokenFingerprint,
+  removeAntigravityOAuthToken,
+  setAntigravityCliImportSuppressed,
+  setAntigravitySignedOutCredential,
+  writeAntigravityTokenFile,
+  writeBackRefreshedAntigravityToken,
+  type AntigravityTokenFingerprint,
+} from "../antigravityProfileCredentials.ts";
 import {
   antigravityModelOptions,
   antigravityServesT3Code,
@@ -92,6 +109,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
+  type AntigravityProbeResult,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -124,6 +142,9 @@ const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
+const STARTUP_PROBE_MAX_TRANSIENT_ATTEMPTS = 3;
+const STARTUP_PROBE_INITIAL_BACKOFF_MS = 30_000;
+const STARTUP_PROBE_MAX_BACKOFF_MS = 120_000;
 
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "downloading",
@@ -473,6 +494,113 @@ export const AntigravityDriver: ProviderDriver<
       cachedStatus.auth.type === auth.authMethod
         ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
         : undefined;
+    const hasWarmCachedCatalog =
+      cachedStatus?.instanceId === instanceId &&
+      cachedStatus.driver === DRIVER &&
+      cachedStatus.auth.type === auth.authMethod &&
+      cachedStatus.auth.status === "authenticated" &&
+      cachedStatus.models.length > 0;
+    const isPersonalCliImportEligible = isAntigravityCliImportEligible({
+      instanceId,
+      authMethod: auth.authMethod,
+    });
+    const configuredCredentialFingerprint =
+      authConfigIssue !== null
+        ? undefined
+        : auth.authMethod === "gemini-api-key"
+          ? `gemini-api-key:${Hex.encode(
+              yield* digest.digest(Digest.sha256, new TextEncoder().encode(auth.apiKey)),
+            )}`
+          : auth.authMethod === "agent-platform"
+            ? `agent-platform:${Hex.encode(
+                yield* digest.digest(
+                  Digest.sha256,
+                  new TextEncoder().encode(
+                    `${auth.apiKey}\0${auth.gcpProject}\0${auth.gcpLocation}`,
+                  ),
+                ),
+              )}`
+            : undefined;
+    const initialAuthState = yield* readAntigravityProfileAuthState(profileDirectory).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const startupCatalogProbe = yield* FiberHandle.make();
+    let activeStartupProbeRunId = 0;
+    let inFlightProbeFingerprint: string | undefined;
+    let probedCredentialFingerprint: string | undefined;
+    let transientProbeFailure:
+      | {
+          readonly fingerprint: string;
+          readonly attempts: number;
+          readonly nextRetryAtMillis: number;
+        }
+      | undefined;
+    let signedOutCredentialFingerprint: string | undefined =
+      configuredCredentialFingerprint !== undefined || auth.authMethod === "oauth-personal"
+        ? initialAuthState.signedOutCredentialsByMethod?.[auth.authMethod]
+        : undefined;
+    let hasPersistedSignedOutCredential = signedOutCredentialFingerprint !== undefined;
+    let pendingSignedOutPersonalFingerprint: string | undefined;
+    let pendingImportedTokenHash: string | undefined;
+    const clearStartupCatalogProbe = Effect.sync(() => {
+      activeStartupProbeRunId += 1;
+      inFlightProbeFingerprint = undefined;
+    }).pipe(Effect.andThen(FiberHandle.clear(startupCatalogProbe)));
+    const recordTransientProbeFailure = Effect.fn("AntigravityDriver.recordTransientProbeFailure")(
+      function* (fingerprint: string, probeRunId: number) {
+        if (probeRunId !== activeStartupProbeRunId) return;
+        const attempts =
+          transientProbeFailure?.fingerprint === fingerprint
+            ? transientProbeFailure.attempts + 1
+            : 1;
+        if (attempts >= STARTUP_PROBE_MAX_TRANSIENT_ATTEMPTS) {
+          probedCredentialFingerprint = fingerprint;
+          transientProbeFailure = undefined;
+          pendingImportedTokenHash = undefined;
+          return;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        const delayMs = Math.min(
+          STARTUP_PROBE_INITIAL_BACKOFF_MS * 2 ** (attempts - 1),
+          STARTUP_PROBE_MAX_BACKOFF_MS,
+        );
+        transientProbeFailure = {
+          fingerprint,
+          attempts,
+          nextRetryAtMillis: now + delayMs,
+        };
+      },
+    );
+    const clearSignedOutCredential = Effect.gen(function* () {
+      const hadInMemory = signedOutCredentialFingerprint !== undefined;
+      signedOutCredentialFingerprint = undefined;
+      pendingSignedOutPersonalFingerprint = undefined;
+      if (!hadInMemory && !hasPersistedSignedOutCredential) return;
+      if (configuredCredentialFingerprint === undefined && auth.authMethod !== "oauth-personal") {
+        return;
+      }
+      yield* setAntigravitySignedOutCredential({
+        profileDirectory,
+        authMethod: auth.authMethod,
+        fingerprint: undefined,
+        platform: hostPlatform,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            hasPersistedSignedOutCredential = false;
+          }),
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning("Could not clear Antigravity sign-out state.", {
+            instanceId,
+            error,
+          }),
+        ),
+      );
+    });
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -927,18 +1055,34 @@ export const AntigravityDriver: ProviderDriver<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
         "getEvents" | "drainEvents" | "setModel"
       >,
+      options?: { readonly expectedAuthRevision?: number },
     ) {
-      yield* provider.onSessionStarted(started);
+      const catalogRevision = yield* provider.onSessionStarted(
+        started,
+        undefined,
+        options?.expectedAuthRevision === undefined
+          ? undefined
+          : { expectedAuthRevision: options.expectedAuthRevision },
+      );
+      if (catalogRevision === undefined) return undefined;
+      pendingImportedTokenHash = undefined;
+      transientProbeFailure = undefined;
+      yield* clearSignedOutCredential;
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {
           return Deferred.succeed(event.acknowledge, undefined).pipe(Effect.asVoid);
         }
         if (event._tag === "ConfigOptionsUpdated") {
-          return provider.onConfigOptionsUpdated(event.configOptions, { fromCatalogProbe: true });
+          return provider.onConfigOptionsUpdated(event.configOptions, {
+            fromCatalogProbe: true,
+            expectedAuthRevision: catalogRevision,
+          });
         }
         return event._tag === "AvailableCommandsUpdated"
-          ? provider.onAvailableCommands(event.availableCommands)
+          ? provider.onAvailableCommands(event.availableCommands, undefined, {
+              expectedAuthRevision: catalogRevision,
+            })
           : Effect.void;
       }).pipe(Effect.forkScoped);
       // Thinking levels differ per model and are reported only for the selected one.
@@ -954,6 +1098,7 @@ export const AntigravityDriver: ProviderDriver<
         yield* runtime.setModel(current).pipe(Effect.ignore);
       }
       yield* runtime.drainEvents;
+      return catalogRevision;
     }, Effect.scoped);
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
@@ -961,16 +1106,385 @@ export const AntigravityDriver: ProviderDriver<
       makeRuntime: makeDisposableRuntime,
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
-        Effect.suspend(() => provider.onSignedIn).pipe(
-          Effect.andThen(publishCatalog(started, runtime)),
+        clearStartupCatalogProbe.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              probedCredentialFingerprint = undefined;
+              transientProbeFailure = undefined;
+              pendingImportedTokenHash = undefined;
+            }),
+          ),
+          Effect.andThen(
+            isPersonalCliImportEligible
+              ? setAntigravityCliImportSuppressed({
+                  profileDirectory,
+                  suppressed: false,
+                  platform: hostPlatform,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not clear Antigravity CLI import suppression.", {
+                      instanceId,
+                      error,
+                    }),
+                  ),
+                )
+              : Effect.void,
+          ),
+          Effect.andThen(clearSignedOutCredential),
+          Effect.andThen(Effect.suspend(() => provider.onSignedIn)),
+          Effect.andThen(publishCatalog(started, runtime).pipe(Effect.asVoid)),
         ),
-      onSignedOut: Effect.suspend(() => provider.onSignedOut),
+      beforeLogout: clearStartupCatalogProbe.pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const recordLogoutStateFailure = (cause: unknown) =>
+              new ProviderSetupError({
+                instanceId,
+                operation: "logout",
+                detail: "Could not record Antigravity sign-out state.",
+                cause,
+              });
+            if (isPersonalCliImportEligible) {
+              yield* setAntigravityCliImportSuppressed({
+                profileDirectory,
+                suppressed: true,
+                platform: hostPlatform,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.mapError(recordLogoutStateFailure),
+              );
+            }
+            if (auth.authMethod === "oauth-personal") {
+              const currentToken = yield* readAntigravityTokenFingerprint(
+                antigravityOAuthTokenPath(path, profileDirectory),
+                hostPlatform,
+              ).pipe(Effect.provideService(Digest.Digest, digest));
+              if (currentToken !== undefined) {
+                const fingerprint = `oauth-personal:${currentToken.hash}`;
+                yield* setAntigravitySignedOutCredential({
+                  profileDirectory,
+                  authMethod: auth.authMethod,
+                  fingerprint,
+                  platform: hostPlatform,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      hasPersistedSignedOutCredential = true;
+                      pendingSignedOutPersonalFingerprint = fingerprint;
+                    }),
+                  ),
+                  Effect.mapError(recordLogoutStateFailure),
+                );
+              }
+            } else if (configuredCredentialFingerprint !== undefined) {
+              yield* setAntigravitySignedOutCredential({
+                profileDirectory,
+                authMethod: auth.authMethod,
+                fingerprint: configuredCredentialFingerprint,
+                platform: hostPlatform,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    hasPersistedSignedOutCredential = true;
+                  }),
+                ),
+                Effect.mapError(recordLogoutStateFailure),
+              );
+            }
+            // Persisted sign-out state succeeded; mirror it in memory immediately so any
+            // subsequent native logout failure cannot leave disk signed out and memory authenticated.
+            probedCredentialFingerprint = undefined;
+            transientProbeFailure = undefined;
+            pendingImportedTokenHash = undefined;
+            if (configuredCredentialFingerprint !== undefined) {
+              signedOutCredentialFingerprint = configuredCredentialFingerprint;
+            } else if (pendingSignedOutPersonalFingerprint !== undefined) {
+              signedOutCredentialFingerprint = pendingSignedOutPersonalFingerprint;
+            }
+            yield* provider.onSignedOut;
+          }),
+        ),
+      ),
+      onSignedOut: clearStartupCatalogProbe.pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            if (auth.authMethod === "oauth-personal") {
+              yield* removeAntigravityOAuthToken(profileDirectory).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.catch((cause) =>
+                  Effect.gen(function* () {
+                    probedCredentialFingerprint = undefined;
+                    transientProbeFailure = undefined;
+                    pendingImportedTokenHash = undefined;
+                    const remaining = yield* readAntigravityTokenFingerprint(
+                      antigravityOAuthTokenPath(path, profileDirectory),
+                      hostPlatform,
+                    ).pipe(Effect.provideService(Digest.Digest, digest));
+                    if (remaining !== undefined) {
+                      const remainingFingerprint = `oauth-personal:${remaining.hash}`;
+                      signedOutCredentialFingerprint = remainingFingerprint;
+                      yield* setAntigravitySignedOutCredential({
+                        profileDirectory,
+                        authMethod: auth.authMethod,
+                        fingerprint: remainingFingerprint,
+                        platform: hostPlatform,
+                      }).pipe(
+                        Effect.provideService(FileSystem.FileSystem, fileSystem),
+                        Effect.provideService(Path.Path, path),
+                        Effect.tap(() =>
+                          Effect.sync(() => {
+                            hasPersistedSignedOutCredential = true;
+                          }),
+                        ),
+                        Effect.ignore,
+                      );
+                    }
+                    pendingSignedOutPersonalFingerprint = undefined;
+                    yield* provider.onSignedOut;
+                    return yield* new ProviderSetupError({
+                      instanceId,
+                      operation: "logout",
+                      detail: "Could not remove the Antigravity OAuth token.",
+                      cause,
+                    });
+                  }),
+                ),
+              );
+            }
+            probedCredentialFingerprint = undefined;
+            transientProbeFailure = undefined;
+            pendingImportedTokenHash = undefined;
+            if (configuredCredentialFingerprint !== undefined) {
+              signedOutCredentialFingerprint = configuredCredentialFingerprint;
+            } else if (auth.authMethod === "oauth-personal") {
+              const remaining = yield* readAntigravityTokenFingerprint(
+                antigravityOAuthTokenPath(path, profileDirectory),
+                hostPlatform,
+              ).pipe(Effect.provideService(Digest.Digest, digest));
+              signedOutCredentialFingerprint =
+                remaining === undefined
+                  ? pendingSignedOutPersonalFingerprint
+                  : `oauth-personal:${remaining.hash}`;
+              pendingSignedOutPersonalFingerprint = undefined;
+            }
+            yield* provider.onSignedOut;
+          }),
+        ),
+      ),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });
 
+    const runStartupCatalogProbe = Effect.fn("AntigravityDriver.runStartupCatalogProbe")(
+      function* (input: {
+        readonly expectedAuthRevision: number;
+        readonly credentialFingerprint: string;
+        readonly probeRunId: number;
+        readonly originalToken: AntigravityTokenFingerprint | undefined;
+      }) {
+        const processScope = yield* Scope.make();
+        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+        return yield* authFlow
+          .withProcess(
+            Scope.close(processScope, Exit.void),
+            Effect.gen(function* () {
+              const executable = yield* installation.acquire(
+                settings.binaryPath,
+                processEnvironment,
+              );
+              const cwd = yield* fileSystem.makeTempDirectoryScoped({
+                prefix: "t3-antigravity-probe-cwd-",
+              });
+              const probeGeminiHome = yield* fileSystem.makeTempDirectoryScoped({
+                prefix: "t3-antigravity-probe-home-",
+              });
+              const profile = yield* prepareAntigravityProfile({
+                profileDirectory: probeGeminiHome,
+                baseEnv: processEnvironment,
+                auth,
+                userHome,
+                platform: hostPlatform,
+                linkUserConfig: false,
+                skipBrowserPreflight: true,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              );
+              const probeTokenPath = antigravityOAuthTokenPath(path, probeGeminiHome);
+              if (auth.authMethod === "oauth-personal" && input.originalToken !== undefined) {
+                yield* writeAntigravityTokenFile({
+                  filePath: probeTokenPath,
+                  bytes: input.originalToken.bytes,
+                  platform: hostPlatform,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                );
+              }
+              const rawSpawn = buildAntigravityAcpSpawnInput({
+                installation: executable,
+                profile,
+                cwd,
+                baseEnv: processEnvironment,
+                auth,
+              });
+              const {
+                DISPLAY: _display,
+                WAYLAND_DISPLAY: _wayland,
+                ...probeEnv
+              } = rawSpawn.env ?? {};
+              const runtime = yield* makeAntigravityAcpRuntime({
+                cwd,
+                mcpServers: [],
+                authMethod: auth.authMethod,
+                childProcessSpawner: spawner,
+                spawn: { ...rawSpawn, env: probeEnv },
+                profileMcpNames: [],
+              }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+              const initResult = yield* runtime.initialize();
+              const refused = yield* runtimeIncompatibility(
+                executable,
+                initResult.agentInfo?.version,
+              );
+              if (refused) {
+                return yield* new AcpErrors.AcpTransportError({
+                  detail: refused.detail,
+                  cause: refused,
+                });
+              }
+              const started = yield* runtime.start();
+              if ((yield* provider.getAuthRevision) !== input.expectedAuthRevision) {
+                return undefined;
+              }
+              let finalFingerprint = input.credentialFingerprint;
+              if (auth.authMethod === "oauth-personal" && input.originalToken !== undefined) {
+                const profileTokenPath = antigravityOAuthTokenPath(path, profileDirectory);
+                const wroteBack = yield* writeBackRefreshedAntigravityToken({
+                  profileDirectory,
+                  profileTokenPath,
+                  probeTokenPath,
+                  expectedOriginalHash: input.originalToken.hash,
+                  platform: hostPlatform,
+                  checkRevisionStillCurrent: provider.getAuthRevision.pipe(
+                    Effect.map((revision) => revision === input.expectedAuthRevision),
+                  ),
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.provideService(Digest.Digest, digest),
+                  Effect.provideService(SecureRandom.SecureRandom, random),
+                  Effect.catch((error) =>
+                    Effect.logDebug("Could not persist refreshed Antigravity probe token.", {
+                      instanceId,
+                      error,
+                    }).pipe(Effect.as(false)),
+                  ),
+                );
+                if (wroteBack) {
+                  const refreshed = yield* readAntigravityTokenFingerprint(
+                    profileTokenPath,
+                    hostPlatform,
+                  ).pipe(Effect.provideService(Digest.Digest, digest));
+                  if (refreshed !== undefined) {
+                    finalFingerprint = `oauth-personal:${refreshed.hash}`;
+                  }
+                }
+              }
+              const publishedRevision = yield* publishCatalog(started, runtime, {
+                expectedAuthRevision: input.expectedAuthRevision,
+              });
+              return publishedRevision !== undefined &&
+                (yield* provider.getAuthRevision) === publishedRevision
+                ? finalFingerprint
+                : undefined;
+            }),
+          )
+          .pipe(Effect.provideService(Scope.Scope, processScope));
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.scoped,
+          Effect.timeoutOption("60 seconds"),
+          Effect.matchCauseEffect({
+            onSuccess: (outcome) => {
+              if (Option.isNone(outcome)) {
+                return recordTransientProbeFailure(
+                  input.credentialFingerprint,
+                  input.probeRunId,
+                ).pipe(
+                  Effect.andThen(
+                    Effect.logWarning("Antigravity startup catalog probe timed out.", {
+                      instanceId,
+                    }),
+                  ),
+                );
+              }
+              if (outcome.value !== undefined && input.probeRunId === activeStartupProbeRunId) {
+                probedCredentialFingerprint = outcome.value;
+                transientProbeFailure = undefined;
+                pendingImportedTokenHash = undefined;
+              }
+              return Effect.void;
+            },
+            onFailure: (cause) => {
+              if (Cause.hasInterruptsOnly(cause)) {
+                return Effect.void;
+              }
+              const error = Cause.findErrorOption(cause);
+              if (Option.isSome(error) && isAntigravitySignInRequiredError(error.value)) {
+                return Effect.sync(() => {
+                  if (input.probeRunId === activeStartupProbeRunId) {
+                    probedCredentialFingerprint = input.credentialFingerprint;
+                    transientProbeFailure = undefined;
+                    pendingImportedTokenHash = undefined;
+                  }
+                }).pipe(
+                  Effect.andThen(provider.onAuthRequiredForRevision(input.expectedAuthRevision)),
+                );
+              }
+              return recordTransientProbeFailure(
+                input.credentialFingerprint,
+                input.probeRunId,
+              ).pipe(
+                Effect.andThen(
+                  Effect.logDebug("Antigravity startup catalog probe did not complete.", {
+                    instanceId,
+                    errorTag:
+                      Option.isSome(error) &&
+                      typeof error.value === "object" &&
+                      error.value !== null &&
+                      "_tag" in error.value
+                        ? String(error.value._tag)
+                        : undefined,
+                  }),
+                ),
+              );
+            },
+          }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (input.probeRunId === activeStartupProbeRunId) {
+                inFlightProbeFingerprint = undefined;
+              }
+            }),
+          ),
+        ),
+    );
+
     // Health checks must not open an ACP session; PATH agy only runs a cached --version / acp --help probe.
-    const probe = Effect.gen(function* () {
+    const probe: Effect.Effect<
+      AntigravityProbeResult,
+      ProviderSetupError | AntigravityProbeIncompatibility
+    > = Effect.gen(function* () {
       yield* modelCatalog.refreshInBackground;
       if (authConfigIssue !== null) {
         return yield* new ProviderSetupError({
@@ -1069,9 +1583,111 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      let missingPersonalToken = false;
+      let signedOut = false;
+      if (settings.enabled) {
+        const cliImport = yield* importAntigravityCliTokenIfEligible({
+          instanceId,
+          enabled: settings.enabled,
+          authMethod: auth.authMethod,
+          profileDirectory,
+          userHome,
+          platform: hostPlatform,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(Digest.Digest, digest),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+        );
+        if (cliImport.status === "imported") {
+          pendingImportedTokenHash = cliImport.tokenHash;
+        }
+        const profileToken =
+          auth.authMethod === "oauth-personal"
+            ? yield* readAntigravityTokenFingerprint(
+                antigravityOAuthTokenPath(path, profileDirectory),
+                hostPlatform,
+              ).pipe(Effect.provideService(Digest.Digest, digest))
+            : undefined;
+        if (
+          pendingImportedTokenHash !== undefined &&
+          profileToken?.hash !== pendingImportedTokenHash
+        ) {
+          pendingImportedTokenHash = undefined;
+        }
+        missingPersonalToken =
+          auth.authMethod === "oauth-personal" &&
+          settings.binaryPath.trim() === "" &&
+          profileToken === undefined;
+        const credentialFingerprint =
+          auth.authMethod === "oauth-personal"
+            ? profileToken === undefined
+              ? undefined
+              : `oauth-personal:${profileToken.hash}`
+            : configuredCredentialFingerprint;
+        const isSignedOutCredential =
+          credentialFingerprint !== undefined &&
+          signedOutCredentialFingerprint === credentialFingerprint;
+        signedOut = isSignedOutCredential;
+        if (
+          transientProbeFailure !== undefined &&
+          transientProbeFailure.fingerprint !== credentialFingerprint
+        ) {
+          transientProbeFailure = undefined;
+        }
+        if (
+          credentialFingerprint !== undefined &&
+          !isSignedOutCredential &&
+          probedCredentialFingerprint !== credentialFingerprint &&
+          inFlightProbeFingerprint !== credentialFingerprint
+        ) {
+          const now = yield* Clock.currentTimeMillis;
+          const waitingForRetryBackoff =
+            transientProbeFailure !== undefined &&
+            transientProbeFailure.fingerprint === credentialFingerprint &&
+            now < transientProbeFailure.nextRetryAtMillis;
+          if (!waitingForRetryBackoff) {
+            const [genericDemand, instanceDemand] = yield* Effect.all([
+              host.shouldRunBackgroundWork({ type: "provider-status" }),
+              host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+            ]);
+            if (genericDemand || instanceDemand) {
+              const currentSnapshot = yield* provider.snapshot.getSnapshot;
+              const alreadyHydrated =
+                currentSnapshot.auth.status === "authenticated" &&
+                currentSnapshot.models.length > 0;
+              const skipForWarmCache =
+                hasWarmCachedCatalog &&
+                currentSnapshot.auth.status === "unknown" &&
+                pendingImportedTokenHash === undefined;
+              if (alreadyHydrated) {
+                pendingImportedTokenHash = undefined;
+                transientProbeFailure = undefined;
+                probedCredentialFingerprint = credentialFingerprint;
+              } else if (!skipForWarmCache) {
+                const expectedAuthRevision = yield* provider.getAuthRevision;
+                const probeRunId = ++activeStartupProbeRunId;
+                inFlightProbeFingerprint = credentialFingerprint;
+                yield* FiberHandle.run(
+                  startupCatalogProbe,
+                  runStartupCatalogProbe({
+                    expectedAuthRevision,
+                    credentialFingerprint,
+                    probeRunId,
+                    originalToken: profileToken,
+                  }),
+                  { startImmediately: false },
+                );
+              }
+            }
+          }
+        }
+      }
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
+        ...(missingPersonalToken ? { missingPersonalToken: true } : {}),
+        ...(signedOut ? { signedOut: true } : {}),
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
@@ -1185,9 +1801,18 @@ export const AntigravityDriver: ProviderDriver<
       ),
       profileDirectory,
       onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+        clearStartupCatalogProbe.pipe(
+          Effect.andThen(provider.onSessionStarted(started, cwd, session)),
+          Effect.flatMap((catalogRevision) =>
+            catalogRevision === undefined
+              ? Effect.void
+              : Effect.sync(() => {
+                  transientProbeFailure = undefined;
+                  pendingImportedTokenHash = undefined;
+                }).pipe(Effect.andThen(clearSignedOutCredential)),
+          ),
+          Effect.andThen(authFlow.onSignedInElsewhere),
+        ),
       onSessionEvent: (event, cwd) => {
         if (event._tag === "ConfigOptionsUpdated") {
           return provider.onConfigOptionsUpdated(event.configOptions);
@@ -1217,6 +1842,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
+        yield* clearStartupCatalogProbe;
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
         yield* authFlow

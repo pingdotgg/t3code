@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 
 import {
   dispatchRootStackReset,
@@ -8,6 +9,11 @@ import {
 } from "../../lib/root-stack-reset";
 
 type RootParams = ReactNavigation.RootParamList;
+
+export type SettingsProviderAccountsParams = {
+  readonly environmentId?: EnvironmentId;
+  readonly instanceId?: ProviderInstanceId;
+};
 
 /** Settings routes that open as modals over whatever is on screen, not as Settings pages. */
 const SETTINGS_MODAL_ROUTES = new Set(["SettingsLegal", "SettingsAuth", "SettingsWaitlist"]);

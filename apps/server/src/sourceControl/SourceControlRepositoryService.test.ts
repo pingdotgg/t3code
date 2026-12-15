@@ -13,11 +13,13 @@ import { ChildProcessSpawner } from "effect/process";
 import {
   GitCommandError,
   SourceControlProviderError,
+  SourceControlRepositoryError,
   type SourceControlCloneRepositoryInput,
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "./SourceControlRepositoryService.ts";
@@ -60,6 +62,24 @@ function processOutput(): GitVcsDriver.ExecuteGitResult {
   };
 }
 
+/** Like git, a clone that succeeds leaves its checkout where it was told to. */
+const checkingOut =
+  (execute: GitVcsDriver.GitVcsDriver["Service"]["execute"]) =>
+  (input: GitVcsDriver.ExecuteGitInput) =>
+    execute(input).pipe(
+      Effect.tap(() =>
+        input.args[0] === "clone"
+          ? Effect.all([FileSystem.FileSystem, Path.Path]).pipe(
+              Effect.flatMap(([fs, path]) =>
+                fs.makeDirectory(path.resolve(input.cwd, input.args.at(-1)!), { recursive: true }),
+              ),
+              Effect.provide(NodeServices.layer),
+              Effect.orDie,
+            )
+          : Effect.void,
+      ),
+    );
+
 function layer(input: {
   readonly provider?: SourceControlProvider.SourceControlProvider["Service"];
   readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
@@ -74,7 +94,6 @@ function layer(input: {
     ),
     Layer.provide(
       Layer.mock(GitVcsDriver.GitVcsDriver)({
-        execute: () => Effect.succeed(processOutput()),
         invalidateRefs: () => Effect.void,
         ensureRemote: () => Effect.succeed("origin"),
         pushCurrentBranch: () =>
@@ -85,6 +104,7 @@ function layer(input: {
             setUpstream: true,
           }),
         ...input.git,
+        execute: checkingOut(input.git?.execute ?? (() => Effect.succeed(processOutput()))),
       }),
     ),
     Layer.provide(
@@ -163,12 +183,22 @@ it.effect("clones a looked-up repository after creating missing parent directori
         remoteUrl: CLONE_URLS.url,
         repository: { provider: SourceControlProviderKind.make("github"), ...CLONE_URLS },
       });
-      assert.deepStrictEqual(cloneCalls, [
-        {
-          cwd: parent,
-          args: ["clone", "--progress", "--", CLONE_URLS.url, "t3code"],
-        },
+      // Git runs from the destination's folder and writes beside the destination, in a folder
+      // of the clone's own, gone once it lands.
+      assert.strictEqual(cloneCalls.length, 1);
+      const [call] = cloneCalls;
+      assert.strictEqual(call!.cwd, parent);
+      const staged = call!.args.at(-1)!;
+      assert.deepStrictEqual(call!.args.slice(0, -1), [
+        "clone",
+        "--progress",
+        "--",
+        CLONE_URLS.url,
       ]);
+      assert.strictEqual(path.dirname(path.dirname(staged)), parent);
+      assert.match(path.basename(path.dirname(staged)), /^\.t3-clone-/);
+      assert.strictEqual(path.basename(staged), "t3code");
+      assert.deepStrictEqual(yield* fs.readDirectory(parent), ["t3code"]);
     }).pipe(
       Effect.provide(
         layer({
@@ -278,6 +308,7 @@ function rejectingSsh(
 const cloneInTemporaryDirectory = (
   git: Partial<GitVcsDriver.GitVcsDriver["Service"]>,
   input: Omit<SourceControlCloneRepositoryInput, "destinationPath">,
+  options?: SourceControlRepositoryService.SourceControlCloneOptions,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -287,10 +318,10 @@ const cloneInTemporaryDirectory = (
       .pipe(Effect.orDie);
     return yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-      return yield* service.cloneRepository({
-        ...input,
-        destinationPath: path.join(parent, "t3code"),
-      });
+      return yield* service.cloneRepository(
+        { ...input, destinationPath: path.join(parent, "t3code") },
+        options,
+      );
     }).pipe(Effect.provide(layer({ git }).pipe(Layer.orDie)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -502,37 +533,6 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
     );
     assert.equal(result.remoteUrl, "https://github.com/octocat/t3code.git");
     assert.equal(result.cloneUrl, "https://user:s3cret@github.com/octocat/t3code.git");
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("discards only a directory git wrote to", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-discard-" });
-    const partial = path.join(parent, "partial");
-    yield* fs.makeDirectory(path.join(partial, ".git"), { recursive: true });
-    yield* fs.writeFileString(path.join(partial, "README.md"), "half");
-    const foreign = path.join(parent, "foreign");
-    yield* fs.makeDirectory(foreign);
-    yield* fs.writeFileString(path.join(foreign, "notes.txt"), "mine");
-
-    const replaced = path.join(parent, "replaced");
-    yield* fs.writeFileString(replaced, "not a directory");
-
-    yield* Effect.gen(function* () {
-      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-      yield* service.discardClone(partial);
-      const error = yield* Effect.flip(service.discardClone(foreign));
-      assert.include(error.detail, "not from the clone");
-      const replacedError = yield* Effect.flip(service.discardClone(replaced));
-      assert.include(replacedError.detail, "could not be inspected");
-      yield* service.discardClone(path.join(parent, "missing"));
-    }).pipe(Effect.provide(layer({})));
-
-    assert.deepStrictEqual(yield* fs.readDirectory(partial), []);
-    assert.deepStrictEqual(yield* fs.readDirectory(foreign), ["notes.txt"]);
-    assert.strictEqual(yield* fs.readFileString(replaced), "not a directory");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -752,3 +752,232 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+it.effect("a clone for a move runs every attempt under the https-and-ssh-only rules", () =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    const envs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const rejecting = rejectingSsh(urls, false);
+    yield* cloneInTemporaryDirectory(
+      {
+        execute: (input) =>
+          Effect.sync(() => void envs.push(input.env)).pipe(
+            Effect.andThen(rejecting.execute(input)),
+          ),
+      },
+      { remoteUrl: CLONE_URLS.sshUrl },
+      { restrictProtocols: true },
+    );
+
+    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl, "https://github.com/octocat/t3code.git"]);
+    for (const env of envs) {
+      assert.include(env, {
+        GIT_ALLOW_PROTOCOL: "https:ssh",
+        GIT_PROTOCOL_FROM_USER: "0",
+        GIT_LFS_SKIP_SMUDGE: "1",
+        GIT_TERMINAL_PROMPT: "0",
+      });
+    }
+  }),
+);
+
+// Git's protocol allowlist is case-sensitive: given `HTTPS://`, it refuses the transport outright.
+it.effect("a clone for a move of an HTTPS:// address hands git the scheme in lowercase", () =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    yield* cloneInTemporaryDirectory(
+      {
+        execute: (input) =>
+          Effect.sync(() => void urls.push(input.args.at(-2)!)).pipe(Effect.as(processOutput())),
+      },
+      { remoteUrl: "HTTPS://github.com/Octocat/T3code" },
+      { restrictProtocols: true },
+    );
+    assert.deepStrictEqual(urls, ["https://github.com/Octocat/T3code"]);
+  }),
+);
+
+it.effect.each([
+  { remoteUrl: "ext::sh -c touch% /tmp/pwned" },
+  { remoteUrl: "file:///etc" },
+  { remoteUrl: "git@-oProxyCommand=sh:repo.git" },
+  { repository: "octocat/t3code", provider: SourceControlProviderKind.make("github") },
+])("a clone for a move refuses %o before running git or making a folder", (input) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-restricted-" });
+    const ran: Array<string> = [];
+    const error = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* Effect.flip(
+        service.cloneRepository(
+          { ...input, destinationPath: path.join(parent, "nested", "t3code") },
+          { restrictProtocols: true },
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (execute) =>
+              Effect.sync(() => void ran.push(execute.args.join(" "))).pipe(
+                Effect.as(processOutput()),
+              ),
+          },
+        }),
+      ),
+    );
+
+    assert.include(error.detail, "cannot be cloned automatically");
+    assert.deepStrictEqual(ran, []);
+    assert.deepStrictEqual(yield* fs.readDirectory(parent), []);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each([
+  ["authentication_failed", "could not sign in to github.com"],
+  ["host_key_unverified", "does not trust github.com's SSH host key"],
+] as const)(
+  "a clone for a move that fails with %s says how to set up access instead of git's output",
+  ([reason, guidance]) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        cloneInTemporaryDirectory(
+          rejectingSsh([], true, reason),
+          { remoteUrl: CLONE_URLS.sshUrl },
+          { restrictProtocols: true },
+        ),
+      );
+      assert.include(error.detail, guidance);
+      assert.notInclude(error.detail, "Permission denied");
+    }),
+);
+
+it.effect(
+  "undoing a clone git never started removes only empty folders, never a file or link",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-unprepare-" });
+      const file = path.join(parent, "file");
+      yield* fs.writeFileString(file, "mine");
+      const target = path.join(parent, "target");
+      yield* fs.makeDirectory(target);
+      const link = path.join(parent, "link");
+      yield* fs.symlink(target, link);
+      const made = path.join(parent, "made");
+      yield* fs.makeDirectory(made);
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+        for (const destinationPath of [file, link]) {
+          yield* service.unprepareClone({
+            destinationPath,
+            destinationExisted: false,
+            createdDirectories: [],
+          });
+        }
+        yield* service.unprepareClone({
+          destinationPath: path.join(made, "repo"),
+          destinationExisted: false,
+          createdDirectories: [made],
+        });
+      }).pipe(Effect.provide(layer({})));
+
+      assert.strictEqual(yield* fs.readFileString(file), "mine");
+      assert.strictEqual(yield* fs.readLink(link), target);
+      assert.isFalse(yield* fs.exists(made));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+/** The service over the real git, for clones whose outcome depends on what git does. */
+const realGitLayer = SourceControlRepositoryService.layer.pipe(
+  Layer.provide(
+    Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+      resolveLink: () => Effect.undefined,
+      get: () => Effect.succeed(makeProvider()),
+    }),
+  ),
+  Layer.provideMerge(GitVcsDriver.layer),
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-real-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+/** A repository with one commit at `root/source`, and where clones of it go. */
+const sourceRepository = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-relative-" });
+  const source = path.join(root, "source");
+  yield* fs.makeDirectory(path.join(source, "packages", "app"), { recursive: true });
+  yield* fs.writeFileString(path.join(source, "packages", "app", "index.ts"), "1;\n");
+  const run = (args: ReadonlyArray<string>) =>
+    git.execute({ operation: "test", cwd: source, args: [...args] });
+  yield* run(["init", "--quiet"]);
+  yield* run(["add", "."]);
+  yield* run(["-c", "user.name=T", "-c", "user.email=t@e", "commit", "--quiet", "-m", "start"]);
+  return { root, parent: path.join(root, "clones"), destination: path.join(root, "clones", "app") };
+});
+
+it.effect("a relative clone source resolves from the destination's folder, not git's", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { parent, destination } = yield* sourceRepository;
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const staging: Array<string> = [];
+      const result = yield* service.cloneRepository(
+        { remoteUrl: "../source", destinationPath: destination },
+        { onStagingCreated: (folder) => Effect.sync(() => void staging.push(folder)) },
+      );
+      assert.strictEqual(result.cwd, destination);
+      assert.isTrue(yield* fs.exists(path.join(destination, "packages", "app", "index.ts")));
+      assert.strictEqual(staging.length, 1);
+      assert.strictEqual(path.dirname(staging[0]!), parent);
+      assert.match(path.basename(staging[0]!), /^\.t3-clone-/);
+      // The staging folder went once the checkout landed.
+      assert.deepStrictEqual(yield* fs.readDirectory(parent), ["app"]);
+    }),
+  ).pipe(Effect.provide(realGitLayer)),
+);
+
+it.effect("a checkout refused before landing never reaches the destination", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { parent, destination } = yield* sourceRepository;
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const checked: Array<string> = [];
+      const error = yield* Effect.flip(
+        service.cloneRepository(
+          { remoteUrl: "../source", destinationPath: destination },
+          {
+            beforeLand: (checkout) =>
+              Effect.gen(function* () {
+                checked.push(checkout);
+                assert.isTrue(
+                  yield* fs.exists(path.join(checkout, "packages", "app")).pipe(Effect.orDie),
+                );
+                return yield* new SourceControlRepositoryError({
+                  operation: "cloneRepository",
+                  provider: SourceControlProviderKind.make("unknown"),
+                  detail: "The cloned repository has no folder packages/gone.",
+                });
+              }),
+            onLanded: Effect.die("the checkout must not land"),
+          },
+        ),
+      );
+      assert.include(error.detail, "has no folder packages/gone");
+      assert.strictEqual(path.basename(checked[0]!), "app");
+      assert.match(path.basename(path.dirname(checked[0]!)), /^\.t3-clone-/);
+      // Neither the checkout nor its staging folder is left; the prepared folder is untouched.
+      assert.deepStrictEqual(yield* fs.readDirectory(parent), []);
+    }),
+  ).pipe(Effect.provide(realGitLayer)),
+);

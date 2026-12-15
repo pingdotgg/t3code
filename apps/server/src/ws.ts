@@ -3693,6 +3693,10 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadHandoff.start(input)),
           ),
+        [WS_METHODS.threadHandoffPreviewProvision]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.previewProvision(input)),
+          ),
         [WS_METHODS.threadHandoffAdopt]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
             Effect.andThen(threadHandoff.adopt(threadId)),
@@ -3895,33 +3899,22 @@ export const layerWsRpc = (
         [WS_METHODS.sourceControlStarred]: (input) => sourceControlSignIn.starred(input),
         [WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),
         [WS_METHODS.projectCloneStart]: (input) =>
-          projectCloneTracker.start(input, {
-            createProject: (project) =>
-              projectService
-                .create({
-                  commandId: CommandId.make(`project-clone-create:${project.projectId}`),
-                  projectId: project.projectId,
-                  title: project.title,
-                  workspaceRoot: project.workspaceRoot,
-                  createWorkspaceRootIfMissing: true,
-                })
-                .pipe(
-                  Effect.asVoid,
-                  Effect.mapError((cause) =>
-                    cause._tag === "ProjectConflictError"
-                      ? cause
-                      : new OrchestrationDispatchCommandError({
-                          message: "Failed to create clone project.",
-                          cause,
-                        }),
+          projectCloneTracker.start(
+            input,
+            ProjectCloneTracker.projectCloneHooks(projectService, {
+              // A failed clone's project outlives a restart with an empty folder; nothing in a
+              // project without threads is lost by cloning into it.
+              reuseProject: (projectId) =>
+                threadManagement.getShellSnapshot({ projectId }).pipe(
+                  Effect.map(
+                    (snapshot) =>
+                      snapshot.threads.length === 0 && snapshot.archivedThreads.length === 0,
                   ),
+                  Effect.orElseSucceed(() => false),
                 ),
-            onCloned: (clone) =>
-              projectService.finishClone(clone).pipe(
-                Effect.flatMap((project) => refreshGitStatus(project.workspaceRoot)),
-                Effect.ignoreCause({ log: true }),
-              ),
-          }),
+              afterFinish: (project) => refreshGitStatus(project.workspaceRoot),
+            }),
+          ),
         [WS_METHODS.projectsEnsureScratch]: () =>
           managedFolders.ensureScratchProject.pipe(
             Effect.mapError(

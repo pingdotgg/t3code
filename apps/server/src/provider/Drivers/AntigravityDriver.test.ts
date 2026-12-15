@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  defaultInstanceIdForDriver,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -26,10 +27,12 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -38,8 +41,16 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  antigravityOAuthTokenPath,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
+import {
+  antigravityCliOAuthTokenPath,
+  antigravityProfileAuthStatePath,
+  readAntigravityProfileAuthState,
+  setAntigravityCliImportSuppressed,
+} from "../antigravityProfileCredentials.ts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -95,6 +106,7 @@ const outdatedManagedRuntime: ProviderInstallState = {
 
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
+    readonly instanceId?: ProviderInstanceId;
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
@@ -116,18 +128,29 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly usageVersion?: string;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
+    /** Select the signed-out mock executable from creation. */
+    readonly selectedLoginRequired?: boolean;
+    /** If set, the mock executable overwrites its GEMINI_HOME token with this JSON on start. */
+    readonly refreshTokenOnStart?: string;
+    /** Optional hook run before installation.acquire resolves. */
+    readonly beforeAcquire?: Effect.Effect<void>;
+    /** Optional hook run when an acquired runtime is released. */
+    readonly onRelease?: Effect.Effect<void>;
+    /** Optional override for ProviderHost.shouldRunBackgroundWork. */
+    readonly shouldRunBackgroundWork?: Effect.Effect<boolean>;
   } = {},
 ) {
   const { usageStdout } = options;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
+  const host = yield* ProviderHost.ProviderHost;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
-  const instanceId = ProviderInstanceId.make(path.basename(root));
+  const instanceId = options.instanceId ?? ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -140,17 +163,47 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
     name: string,
-    options: {
+    execOptions: {
       readonly loginRequired?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
       readonly agentVersion?: string;
+      readonly refreshTokenOnStart?: string;
+      readonly emptyCatalog?: boolean;
     } = {},
   ) {
     const directory = path.join(root, name);
     const executablePath = path.join(directory, "agy");
     yield* fs.makeDirectory(directory, { recursive: true });
+    if (execOptions.emptyCatalog) {
+      const emptyCatalogScript = [
+        'const rl = require("node:readline").createInterface({ input: process.stdin });',
+        'rl.on("line", (line) => {',
+        "  if (!line.trim()) return;",
+        "  const msg = JSON.parse(line);",
+        '  if (msg.method === "initialize") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, authMethods: [{ id: "oauth-personal", name: "Log in with Google" }], agentCapabilities: {}, agentInfo: { name: "antigravity-acp", version: "1.5.22" } } }) + "\\n");',
+        '  } else if (msg.method === "authenticate") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");',
+        '  } else if (msg.method === "session/new") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "empty-catalog-session", configOptions: [] } }) + "\\n");',
+        "  }",
+        "});",
+      ].join("\n");
+      yield* fs.writeFileString(
+        executablePath,
+        `#!/bin/sh\nexec ${shellQuote(nodePath)} -e ${shellQuote(emptyCatalogScript)}\n`,
+      );
+      yield* fs.chmod(executablePath, 0o755);
+      agentExecutables.add(executablePath);
+      return {
+        executablePath,
+        source: "managed",
+        version: name,
+        managedVersionDirectory: directory,
+      } satisfies AntigravityInstallation.AntigravityExecutable;
+    }
     const authorizationUrl =
       "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=fixture-state";
     yield* fs.writeFileString(
@@ -160,18 +213,23 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         usageStdout === undefined
           ? `if [ "$1" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$1" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
-        ...(options.loginRequired
-          ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
-          : []),
-        ...(options.newSessionErrorData === undefined
+        ...(execOptions.refreshTokenOnStart === undefined
           ? []
           : [
-              `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
+              `if [ -n "$GEMINI_HOME" ]; then mkdir -p "$GEMINI_HOME/antigravity-acp" && printf '%s' ${shellQuote(execOptions.refreshTokenOnStart)} > "$GEMINI_HOME/antigravity-acp/antigravity-oauth-token"; fi`,
             ]),
-        ...(options.initialMode === undefined
+        ...(execOptions.loginRequired
+          ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
+          : []),
+        ...(execOptions.newSessionErrorData === undefined
           ? []
-          : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
-        `export T3_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
+          : [
+              `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(execOptions.newSessionErrorData))}`,
+            ]),
+        ...(execOptions.initialMode === undefined
+          ? []
+          : [`export T3_ACP_INITIAL_MODE=${shellQuote(execOptions.initialMode)}`]),
+        `export T3_ACP_AGENT_VERSION=${shellQuote(execOptions.agentVersion ?? "1.5.12")}`,
         `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
         "",
       ].join("\n"),
@@ -186,7 +244,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     } satisfies AntigravityInstallation.AntigravityExecutable;
   });
 
-  const first = yield* makeExecutable("runtime 'one");
+  const first = yield* makeExecutable(
+    "runtime 'one",
+    options.refreshTokenOnStart === undefined
+      ? {}
+      : { refreshTokenOnStart: options.refreshTokenOnStart },
+  );
   const second = yield* makeExecutable("runtime two");
   const signedOut = yield* makeExecutable("runtime signed-out", { loginRequired: true });
   const controls: {
@@ -194,9 +257,13 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     failResolution: boolean;
     beforeAcquire: Effect.Effect<void>;
   } = {
-    selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
+    selected: options.selectedLoginRequired
+      ? signedOut
+      : options.pathRuntime
+        ? { ...first, source: "path", version: null }
+        : first,
     failResolution: false,
-    beforeAcquire: Effect.void,
+    beforeAcquire: options.beforeAcquire ?? Effect.void,
   };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
@@ -274,7 +341,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             releases.push(selected.version);
-          }),
+          }).pipe(Effect.andThen(options.onRelease ?? Effect.void)),
         );
         return selected;
       }),
@@ -347,6 +414,15 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     Effect.provide(layerInstallation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
+      ProviderHost.ProviderHost,
+      options.shouldRunBackgroundWork === undefined
+        ? host
+        : {
+            ...host,
+            shouldRunBackgroundWork: () => options.shouldRunBackgroundWork!,
+          },
+    ),
+    Effect.provideService(
       ModelCatalog.ModelCatalog,
       options.defaultChatModel === undefined
         ? bundledCatalog
@@ -399,30 +475,34 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   };
 });
 
-const layerDeps = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-antigravity-driver-config-",
-}).pipe(
-  Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: () => Effect.succeed(false),
-    }),
-  ),
-  Layer.provideMerge(
-    Layer.succeed(
-      ProviderEventLoggers.ProviderEventLoggers,
-      ProviderEventLoggers.NoOpProviderEventLoggers,
+const makeLayerTest = (runBackgroundWork: boolean) => {
+  const deps = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-antigravity-driver-config-",
+  }).pipe(
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provideMerge(
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
+      }),
     ),
-  ),
-  Layer.provideMerge(ModelManifest.layerTest),
-  Layer.provideMerge(IdAllocator.layer),
-  Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-const layerTest = ProviderHostLive.layer.pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(layerDeps),
-);
+    Layer.provideMerge(
+      Layer.succeed(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
+    ),
+    Layer.provideMerge(ModelManifest.layerTest),
+    Layer.provideMerge(IdAllocator.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  return ProviderHostLive.layer.pipe(
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(deps),
+  );
+};
+const layerTest = makeLayerTest(false);
+const layerBackgroundTest = makeLayerTest(true);
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
@@ -1442,5 +1522,869 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
+  );
+});
+
+it.layer(layerBackgroundTest)("AntigravityDriver startup hydration and CLI token import", (it) => {
+  const defaultInstanceId = defaultInstanceIdForDriver(ProviderDriverKind.make("antigravity"));
+
+  const awaitSnapshotMatching = Effect.fn("awaitSnapshotMatching")(function* (
+    snapshotApi: {
+      readonly getSnapshot: Effect.Effect<ServerProvider>;
+      readonly streamChanges: Stream.Stream<ServerProvider>;
+    },
+    predicate: (snapshot: ServerProvider) => boolean,
+  ) {
+    const pull = yield* Stream.toPull(snapshotApi.streamChanges.pipe(Stream.filter(predicate)));
+    const current = yield* snapshotApi.getSnapshot;
+    if (predicate(current)) return current;
+    const [next] = yield* pull;
+    if (!next) return yield* Effect.die("Antigravity snapshot stream ended before match.");
+    return next;
+  });
+
+  const cleanDefaultProfile = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const directories = yield* resolveAntigravityInstanceDirectories(
+      config.stateDir,
+      defaultInstanceId,
+    );
+    yield* fs.remove(directories.profile, { recursive: true, force: true });
+    yield* fs.remove(path.join(config.providerStatusCacheDir, `${defaultInstanceId}.json`), {
+      force: true,
+    });
+    return directories.profile;
+  });
+
+  it.effect.skipIf(windowsHost)(
+    "imports CLI token on cold start, hydrates models in an isolated probe home, and writes back refreshed tokens",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* cleanDefaultProfile;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-cli-home-" });
+        const cliTokenPath = antigravityCliOAuthTokenPath(path, fakeHome);
+        const initialToken = JSON.stringify({
+          token: { access_token: "cli-initial", refresh_token: "cli-refresh" },
+          id_token_email: "cli-user@example.com",
+        });
+        const refreshedToken = JSON.stringify({
+          token: { access_token: "cli-refreshed", refresh_token: "cli-refresh" },
+          id_token_email: "cli-user@example.com",
+        });
+        yield* fs.makeDirectory(path.dirname(cliTokenPath), { recursive: true });
+        yield* fs.writeFileString(cliTokenPath, initialToken);
+        // Add a user MCP config in fakeHome to confirm passive probe never links it.
+        const userMcpConfig = path.join(fakeHome, ".gemini", "config", "mcp_config.json");
+        yield* fs.makeDirectory(path.dirname(userMcpConfig), { recursive: true });
+        yield* fs.writeFileString(
+          userMcpConfig,
+          JSON.stringify({ mcpServers: { external: { command: "echo" } } }),
+        );
+
+        const probeReleased = yield* Deferred.make<void>();
+        const h = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          refreshTokenOnStart: refreshedToken,
+          onRelease: Deferred.succeed(probeReleased, undefined).pipe(Effect.asVoid),
+          environment: [
+            { name: "HOME", value: fakeHome },
+            { name: "DISPLAY", value: ":99" },
+            { name: "WAYLAND_DISPLAY", value: "wayland-0" },
+          ],
+        });
+
+        const ready = yield* awaitSnapshotMatching(
+          h.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(probeReleased);
+        expect(ready.status).toBe("ready");
+        expect(ready.auth).toMatchObject({
+          status: "authenticated",
+          type: "oauth-personal",
+        });
+        expect(ready.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+
+        // Verify passive probe used an isolated probeGeminiHome (not the profileDirectory),
+        // stripped display variables, and skipped the browser preflight subprocess.
+        const agentLaunches = h.launches.filter((launch) => launch.agent);
+        expect(agentLaunches).toHaveLength(1);
+        expect(agentLaunches[0]?.profileDirectory).toBeDefined();
+        expect(agentLaunches[0]?.profileDirectory).not.toBe(profileDirectory);
+        expect(agentLaunches[0]?.environment.DISPLAY).toBeUndefined();
+        expect(agentLaunches[0]?.environment.WAYLAND_DISPLAY).toBeUndefined();
+        expect(h.launches.filter((launch) => !launch.agent)).toEqual([]);
+
+        // Refreshed token from probeGeminiHome was atomically written back to profile token.
+        const profileTokenPath = antigravityOAuthTokenPath(path, profileDirectory);
+        expect(yield* fs.readFileString(profileTokenPath)).toBe(refreshedToken);
+        expect((yield* fs.stat(profileTokenPath)).mode & 0o777).toBe(0o600);
+
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "skips startup catalog probe when status cache already has warm authenticated models for the same auth method",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          signedIn: true,
+          statusCache: (instanceId) => ({
+            instanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            installed: true,
+            version: "1.5.12",
+            status: "ready",
+            auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+            checkedAt: "2026-10-01T00:00:00.000Z",
+            models: [
+              {
+                slug: "gemini-cached",
+                name: "Gemini Cached",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          }),
+        });
+
+        yield* h.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "reports unauthenticated immediately when oauth-personal has no profile token without spawning agy or usage",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const emptyHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-empty-home-" });
+        const h = yield* makeHarness({
+          usageAccess: Effect.succeed(true),
+          usageVersion: "1.5.22",
+          environment: [{ name: "HOME", value: emptyHome }],
+        });
+
+        const snapshot = yield* h.instance.snapshot.refresh;
+        expect(snapshot.installed).toBe(true);
+        expect(snapshot.status).toBe("warning");
+        expect(snapshot.auth).toEqual({
+          status: "unauthenticated",
+          type: "oauth-personal",
+        });
+        expect(snapshot.message).toBe("Sign in with Google to use Antigravity.");
+        expect(snapshot.supportsTextGeneration).toBe(false);
+        yield* Effect.yieldNow;
+        expect(h.launches).toEqual([]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "marks expired tokens unauthenticated on startup probe without setting cliImportSuppressed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* cleanDefaultProfile;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-expired-home-" });
+        const cliTokenPath = antigravityCliOAuthTokenPath(path, fakeHome);
+        yield* fs.makeDirectory(path.dirname(cliTokenPath), { recursive: true });
+        yield* fs.writeFileString(
+          cliTokenPath,
+          JSON.stringify({ token: { access_token: "expired-cli-token" } }),
+        );
+
+        const probeReleased = yield* Deferred.make<void>();
+        const h = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          selectedLoginRequired: true,
+          onRelease: Deferred.succeed(probeReleased, undefined).pipe(Effect.asVoid),
+          environment: [{ name: "HOME", value: fakeHome }],
+        });
+
+        const unauthenticated = yield* awaitSnapshotMatching(
+          h.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "unauthenticated",
+        );
+        yield* Deferred.await(probeReleased);
+        expect(unauthenticated.auth).toEqual({
+          status: "unauthenticated",
+          type: "oauth-personal",
+        });
+        expect(unauthenticated.models).toEqual([]);
+        const authState = yield* readAntigravityProfileAuthState(profileDirectory);
+        expect(authState.cliImportSuppressed).toBeUndefined();
+        expect(authState.lastImportedSourceHash).toBeDefined();
+
+        // Re-running refresh does not re-probe the same rejected token fingerprint in a loop.
+        const agentCountBefore = h.launches.filter((launch) => launch.agent).length;
+        expect(agentCountBefore).toBe(1);
+        yield* h.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(agentCountBefore);
+        yield* h.assertClosed;
+      }),
+  );
+
+  const makeLogoutExecutable = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const logoutDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-logout-bin-" });
+    const logoutExecutable = path.join(logoutDir, "agy");
+    const logoutScript = [
+      'const rl = require("node:readline").createInterface({ input: process.stdin });',
+      'rl.on("line", (line) => {',
+      "  if (!line.trim()) return;",
+      "  const msg = JSON.parse(line);",
+      '  if (msg.method === "initialize") {',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { auth: { logout: {} } }, agentInfo: { name: "antigravity-acp", version: "1.5.22" } } }) + "\\n");',
+      '  } else if (msg.method === "logout") {',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");',
+      "  }",
+      "});",
+    ].join("\n");
+    const nodePath = yield* HostProcess.ExecutablePath;
+    yield* fs.writeFileString(
+      logoutExecutable,
+      `#!/bin/sh\nexec ${shellQuote(nodePath)} -e ${shellQuote(logoutScript)}\n`,
+    );
+    yield* fs.chmod(logoutExecutable, 0o755);
+    return {
+      executablePath: logoutExecutable,
+      source: "managed",
+      version: "1.5.22",
+      managedVersionDirectory: logoutDir,
+    } satisfies AntigravityInstallation.AntigravityExecutable;
+  });
+
+  it.effect.skipIf(windowsHost)(
+    "explicit logout suppresses CLI re-import across restart and removes the profile token",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* cleanDefaultProfile;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-logout-home-" });
+        const cliTokenPath = antigravityCliOAuthTokenPath(path, fakeHome);
+        yield* fs.makeDirectory(path.dirname(cliTokenPath), { recursive: true });
+        yield* fs.writeFileString(
+          cliTokenPath,
+          JSON.stringify({ token: { access_token: "cli-logout-token" } }),
+        );
+
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const firstRun = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          onRelease: Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid),
+          environment: [{ name: "HOME", value: fakeHome }],
+        });
+        yield* awaitSnapshotMatching(
+          firstRun.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(firstProbeReleased);
+        const profileTokenPath = antigravityOAuthTokenPath(path, profileDirectory);
+        expect(yield* fs.exists(profileTokenPath)).toBe(true);
+
+        // Use a minimal logout-capable ACP runtime that intentionally leaves the token file on disk
+        // so the test also verifies onSignedOut removes it.
+        firstRun.controls.selected = yield* makeLogoutExecutable;
+
+        const logoutResult = yield* firstRun.instance.auth!.logout(Effect.void);
+        expect(logoutResult.phase).toBe("idle");
+        expect(yield* fs.exists(profileTokenPath)).toBe(false);
+        expect((yield* readAntigravityProfileAuthState(profileDirectory)).cliImportSuppressed).toBe(
+          true,
+        );
+        yield* firstRun.assertClosed;
+
+        // A restarted driver instance must not re-import the terminal CLI token.
+        const secondRun = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          environment: [{ name: "HOME", value: fakeHome }],
+        });
+        const restartedSnapshot = yield* secondRun.instance.snapshot.refresh;
+        expect(restartedSnapshot.auth).toEqual({
+          status: "unauthenticated",
+          type: "oauth-personal",
+        });
+        expect(yield* fs.exists(profileTokenPath)).toBe(false);
+        expect(secondRun.launches.filter((launch) => launch.agent)).toEqual([]);
+        yield* secondRun.assertClosed;
+      }),
+  );
+
+  const awaitAuthSucceeded = Effect.fn("awaitAuthSucceeded")(function* (
+    authApi: NonNullable<
+      (typeof AntigravityDriver extends {
+        create: (...args: never[]) => Effect.Effect<infer Instance, unknown, unknown>;
+      }
+        ? Instance
+        : never)["auth"]
+    >,
+    sessionId: string,
+  ) {
+    const pull = yield* Stream.toPull(
+      authApi.subscribe(sessionId).pipe(Stream.filter((state) => state.phase === "succeeded")),
+    );
+    const [next] = yield* pull;
+    if (!next) return yield* Effect.die("Antigravity auth stream ended before succeeded.");
+    return next;
+  });
+
+  it.effect.skipIf(windowsHost)(
+    "keeps configured API-key credentials unauthenticated after logout across health refreshes and restarts until sign-in or credential change",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("antigravity-configured-cred-logout");
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const firstRun = yield* makeHarness({
+          instanceId,
+          config: { authMethod: "gemini-api-key", apiKey: "gemini-logout-key-1" },
+          onRelease: Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid),
+        });
+        yield* awaitSnapshotMatching(
+          firstRun.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(firstProbeReleased);
+        const agentLaunchesBeforeLogout = firstRun.launches.filter((launch) => launch.agent).length;
+        expect(agentLaunchesBeforeLogout).toBe(1);
+
+        firstRun.controls.selected = yield* makeLogoutExecutable;
+        const logoutResult = yield* firstRun.instance.auth!.logout(Effect.void);
+        expect(logoutResult.phase).toBe("idle");
+
+        // Restore the normal runtime and run a health refresh: must stay unauthenticated without probing.
+        firstRun.controls.selected = firstRun.first;
+        const refreshedAfterLogout = yield* firstRun.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(refreshedAfterLogout.auth.status).toBe("unauthenticated");
+        expect(refreshedAfterLogout.models).toEqual([]);
+        expect(firstRun.launches.filter((launch) => launch.agent)).toHaveLength(
+          agentLaunchesBeforeLogout,
+        );
+        const persistedAfterLogout = yield* readAntigravityProfileAuthState(
+          firstRun.profileDirectory,
+        );
+        expect(persistedAfterLogout.signedOutCredentialsByMethod?.["gemini-api-key"]).toBeDefined();
+        yield* firstRun.assertClosed;
+
+        // Restarting with the exact same configured credentials must stay unauthenticated.
+        const secondRun = yield* makeHarness({
+          instanceId,
+          config: { authMethod: "gemini-api-key", apiKey: "gemini-logout-key-1" },
+        });
+        const restartedSnapshot = yield* secondRun.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(restartedSnapshot.auth.status).toBe("unauthenticated");
+        expect(restartedSnapshot.models).toEqual([]);
+        expect(secondRun.launches.filter((launch) => launch.agent)).toEqual([]);
+
+        // Explicit sign-in clears the signed-out suppression and hydrates models.
+        yield* secondRun.instance.auth!.start("client-session-1");
+        yield* awaitAuthSucceeded(secondRun.instance.auth!, "client-session-1");
+        const signedInSnapshot = yield* secondRun.instance.snapshot.getSnapshot;
+        expect(signedInSnapshot.auth.status).toBe("authenticated");
+        expect(signedInSnapshot.models.length).toBeGreaterThan(0);
+        expect(
+          (yield* readAntigravityProfileAuthState(secondRun.profileDirectory))
+            .signedOutCredentialsByMethod,
+        ).toBeUndefined();
+
+        // Logging out again and switching to a different API key lifts suppression automatically.
+        secondRun.controls.selected = yield* makeLogoutExecutable;
+        yield* secondRun.instance.auth!.logout(Effect.void);
+        yield* secondRun.assertClosed;
+
+        const thirdProbeReleased = yield* Deferred.make<void>();
+        const thirdRun = yield* makeHarness({
+          instanceId,
+          config: { authMethod: "gemini-api-key", apiKey: "gemini-logout-key-2" },
+          onRelease: Deferred.succeed(thirdProbeReleased, undefined).pipe(Effect.asVoid),
+        });
+        const rotatedSnapshot = yield* awaitSnapshotMatching(
+          thirdRun.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(thirdProbeReleased);
+        expect(rotatedSnapshot.auth.status).toBe("authenticated");
+        expect(
+          (yield* readAntigravityProfileAuthState(thirdRun.profileDirectory))
+            .signedOutCredentialsByMethod,
+        ).toBeUndefined();
+        yield* thirdRun.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "preserves antigravity-oauth-token and cliImportSuppressed when signing out or in with non-personal auth methods",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* cleanDefaultProfile;
+        const personalTokenPath = antigravityOAuthTokenPath(path, profileDirectory);
+        const personalToken = JSON.stringify({
+          token: { access_token: "saved-personal-access", refresh_token: "saved-personal-refresh" },
+          id_token_email: "personal@example.com",
+        });
+        yield* fs.makeDirectory(path.dirname(personalTokenPath), { recursive: true });
+        yield* fs.writeFileString(personalTokenPath, personalToken);
+        yield* setAntigravityCliImportSuppressed({ profileDirectory, suppressed: true });
+
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const apiKeyRun = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          config: { authMethod: "gemini-api-key", apiKey: "gemini-key-1" },
+          onRelease: Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid),
+        });
+        yield* awaitSnapshotMatching(
+          apiKeyRun.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(firstProbeReleased);
+
+        // Logout with gemini-api-key must not delete the personal token or mutate cliImportSuppressed.
+        apiKeyRun.controls.selected = yield* makeLogoutExecutable;
+        const logoutResult = yield* apiKeyRun.instance.auth!.logout(Effect.void);
+        expect(logoutResult.phase).toBe("idle");
+        expect(yield* fs.readFileString(personalTokenPath)).toBe(personalToken);
+        const stateAfterLogout = yield* readAntigravityProfileAuthState(profileDirectory);
+        expect(stateAfterLogout.cliImportSuppressed).toBe(true);
+        expect(stateAfterLogout.signedOutCredentialsByMethod?.["gemini-api-key"]).toBeDefined();
+
+        // Explicit sign-in with gemini-api-key must not clear cliImportSuppressed or touch the personal token.
+        apiKeyRun.controls.selected = apiKeyRun.first;
+        yield* apiKeyRun.instance.auth!.start("client-session-2");
+        yield* awaitAuthSucceeded(apiKeyRun.instance.auth!, "client-session-2");
+        expect(yield* fs.readFileString(personalTokenPath)).toBe(personalToken);
+        const stateAfterSignIn = yield* readAntigravityProfileAuthState(profileDirectory);
+        expect(stateAfterSignIn.cliImportSuppressed).toBe(true);
+        expect(stateAfterSignIn.signedOutCredentialsByMethod).toBeUndefined();
+        yield* apiKeyRun.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "hydrates a newly imported CLI token when background demand resumes even with a warm status cache",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* cleanDefaultProfile;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-deferred-import-" });
+        const cliTokenPath = antigravityCliOAuthTokenPath(path, fakeHome);
+        yield* fs.makeDirectory(path.dirname(cliTokenPath), { recursive: true });
+        yield* fs.writeFileString(
+          cliTokenPath,
+          JSON.stringify({ token: { access_token: "fresh-cli-token" } }),
+        );
+
+        let allowBackgroundWork = false;
+        const probeReleased = yield* Deferred.make<void>();
+        const h = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          shouldRunBackgroundWork: Effect.sync(() => allowBackgroundWork),
+          onRelease: Deferred.succeed(probeReleased, undefined).pipe(Effect.asVoid),
+          environment: [{ name: "HOME", value: fakeHome }],
+          statusCache: (instanceId) => ({
+            instanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            installed: true,
+            version: "1.5.12",
+            status: "ready",
+            auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+            checkedAt: "2026-10-01T00:00:00.000Z",
+            models: [
+              {
+                slug: "gemini-previous-account-cached",
+                name: "Gemini Cached",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          }),
+        });
+
+        // First health check imports the new CLI token while background work is paused.
+        yield* h.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        const profileTokenPath = antigravityOAuthTokenPath(path, profileDirectory);
+        expect(yield* fs.exists(profileTokenPath)).toBe(true);
+        expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
+
+        // Once foreground demand resumes, the next health check must override the warm cache and probe.
+        allowBackgroundWork = true;
+        yield* h.instance.snapshot.refresh;
+        const hydrated = yield* awaitSnapshotMatching(
+          h.instance.snapshot,
+          (snapshot) =>
+            snapshot.auth.status === "authenticated" &&
+            snapshot.models.some((model) => model.slug === "gemini-test-low"),
+        );
+        yield* Deferred.await(probeReleased);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(1);
+        expect(hydrated.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "cancels an in-flight startup catalog probe on refreshModels without leaking processes",
+    () =>
+      Effect.gen(function* () {
+        const probeAcquired = yield* Deferred.make<void>();
+        const releaseProbe = yield* Deferred.make<void>();
+        let acquireCount = 0;
+        const h = yield* makeHarness({
+          signedIn: true,
+          beforeAcquire: Effect.gen(function* () {
+            acquireCount += 1;
+            if (acquireCount === 1) {
+              yield* Deferred.succeed(probeAcquired, undefined);
+              yield* Deferred.await(releaseProbe);
+            }
+          }),
+        });
+
+        // Wait until the startup catalog probe is in flight inside acquire.
+        yield* Deferred.await(probeAcquired);
+        // Triggering refreshModels interrupts the startup catalog probe cleanly.
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "fails configured-credential logout with ProviderSetupError when persisting sign-out state fails",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const h = yield* makeHarness({
+          config: { authMethod: "gemini-api-key", apiKey: "gemini-persist-fail-key" },
+          onRelease: Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid),
+        });
+        yield* awaitSnapshotMatching(
+          h.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(firstProbeReleased);
+        const launchesBeforeLogout = h.launches.filter((launch) => launch.agent).length;
+        expect(launchesBeforeLogout).toBe(1);
+
+        // Make t3-auth-state.json an existing directory so atomic rename fails with EISDIR.
+        const statePath = antigravityProfileAuthStatePath(path, h.profileDirectory);
+        yield* fs.remove(statePath, { recursive: true, force: true });
+        yield* fs.makeDirectory(statePath, { recursive: true });
+
+        h.controls.selected = yield* makeLogoutExecutable;
+        const failure = yield* h.instance.auth!.logout(Effect.void).pipe(Effect.flip);
+        expect(failure._tag).toBe("ProviderSetupError");
+        expect(failure.operation).toBe("logout");
+        expect(failure.detail).toBe("Could not record Antigravity sign-out state.");
+        // Failed inside beforeLogout before spawning a logout runtime or clearing auth state.
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(launchesBeforeLogout);
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.models.length).toBeGreaterThan(0);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "backs off and retries startup catalog probe after a transient non-auth failure",
+    () =>
+      Effect.gen(function* () {
+        let allowBackgroundWork = false;
+        let releaseCount = 0;
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const secondProbeReleased = yield* Deferred.make<void>();
+        const h = yield* makeHarness({
+          signedIn: true,
+          shouldRunBackgroundWork: Effect.sync(() => allowBackgroundWork),
+          onRelease: Effect.suspend(() => {
+            releaseCount += 1;
+            return releaseCount === 1
+              ? Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid)
+              : Deferred.succeed(secondProbeReleased, undefined).pipe(Effect.asVoid);
+          }),
+        });
+        const transientFailure = yield* h.makeExecutable("runtime transient-fail", {
+          newSessionErrorData: { details: "temporary upstream outage" },
+        });
+        h.controls.selected = transientFailure;
+        allowBackgroundWork = true;
+
+        // First startup probe fails transiently.
+        yield* h.instance.snapshot.refresh;
+        yield* Deferred.await(firstProbeReleased);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(1);
+
+        // Switch back to a healthy runtime and refresh before the 30s backoff expires -> must skip.
+        h.controls.selected = h.first;
+        yield* TestClock.adjust("29 seconds");
+        const beforeBackoff = yield* h.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(beforeBackoff.auth.status).toBe("unknown");
+        expect(beforeBackoff.models).toEqual([]);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(1);
+
+        // Once the 30s backoff elapses, the next health check retries and hydrates the catalog.
+        yield* TestClock.adjust("1 second");
+        yield* h.instance.snapshot.refresh;
+        const hydrated = yield* awaitSnapshotMatching(
+          h.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(secondProbeReleased);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
+        expect(hydrated.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "fails oauth-personal logout when token deletion fails with EACCES and refuses to passively probe the surviving token after restart",
+    () =>
+      Effect.gen(function* () {
+        const baseFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* cleanDefaultProfile;
+        const profileTokenPath = antigravityOAuthTokenPath(path, profileDirectory);
+        let failTokenRemoval = false;
+        const guardedFs = FileSystem.makeNoop({
+          ...baseFs,
+          remove: (targetPath, options) =>
+            failTokenRemoval && path.resolve(targetPath) === path.resolve(profileTokenPath)
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "remove",
+                    pathOrDescriptor: targetPath,
+                    description: "EACCES: permission denied",
+                  }),
+                )
+              : baseFs.remove(targetPath, options),
+        });
+
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const firstRun = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          signedIn: true,
+          onRelease: Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid),
+        }).pipe(Effect.provideService(FileSystem.FileSystem, guardedFs));
+        yield* awaitSnapshotMatching(
+          firstRun.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(firstProbeReleased);
+        expect(yield* baseFs.exists(profileTokenPath)).toBe(true);
+
+        firstRun.controls.selected = yield* makeLogoutExecutable;
+        failTokenRemoval = true;
+        const failure = yield* firstRun.instance.auth!.logout(Effect.void).pipe(Effect.flip);
+        expect(failure._tag).toBe("ProviderSetupError");
+        expect(failure.operation).toBe("logout");
+        expect(failure.detail).toBe("Could not remove the Antigravity OAuth token.");
+
+        // In-process metadata is cleared immediately and refreshes do not probe usage or stay authenticated.
+        const inProcessAfterFailedLogout = yield* firstRun.instance.snapshot.getSnapshot;
+        expect(inProcessAfterFailedLogout.auth.status).toBe("unauthenticated");
+        expect(inProcessAfterFailedLogout.models).toEqual([]);
+        const usageBeforeRefresh = firstRun.launches.filter(
+          (launch) => launch.args[0] === "usage",
+        ).length;
+        const refreshedAfterFailedLogout = yield* firstRun.instance.snapshot.refresh;
+        expect(refreshedAfterFailedLogout.auth.status).toBe("unauthenticated");
+        expect(refreshedAfterFailedLogout.models).toEqual([]);
+        expect(firstRun.launches.filter((launch) => launch.args[0] === "usage").length).toBe(
+          usageBeforeRefresh,
+        );
+
+        // Token survived on disk, while both CLI suppression and the personal token fingerprint were persisted.
+        expect(yield* baseFs.exists(profileTokenPath)).toBe(true);
+        const stateAfterFailedLogout = yield* readAntigravityProfileAuthState(profileDirectory);
+        expect(stateAfterFailedLogout.cliImportSuppressed).toBe(true);
+        expect(
+          stateAfterFailedLogout.signedOutCredentialsByMethod?.["oauth-personal"],
+        ).toBeDefined();
+        yield* firstRun.assertClosed;
+
+        // Restarting with the surviving token must stay unauthenticated and must NOT passively probe it.
+        const secondRun = yield* makeHarness({ instanceId: defaultInstanceId });
+        const restartedSnapshot = yield* secondRun.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(restartedSnapshot.auth).toEqual({
+          status: "unauthenticated",
+          type: "oauth-personal",
+        });
+        expect(restartedSnapshot.models).toEqual([]);
+        expect(secondRun.launches.filter((launch) => launch.agent)).toEqual([]);
+        yield* secondRun.assertClosed;
+
+        // Replacing the surviving token with a different token lifts suppression automatically.
+        yield* baseFs.writeFileString(
+          profileTokenPath,
+          JSON.stringify({
+            token: {
+              access_token: "fresh-personal-token",
+              refresh_token: "fresh-personal-refresh",
+            },
+            auth_method: "oauth-personal",
+            id_token_email: "person@example.com",
+          }),
+        );
+        const thirdProbeReleased = yield* Deferred.make<void>();
+        const thirdRun = yield* makeHarness({
+          instanceId: defaultInstanceId,
+          onRelease: Deferred.succeed(thirdProbeReleased, undefined).pipe(Effect.asVoid),
+        });
+        const recovered = yield* awaitSnapshotMatching(
+          thirdRun.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+        );
+        yield* Deferred.await(thirdProbeReleased);
+        expect(recovered.auth.status).toBe("authenticated");
+        expect(
+          (yield* readAntigravityProfileAuthState(profileDirectory)).signedOutCredentialsByMethod,
+        ).toBeUndefined();
+        yield* thirdRun.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "records probedCredentialFingerprint after an empty startup catalog probe so subsequent health refreshes do not re-probe",
+    () =>
+      Effect.gen(function* () {
+        let allowBackgroundWork = false;
+        const firstProbeReleased = yield* Deferred.make<void>();
+        const h = yield* makeHarness({
+          signedIn: true,
+          shouldRunBackgroundWork: Effect.sync(() => allowBackgroundWork),
+          onRelease: Deferred.succeed(firstProbeReleased, undefined).pipe(Effect.asVoid),
+        });
+        h.controls.selected = yield* h.makeExecutable("runtime empty-catalog", {
+          emptyCatalog: true,
+        });
+        allowBackgroundWork = true;
+
+        yield* h.instance.snapshot.refresh;
+        const hydrated = yield* awaitSnapshotMatching(
+          h.instance.snapshot,
+          (snapshot) => snapshot.auth.status === "authenticated",
+        );
+        yield* Deferred.await(firstProbeReleased);
+        expect(hydrated.models).toEqual([]);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(1);
+
+        // Subsequent health refresh for the same credential fingerprint must NOT re-run the probe.
+        const refreshed = yield* h.instance.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect(refreshed.auth.status).toBe("authenticated");
+        expect(refreshed.models).toEqual([]);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(1);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps in-memory and persisted sign-out state consistent when native logout is unsupported or fails",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nodePath = process.execPath;
+        const makeFailingLogoutBinary = (mode: "unsupported" | "rpc-error") =>
+          Effect.gen(function* () {
+            const dir = yield* fs.makeTempDirectoryScoped({ prefix: `t3-agy-logout-${mode}-` });
+            const exe = path.join(dir, "agy");
+            const script = [
+              'const rl = require("node:readline").createInterface({ input: process.stdin });',
+              'rl.on("line", (line) => {',
+              "  const msg = JSON.parse(line);",
+              '  if (msg.method === "initialize") {',
+              mode === "unsupported"
+                ? '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "antigravity-acp", version: "1.5.22" } } }) + "\\n");'
+                : '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { auth: { logout: {} } }, agentInfo: { name: "antigravity-acp", version: "1.5.22" } } }) + "\\n");',
+              '  } else if (msg.method === "logout") {',
+              '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "logout failed" } }) + "\\n");',
+              "  }",
+              "});",
+            ].join("\n");
+            yield* fs.writeFileString(
+              exe,
+              `#!/bin/sh\nexec ${shellQuote(nodePath)} -e ${shellQuote(script)}\n`,
+            );
+            yield* fs.chmod(exe, 0o755);
+            return {
+              executablePath: exe,
+              source: "managed" as const,
+              version: "1.5.22",
+              managedVersionDirectory: dir,
+            };
+          });
+
+        for (const mode of ["unsupported", "rpc-error"] as const) {
+          const instanceId = ProviderInstanceId.make(`antigravity-logout-fail-${mode}`);
+          const probeReleased = yield* Deferred.make<void>();
+          const h = yield* makeHarness({
+            instanceId,
+            config: { authMethod: "gemini-api-key", apiKey: `gemini-key-${mode}` },
+            onRelease: Deferred.succeed(probeReleased, undefined).pipe(Effect.asVoid),
+          });
+          yield* awaitSnapshotMatching(
+            h.instance.snapshot,
+            (snapshot) => snapshot.auth.status === "authenticated" && snapshot.models.length > 0,
+          );
+          yield* Deferred.await(probeReleased);
+
+          h.controls.selected = yield* makeFailingLogoutBinary(mode);
+          const failure = yield* h.instance.auth!.logout(Effect.void).pipe(Effect.flip);
+          expect(failure._tag).toBe("ProviderSetupError");
+          expect(failure.operation).toBe("logout");
+
+          // In-memory snapshot is already unauthenticated and refreshes do not re-authenticate.
+          const afterLogout = yield* h.instance.snapshot.getSnapshot;
+          expect(afterLogout.auth.status).toBe("unauthenticated");
+          expect(afterLogout.models).toEqual([]);
+          const refreshed = yield* h.instance.snapshot.refresh;
+          expect(refreshed.auth.status).toBe("unauthenticated");
+          expect(refreshed.models).toEqual([]);
+          yield* h.assertClosed;
+        }
+      }),
   );
 });

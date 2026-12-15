@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -41,7 +42,7 @@ describe("Antigravity process environment", () => {
     platform: "linux",
     geminiHome: "/t3/userdata/providers/antigravity/profile",
     acpDirectory: "/t3/userdata/providers/antigravity/profile/antigravity-acp",
-    tokenPath: "/t3/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
+    tokenPath: "/t3/userdata/providers/antigravity/profile/antigravity-acp/antigravity-oauth-token",
     browserCommand: "managed-browser-helper",
   };
 
@@ -156,12 +157,17 @@ describe("Antigravity process environment", () => {
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
 
-    const inherited = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
-    const keychain = antigravityUsageEnvironment(inherited, undefined, undefined);
-    expect(keychain.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
-    expect(keychain.SSH_CONNECTION).toBeUndefined();
-    const copied = antigravityUsageEnvironment(inherited, "/temporary-home", undefined);
-    expect(copied.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+    const inherited = {
+      GEMINI_API_KEY: "ambient-key",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+    };
+    const isolated = antigravityUsageEnvironment(inherited, "/temporary-home", undefined);
+    expect(isolated.HOME).toBe("/temporary-home");
+    expect(isolated.USERPROFILE).toBe("/temporary-home");
+    expect(isolated.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+    expect(isolated.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+    expect(isolated.AGY_ACP_FORCE_FILE_STORAGE).toBe("1");
+    expect(isolated.GEMINI_API_KEY).toBeUndefined();
   });
 });
 
@@ -592,5 +598,49 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
       });
     }),
+  );
+
+  it.effect(
+    "skips user config links and browser preflight when preparing an isolated passive probe profile",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "probe-profile");
+        const userGemini = path.join(userHome, ".gemini");
+        yield* fs.makeDirectory(path.join(userGemini, "config", "skills", "review"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global rule");
+        yield* fs.writeFileString(
+          path.join(userGemini, "config", "mcp_config.json"),
+          JSON.stringify({ mcpServers: { demo: { command: "echo" } } }),
+        );
+
+        let spawnCount = 0;
+        const noSpawnSpawner = ChildProcessSpawner.make(() => {
+          spawnCount += 1;
+          return Effect.die("Browser preflight must not spawn when skipped.");
+        });
+
+        const profile = yield* prepareAntigravityProfile({
+          profileDirectory,
+          userHome,
+          linkUserConfig: false,
+          skipBrowserPreflight: true,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawnSpawner));
+
+        expect(spawnCount).toBe(0);
+        expect(profile.tokenPath).toBe(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+        );
+        expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
+        expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
+          false,
+        );
+        expect(yield* fs.exists(path.join(profileDirectory, "config", "skills"))).toBe(false);
+      }),
   );
 });

@@ -1,5 +1,6 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { CommandId, SourceControlProviderKind } from "@t3tools/contracts";
 import type {
+  Project,
   ProjectCloneSnapshot,
   ProjectCloneStage,
   ProjectCloneStartInput,
@@ -31,7 +32,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import type { ProjectConflictError } from "./ProjectService.ts";
+import type { ProjectConflictError, ProjectService } from "./ProjectService.ts";
 import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
 export class ProjectCloneTracker extends Context.Service<
@@ -40,19 +41,78 @@ export class ProjectCloneTracker extends Context.Service<
     readonly start: (
       input: ProjectCloneStartInput,
       hooks: ProjectCloneHooks,
+      options?: ProjectCloneStartOptions,
     ) => Effect.Effect<
       ProjectCloneStartResult,
       SourceControlRepositoryError | OrchestrationDispatchCommandError
     >;
-    /** Interrupts a running clone and deletes the partial checkout. */
+    /** Interrupts a running clone; git's staging folder goes with it, never a landed checkout. */
     readonly cancel: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly retry: (projectId: ProjectId) => Effect.Effect<boolean, SourceControlRepositoryError>;
-    /** Stops tracking, interrupts any running clone and removes unfinished checkouts. */
+    /**
+     * Stops tracking and interrupts any running clone. A checkout that landed stays; before
+     * that, only git's own staging folder goes.
+     */
     readonly discard: (projectId: ProjectId) => Effect.Effect<void>;
     readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
+    /**
+     * The clone into `destinationPath`. A running or finished one started the same way
+     * (URL, subdirectory, and at least the protocol restriction asked for) takes `claimant`
+     * as one more caller relying on it, before the caller looks at the folder itself. One
+     * `accepts` refuses, checked under the tracker's lock, is never claimed.
+     */
+    readonly join: (input: {
+      readonly destinationPath: string;
+      readonly cloneUrl: string;
+      readonly subdirectory: string | null;
+      readonly restrictProtocols: boolean;
+      readonly claimant: string;
+      readonly accepts?: (clone: ProjectCloneSnapshot) => boolean;
+    }) => Effect.Effect<{
+      readonly snapshot: ProjectCloneSnapshot;
+      readonly compatible: boolean;
+      readonly accepted: boolean;
+      readonly claimed: boolean;
+    } | null>;
+    /**
+     * Drops `claimant` from the clone it claimed, wherever that clone goes. The last one out
+     * stops a running clone and removes what it created. Returns the clone let go of, if any,
+     * and whether it stopped.
+     */
+    readonly release: (claimant: string) => Effect.Effect<{
+      readonly snapshot: ProjectCloneSnapshot;
+      readonly stopped: boolean;
+    } | null>;
+    /**
+     * Ends a failed or cancelled clone started for claimants: removes the folders it created
+     * while still empty, and its project while still at its folder without threads. A checkout
+     * that landed, and anything that was there before, stays. Returns the claimants it still
+     * had, none when nothing was abandoned.
+     */
+    readonly abandon: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
   }
 >()("t3/project/ProjectCloneTracker") {}
+
+export interface ProjectCloneStartOptions {
+  /** Passed to git for every attempt and retry; see `SourceControlCloneOptions`. */
+  readonly restrictProtocols?: boolean;
+  /**
+   * The first caller relying on the clone, which marks it as started for callers rather
+   * than by a person: the last claimant's release cleans up after it.
+   */
+  readonly claimant?: string;
+}
+
+/** Settling a cloned project failed, so the clone is not done. */
+export class ProjectCloneFinishError extends Schema.TaggedError<ProjectCloneFinishError>()(
+  "ProjectCloneFinishError",
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 export interface ProjectCloneHooks {
   /** Fails with `ProjectConflictError` when another project already owns the destination. */
@@ -62,12 +122,84 @@ export interface ProjectCloneHooks {
     readonly workspaceRoot: string;
     readonly createdAt: string;
   }) => Effect.Effect<void, OrchestrationDispatchCommandError | ProjectConflictError>;
+  /** Settles the project on its checkout; a failure fails the clone. */
   readonly onCloned: (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
     readonly subdirectory: string | null;
+  }) => Effect.Effect<void, ProjectCloneFinishError>;
+  /**
+   * Whether the project already registered at the destination may take the clone. Without
+   * this hook, another project there refuses the clone.
+   */
+  readonly reuseProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+  /**
+   * Deletes a project this clone created, when the clone is abandoned: only while it is still
+   * at the clone's folder and has no threads.
+   */
+  readonly deleteProject?: (input: {
+    readonly projectId: ProjectId;
+    readonly repositoryRoot: string;
+    readonly subdirectory: string | null;
   }) => Effect.Effect<void>;
+  /** See `SourceControlCloneOptions.onStagingCreated`. */
+  readonly onStagingCreated?: (
+    stagingPath: string,
+  ) => Effect.Effect<void, SourceControlRepositoryError>;
+  /** See `SourceControlCloneOptions.beforeLand`. */
+  readonly beforeLand?: (checkoutPath: string) => Effect.Effect<void, SourceControlRepositoryError>;
 }
+
+/**
+ * The project lifecycle every tracked clone shares: register the project on the empty
+ * destination, settle it on its checkout once cloned, and delete it if abandoned. With
+ * `strictSubdirectory`, a missing subdirectory fails the clone instead of opening the root.
+ */
+export const projectCloneHooks = (
+  projects: ProjectService["Service"],
+  options?: {
+    readonly strictSubdirectory?: boolean;
+    /** Whether a project already owning the folder may take the clone; see the hook. */
+    readonly reuseProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+    readonly afterFinish?: (project: Project) => Effect.Effect<void>;
+  },
+): ProjectCloneHooks => ({
+  createProject: (project) =>
+    projects
+      .create({
+        commandId: CommandId.make(`project-clone-create:${project.projectId}`),
+        projectId: project.projectId,
+        title: project.title,
+        workspaceRoot: project.workspaceRoot,
+        createWorkspaceRootIfMissing: true,
+      })
+      .pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) =>
+          cause._tag === "ProjectConflictError"
+            ? cause
+            : new OrchestrationDispatchCommandError({
+                message: "Failed to create clone project.",
+                cause,
+              }),
+        ),
+      ),
+  onCloned: (clone) =>
+    projects.finishClone({ ...clone, strict: options?.strictSubdirectory === true }).pipe(
+      Effect.tap((project) => options?.afterFinish?.(project) ?? Effect.void),
+      Effect.asVoid,
+      Effect.mapError((cause) => new ProjectCloneFinishError({ detail: cause.message, cause })),
+    ),
+  ...(options?.reuseProject === undefined ? {} : { reuseProject: options.reuseProject }),
+  deleteProject: ({ projectId, repositoryRoot, subdirectory }) =>
+    projects
+      .delete({
+        commandId: CommandId.make(`project-clone-abandon:${projectId}`),
+        projectId,
+        onlyAtClone: { repositoryRoot, subdirectory },
+      })
+      .pipe(Effect.asVoid, Effect.ignoreCause({ log: true })),
+});
 
 const DONE_RETENTION = "30 seconds";
 // Git prints nothing while a transfer waits on the network, and the kernel can
@@ -93,6 +225,20 @@ interface TrackedClone {
     readonly repository: SourceControlRepositoryInfo | null;
     readonly protocol: SourceControlCloneProtocol;
     readonly subdirectory: string | null;
+    readonly restrictProtocols: boolean;
+  };
+  /** Callers relying on a clone started for them; null for one a person started. */
+  readonly claimants: ReadonlySet<string> | null;
+  /**
+   * Whether the checkout reached the destination; before that it holds none of this clone's.
+   * After, the checkout is the destination's: no cleanup removes it, and a retry only settles.
+   */
+  readonly landed: boolean;
+  /** What this clone made, which is all its cleanup may remove. */
+  readonly created: {
+    readonly project: boolean;
+    readonly destination: boolean;
+    readonly directories: ReadonlyArray<string>;
   };
 }
 
@@ -217,6 +363,35 @@ export const make = Effect.gen(function* () {
     if (phase === "done") yield* scheduleRemoval(projectId);
   });
 
+  const markLanded = (projectId: ProjectId) =>
+    Ref.update(clones, (current) => {
+      const existing = current.get(projectId);
+      if (!existing) return current;
+      const next = new Map(current);
+      next.set(projectId, { ...existing, landed: true });
+      return next;
+    });
+
+  /**
+   * Removes the folders the clone made, while still empty. Git never writes into the
+   * destination, and its staging folder goes with the clone, so until the checkout landed the
+   * folder holds only what preparing made or what arrived since. Once it landed, anyone may
+   * have added to it, so nothing is removed.
+   */
+  const clearCheckout = Effect.fn("ProjectCloneTracker.clearCheckout")(function* (
+    projectId: ProjectId,
+    options?: { readonly abandoning: boolean },
+  ) {
+    const tracked = (yield* Ref.get(clones)).get(projectId);
+    if (tracked === undefined || tracked.landed) return;
+    const created = options?.abandoning === true ? tracked.created : undefined;
+    yield* repositories.unprepareClone({
+      destinationPath: tracked.input.destinationPath,
+      destinationExisted: created?.destination !== true,
+      createdDirectories: created?.directories ?? [],
+    });
+  });
+
   const cloneWatchingForStall = Effect.fn("ProjectCloneTracker.cloneWatchingForStall")(function* (
     projectId: ProjectId,
     tracked: TrackedClone,
@@ -233,36 +408,38 @@ export const make = Effect.gen(function* () {
         onProgress: (update) =>
           Queue.offer(pulses, undefined).pipe(Effect.andThen(progress(projectId, update))),
         timeoutMs: null,
+        restrictProtocols: tracked.input.restrictProtocols,
+        onLanded: markLanded(projectId),
+        ...(tracked.hooks.onStagingCreated === undefined
+          ? {}
+          : { onStagingCreated: tracked.hooks.onStagingCreated }),
+        ...(tracked.hooks.beforeLand === undefined ? {} : { beforeLand: tracked.hooks.beforeLand }),
       },
     );
   }, Effect.scoped);
 
   /**
-   * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
-   * After git succeeds the rest is uninterruptible: the post-clone hook settles the
-   * project's folder before "done" is published, and a late Cancel waits, sees
-   * "done" and keeps the checkout.
+   * `onExit` records outcomes even on interruption; `matchCause` would be skipped. After git
+   * the rest is uninterruptible: the hook settles the project before "done" is published, so a
+   * late Cancel sees "done". A failed hook leaves the clone failed; a retry only settles again.
    */
   const runClone = (projectId: ProjectId, tracked: TrackedClone) =>
     Effect.uninterruptibleMask((restore) =>
-      restore(cloneWatchingForStall(projectId, tracked)).pipe(
+      (tracked.landed ? Effect.void : restore(cloneWatchingForStall(projectId, tracked))).pipe(
+        Effect.andThen(
+          tracked.hooks.onCloned({
+            projectId,
+            workspaceRoot: tracked.input.destinationPath,
+            subdirectory: tracked.input.subdirectory,
+          }),
+        ),
         Effect.onExit((exit) =>
           Exit.isSuccess(exit)
-            ? Effect.void
+            ? finish(projectId, "done", null)
             : Cause.hasInterruptsOnly(exit.cause)
               ? finish(projectId, "cancelled", null)
               : finish(projectId, "failed", describeCloneFailure(exit.cause)),
         ),
-        Effect.flatMap(() =>
-          tracked.hooks
-            .onCloned({
-              projectId,
-              workspaceRoot: tracked.input.destinationPath,
-              subdirectory: tracked.input.subdirectory,
-            })
-            .pipe(Effect.ignoreCause({ log: true })),
-        ),
-        Effect.andThen(finish(projectId, "done", null)),
       ),
     ).pipe(Effect.ignoreCause());
 
@@ -286,13 +463,21 @@ export const make = Effect.gen(function* () {
       if (!claim || current.has(to)) return [false, current] as const;
       const next = new Map(current);
       next.delete(from);
-      next.set(to, { ...claim, snapshot: { ...claim.snapshot, projectId: to } });
+      next.set(to, {
+        ...claim,
+        snapshot: { ...claim.snapshot, projectId: to },
+        // The project and its folder were there before this clone.
+        created: { project: false, destination: false, directories: [] },
+      });
       return [true, next] as const;
     });
 
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
-    function* (input, hooks) {
+    function* (input, hooks, options) {
+      const restrictProtocols = options?.restrictProtocols === true;
       const prepared = yield* repositories.prepareClone(input);
+      // Git never ran for this clone, so only folders still empty are its to remove.
+      const unprepare = repositories.unprepareClone(prepared);
       const startedAt = yield* nowIso;
       const snapshot: ProjectCloneSnapshot = {
         projectId: input.projectId,
@@ -332,6 +517,14 @@ export const make = Effect.gen(function* () {
             repository: prepared.repository,
             protocol: input.protocol ?? "auto",
             subdirectory: input.subdirectory ?? null,
+            restrictProtocols,
+          },
+          claimants: options?.claimant === undefined ? null : new Set([options.claimant]),
+          landed: false,
+          created: {
+            project: true,
+            destination: !prepared.destinationExisted,
+            directories: prepared.createdDirectories,
           },
         });
         return [overlapping.map((stale) => stale.snapshot.projectId), next] as const;
@@ -341,7 +534,7 @@ export const make = Effect.gen(function* () {
         provider: input.provider ?? SourceControlProviderKind.make("unknown"),
         detail: "A clone into this destination is already in progress.",
       });
-      if (claim === null) return yield* alreadyInProgress;
+      if (claim === null) return yield* unprepare.pipe(Effect.andThen(alreadyInProgress));
       // A superseded done entry's pending removal would otherwise delete the new claim.
       yield* Effect.forEach(claim, clearRetention, { discard: true });
       // Finish or release the claim despite disconnects; a claim without a fiber cannot be cancelled or retried.
@@ -359,20 +552,28 @@ export const make = Effect.gen(function* () {
             .pipe(
               Effect.as(input.projectId),
               // A failed clone's project still owns its empty folder after a restart
-              // forgets the clone; clone for that project instead.
+              // forgets the clone; clone for that project instead, when the hooks allow it.
               Effect.catchTags({
-                ProjectConflictError: (conflict) =>
-                  moveClaim(input.projectId, conflict.conflictingProjectId).pipe(
-                    Effect.flatMap((moved) =>
-                      moved ? Effect.succeed(conflict.conflictingProjectId) : alreadyInProgress,
-                    ),
-                  ),
+                ProjectConflictError: Effect.fnUntraced(function* (conflict) {
+                  const reusable = yield* (
+                    hooks.reuseProject?.(conflict.conflictingProjectId) ?? Effect.succeed(false)
+                  );
+                  if (!reusable) {
+                    return yield* new OrchestrationDispatchCommandError({
+                      message: `${conflict.message} Remove that project or choose another folder.`,
+                    });
+                  }
+                  if (!(yield* moveClaim(input.projectId, conflict.conflictingProjectId))) {
+                    return yield* alreadyInProgress;
+                  }
+                  return conflict.conflictingProjectId;
+                }),
               }),
             );
           yield* publish;
           yield* launch(projectId);
           return projectId;
-        }).pipe(Effect.tapError(() => remove(input.projectId))),
+        }).pipe(Effect.tapError(() => remove(input.projectId).pipe(Effect.andThen(unprepare)))),
       );
       return {
         projectId,
@@ -398,7 +599,7 @@ export const make = Effect.gen(function* () {
           const after = yield* get(projectId);
           if (after?.phase === "done") return;
           if (after?.phase === "running") yield* finish(projectId, "cancelled", null);
-          yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
+          yield* clearCheckout(projectId).pipe(Effect.ignore);
         }),
       );
       return true;
@@ -415,7 +616,7 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      yield* repositories.discardClone(tracked.input.destinationPath);
+      yield* clearCheckout(projectId);
       const startedAt = yield* nowIso;
       yield* modify(projectId, (entry) => ({
         ...entry,
@@ -443,14 +644,90 @@ export const make = Effect.gen(function* () {
     const tracked = current.get(projectId);
     if (!tracked) return;
     if (tracked.fiber) yield* Fiber.interrupt(tracked.fiber);
-    // Git may have finished while the interrupt was landing; the project
-    // is going away either way, but a complete checkout is the user's.
-    const after = yield* get(projectId);
-    if (after?.phase !== "done") {
-      yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
-    }
+    yield* clearCheckout(projectId).pipe(Effect.ignore);
     yield* clearRetention(projectId);
     yield* remove(projectId);
+  });
+
+  const join: ProjectCloneTracker["Service"]["join"] = (input) =>
+    Ref.modify(clones, (current) => {
+      const tracked = Array.from(current.values()).find(
+        (entry) => entry.input.destinationPath === input.destinationPath,
+      );
+      if (tracked === undefined) return [null, current] as const;
+      const compatible =
+        tracked.input.cloneUrl === input.cloneUrl &&
+        tracked.input.subdirectory === input.subdirectory &&
+        (tracked.input.restrictProtocols || !input.restrictProtocols);
+      const accepted = input.accepts?.(tracked.snapshot) ?? true;
+      const joinable =
+        compatible &&
+        accepted &&
+        tracked.claimants !== null &&
+        (tracked.snapshot.phase === "running" || tracked.snapshot.phase === "done");
+      const own = tracked.claimants?.has(input.claimant) === true;
+      const result = { snapshot: tracked.snapshot, compatible, accepted, claimed: joinable || own };
+      if (!joinable || own) return [result, current] as const;
+      const next = new Map(current);
+      next.set(tracked.snapshot.projectId, {
+        ...tracked,
+        claimants: new Set([...(tracked.claimants ?? []), input.claimant]),
+      });
+      return [result, next] as const;
+    });
+
+  const abandon: ProjectCloneTracker["Service"]["abandon"] = Effect.fn(
+    "ProjectCloneTracker.abandon",
+  )(function* (projectId) {
+    const tracked = (yield* Ref.get(clones)).get(projectId);
+    if (
+      tracked === undefined ||
+      tracked.claimants === null ||
+      (tracked.snapshot.phase !== "failed" && tracked.snapshot.phase !== "cancelled")
+    ) {
+      return [];
+    }
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* clearCheckout(projectId, { abandoning: true }).pipe(
+          Effect.ignoreCause({ log: true }),
+        );
+        if (tracked.created.project) {
+          yield* (
+            tracked.hooks.deleteProject?.({
+              projectId,
+              repositoryRoot: tracked.input.destinationPath,
+              subdirectory: tracked.input.subdirectory,
+            }) ?? Effect.void
+          );
+        }
+        yield* clearRetention(projectId);
+        yield* remove(projectId);
+      }),
+    );
+    return [...tracked.claimants];
+  });
+
+  const release: ProjectCloneTracker["Service"]["release"] = Effect.fn(
+    "ProjectCloneTracker.release",
+  )(function* (claimant) {
+    const released = yield* Ref.modify(clones, (current) => {
+      const tracked = Array.from(current.values()).find(
+        (entry) => entry.claimants?.has(claimant) === true,
+      );
+      if (tracked === undefined) return [null, current] as const;
+      const claimants = new Set(tracked.claimants);
+      claimants.delete(claimant);
+      const next = new Map(current);
+      next.set(tracked.snapshot.projectId, { ...tracked, claimants });
+      return [{ snapshot: tracked.snapshot, remaining: claimants.size }, next] as const;
+    });
+    if (released === null) return null;
+    const { snapshot } = released;
+    if (released.remaining !== 0) return { snapshot, stopped: false };
+    const stopped = yield* cancel(snapshot.projectId);
+    yield* abandon(snapshot.projectId);
+    return { snapshot, stopped };
   });
 
   const stream: ProjectCloneTracker["Service"]["stream"] = Stream.callback<
@@ -472,8 +749,8 @@ export const make = Effect.gen(function* () {
 
   // Forwarders retain the underlying operation spans.
   return ProjectCloneTracker.of({
-    start: Effect.fnUntraced(function* (input, hooks) {
-      return yield* locked(start(input, hooks));
+    start: Effect.fnUntraced(function* (input, hooks, options) {
+      return yield* locked(start(input, hooks, options));
     }),
     cancel: Effect.fnUntraced(function* (projectId) {
       return yield* locked(cancel(projectId));
@@ -485,6 +762,16 @@ export const make = Effect.gen(function* () {
       return yield* locked(discard(projectId));
     }),
     get,
+    // Under the lock, so a join never claims a clone that a release is stopping.
+    join: Effect.fnUntraced(function* (input) {
+      return yield* locked(join(input));
+    }),
+    release: Effect.fnUntraced(function* (claimant) {
+      return yield* locked(release(claimant));
+    }),
+    abandon: Effect.fnUntraced(function* (projectId) {
+      return yield* locked(abandon(projectId));
+    }),
     stream,
   });
 });

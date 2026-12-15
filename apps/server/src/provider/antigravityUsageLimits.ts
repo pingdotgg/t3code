@@ -25,6 +25,8 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
+  ANTIGRAVITY_OAUTH_TOKEN_FILENAME,
+  antigravityOAuthTokenPath,
   antigravityUsageEnvironment,
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
@@ -134,13 +136,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* HostProcess.Platform,
     input.environment,
   );
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const tokenPath = antigravityOAuthTokenPath(path, input.profileDirectory);
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
     ".gemini",
     "antigravity-cli",
-    "antigravity-oauth-token",
+    ANTIGRAVITY_OAUTH_TOKEN_FILENAME,
   );
 
   const read = Effect.gen(function* () {
@@ -152,14 +154,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const hasToken = yield* fs.exists(tokenPath);
     if (!hasToken) {
       yield* fs.remove(usageTokenPath, { force: true });
-      // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
-      if (input.authMethod !== "oauth-personal") {
-        return makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "unsupported",
-          message: SIGN_IN_MESSAGE,
-        });
-      }
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: SIGN_IN_MESSAGE,
+      });
     }
     const executable = yield* input.executable;
     if (
@@ -173,18 +172,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    if (hasToken) {
-      // Copy each time so the read follows the instance's current sign-in, not an older account.
-      yield* fs.copyFile(tokenPath, usageTokenPath);
-      yield* fs.chmod(usageTokenPath, 0o600);
-    }
-    // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
-    // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
-    const env = antigravityUsageEnvironment(
-      input.environment,
-      hasToken ? usageHome : undefined,
-      caBundlePath,
-    );
+    // Copy each time so the read follows the instance's current sign-in, not an older account.
+    yield* fs.copyFile(tokenPath, usageTokenPath);
+    yield* fs.chmod(usageTokenPath, 0o600);
+    const env = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
     const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
       env,
     });

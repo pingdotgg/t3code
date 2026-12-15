@@ -30,7 +30,8 @@ function makeHarness(options?: {
 }) {
   const created: Array<{ projectId: ProjectId; workspaceRoot: string }> = [];
   const cloned: Array<ProjectId> = [];
-  const discarded: Array<string> = [];
+  /** Destinations whose empty folders cleanup asked to remove. */
+  const unprepared: Array<string> = [];
   const hooks: ProjectCloneTracker.ProjectCloneHooks = {
     createProject: (input) =>
       Effect.sync(() => {
@@ -47,20 +48,25 @@ function makeHarness(options?: {
             remoteUrl: input.remoteUrl ?? "",
             cloneUrl: input.remoteUrl ?? "",
             repository: null,
+            destinationExisted: false,
+            createdDirectories: [],
           }),
-        cloneRepository:
-          options?.clone ??
-          ((input) =>
+        // As git's clone does: the checkout lands only once git succeeded.
+        cloneRepository: (input, cloneOptions) =>
+          (
+            options?.clone?.(input, cloneOptions) ??
             Effect.succeed({
               cwd: input.destinationPath,
               remoteUrl: input.remoteUrl ?? "",
               repository: null,
-            })),
-        discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
+            })
+          ).pipe(Effect.tap(() => cloneOptions?.onLanded ?? Effect.void)),
+        unprepareClone: (prepared) =>
+          Effect.sync(() => void unprepared.push(prepared.destinationPath)),
       }),
     ),
   );
-  return { layer, hooks, created, cloned, discarded };
+  return { layer, hooks, created, cloned, unprepared };
 }
 
 describe("ProjectCloneTracker", () => {
@@ -134,7 +140,7 @@ describe("ProjectCloneTracker", () => {
       expect(failed).toMatchObject({ phase: "failed", error: "fatal: repository not found" });
 
       expect(yield* tracker.retry(projectId)).toBe(true);
-      expect(harness.discarded).toEqual(["/workspace/t3code"]);
+      expect(harness.unprepared).toEqual(["/workspace/t3code"]);
       yield* Effect.yieldNow;
       expect((yield* tracker.get(projectId))?.phase).toBe("done");
       expect(protocols).toEqual(["ssh", "ssh"]);
@@ -161,7 +167,7 @@ describe("ProjectCloneTracker", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("cancel interrupts the clone and removes the partial checkout", () => {
+  it.effect("cancel interrupts the clone and removes only folders it left empty", () => {
     const harness = makeHarness({ clone: () => Effect.never });
     return Effect.gen(function* () {
       const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -170,7 +176,7 @@ describe("ProjectCloneTracker", () => {
 
       expect(yield* tracker.cancel(projectId)).toBe(true);
       expect((yield* tracker.get(projectId))?.phase).toBe("cancelled");
-      expect(harness.discarded).toEqual(["/workspace/t3code"]);
+      expect(harness.unprepared).toEqual(["/workspace/t3code"]);
       expect(yield* tracker.cancel(projectId)).toBe(false);
       expect(yield* tracker.retry(projectId)).toBe(true);
     }).pipe(Effect.provide(harness.layer));
@@ -202,7 +208,7 @@ describe("ProjectCloneTracker", () => {
       yield* Deferred.succeed(settled, undefined);
       expect(yield* Fiber.join(cancelled)).toBe(true);
       expect((yield* tracker.get(projectId))?.phase).toBe("done");
-      expect(harness.discarded).toEqual([]);
+      expect(harness.unprepared).toEqual([]);
     }).pipe(Effect.provide(harness.layer));
   });
 
@@ -224,13 +230,14 @@ describe("ProjectCloneTracker", () => {
               remoteUrl: "https://github.com/octocat/t3code.git",
               cloneUrl: "https://user:s3cret@github.com/octocat/t3code.git",
               repository: null,
+              destinationExisted: false,
+              createdDirectories: [],
             }),
           cloneRepository: (input) =>
             Effect.sync(() => {
               cloneUrls.push(input.remoteUrl ?? "");
               return { cwd: input.destinationPath, remoteUrl: "", repository: null };
             }),
-          discardClone: () => Effect.void,
         }),
       ),
     );
@@ -251,7 +258,7 @@ describe("ProjectCloneTracker", () => {
       yield* Effect.yieldNow;
       yield* tracker.discard(projectId);
       expect(yield* tracker.get(projectId)).toBeNull();
-      expect(harness.discarded).toEqual(["/workspace/t3code"]);
+      expect(harness.unprepared).toEqual(["/workspace/t3code"]);
     }).pipe(Effect.provide(harness.layer));
   });
 
@@ -275,7 +282,7 @@ describe("ProjectCloneTracker", () => {
               }),
         ),
     });
-    // The failed clone's project still owns the destination.
+    // The failed clone's project still owns the destination, and may take the clone.
     const conflictingHooks: ProjectCloneTracker.ProjectCloneHooks = {
       ...harness.hooks,
       createProject: (input) =>
@@ -286,6 +293,7 @@ describe("ProjectCloneTracker", () => {
             conflictingProjectId: projectId,
           }),
         ),
+      reuseProject: () => Effect.succeed(true),
     };
     return Effect.gen(function* () {
       const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -300,6 +308,174 @@ describe("ProjectCloneTracker", () => {
       expect((yield* tracker.get(projectId))?.phase).toBe("done");
       expect(yield* tracker.get(second)).toBeNull();
       expect(harness.cloned).toEqual([projectId]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("never hands a clone to another project at the destination unless allowed", () => {
+    const harness = makeHarness();
+    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+      ...harness.hooks,
+      createProject: (input) =>
+        Effect.fail(
+          new ProjectConflictError({
+            projectId: input.projectId,
+            workspaceRoot: input.workspaceRoot,
+            conflictingProjectId: ProjectId.make("project-unrelated"),
+          }),
+        ),
+    };
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      const error = yield* Effect.flip(tracker.start(startInput, hooks));
+      expect(error.message).toContain("project-unrelated");
+      expect(yield* tracker.get(projectId)).toBeNull();
+      expect(yield* tracker.get(ProjectId.make("project-unrelated"))).toBeNull();
+      expect(harness.cloned).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "a project that cannot settle on its checkout leaves the clone failed, not done",
+    () => {
+      const harness = makeHarness();
+      const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+        ...harness.hooks,
+        onCloned: () =>
+          Effect.fail(
+            new ProjectCloneTracker.ProjectCloneFinishError({
+              detail: "The cloned repository has no folder apps/web.",
+            }),
+          ),
+      };
+      return Effect.gen(function* () {
+        const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+        yield* tracker.start({ ...startInput, subdirectory: "apps/web" }, hooks);
+        yield* Effect.yieldNow;
+        expect(yield* tracker.get(projectId)).toMatchObject({
+          phase: "failed",
+          error: "The cloned repository has no folder apps/web.",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("a clone started for callers stops only when its last caller lets go", () => {
+    const harness = makeHarness({ clone: () => Effect.never });
+    const deleted: Array<ProjectId> = [];
+    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+      ...harness.hooks,
+      deleteProject: (target) => Effect.sync(() => void deleted.push(target.projectId)),
+    };
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, hooks, { restrictProtocols: true, claimant: "move-a" });
+      yield* Effect.yieldNow;
+      const join = (claimant: string, restrictProtocols = true) =>
+        tracker.join({
+          destinationPath: startInput.destinationPath,
+          cloneUrl: startInput.remoteUrl,
+          subdirectory: null,
+          restrictProtocols,
+          claimant,
+        });
+      expect(yield* join("move-b")).toMatchObject({ compatible: true, claimed: true });
+      // Another URL into the same folder is not the same clone.
+      expect(
+        yield* tracker.join({
+          destinationPath: startInput.destinationPath,
+          cloneUrl: "git@github.com:octocat/other.git",
+          subdirectory: null,
+          restrictProtocols: true,
+          claimant: "move-c",
+        }),
+      ).toMatchObject({ compatible: false, claimed: false });
+
+      expect(yield* tracker.release("move-a")).toMatchObject({ stopped: false });
+      expect((yield* tracker.get(projectId))?.phase).toBe("running");
+      expect(yield* tracker.release("move-b")).toMatchObject({ stopped: true });
+      expect(yield* tracker.get(projectId)).toBeNull();
+      expect(deleted).toEqual([projectId]);
+      expect(harness.unprepared).toContain("/workspace/t3code");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("a caller joining while the last one lets go never claims the clone it stops", () => {
+    const stopping = Deferred.makeUnsafe<void>();
+    const stopped = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      clone: () =>
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Deferred.await(stopped))),
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks, {
+        restrictProtocols: true,
+        claimant: "move-a",
+      });
+      yield* Effect.yieldNow;
+      const releasing = yield* tracker.release("move-a").pipe(Effect.forkChild);
+      yield* Deferred.await(stopping);
+      const joining = yield* tracker
+        .join({
+          destinationPath: startInput.destinationPath,
+          cloneUrl: startInput.remoteUrl,
+          subdirectory: null,
+          restrictProtocols: true,
+          claimant: "move-b",
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(stopped, undefined);
+      expect(yield* Fiber.join(releasing)).toMatchObject({ stopped: true });
+      expect(yield* Fiber.join(joining)).toBeNull();
+      expect(yield* tracker.get(projectId)).toBeNull();
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("a caller the clone found does not suit never claims it", () => {
+    const harness = makeHarness({ clone: () => Effect.never });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks, {
+        restrictProtocols: true,
+        claimant: "move-a",
+      });
+      yield* Effect.yieldNow;
+      const refused = yield* tracker.join({
+        destinationPath: startInput.destinationPath,
+        cloneUrl: startInput.remoteUrl,
+        subdirectory: null,
+        restrictProtocols: true,
+        claimant: "move-b",
+        accepts: (clone) => clone.phase !== "running",
+      });
+      expect(refused).toMatchObject({ compatible: true, accepted: false, claimed: false });
+      // Not move-b's: the first move letting go stops it.
+      expect(yield* tracker.release("move-a")).toMatchObject({ stopped: true });
+      expect(yield* tracker.get(projectId)).toBeNull();
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("a person's clone cannot be stopped by a caller joining it", () => {
+    const harness = makeHarness({ clone: () => Effect.never });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* Effect.yieldNow;
+      const joined = yield* tracker.join({
+        destinationPath: startInput.destinationPath,
+        cloneUrl: startInput.remoteUrl,
+        subdirectory: null,
+        restrictProtocols: false,
+        claimant: "move-a",
+      });
+      expect(joined).toMatchObject({ compatible: true, claimed: false });
+      expect(yield* tracker.release("move-a")).toBeNull();
+      expect((yield* tracker.get(projectId))?.phase).toBe("running");
     }).pipe(Effect.provide(harness.layer));
   });
 
@@ -340,5 +516,66 @@ describe("ProjectCloneTracker", () => {
       expect(harness.created).toEqual([]);
       expect(yield* tracker.get(projectId)).toBeNull();
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a checkout that landed is never removed when its project fails to settle", () => {
+    let clones = 0;
+    const harness = makeHarness({
+      clone: (input) =>
+        Effect.sync(() => {
+          clones += 1;
+          return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "", repository: null };
+        }),
+    });
+    const deleted: Array<unknown> = [];
+    let settles = 0;
+    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+      ...harness.hooks,
+      onCloned: () =>
+        Effect.suspend(() =>
+          ++settles === 1
+            ? Effect.fail(
+                new ProjectCloneTracker.ProjectCloneFinishError({ detail: "Not settled." }),
+              )
+            : Effect.void,
+        ),
+      deleteProject: (target) => Effect.sync(() => void deleted.push(target)),
+    };
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start({ ...startInput, subdirectory: "apps/web" }, hooks, {
+        claimant: "move-a",
+      });
+      yield* Effect.yieldNow;
+      expect(yield* tracker.get(projectId)).toMatchObject({
+        phase: "failed",
+        error: "Not settled.",
+      });
+      // The checkout is in the destination, where anyone may have added files since.
+      expect(yield* tracker.abandon(projectId)).toEqual(["move-a"]);
+      expect(harness.unprepared).toEqual([]);
+      expect(deleted).toEqual([
+        { projectId, repositoryRoot: "/workspace/t3code", subdirectory: "apps/web" },
+      ]);
+
+      // A person's clone that failed to settle is retried by settling again, never re-cloning.
+      settles = 0;
+      yield* tracker.start(startInput, hooks);
+      yield* Effect.yieldNow;
+      expect((yield* tracker.get(projectId))?.phase).toBe("failed");
+      expect(yield* tracker.retry(projectId)).toBe(true);
+      yield* Effect.yieldNow;
+      expect((yield* tracker.get(projectId))?.phase).toBe("done");
+      expect(clones).toBe(2);
+      expect(settles).toBe(2);
+
+      settles = 0;
+      yield* tracker.start(startInput, hooks);
+      yield* Effect.yieldNow;
+      expect((yield* tracker.get(projectId))?.phase).toBe("failed");
+      yield* tracker.discard(projectId);
+      expect(yield* tracker.get(projectId)).toBeNull();
+      expect(harness.unprepared).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
   });
 });

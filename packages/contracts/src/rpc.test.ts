@@ -4,7 +4,9 @@ import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
-import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "./auth.ts";
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
+import { ThreadHandoffStartInput, WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
   it("only accepts asset and upload URLs on their own server routes", () => {
@@ -78,5 +80,35 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+});
+
+describe("thread handoff start", () => {
+  const decode = Schema.decodeUnknownExit(ThreadHandoffStartInput);
+  const move = { threadId: "thread-1", environmentId: "environment-box" };
+  const provisionProject = {
+    action: "clone",
+    repository: "git@github.com:octocat/t3code.git",
+    workspaceRoot: "/home/me/t3code",
+  };
+
+  it("names a project there or a repository to provision, never both", () => {
+    expect(Exit.isSuccess(decode(move))).toBe(true);
+    expect(Exit.isSuccess(decode({ ...move, projectId: "project-1" }))).toBe(true);
+    expect(Exit.isSuccess(decode({ ...move, provisionProject }))).toBe(true);
+    expect(Exit.isFailure(decode({ ...move, projectId: "project-1", provisionProject }))).toBe(
+      true,
+    );
+  });
+
+  it("needs source control write only to provision the project", () => {
+    const both = [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
+    expect(clientRpcRequiredScopes(WS_METHODS.threadHandoffStart, move)).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.threadHandoffStart, { ...move, provisionProject }),
+    ).toEqual(both);
+    expect(clientRpcRequiredScopes(WS_METHODS.threadHandoffPreviewProvision, move)).toEqual(both);
   });
 });

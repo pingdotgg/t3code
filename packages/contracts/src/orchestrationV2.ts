@@ -195,6 +195,19 @@ const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
 });
 
 /**
+ * A repository the destination clones, or a folder there it registers as is, for a move the
+ * user accepted after previewing it. `repository` is the clone URL the user confirmed and
+ * `workspaceRoot` the project folder there; the destination refuses the move if either drifted.
+ */
+export const ThreadHandoffProvisionProject = Schema.Struct({
+  action: Schema.Literals(["clone", "adopt"]),
+  repository: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+  workspaceRoot: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  subdirectory: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+});
+export type ThreadHandoffProvisionProject = typeof ThreadHandoffProvisionProject.Type;
+
+/**
  * A thread moving to a linked environment. `pending` waits for the thread's turn to end;
  * `departing` takes no new runs; `departed` continues there as `threadId` and only reads here.
  */
@@ -205,6 +218,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
+    /** Set instead of `projectId` until the destination has the project. */
+    provisionProject: Schema.optionalKey(ThreadHandoffProvisionProject),
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
@@ -215,6 +230,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
+    provisionProject: Schema.optionalKey(ThreadHandoffProvisionProject),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),

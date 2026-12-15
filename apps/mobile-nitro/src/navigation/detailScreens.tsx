@@ -33,6 +33,7 @@ import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestRe
 import { PullRequestScreen } from "../features/pull-requests/PullRequestScreen.tsx";
 import { ReviewCommentScreen } from "../features/review/ReviewCommentScreen.tsx";
 import { ThreadReviewScreen } from "../features/review/ThreadReviewScreen.tsx";
+import { ProvidersScreen } from "../features/settings/ProvidersScreen.tsx";
 import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.tsx";
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
@@ -288,6 +289,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadPullRequests"
         component={ThreadPullRequestsScreen}
         options={{ title: m(msg("Linked pull requests")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadProviders"
+        component={ProvidersScreen}
+        options={{ title: m(msg("Providers")) }}
       />
       <DetailStack.Screen
         name="ThreadGuestShare"

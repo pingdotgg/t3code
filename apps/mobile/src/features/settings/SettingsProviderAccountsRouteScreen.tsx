@@ -1,4 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { hasEmptyAntigravityCatalog } from "@t3tools/client-runtime/state/modelSelectionAvailability";
+import type { StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -40,16 +42,27 @@ import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import type { SettingsProviderAccountsParams } from "./settings-navigation";
 
-export function SettingsProviderAccountsRouteScreen() {
+export function SettingsProviderAccountsRouteScreen({
+  route,
+}: StaticScreenProps<SettingsProviderAccountsParams | undefined>) {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const { environmentId, instanceId } = route.params ?? {};
+  const filter = useSettingsEnvironmentFilter();
+  const selectedTargets =
+    environmentId === undefined
+      ? filter.selectedTargets
+      : filter.availableTargets.filter((entry) => entry.environmentId === environmentId);
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={gt`Providers`}
+      menus={environmentId === undefined ? [environmentMenu] : []}
+    >
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -58,7 +71,9 @@ export function SettingsProviderAccountsRouteScreen() {
       >
         {selectedTargets.length === 0 ? (
           <Text className="text-foreground-muted">
-            <T>Select a connected environment.</T>
+            {environmentId === undefined
+              ? gt`Select a connected environment.`
+              : gt`Connect this environment to manage its providers.`}
           </Text>
         ) : (
           selectedTargets.map((environment) => (
@@ -76,6 +91,7 @@ export function SettingsProviderAccountsRouteScreen() {
                 <EnvironmentProviders
                   environment={environment}
                   providers={managedProviders(environment, providersByEnvironment)}
+                  instanceId={instanceId}
                 />
               )}
             </SettingsSection>
@@ -89,19 +105,24 @@ export function SettingsProviderAccountsRouteScreen() {
 function EnvironmentProviders({
   environment,
   providers,
+  instanceId,
 }: {
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly instanceId: ServerProvider["instanceId"] | undefined;
 }) {
-  const accounts = providers.filter(canManageProvider);
+  const visible =
+    instanceId === undefined
+      ? providers
+      : providers.filter((provider) => provider.instanceId === instanceId);
+  const accounts = visible.filter(canManageProvider);
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = providers.filter(
+  const claudeAccounts = visible.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
-  const canAddClaude = isManagedDriverAllowed(
-    environment.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
+  const canAddClaude =
+    instanceId === undefined &&
+    isManagedDriverAllowed(environment.serverConfig.managedPolicy, CLAUDE_DRIVER);
   return (
     <>
       {accounts.map((provider, index) => (
@@ -114,7 +135,11 @@ function EnvironmentProviders({
       ))}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
-          <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
+          {instanceId === undefined ? (
+            <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
+          ) : (
+            <T>This provider is no longer available on this machine.</T>
+          )}
         </Text>
       ) : null}
       {claudeAccounts.map((provider, index) => (
@@ -142,7 +167,9 @@ function managedProviders(
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    (provider.driver === "acpRegistry" && provider.installed) ||
+    (provider.driver === "antigravity" && provider.auth.status === "authenticated"),
   );
 }
 
@@ -162,6 +189,8 @@ function ProviderAccount({
   const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, options);
+  const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, options);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
@@ -185,6 +214,7 @@ function ProviderAccount({
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const emptyCatalog = hasEmptyAntigravityCatalog(provider);
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -215,7 +245,7 @@ function ProviderAccount({
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt`Could not update provider sign-in.`,
+          : gt`Could not update the provider.`,
       );
     }
     return false;
@@ -254,7 +284,7 @@ function ProviderAccount({
   const canSignIn =
     !active &&
     !needsExternalSetup &&
-    provider.setup?.canAuthenticate !== false &&
+    (provider.setup?.canAuthenticate ?? provider.driver === "acpRegistry") &&
     provider.enabled &&
     provider.installed;
   const signInDisabled = disabled || state === null;
@@ -271,7 +301,9 @@ function ProviderAccount({
       : !provider.enabled
         ? gt`Turned off`
         : signedIn
-          ? gt`Signed in`
+          ? emptyCatalog
+            ? gt`Signed in. No models available.`
+            : gt`Signed in`
           : isDiscovering
             ? gt`Discovering sign-in methods…`
             : needsExternalSetup
@@ -450,6 +482,16 @@ function ProviderAccount({
         </View>
         {trailing}
       </View>
+      {emptyCatalog && !active ? (
+        <SettingsActionRow
+          icon="arrow.clockwise"
+          label={gt`Refresh models`}
+          disabled={!canRefresh || pending}
+          onPress={() => {
+            void run(() => refresh({ environmentId, input: { instanceId, refreshModels: true } }));
+          }}
+        />
+      ) : null}
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||

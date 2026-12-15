@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { hasEmptyAntigravityCatalog } from "@t3tools/client-runtime/state/modelSelectionAvailability";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -17,9 +18,11 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
 
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -37,17 +40,31 @@ import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.ts
 
 export function ProvidersScreen() {
   const m = useMessages();
-  const targets = useAtomValue(settingsTargetsAtom);
+  const { environmentId, instanceId } = (useRoute().params as SettingsRoutes["Providers"]) ?? {};
+  const availableTargets = useAtomValue(settingsTargetsAtom);
+  const targets =
+    environmentId === undefined
+      ? availableTargets
+      : availableTargets.filter((entry) => entry.environmentId === environmentId);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   return (
     <SettingsPage>
-      {targets.length === 0 ? <Note>{m(msg("Select a connected environment."))}</Note> : null}
+      {targets.length === 0 ? (
+        <Note>
+          {environmentId === undefined
+            ? m(msg("Select a connected environment."))
+            : m(msg("Connect this environment to manage its providers."))}
+        </Note>
+      ) : null}
       {targets.map((target) => (
         <EnvironmentProviders
           key={target.environmentId}
           target={target}
-          providers={(providersByEnvironment.get(target.environmentId) ?? []).filter((provider) =>
-            isManagedDriverAllowed(target.serverConfig.managedPolicy, provider.driver),
+          scoped={instanceId !== undefined}
+          providers={(providersByEnvironment.get(target.environmentId) ?? []).filter(
+            (provider) =>
+              (instanceId === undefined || provider.instanceId === instanceId) &&
+              isManagedDriverAllowed(target.serverConfig.managedPolicy, provider.driver),
           )}
         />
       ))}
@@ -57,12 +74,15 @@ export function ProvidersScreen() {
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    (provider.driver === "acpRegistry" && provider.installed) ||
+    (provider.driver === "antigravity" && provider.auth.status === "authenticated"),
   );
 }
 
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
+  readonly scoped: boolean;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const m = useMessages();
@@ -72,10 +92,8 @@ function EnvironmentProviders(props: {
   const claudeAccounts = props.providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
-  const canAddClaude = isManagedDriverAllowed(
-    props.target.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
+  const canAddClaude =
+    !props.scoped && isManagedDriverAllowed(props.target.serverConfig.managedPolicy, CLAUDE_DRIVER);
   if (!canManage) {
     return (
       <GroupedSection title={props.target.label}>
@@ -102,7 +120,11 @@ function EnvironmentProviders(props: {
       ))}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <TextBlock
-          lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
+          lines={[
+            props.scoped
+              ? m(msg("This provider is no longer available on this machine."))
+              : m(msg("Configure a provider with in-app sign-in in web or desktop Settings.")),
+          ]}
         />
       ) : null}
       {claudeAccounts.map((provider) => (
@@ -123,6 +145,7 @@ function ProviderAccount(props: {
   const theme = useTheme();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
+  const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
   const authError =
@@ -145,6 +168,7 @@ function ProviderAccount(props: {
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const emptyCatalog = hasEmptyAntigravityCatalog(provider);
   const discovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -156,7 +180,12 @@ function ProviderAccount(props: {
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+  const canSignIn =
+    !active &&
+    !needsExternalSetup &&
+    (provider.setup?.canAuthenticate ?? provider.driver === "acpRegistry") &&
+    provider.enabled &&
+    provider.installed;
   const canSignOut =
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
   const disabled = pending || authError !== null || discovering || state === null;
@@ -182,7 +211,7 @@ function ProviderAccount(props: {
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : m(msg("Could not update provider sign-in.")),
+          : m(msg("Could not update the provider.")),
       );
     }
     return false;
@@ -212,7 +241,9 @@ function ProviderAccount(props: {
       : !provider.enabled
         ? m(msg("Turned off"))
         : signedIn
-          ? m(msg("Signed in"))
+          ? emptyCatalog
+            ? m(msg("Signed in. No models available."))
+            : m(msg("Signed in"))
           : discovering
             ? m(msg("Discovering sign-in methods…"))
             : needsExternalSetup
@@ -252,6 +283,22 @@ function ProviderAccount(props: {
         }
         email={email}
       />
+      {emptyCatalog && !active ? (
+        <ActionRow
+          icon="arrow.clockwise"
+          title={m(msg("Refresh models"))}
+          disabled={!canRefresh}
+          busy={pending}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
+                environmentId,
+                input: { instanceId, refreshModels: true },
+              }),
+            )
+          }
+        />
+      ) : null}
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
           <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />

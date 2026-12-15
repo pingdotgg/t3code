@@ -4,7 +4,8 @@ import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { AppText as Text } from "../../components/ui/AppText";
+import { resolvePastedPath } from "@t3tools/shared/path";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import {
   type ResponseStreamingMode,
   type ServerSettings,
@@ -14,7 +15,7 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -447,10 +448,25 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <SettingsSection title={gt`Clones`}>
+                  <ProjectBaseDirectoryRow
+                    key={targetsKey}
+                    value={uniform("addProjectBaseDirectory")}
+                    description={managedSubtitle(
+                      "addProjectBaseDirectory",
+                      projectSelected
+                        ? gt`Environment-wide setting. Select All projects to change it.`
+                        : gt`This folder is the default for new projects and for repositories cloned when you move a thread here. Leave it blank to use your home folder.`,
+                    )}
+                    disabled={disabledFor("addProjectBaseDirectory")}
+                    onChange={(value) => write({ addProjectBaseDirectory: value })}
+                  />
                   <SettingsSwitchRow
                     icon="folder"
                     label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
+                    subtitle={managedSubtitle(
+                      "ghqCloneLayout",
+                      gt`Organize clones under the folder above by host and owner, like ${{ path: "github.com/owner/repo" }}.`,
+                    )}
                     value={uniform("ghqCloneLayout")}
                     disabled={disabledFor("ghqCloneLayout")}
                     onValueChange={(value) => write({ ghqCloneLayout: value })}
@@ -607,6 +623,46 @@ function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
     >
       <T>Mixed</T>
     </Text>
+  );
+}
+
+function ProjectBaseDirectoryRow(props: {
+  readonly value: string | null;
+  readonly description: string;
+  readonly disabled: boolean;
+  readonly onChange: (value: string) => void;
+}) {
+  const gt = useGT();
+  const draft = useRef<{ over: string | null; text: string } | null>(null);
+  const commit = () => {
+    const edit = draft.current;
+    draft.current = null;
+    if (edit === null || edit.over !== props.value) return;
+    const value = resolvePastedPath(edit.over ?? "", edit.text).trim();
+    if (value !== props.value) props.onChange(value);
+  };
+  const saveOnExit = useEffectEvent(commit);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android Back may leave the screen without ending editing.
+  useEffect(() => () => saveOnExit(), []);
+  return (
+    <View className="gap-2 px-4 py-3">
+      <Text className="text-base text-foreground">{gt`Add project starts in`}</Text>
+      <Text className="text-sm text-foreground-muted">{props.description}</Text>
+      <AppTextInput
+        key={props.value}
+        accessibilityLabel={gt`Add project base directory`}
+        defaultValue={props.value ?? ""}
+        placeholder={props.value === null ? gt`Mixed` : "~/"}
+        editable={!props.disabled}
+        autoCapitalize="none"
+        autoCorrect={false}
+        className="min-h-10 rounded-xl px-3 py-2 text-base text-foreground"
+        onChangeText={(text) => {
+          draft.current = { over: props.value, text };
+        }}
+        onEndEditing={commit}
+      />
+    </View>
   );
 }
 

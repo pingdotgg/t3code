@@ -314,6 +314,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadHandoff,
   OrchestrationV2ThreadLaunchError,
+  ThreadHandoffProvisionProject,
 } from "./orchestrationV2.ts";
 import {
   ProjectCreateNewInput,
@@ -655,6 +656,7 @@ export const WS_METHODS = {
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
   threadHandoffStart: "threadHandoff.start",
+  threadHandoffPreviewProvision: "threadHandoff.previewProvision",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
   peerLinksLink: "peerLinks.link",
@@ -1062,6 +1064,11 @@ const ThreadHandoffOption = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
+  /**
+   * No project there has the repository, but the link may clone it or register a folder of it
+   * there: `threadHandoff.previewProvision` says which, for the user to accept.
+   */
+  canProvisionProject: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
@@ -1071,14 +1078,49 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
+/** What the destination would do to have the thread's repository, from a read-only look there. */
+export const ThreadHandoffProvisionPreview = Schema.Struct({
+  /** `existing`: a project there already has it, so the move names `projectId`. */
+  action: Schema.Literals(["existing", "adopt", "clone"]),
+  projectId: Schema.NullOr(ProjectId),
+  /** The clone URL the destination would use, without credentials. */
+  repository: Schema.String,
+  /** The project folder there; below `repositoryRoot` when the project is a subfolder. */
+  workspaceRoot: Schema.String,
+  repositoryRoot: Schema.String,
+  subdirectory: Schema.optionalKey(Schema.String),
+});
+export type ThreadHandoffProvisionPreview = typeof ThreadHandoffProvisionPreview.Type;
+
+const WsThreadHandoffPreviewProvisionRpc = Rpc.make(WS_METHODS.threadHandoffPreviewProvision, {
+  payload: Schema.Struct({ threadId: ThreadId, environmentId: EnvironmentId }),
+  success: ThreadHandoffProvisionPreview,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+export const ThreadHandoffStartInput = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+  projectId: Schema.optional(ProjectId),
+  /** The agent's request this accepts, when the move answers one. */
+  turnItemId: Schema.optional(TurnItemId),
+  /**
+   * The previewed clone or folder the user accepted for a destination without the project.
+   * Without it, a move never clones anything there.
+   */
+  provisionProject: Schema.optionalKey(ThreadHandoffProvisionProject),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      input.projectId === undefined ||
+      input.provisionProject === undefined ||
+      "Name a project there or a repository to provision there, not both.",
+  ),
+);
+export type ThreadHandoffStartInput = typeof ThreadHandoffStartInput.Type;
+
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
-  payload: Schema.Struct({
-    threadId: ThreadId,
-    environmentId: EnvironmentId,
-    projectId: Schema.optional(ProjectId),
-    /** The agent's request this accepts, when the move answers one. */
-    turnItemId: Schema.optional(TurnItemId),
-  }),
+  payload: ThreadHandoffStartInput,
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
@@ -2826,6 +2868,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
+  WsThreadHandoffPreviewProvisionRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
   WsPeerLinksLinkRpc,

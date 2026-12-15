@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- rmdir(2): Effect's remove unlinks files and links too
+import * as NodeFSP from "node:fs/promises";
+
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,7 +40,12 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import {
+  cloneUrlEndpoint,
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  isSafeAutoCloneUrl,
+} from "@t3tools/shared/cloneUrl";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -55,9 +63,16 @@ export class SourceControlRepositoryService extends Context.Service<
       input: SourceControlCloneRepositoryInput,
       options?: SourceControlCloneOptions,
     ) => Effect.Effect<SourceControlCloneRepositoryResult, SourceControlRepositoryError>;
-    readonly discardClone: (
-      destinationPath: string,
-    ) => Effect.Effect<void, SourceControlRepositoryError>;
+    /**
+     * Undoes `prepareClone` for a clone git never started: removes the destination, if it was
+     * not there before, and the parents preparing made, each only while it is empty.
+     */
+    readonly unprepareClone: (
+      prepared: Pick<
+        SourceControlPreparedClone,
+        "destinationPath" | "destinationExisted" | "createdDirectories"
+      >,
+    ) => Effect.Effect<void>;
     readonly publishRepository: (
       input: SourceControlPublishRepositoryInput,
     ) => Effect.Effect<SourceControlPublishRepositoryResult, SourceControlRepositoryError>;
@@ -69,12 +84,40 @@ export interface SourceControlPreparedClone {
   readonly remoteUrl: string;
   readonly cloneUrl: string;
   readonly repository: SourceControlRepositoryInfo | null;
+  /** Whether the destination was there before, so cleanup leaves it rather than removing it. */
+  readonly destinationExisted: boolean;
+  /** Parents preparing created, outermost first; cleanup removes them only while empty. */
+  readonly createdDirectories: ReadonlyArray<string>;
 }
 
 export interface SourceControlCloneOptions {
   readonly onProgress?: (line: GitCloneProgressLine) => Effect.Effect<void>;
   /** Overrides the default clone budget; `null` disables the deadline. */
   readonly timeoutMs?: number | null;
+  /**
+   * For a clone no person chose on this machine: only safe https and ssh URLs, for the
+   * primary and any fallback, with git allowed no other transport, prompt or LFS download.
+   */
+  readonly restrictProtocols?: boolean;
+  /**
+   * Runs once git has a `.t3-clone-*` folder beside the destination to write into, before git
+   * starts, so a caller can record it for a restart to remove. Failing stops the clone.
+   */
+  readonly onStagingCreated?: (
+    stagingPath: string,
+  ) => Effect.Effect<void, SourceControlRepositoryError>;
+  /**
+   * Checks the finished checkout while it is still in the staging folder. Failing fails the
+   * clone with the destination untouched, and the staging folder is removed.
+   */
+  readonly beforeLand?: (checkoutPath: string) => Effect.Effect<void, SourceControlRepositoryError>;
+  /**
+   * Runs once the checkout is in the destination. Git writes beside it, in a folder only this
+   * clone owns, so until then the destination holds only what preparing made or what arrived
+   * there since, and only `unprepareClone` may clean up after a failed clone. From then on the
+   * checkout is the destination's, which no cleanup removes.
+   */
+  readonly onLanded?: Effect.Effect<void>;
 }
 
 // Older/mobile synchronous RPCs need deadlines; tracked clones use progress and Cancel instead.
@@ -91,6 +134,15 @@ const SSH_FALLBACK_ENV = {
   // Refuse GUI askpass prompts during an automatic SSH fallback; ssh-agent still answers.
   SSH_ASKPASS: "",
   SSH_ASKPASS_REQUIRE: "never",
+} satisfies NodeJS.ProcessEnv;
+// Git honors these for the clone and every transport, submodule and redirect it follows. LFS
+// smudging would fetch from endpoints the repository names, so pointers stay pointers.
+const RESTRICTED_CLONE_ENV = {
+  ...SSH_FALLBACK_ENV,
+  GIT_ALLOW_PROTOCOL: "https:ssh",
+  GIT_PROTOCOL_FROM_USER: "0",
+  GIT_LFS_SKIP_SMUDGE: "1",
+  GCM_INTERACTIVE: "never",
 } satisfies NodeJS.ProcessEnv;
 // Well inside the tracker's stall window, at about the pace git itself reports.
 const LFS_DOWNLOAD_POLL_INTERVAL = Duration.seconds(2);
@@ -242,6 +294,29 @@ function fallbackFailureDetail(
   return `${primaryDetail} Cloning over SSH instead also failed: ${sshDetail} Run \`gh auth setup-git\` on the server or add an SSH key to your GitHub account, then retry.`;
 }
 
+/** Fixed guidance for a clone no one is watching on this machine; git's own text says less. */
+function restrictedCloneFailure(
+  error: SourceControlRepositoryError,
+  cloneUrl: string,
+): SourceControlRepositoryError {
+  const reason = isGitCommandError(error.cause) ? error.cause.reason : undefined;
+  const host = cloneUrlEndpoint(cloneUrl)?.host ?? "the repository's host";
+  const detail =
+    reason === "authentication_failed"
+      ? `Git on this machine could not sign in to ${host}. Add this machine's SSH key to your account there, or set up a Git credential helper for HTTPS (for GitHub, run \`gh auth setup-git\`), then try again.`
+      : reason === "host_key_unverified"
+        ? `This machine does not trust ${host}'s SSH host key yet. Verify it by connecting once with ssh from this machine, then try again.`
+        : undefined;
+  return detail === undefined
+    ? error
+    : new SourceControlRepositoryError({
+        operation: error.operation,
+        provider: error.provider,
+        detail,
+        cause: error.cause,
+      });
+}
+
 function selectRemoteUrl(
   urls: SourceControlRepositoryCloneUrls,
   protocol: SourceControlCloneProtocol | undefined,
@@ -316,7 +391,8 @@ export const make = Effect.gen(function* () {
   const prepareDestination = Effect.fn("SourceControlRepositoryService.prepareDestination")(
     function* (destinationPath: string) {
       const normalizedDestination = yield* normalizeDestinationPath(destinationPath);
-      if (yield* fileSystem.exists(normalizedDestination)) {
+      const destinationExisted = yield* fileSystem.exists(normalizedDestination);
+      if (destinationExisted) {
         const entries = yield* fileSystem
           .readDirectory(normalizedDestination, { recursive: false })
           .pipe(
@@ -337,11 +413,17 @@ export const make = Effect.gen(function* () {
             detail: "Destination path already exists and is not empty.",
           });
         }
-      } else {
+      }
+      const createdDirectories: Array<string> = [];
+      if (!destinationExisted) {
         // Skip existing parents: recursive mkdir on a Windows drive root fails with EPERM.
-        const parentPath = path.dirname(normalizedDestination);
-        if (!(yield* fileSystem.exists(parentPath))) {
-          yield* fileSystem.makeDirectory(parentPath, { recursive: true });
+        let missing = path.dirname(normalizedDestination);
+        while (!(yield* fileSystem.exists(missing)) && path.dirname(missing) !== missing) {
+          createdDirectories.unshift(missing);
+          missing = path.dirname(missing);
+        }
+        if (createdDirectories.length > 0) {
+          yield* fileSystem.makeDirectory(path.dirname(normalizedDestination), { recursive: true });
         }
       }
 
@@ -349,6 +431,8 @@ export const make = Effect.gen(function* () {
         destinationPath: normalizedDestination,
         parentPath: path.dirname(normalizedDestination),
         directoryName: path.basename(normalizedDestination),
+        destinationExisted,
+        createdDirectories,
       };
     },
   );
@@ -385,6 +469,8 @@ export const make = Effect.gen(function* () {
       remoteUrl: redactRemoteUrl(remoteUrl),
       cloneUrl: remoteUrl,
       repository,
+      destinationExisted: preparedDestination.destinationExisted,
+      createdDirectories: preparedDestination.createdDirectories,
     } satisfies SourceControlPreparedClone;
   });
 
@@ -420,6 +506,8 @@ export const make = Effect.gen(function* () {
 
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (
     input: SourceControlCloneRepositoryInput,
+    /** Where a relative clone source resolves from: the folder the destination is in. */
+    cwd: string,
     destinationPath: string,
     cloneUrl: string,
     options?: SourceControlCloneOptions,
@@ -442,14 +530,18 @@ export const make = Effect.gen(function* () {
       });
     };
     // Git misreads @ in a pathless URL's query as userinfo and echoes its suffix as the host.
-    const normalizedCloneUrl = cloneUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
+    // It also matches schemes case-sensitively (`GIT_ALLOW_PROTOCOL`, remote helpers): `HTTPS://`
+    // is refused as an unknown transport, though URL schemes are case-insensitive.
+    const normalizedCloneUrl = cloneUrl
+      .replace(/^[a-z][a-z0-9+.-]*(?=:\/\/)/i, (scheme) => scheme.toLowerCase())
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
     const provider = input.provider ?? SourceControlProviderKind.make("unknown");
     const timeoutMs = options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs;
     const clone = git
       .execute({
         operation: "SourceControlRepositoryService.cloneRepository",
-        cwd: path.dirname(destinationPath),
-        args: ["clone", "--progress", "--", normalizedCloneUrl, path.basename(destinationPath)],
+        cwd,
+        args: ["clone", "--progress", "--", normalizedCloneUrl, destinationPath],
         // The deadline is applied below so a timeout is reported as one, not as git's last line.
         timeoutMs: null,
         // Buffered output is unused and progress can be huge; cap it while retaining line callbacks.
@@ -503,37 +595,146 @@ export const make = Effect.gen(function* () {
     input: SourceControlCloneRepositoryInput,
     options?: SourceControlCloneOptions,
   ) {
+    const restricted = options?.restrictProtocols === true;
+    // Checked before preparing, which creates parent folders.
+    const requestedUrl = input.remoteUrl?.trim();
+    if (
+      restricted &&
+      (input.repository !== undefined ||
+        requestedUrl === undefined ||
+        !isSafeAutoCloneUrl(requestedUrl))
+    ) {
+      return yield* new SourceControlRepositoryError({
+        operation: "cloneRepository",
+        provider: input.provider ?? SourceControlProviderKind.make("unknown"),
+        detail:
+          "This repository address cannot be cloned automatically. Only https:// and ssh:// addresses without credentials can.",
+      });
+    }
     const prepared = yield* prepareClone(input);
-    const fallback = fallbackClone(input, prepared);
-    const primary = runClone(input, prepared.destinationPath, prepared.cloneUrl, options).pipe(
+    const provider = input.provider ?? SourceControlProviderKind.make("unknown");
+    // Git writes into a folder only this clone owns, beside the destination, so a clone that
+    // fails or stops never touched the destination, nor anything that arrived there meanwhile.
+    return yield* Effect.acquireUseRelease(
+      fileSystem
+        .makeTempDirectory({
+          directory: path.dirname(prepared.destinationPath),
+          prefix: ".t3-clone-",
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new SourceControlRepositoryError({
+                operation: "cloneRepository",
+                provider,
+                detail: "The clone could not start next to its destination.",
+                cause,
+              }),
+          ),
+        ),
+      (staging) =>
+        (options?.onStagingCreated?.(staging) ?? Effect.void).pipe(
+          Effect.andThen(
+            cloneThenLand(
+              input,
+              prepared,
+              path.join(staging, path.basename(prepared.destinationPath)),
+              options,
+            ),
+          ),
+        ),
+      (staging) =>
+        fileSystem.remove(staging, { recursive: true, force: true }).pipe(
+          // Interrupted git may hold its files a moment longer.
+          Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 5 }),
+          Effect.ignoreCause({ log: true }),
+        ),
+    );
+  });
+
+  /**
+   * Moves a finished checkout into the destination, only while that is missing or an empty
+   * folder: POSIX rename refuses a folder with anything in it. Windows renames onto no folder,
+   * so an empty one is removed first, by rmdir(2), which also refuses one with anything in it.
+   */
+  const land = (staged: string, destinationPath: string, provider: SourceControlProviderKind) => {
+    const occupied = (cause: unknown) =>
+      new SourceControlRepositoryError({
+        operation: "cloneRepository",
+        provider,
+        detail:
+          "Something else arrived in the destination folder while the repository was cloning, so the clone was not put there.",
+        cause,
+      });
+    return fileSystem
+      .rename(staged, destinationPath)
+      .pipe(
+        Effect.catch(() =>
+          Effect.tryPromise({ try: () => NodeFSP.rmdir(destinationPath), catch: occupied }).pipe(
+            Effect.andThen(
+              fileSystem.rename(staged, destinationPath).pipe(Effect.mapError(occupied)),
+            ),
+          ),
+        ),
+      );
+  };
+
+  const cloneThenLand = Effect.fn("SourceControlRepositoryService.cloneThenLand")(function* (
+    input: SourceControlCloneRepositoryInput,
+    prepared: SourceControlPreparedClone,
+    staged: string,
+    options: SourceControlCloneOptions | undefined,
+  ) {
+    const restricted = options?.restrictProtocols === true;
+    const provider = input.provider ?? SourceControlProviderKind.make("unknown");
+    const candidate = fallbackClone(input, prepared);
+    const fallback =
+      restricted && candidate !== null && !isSafeAutoCloneUrl(candidate.url) ? null : candidate;
+    const primaryEnv = restricted ? RESTRICTED_CLONE_ENV : CLONE_ENV;
+    const fallbackEnv = restricted
+      ? RESTRICTED_CLONE_ENV
+      : fallback?.protocol === "ssh"
+        ? SSH_FALLBACK_ENV
+        : CLONE_ENV;
+    // Relative sources resolve from the destination's folder, as they did before staging.
+    const cwd = path.dirname(prepared.destinationPath);
+    const primary = runClone(input, cwd, staged, prepared.cloneUrl, options, primaryEnv).pipe(
       Effect.as(prepared.remoteUrl),
     );
-    const remoteUrl = yield* fallback === null
-      ? primary
-      : primary.pipe(
-          Effect.catchIf(
-            (error) => isRetryableFallbackError(fallback, error),
-            (primaryError) =>
-              runClone(
-                input,
-                prepared.destinationPath,
-                fallback.url,
-                options,
-                fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
-              ).pipe(
-                Effect.as(redactRemoteUrl(fallback.url)),
-                Effect.mapError(
-                  (fallbackError) =>
-                    new SourceControlRepositoryError({
-                      operation: "cloneRepository",
-                      provider: primaryError.provider,
-                      detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
-                      cause: fallbackError.cause,
-                    }),
+    const cloned =
+      fallback === null
+        ? primary
+        : primary.pipe(
+            Effect.catchIf(
+              (error) => isRetryableFallbackError(fallback, error),
+              (primaryError) =>
+                // Whatever the first attempt left is in the staging folder, which is this clone's.
+                fileSystem.remove(staged, { recursive: true, force: true }).pipe(
+                  Effect.ignore,
+                  Effect.andThen(runClone(input, cwd, staged, fallback.url, options, fallbackEnv)),
+                  Effect.as(redactRemoteUrl(fallback.url)),
+                  Effect.mapError(
+                    (fallbackError) =>
+                      new SourceControlRepositoryError({
+                        operation: "cloneRepository",
+                        provider: primaryError.provider,
+                        detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
+                        cause: fallbackError.cause,
+                      }),
+                  ),
                 ),
-              ),
-          ),
-        );
+            ),
+          );
+    const remoteUrl = yield* restricted
+      ? cloned.pipe(Effect.mapError((error) => restrictedCloneFailure(error, prepared.cloneUrl)))
+      : cloned;
+    yield* options?.beforeLand?.(staged) ?? Effect.void;
+    // Landed and reported together: the caller's cleanup then knows the checkout is its own.
+    yield* Effect.uninterruptible(
+      land(staged, prepared.destinationPath, provider).pipe(
+        Effect.andThen(options?.onLanded ?? Effect.void),
+      ),
+    );
 
     // A ref list read while the clone ran saw an unborn HEAD and no refs.
     yield* git.invalidateRefs(prepared.destinationPath);
@@ -544,48 +745,19 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const discardClone = Effect.fn("SourceControlRepositoryService.discardClone")(function* (
-    destinationPath: string,
-  ) {
-    const normalized = yield* normalizeDestinationPath(destinationPath);
-    // Only .git-bearing partial clones may be deleted; other files arrived after the empty-directory check.
-    // Missing destinations are already discarded; other read failures must refuse removal.
-    const entries = yield* fileSystem.readDirectory(normalized).pipe(
-      Effect.catchIf(
-        (cause) => cause.reason._tag === "NotFound",
-        () => Effect.succeed<ReadonlyArray<string>>([]),
-      ),
-      Effect.mapError(
-        (cause) =>
-          new SourceControlRepositoryError({
-            operation: "discardClone",
-            provider: SourceControlProviderKind.make("unknown"),
-            detail: "The clone destination could not be inspected.",
-            cause,
-          }),
-      ),
-    );
-    if (entries.length > 0 && !entries.includes(".git")) {
-      return yield* new SourceControlRepositoryError({
-        operation: "discardClone",
-        provider: SourceControlProviderKind.make("unknown"),
-        detail: "Destination path contains files that are not from the clone.",
-      });
+  const unprepareClone: SourceControlRepositoryService["Service"]["unprepareClone"] = Effect.fn(
+    "SourceControlRepositoryService.unprepareClone",
+  )(function* (prepared) {
+    const folders = [
+      ...(prepared.destinationExisted ? [] : [prepared.destinationPath]),
+      ...prepared.createdDirectories.toReversed(),
+    ];
+    // rmdir(2) itself, never unlink: it leaves a file, a symlink, or a folder anything arrived in.
+    for (const folder of folders) {
+      yield* Effect.tryPromise({ try: () => NodeFSP.rmdir(folder), catch: () => folder }).pipe(
+        Effect.ignore,
+      );
     }
-    // Preserve the workspace directory after removing partial contents; retry while interrupted git closes files.
-    yield* fileSystem.remove(normalized, { recursive: true, force: true }).pipe(
-      Effect.andThen(fileSystem.makeDirectory(normalized, { recursive: true })),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 5 }),
-      Effect.mapError(
-        (cause) =>
-          new SourceControlRepositoryError({
-            operation: "discardClone",
-            provider: SourceControlProviderKind.make("unknown"),
-            detail: "The partial clone could not be removed.",
-            cause,
-          }),
-      ),
-    );
   });
 
   const publishRepository = Effect.fn("SourceControlRepositoryService.publishRepository")(
@@ -701,11 +873,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    discardClone: Effect.fnUntraced(function* (destinationPath) {
-      return yield* discardClone(destinationPath).pipe(
-        mapRepositoryError("discardClone", SourceControlProviderKind.make("unknown")),
-      );
-    }),
+    unprepareClone,
     publishRepository: Effect.fnUntraced(function* (input) {
       return yield* publishRepository(input).pipe(
         mapRepositoryError("publishRepository", input.provider),

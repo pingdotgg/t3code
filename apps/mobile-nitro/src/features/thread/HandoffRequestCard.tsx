@@ -6,6 +6,7 @@ import {
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
+  handoffTargetMode,
 } from "@t3tools/client-runtime/handoff-request";
 import {
   linkRequestFailureMessage,
@@ -22,7 +23,7 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-  type ProjectId,
+  type ThreadHandoffStartInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -159,34 +160,17 @@ function PendingHandoffRequest(props: {
   const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? pickedLinkable : undefined;
   const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
-  const target = toLink ?? chosen;
-  const suggestedProject =
-    target?.environmentId === item.environmentId ? item.projectId : undefined;
-  const needsProject =
-    suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
-    target?.environmentId,
-    needsProject,
-    busy !== null || !canMove,
-    chosen?.projectChoices,
-    item.id,
+    chosen,
+    busy !== null || !canMove || outboxWaiting || (toLink !== undefined && targetsResult.waiting),
+    { item, toLink, access },
   );
-
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
+  const move = (input: ThreadHandoffStartInput) =>
     runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
-      {
-        environmentId: props.environmentId,
-        input: {
-          threadId: item.threadId,
-          environmentId,
-          turnItemId: item.id,
-          ...(projectId === undefined ? {} : { projectId }),
-        },
-      },
+      { environmentId: props.environmentId, input },
       { reportFailure: false },
     );
 
@@ -246,19 +230,17 @@ function PendingHandoffRequest(props: {
       if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, mNow));
       return;
     }
+    refreshTargets();
+    const { action } = project;
+    if (action.kind === "link") return;
     const stillQueued = appAtomRegistry
       .get(threadOutboxAtom)
       .some(
         (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
       );
     if (stillQueued) return;
-    refreshTargets();
-    if (project.clone) project.clone();
-    else {
-      await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
-      );
-    }
+    if (action.kind === "folder") project.clone?.();
+    else if (action.kind === "move") await answer("move", () => move(action.input));
   };
 
   return (
@@ -299,14 +281,15 @@ function PendingHandoffRequest(props: {
               <ChoiceRow
                 key={option.environmentId}
                 label={option.label}
-                {...(option.reason === null ? {} : { description: option.reason })}
+                {...(option.reason === null || option.canProvisionProject
+                  ? {}
+                  : { description: option.reason })}
                 selected={chosen?.environmentId === option.environmentId}
-                disabled={
-                  busy !== null ||
-                  (option.reason !== null && !option.projectSelectionRequired) ||
-                  !canMove
-                }
-                onPress={() => setPicked(option.environmentId)}
+                disabled={busy !== null || handoffTargetMode(option) === "disabled" || !canMove}
+                onPress={() => {
+                  setPicked(option.environmentId);
+                  setError(null);
+                }}
               />
             )),
             ...linkable.map((machine) => (
@@ -316,7 +299,10 @@ function PendingHandoffRequest(props: {
                 description={m(msg("Not linked yet"))}
                 selected={pickedLinkable?.environmentId === machine.environmentId}
                 disabled={busy !== null || !canMove}
-                onPress={() => setPicked(machine.environmentId)}
+                onPress={() => {
+                  setPicked(machine.environmentId);
+                  setError(null);
+                }}
               />
             )),
           ]}
@@ -350,39 +336,29 @@ function PendingHandoffRequest(props: {
           </GroupedSection>
         </>
       ) : null}
+      {project.details}
       {project.picker}
-      {needsProject && project.picker === null && project.clone === undefined ? (
-        <RequestNote>
-          {chosen?.reason ?? m(msg("No project is available on this machine."))}
-        </RequestNote>
+      {project.action.chooseFolder ? (
+        <Button
+          tone="text"
+          compact
+          label={m(msg("Choose folder…"))}
+          disabled={project.disabled}
+          onPress={() => project.clone?.()}
+        />
       ) : null}
       <Button
         label={
-          busy === "move"
-            ? m(msg("Moving…"))
-            : project.clone
-              ? m(msg("Add project and move"))
-              : toLink === undefined
-                ? m(msg("Move"))
-                : m(msg("Link and move"))
+          busy === "move" ? (toLink ? m(msg("Linking…")) : m(msg("Moving…"))) : project.action.label
         }
         tone="primary"
         fullWidth
-        disabled={
-          busy !== null ||
-          outboxWaiting ||
-          !canMove ||
-          target === undefined ||
-          (needsProject && !project.projectId && !project.clone)
-        }
+        disabled={project.disabled}
         onPress={() => {
-          if (toLink !== undefined) void linkAndMove(toLink);
-          else if (project.clone) project.clone();
-          else if (chosen !== undefined) {
-            void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
-            );
-          }
+          const { action } = project;
+          if (toLink) void linkAndMove(toLink);
+          else if (action.kind === "folder") project.clone?.();
+          else if (action.kind === "move") void answer("move", () => move(action.input));
         }}
       />
       <Button

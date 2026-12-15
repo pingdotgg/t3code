@@ -1,15 +1,17 @@
+import { handoffTargetMode } from "@t3tools/client-runtime/handoff-request";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadHandoffStartInput, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
 import { useHandoffProject } from "./useHandoffProject";
 import { AppBar } from "../../components/ui/AppBar";
@@ -19,7 +21,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 
@@ -27,10 +29,6 @@ const TITLE = msg("Continue on another machine");
 
 type HandoffTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-/**
- * The linked machines a thread can move to. Picking one starts the move and closes the sheet;
- * the thread's own notice shows how it goes.
- */
 export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) {
   const { environmentId, threadId } = route.params;
   const gt = useGT();
@@ -42,41 +40,28 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId>();
-  const [starting, setStarting] = useState<EnvironmentId | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // A message in the outbox exists only on this device, and a moved thread refuses it.
+  const canMove = useCanMoveThreads(environmentId);
   const outboxWaiting = useQueuedThreadKeys().has(scopedThreadKey(environmentId, threadId));
   const close = () => navigation.goBack();
 
-  const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
+  // The RPC can wait for the clone. Return to the thread so the user can cancel it.
+  const choose = async (input: ThreadHandoffStartInput) => {
+    if (!navigation.isFocused()) return;
     void Haptics.selectionAsync();
-    setStarting(target);
-    setError(null);
-    const result = await start({
-      environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
-    });
-    setStarting(null);
-    if (result._tag === "Success") {
-      // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
-      if (navigation.isFocused()) close();
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) return;
+    close();
+    const result = await start({ environmentId, input });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : gt`Could not move the thread.`);
+    Dialog.alert(
+      gt`Could not move the thread.`,
+      failure instanceof Error ? failure.message : gt`Try again.`,
+    );
   };
 
   const options = targets.data?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
-  const needsProject = chosen?.projectSelectionRequired === true;
-  const project = useHandoffProject(
-    { environmentId, threadId },
-    picked,
-    needsProject,
-    starting !== null || outboxWaiting,
-    chosen?.projectChoices,
-  );
+  const project = useHandoffProject({ environmentId, threadId }, chosen, !canMove || outboxWaiting);
+
   const content = (
     <ScrollView
       className="flex-1"
@@ -105,51 +90,62 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         </Text>
       ) : (
         options.map((option) => {
-          const disabled =
-            (option.reason !== null && !option.projectSelectionRequired) ||
-            starting !== null ||
-            outboxWaiting;
+          const mode = handoffTargetMode(option);
+          const disabled = mode === "disabled" || !canMove || outboxWaiting;
           return (
             <Pressable
               key={option.environmentId}
               accessibilityRole="button"
-              accessibilityState={{ disabled, busy: starting === option.environmentId }}
+              accessibilityState={{ disabled, selected: picked === option.environmentId }}
               disabled={disabled}
               onPress={() => {
-                if (option.projectSelectionRequired) setPicked(option.environmentId);
-                else void choose(option.environmentId);
+                if (mode === "project") setPicked(option.environmentId);
+                else if (mode === "move")
+                  void choose({ threadId, environmentId: option.environmentId });
               }}
               className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
             >
-              <Text className="text-base font-t3-bold text-foreground">
-                {starting === option.environmentId
-                  ? gt`Moving to ${{ machine: option.label }}…`
-                  : option.label}
+              <Text
+                className={
+                  picked === option.environmentId
+                    ? "text-base font-t3-bold text-primary"
+                    : "text-base font-t3-bold text-foreground"
+                }
+              >
+                {option.label}
               </Text>
-              {option.reason === null ? null : (
+              {option.reason === null || option.canProvisionProject ? null : (
                 <Text className="text-xs text-foreground-muted">{option.reason}</Text>
               )}
             </Pressable>
           );
         })
       )}
-      {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
-        <Button
-          label={project.clone ? gt`Add project and move` : gt`Move`}
-          tone="primary"
-          disabled={starting !== null || outboxWaiting}
-          onPress={() => {
-            if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
-          }}
-        />
+      {chosen ? (
+        <View className="gap-3 pt-4">
+          {project.details}
+          {project.picker}
+          <Button
+            label={project.action.label}
+            tone="primary"
+            fullWidth
+            disabled={project.disabled}
+            onPress={() => {
+              if (project.action.kind === "folder") project.clone?.();
+              else if (project.action.kind === "move") void choose(project.action.input);
+            }}
+          />
+          {project.action.chooseFolder ? (
+            <Button
+              tone="text"
+              fullWidth
+              label={gt`Choose folder…`}
+              disabled={project.disabled}
+              onPress={() => project.clone?.()}
+            />
+          ) : null}
+        </View>
       ) : null}
-      {error === null ? null : (
-        <Text accessibilityRole="alert" className="pt-3 text-sm text-danger-foreground">
-          {error}
-        </Text>
-      )}
     </ScrollView>
   );
 

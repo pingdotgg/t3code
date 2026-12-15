@@ -1,12 +1,19 @@
 import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
   EnvironmentId,
   PeerLinkThreadReadError,
+  ProjectId,
+  TurnItemId,
   WS_METHODS,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,10 +26,22 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import {
+  handoffAction,
+  handoffProgress,
+  handoffProjectSelection,
+  handoffTargetMode,
+  type HandoffRequestItem,
+} from "../handoffRequest.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  createThreadHandoffEnvironmentAtoms,
+  linkThroughRoutes,
+} from "./peerLinks.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -188,5 +207,207 @@ describe("linkThroughRoutes", () => {
         urls: ["https://open.example"],
       },
     ]);
+  });
+});
+
+describe("thread handoff destination", () => {
+  const threadRef = { environmentId: id("source"), threadId: v2ThreadId };
+  const destination = {
+    environmentId: id("destination"),
+    label: "Laptop",
+    projectId: null,
+    reason: "Add it there first.",
+    projectSelectionRequired: true,
+    canProvisionProject: true,
+  };
+  const repository = "git@example.org:org/repo.git";
+  const folder = {
+    repository,
+    workspaceRoot: "/src/repo/apps/web",
+    subdirectory: "apps/web",
+  };
+  const preview = {
+    ...folder,
+    action: "clone",
+    repositoryRoot: "/src/repo",
+    projectId: null,
+  } as const;
+  const item = {
+    id: TurnItemId.make("request"),
+    environmentId: destination.environmentId,
+    projectId: ProjectId.make("suggestion"),
+  };
+  const selection = handoffProjectSelection({
+    threadRef,
+    chosen: destination,
+    request: { item, toLink: undefined, access: "full-access" },
+    projects: [],
+  });
+  const start = {
+    threadId: threadRef.threadId,
+    environmentId: destination.environmentId,
+    turnItemId: item.id,
+  };
+
+  it.effect(
+    "checks both scopes on the source before previewing and drops the answer on revocation",
+    () =>
+      Effect.gen(function* () {
+        const check = vi.fn(() => Effect.succeed(preview));
+        const supervisor = EnvironmentSupervisor.of({
+          target: { environmentId: threadRef.environmentId, label: "Source" },
+          session: yield* SubscriptionRef.make(
+            Option.some({ client: { [WS_METHODS.threadHandoffPreviewProvision]: check } }),
+          ),
+        } as unknown as EnvironmentSupervisor["Service"]);
+        const runtime = Atom.runtime(
+          Layer.succeed(EnvironmentRegistry, {
+            run: (source, effect) => {
+              expect(source).toBe(threadRef.environmentId);
+              return Effect.provideService(effect, EnvironmentSupervisor, supervisor);
+            },
+          } as EnvironmentRegistry["Service"]),
+        );
+        const handoff = createThreadHandoffEnvironmentAtoms(runtime);
+        const session = createEnvironmentSessionAtoms(runtime).sessionStateAtom(
+          threadRef.environmentId,
+        );
+        const registry = AtomRegistry.make({
+          initialValues: [[session, AsyncResult.initial(), { skipInitialRun: true }]],
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const grant = (...scopes: AuthEnvironmentScope[]) =>
+          registry.ensureNode(session).setInitialValue(
+            AsyncResult.success<AuthSessionState>({
+              authenticated: true,
+              auth: {
+                policy: "remote-reachable",
+                bootstrapMethods: [],
+                sessionMethods: [],
+                sessionCookieName: "test",
+              },
+              scopes,
+              permissions: scopes,
+            }),
+          );
+        const selected = handoff.previewProvisionAtom(threadRef, destination.environmentId);
+        registry.mount(selected);
+        const plain = handoff.start.permissionAtom(threadRef.environmentId, start);
+        const provision = handoff.start.permissionAtom(threadRef.environmentId, {
+          ...start,
+          provisionProject: { action: "clone", ...folder },
+        });
+        grant(AuthOrchestrationOperateScope);
+        expect(registry.get(plain)).toBe(true);
+        expect(registry.get(provision)).toBe(false);
+        expect(registry.get(selected)).toBeNull();
+        grant(AuthSourceControlWriteScope);
+        expect(registry.get(selected)).toBeNull();
+        expect(check).not.toHaveBeenCalled();
+        grant(AuthOrchestrationOperateScope, AuthSourceControlWriteScope);
+        expect(registry.get(provision)).toBe(true);
+        const result = Atom.map(selected, (response) => response ?? AsyncResult.initial());
+        expect(yield* AtomRegistry.getResult(registry, result)).toEqual(preview);
+        expect(check).toHaveBeenCalledExactlyOnceWith({
+          threadId: threadRef.threadId,
+          environmentId: destination.environmentId,
+        });
+        registry.refresh(selected);
+        expect(yield* AtomRegistry.getResult(registry, result, { suspendOnWaiting: true })).toEqual(
+          preview,
+        );
+        expect(check).toHaveBeenCalledTimes(2);
+        grant(AuthOrchestrationOperateScope);
+        expect(registry.get(selected)).toBeNull();
+        expect(registry.get(provision)).toBe(false);
+      }),
+  );
+
+  it("allows cancellation through preparation but never once import is being confirmed", () => {
+    const departing = {
+      state: "departing",
+      handoffId: "move",
+      environmentId: destination.environmentId,
+      label: destination.label,
+    } as const;
+    expect(
+      handoffProgress({ ...departing, provisionProject: { action: "adopt", ...folder } }).canCancel,
+    ).toBe(true);
+    expect(handoffProgress({ ...departing, projectId: item.projectId }).canCancel).toBe(true);
+    expect(handoffProgress({ ...departing, confirmingImport: true }).canCancel).toBe(false);
+  });
+
+  it("waits for the selected machine even with a suggested project or a direct clone path", () => {
+    expect(handoffTargetMode({ ...destination, projectSelectionRequired: false })).toBe("project");
+    expect(selection.previewTargetId).toBe(destination.environmentId);
+    expect(handoffAction(selection, true, AsyncResult.initial()).kind).toBe("disabled");
+    expect(
+      handoffAction(selection, true, AsyncResult.success(preview, { waiting: true })).kind,
+    ).toBe("disabled");
+    for (const action of ["clone", "adopt"] as const) {
+      const result = handoffAction(selection, true, AsyncResult.success({ ...preview, action }));
+      expect(result.kind).toBe("move");
+      if (result.kind !== "move") throw new Error("Missing handoff input");
+      expect(result.input).toStrictEqual({ ...start, provisionProject: { action, ...folder } });
+      expect(result.chooseFolder).toBe(true);
+    }
+    const projectId = ProjectId.make("found");
+    expect(
+      handoffAction(
+        selection,
+        false,
+        AsyncResult.success({ ...preview, action: "existing", projectId }),
+      ),
+    ).toMatchObject({ kind: "move", input: { ...start, projectId } });
+  });
+
+  it("keeps the refusal and only offers alternatives that do not provision through the link", () => {
+    const refusal = AsyncResult.fail(new Error("Folder is not empty."));
+    expect(handoffAction(selection, false, refusal)).toMatchObject({
+      kind: "disabled",
+      error: "Folder is not empty.",
+    });
+    expect(handoffAction(selection, true, refusal)).toMatchObject({
+      kind: "folder",
+      error: "Folder is not empty.",
+    });
+    expect(handoffAction(selection, false, null).kind).toBe("disabled");
+    expect(handoffAction(selection, true, null).kind).toBe("folder");
+    const projectId = ProjectId.make("manual");
+    const manual = handoffProjectSelection({
+      threadRef,
+      chosen: {
+        ...destination,
+        projectChoices: [{ id: projectId, title: "Repo", workspaceRoot: "/other" }],
+      },
+      projects: [],
+      picked: { environmentId: destination.environmentId, projectId },
+    });
+    expect(manual.previewTargetId).toBeUndefined();
+    const result = handoffAction(manual, true, AsyncResult.success(preview));
+    if (result.kind !== "move") throw new Error("Missing manual move");
+    expect(result.input).toStrictEqual({
+      threadId: v2ThreadId,
+      environmentId: destination.environmentId,
+      projectId,
+    });
+  });
+
+  it("links before checking a missing project, but still links and moves to a named project", () => {
+    const toLink = { environmentId: destination.environmentId, label: destination.label };
+    const plan = (requestItem: Pick<HandoffRequestItem, "id" | "environmentId" | "projectId">) =>
+      handoffProjectSelection({
+        threadRef,
+        chosen: undefined,
+        request: { item: requestItem, toLink, access: "full-access" },
+        projects: [],
+      });
+    const first = plan({ id: item.id });
+    expect(first.previewTargetId).toBeUndefined();
+    expect(handoffAction(first, true, AsyncResult.initial()).kind).toBe("link");
+    expect(handoffAction(plan(item), true, AsyncResult.initial())).toMatchObject({
+      kind: "move",
+      input: { ...start, projectId: item.projectId },
+    });
   });
 });
