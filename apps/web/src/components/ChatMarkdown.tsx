@@ -183,7 +183,8 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { projectEnvironment } from "../state/projects";
 import { filesystemEnvironment } from "../state/filesystem";
 import {
-  findAgentDirectoryMatch,
+  findAgentReplyFile,
+  type AgentDirectoryGroup,
   needsWorkspaceBasenameLookup,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
@@ -266,8 +267,11 @@ interface ChatMarkdownProps {
   inline?: boolean;
   text: string;
   cwd: string | undefined;
-  /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
-  agentDirectories?: (() => ReadonlyArray<string>) | undefined;
+  /**
+   * Groups of folders the agent's files can be in, searched in order, each the latest first: where
+   * it worked before writing `text`, then its delegates' worktrees. Read when a link opens.
+   */
+  agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -593,6 +597,7 @@ function resolveFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
+  windowsDrivePaths: boolean | undefined,
 ) {
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
@@ -607,7 +612,10 @@ function resolveFileLinkSources(
   }
   const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
     ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
-    ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
+    // Inline `C:\x` that MarkdownCode keeps as code is not a chip, so it takes no part in naming.
+    ...[...inlineCodeFileLinkMetaByText.values()].flatMap((meta) =>
+      windowsDrivePaths === false && isWindowsDrivePath(meta.filePath) ? [] : [meta.filePath],
+    ),
   ]);
   return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
 }
@@ -864,7 +872,7 @@ function useChatMarkdownState(
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
   const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null))}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory);
+    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -986,8 +994,7 @@ function useChatMarkdownState(
         ? [project.workspaceRoot]
         : [],
     );
-    const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
-    if (otherRoots.length === 0 && agentRoots.length === 0) return null;
+    if (otherRoots.length === 0 && !agentDirectories) return null;
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup) {
       const metadata = await getFilesystemMetadata({
@@ -996,20 +1003,29 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    const projectSearches = await Promise.all(otherRoots.map(searchRoot));
-    const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-    if (projectMatch !== null || agentRoots.length === 0) return projectMatch;
-    // An unresolved project lookup falls back to the agent's working directories.
-    const agentPaths = agentRoots.map((root) =>
-      resolveWorkspaceFilePath(workspaceRelativePath, root),
-    );
-    const metadata = await getFilesystemMetadata({ environmentId, input: { paths: agentPaths } });
-    if (metadata._tag !== "Success") return null;
-    const literal = agentPaths.find((_, index) => metadata.value.entries[index]?.kind === "file");
-    if (literal !== undefined || !basenameLookup) {
-      return literal ?? null;
+    if (otherRoots.length > 0) {
+      const projectSearches = await Promise.all(otherRoots.map(searchRoot));
+      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
+      if (projectMatch !== null) return projectMatch;
     }
-    return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
+    if (!agentDirectories) return null;
+    // An unresolved project lookup falls back to the agent's working directories.
+    const groups = agentDirectories().map(
+      (group) => () =>
+        Promise.resolve()
+          .then(group)
+          .then(
+            (roots) => roots.filter((root) => root !== cwd),
+            () => [],
+          ),
+    );
+    const literalFile = async (roots: ReadonlyArray<string>) => {
+      const paths = roots.map((root) => resolveWorkspaceFilePath(workspaceRelativePath, root));
+      const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
+      if (metadata._tag !== "Success") return null;
+      return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
+    };
+    return findAgentReplyFile(workspaceRelativePath, groups, literalFile, searchRoot);
   };
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);
@@ -1483,6 +1499,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
+      windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
@@ -1532,6 +1549,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
+    // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
+    // file on another machine, so it stays text instead of a chip that opens nothing.
+    if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
