@@ -3771,7 +3771,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarModeSwitcher
               mode={sidebarMode}
               openWorkspaceSections={openWorkspaceSections}
-              codeThreads={threads}
+              codeThreads={[...pinnedThreads, ...activeThreads, ...workingThreads]}
               botThreads={botThreads}
               activeThreadKey={routeThreadKey}
               onModeChange={handleSidebarModeChange}

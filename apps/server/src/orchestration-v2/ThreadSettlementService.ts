@@ -1,3 +1,4 @@
+import { isPersistentBotChat } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -186,6 +187,7 @@ export function isAutoSettlementCandidate(
   thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
 ): boolean {
+  if (isPersistentBotChat(thread.id)) return false;
   if (thread.archivedAt !== null || thread.settledOverride !== null) return false;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;

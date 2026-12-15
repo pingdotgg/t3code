@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { ThreadId, type TeamRelayChatOverview } from "@t3tools/contracts";
+import { RunId, ThreadId, type TeamRelayChatOverview } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -89,6 +89,57 @@ function setup(overrides: SidebarTestRegistryOptions = {}) {
 }
 
 describe("SidebarAnatomy (Stream S1)", () => {
+  it.each(["neither", "code", "bots"])(
+    "counts only unread completions on available Code and Bots rows (unread=%s)",
+    async (unread) => {
+      const completed = (name: string, seen = false) => {
+        const shell = makeTestThreadShell(1, name);
+        const id = ThreadId.make(name);
+        return {
+          ...shell,
+          id,
+          lineage: { ...shell.lineage, rootThreadId: id },
+          latestRunId: RunId.make("run-" + name),
+          latestRunCompletedAt: shell.updatedAt,
+          lastVisitedAt: seen ? shell.updatedAt : makeTestThreadShell(2, name).updatedAt,
+        };
+      };
+      const current = completed("thread:bot:current", unread !== "bots");
+      const settled = completed("old-code");
+      using env = setup({
+        relayBots: [],
+        localBots: [{ ...makeTestLocalBot(1, "Reviewer"), latestThreadId: current.id }],
+        threads: [
+          current,
+          completed("thread:bot:previous"),
+          completed("thread:routine:daily"),
+          { ...settled, settledOverride: "settled", settledAt: settled.updatedAt },
+          completed("current-code", unread !== "code"),
+        ],
+      });
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      await page.viewport(1280, 800);
+      await using _restoreViewport = {
+        [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+      };
+      useSidebarModeStore.setState({ mode: "messaging" });
+      await using screen = await render(
+        <RegistryContext value={env.registry}>
+          <AppSidebarLayout>
+            <div>Workspace</div>
+          </AppSidebarLayout>
+        </RegistryContext>,
+        { router: "/messaging" },
+      );
+      for (const section of ["code", "bots"]) {
+        expect(
+          screen.container.querySelector(`[data-switcher-badge="${section}"]`) !== null,
+          section,
+        ).toBe(section === unread);
+      }
+    },
+  );
+
   it("keeps Zone 2 switcher and Zone 3 search at identical top/height across Code, Messaging, and Bots (D-01, D-02, D-07)", async () => {
     // Even when signed out (so MessagingSignInPrompt appears), fixed chrome must not jump; signed-out
     // Messaging has nothing to search, so its Zone 3 is gone rather than disabled.

@@ -259,6 +259,9 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
 
+/** Bot conversations persist across completed tasks. Routine runs have their own thread IDs. */
+export const isPersistentBotChat = (id: string): boolean => id.startsWith("thread:bot:");
+
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
   "provider_handoff",

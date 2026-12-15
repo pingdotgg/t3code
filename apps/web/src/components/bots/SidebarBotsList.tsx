@@ -21,7 +21,7 @@ import {
   type ScopedThreadRef,
   type TeamRelayBot,
 } from "@t3tools/contracts";
-import { Link, useMatches, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -74,7 +74,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { botAvatarProps } from "./botConversation";
-import { BotAvatar, buildBotRouteParams } from "./botPresentation";
+import { BotAvatar, buildBotRouteParams, useActiveBotRoute } from "./botPresentation";
 import { pendingBotSubagentRequest, useBotActivity, useRunningBotRoutines } from "./useBotActivity";
 
 export function SidebarBotsHeader({
@@ -129,22 +129,7 @@ export function SidebarBotsList({
   readonly onNewBot: () => void;
 }) {
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const activeRoute = useMatches({
-    select: (matches) => {
-      for (let index = matches.length - 1; index >= 0; index -= 1) {
-        const params = matches[index]?.params as
-          | { readonly environmentId?: string; readonly botId?: string }
-          | undefined;
-        if (params?.environmentId && params.botId) {
-          return {
-            environmentId: params.environmentId as EnvironmentId,
-            botId: params.botId as BotId,
-          };
-        }
-      }
-      return null;
-    },
-  });
+  const activeRoute = useActiveBotRoute();
   const relayEnvironmentId = useTeamRelayChatEnvironmentId();
   const showEnvironmentLabels = environmentIds.length > 1;
   const closeMobile = () => {

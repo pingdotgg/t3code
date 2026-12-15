@@ -14,7 +14,7 @@ import {
   PlusIcon,
   XIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
 import { ComposerBanner } from "../chat/ComposerBanner";
@@ -184,6 +184,23 @@ export function TeamRelayComposer({
     uploadingNames.length === 0 &&
     (draft.trim() !== "" || attachments.length > 0);
 
+  // Restore the selection as soon as React commits the edit. Waiting for a
+  // frame can move the caret backwards after the user has already typed.
+  const pendingSelection = useRef<{ start: number; end: number } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- DOM selection must follow the controlled textarea value before the next keystroke.
+  useLayoutEffect(() => {
+    const selection = pendingSelection.current;
+    if (selection === null) return;
+    pendingSelection.current = null;
+    textarea.current?.focus();
+    textarea.current?.setSelectionRange(selection.start, selection.end);
+  });
+
+  const select = (start: number, end = start) => {
+    pendingSelection.current = { start, end };
+    setCaret(end);
+  };
+
   const pick = (person: (typeof candidates)[number]) => {
     const next =
       "emoji" in person && shortcode
@@ -206,20 +223,8 @@ export function TeamRelayComposer({
           ? [...picked, person]
           : picked,
     });
-    setCaret(next.caret);
+    select(next.caret);
     setActive(0);
-    requestAnimationFrame(() => {
-      textarea.current?.focus();
-      textarea.current?.setSelectionRange(next.caret, next.caret);
-    });
-  };
-
-  const select = (start: number, end = start) => {
-    setCaret(end);
-    requestAnimationFrame(() => {
-      textarea.current?.focus();
-      textarea.current?.setSelectionRange(start, end);
-    });
   };
 
   const format = (kind: TeamRelayFormat) => {
