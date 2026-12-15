@@ -232,13 +232,14 @@
           "builderFamily": "grok",
           "reviewerFamily": "claude",
           "touchesSpine": true,
-          "ci": "passing",
+          "sameFamily": false,
+          "ci": "failing",
           "localCheck": "pass",
           "gates": {
             "verdict": "pass",
             "security": "pending",
             "design": "not-needed",
-            "qa": "pending"
+            "qa": "not-needed"
           }
         },
         {
@@ -250,13 +251,44 @@
           "wave": 1,
           "createdAt": 1765641600000,
           "mergedAt": 1765728000000
+        },
+        {
+          "number": 15,
+          "title": "Synthetic same-family review",
+          "state": "open",
+          "draft": false,
+          "branch": "factory/wave2-same-family",
+          "wave": 2,
+          "createdAt": 1765810000000,
+          "mergedAt": null,
+          "builderFamily": "claude",
+          "reviewerFamily": "antigravity-claude",
+          "sameFamily": true,
+          "touchesSpine": false,
+          "ci": "pending",
+          "gates": {
+            "verdict": "pass",
+            "security": "pass",
+            "design": "not-needed",
+            "qa": "not-needed"
+          }
         }
       ],
       "mergesByDay": [
-        {
-          "day": "2025-12-14",
-          "count": 1
-        }
+        { "day": "2025-12-02", "count": 0 },
+        { "day": "2025-12-03", "count": 0 },
+        { "day": "2025-12-04", "count": 0 },
+        { "day": "2025-12-05", "count": 0 },
+        { "day": "2025-12-06", "count": 0 },
+        { "day": "2025-12-07", "count": 0 },
+        { "day": "2025-12-08", "count": 0 },
+        { "day": "2025-12-09", "count": 0 },
+        { "day": "2025-12-10", "count": 0 },
+        { "day": "2025-12-11", "count": 0 },
+        { "day": "2025-12-12", "count": 0 },
+        { "day": "2025-12-13", "count": 0 },
+        { "day": "2025-12-14", "count": 1 },
+        { "day": "2025-12-15", "count": 0 }
       ],
       "knownFindings": 2,
       "links": {
@@ -275,7 +307,22 @@
         "errorCategory": "needs-sign-in"
       },
       "pullRequests": [],
-      "mergesByDay": []
+      "mergesByDay": [
+        { "day": "2025-12-02", "count": 0 },
+        { "day": "2025-12-03", "count": 0 },
+        { "day": "2025-12-04", "count": 0 },
+        { "day": "2025-12-05", "count": 0 },
+        { "day": "2025-12-06", "count": 0 },
+        { "day": "2025-12-07", "count": 0 },
+        { "day": "2025-12-08", "count": 0 },
+        { "day": "2025-12-09", "count": 0 },
+        { "day": "2025-12-10", "count": 0 },
+        { "day": "2025-12-11", "count": 0 },
+        { "day": "2025-12-12", "count": 0 },
+        { "day": "2025-12-13", "count": 0 },
+        { "day": "2025-12-14", "count": 0 },
+        { "day": "2025-12-15", "count": 0 }
+      ]
     }
   ],
   "foremen": [
@@ -309,13 +356,18 @@
   ],
   "mergeQueue": {
     "state": "stopped",
-    "stoppedBecause": "The check on main is red.",
+    "stoppedBecause": "PR CI is failing for PR #14.",
     "entries": [
       {
         "project": "synthetic-almanac",
         "number": 14
+      },
+      {
+        "project": "synthetic-almanac",
+        "number": 15
       }
-    ]
+    ],
+    "omitted": 5
   },
   "migrations": [
     {

@@ -23,7 +23,7 @@ Mac whose factory it describes.
 
    ```sh
    mkdir -p ~/.infinitearch-factory/workflows/lib
-   cp factory/workflows/lib/factory-status.ts ~/.infinitearch-factory/workflows/lib/
+   cp factory/workflows/lib/factory-status.ts factory/workflows/lib/pr-gates.ts ~/.infinitearch-factory/workflows/lib/
    cp factory/workflows/factory-status.ts ~/.infinitearch-factory/workflows/
    ```
 
@@ -59,6 +59,13 @@ the oldest rows go first, and `omitted` counts them.
 
 `apps/web/src/factory/types.ts` is the contract. Change it together with
 `lib/factory-status.ts`; `apps/web/src/factory/types.test.ts` runs one against the other.
+
+## PR gate comments
+
+The Foreman or Integrator posts one exact line on each factory PR:
+`factory-gates: builder=<family> reviewer=<family> verdict=<PASS|FAIL|PENDING> security=<PASS|BLOCK|PENDING|NA> design=<PASS|FAIL|PENDING|NA> qa=<PASS|FAIL|PENDING|NA> spine=<yes|no>`.
+Only the latest matching line is stored. Free text and unknown values are dropped or normalized.
+Verdict, security, design, and QA values are case-sensitive; lowercase forms normalize to pending.
 
 ## Publishing to the other Macs (`factory-publish.ts`)
 

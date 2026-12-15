@@ -6,6 +6,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { ciFromStatusCheckRollup, deriveMergeQueue, parseLatestGateComment } from "./pr-gates.ts";
 import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
 
 export const MAX_STATUS_BYTES = 64 * 1024;
@@ -155,6 +156,8 @@ export interface RawPullRequest {
   readonly createdAt: string;
   readonly mergedAt: string | null;
   readonly headRefName: string;
+  readonly comments?: ReadonlyArray<unknown>;
+  readonly statusCheckRollup?: unknown;
 }
 
 type SourceHealth = {
@@ -344,32 +347,61 @@ const projectRow = (
   reading: Reading<ReadonlyArray<RawPullRequest>>,
   now: number,
 ) => {
+  const owner = project.repo.split("/")[0]!.toLowerCase();
   const pullRequests = rowsOf(reading)
     .filter(({ number }) => Number.isSafeInteger(number) && number >= 0)
-    .map((row) => ({
-      number: row.number,
-      title: scrub(row.title, 120),
-      state: row.state === "MERGED" ? "merged" : "open",
-      draft: row.isDraft === true,
-      branch: scrub(row.headRefName, 80),
-      wave: waveOf(row.headRefName),
-      createdAt: instant(row.createdAt),
-      mergedAt: row.mergedAt === null ? null : instant(row.mergedAt),
-      listed: row.state === "OPEN" || now - instant(row.mergedAt) <= MERGED_FOR_MS,
-    }))
+    .map((row) => {
+      const gate = parseLatestGateComment(row.comments, owner);
+      return {
+        number: row.number,
+        title: scrub(row.title, 120),
+        state: row.state === "MERGED" ? "merged" : "open",
+        draft: row.isDraft === true,
+        branch: scrub(row.headRefName, 80),
+        wave: waveOf(row.headRefName),
+        createdAt: instant(row.createdAt),
+        mergedAt: row.mergedAt === null ? null : instant(row.mergedAt),
+        ci: ciFromStatusCheckRollup(row.statusCheckRollup),
+        ...(gate === null
+          ? {}
+          : {
+              builderFamily: gate.builder,
+              reviewerFamily: gate.reviewer,
+              sameFamily: gate.sameFamily,
+              touchesSpine: gate.spine,
+              gates: {
+                verdict: gate.verdict,
+                security: gate.security,
+                design: gate.design,
+                qa: gate.qa,
+              },
+            }),
+        listed: row.state === "OPEN" || now - instant(row.mergedAt) < MERGED_FOR_MS,
+      };
+    })
     .filter(({ listed }) => listed)
     .map(({ listed: _, ...row }) => row)
     // Open ones first, then the newest, so a cut list loses the oldest merges.
     .toSorted((a, b) => (b.mergedAt ?? Infinity) - (a.mergedAt ?? Infinity) || b.number - a.number);
-  const days = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const { mergedAt } of pullRequests.toReversed()) {
-    if (mergedAt !== null) days.set(localDay(mergedAt), (days.get(localDay(mergedAt)) ?? 0) + 1);
+    if (mergedAt !== null)
+      counts.set(localDay(mergedAt), (counts.get(localDay(mergedAt)) ?? 0) + 1);
   }
+  // Calendar dates use the workflow machine's local timezone: today plus 13 preceding local days.
+  const today = new Date(now);
+  today.setHours(12, 0, 0, 0);
+  const days = Array.from({ length: 14 }, (_, index) => {
+    const day = new Date(today);
+    day.setDate(today.getDate() - (13 - index));
+    const key = localDay(day.getTime());
+    return { day: key, count: counts.get(key) ?? 0 };
+  });
   return {
     ...project,
     source: health(reading, now),
     pullRequests,
-    mergesByDay: [...days].map(([day, count]) => ({ day, count })),
+    mergesByDay: days,
   };
 };
 
@@ -418,6 +450,29 @@ const assemble = (input: StatusInput) => {
     .map((row) => workerRow(row, worktrees, known, now))
     .toSorted((a, b) => workerRetention(a.stage) - workerRetention(b.stage));
   const unread = projects.find((project) => !project.source.ok);
+  const openPullRequests = projects.flatMap((project) =>
+    project.pullRequests
+      .filter((pullRequest) => pullRequest.state === "open" && !pullRequest.draft)
+      .map((pullRequest) => ({
+        project: project.key,
+        number: pullRequest.number,
+        createdAt: pullRequest.createdAt,
+        ci: pullRequest.ci,
+        ...(pullRequest.gates === undefined
+          ? {}
+          : {
+              gates: {
+                ...pullRequest.gates,
+                ...(pullRequest.touchesSpine === undefined
+                  ? {}
+                  : { spine: pullRequest.touchesSpine }),
+                ...(pullRequest.sameFamily === undefined
+                  ? {}
+                  : { sameFamily: pullRequest.sameFamily }),
+              },
+            }),
+      })),
+  );
   return {
     schemaVersion: 1,
     mac: { label: input.mac },
@@ -444,6 +499,7 @@ const assemble = (input: StatusInput) => {
         input.crews.from === "probe" ? crewRow(row, input.crews.source.at) : keptCrewRow(row),
       ),
     projects,
+    mergeQueue: deriveMergeQueue(openPullRequests),
   };
 };
 
@@ -457,13 +513,36 @@ const fit = (status: ReturnType<typeof assemble>) => {
       name: "pullRequests" as const,
       rows: project.pullRequests as Array<unknown>,
     })),
+    ...(status.mergeQueue === undefined
+      ? []
+      : [{ name: "mergeQueue" as const, rows: status.mergeQueue.entries as Array<unknown> }]),
   ];
   while (bytes(status) > MAX_STATUS_BYTES) {
     const largest = lists.toSorted((a, b) => bytes(b.rows) - bytes(a.rows))[0];
     if (largest === undefined || largest.rows.length === 0) break;
-    status.omitted[largest.name] += largest.rows.splice(
-      Math.floor(largest.rows.length * 0.9),
-    ).length;
+    const removed = largest.rows.splice(Math.floor(largest.rows.length * 0.9));
+    if (largest.name === "mergeQueue") {
+      status.mergeQueue!.omitted = (status.mergeQueue!.omitted ?? 0) + removed.length;
+    } else if (largest.name === "pullRequests") {
+      const queue = status.mergeQueue;
+      if (queue !== undefined) {
+        const kept = queue.entries.filter((entry) =>
+          status.projects.some(
+            (project) =>
+              entry.project === project.key &&
+              project.pullRequests.some((pullRequest) => entry.number === pullRequest.number),
+          ),
+        );
+        const dropped = queue.entries.length - kept.length;
+        if (dropped > 0) {
+          queue.entries.splice(0, queue.entries.length, ...kept);
+          queue.omitted = (queue.omitted ?? 0) + dropped;
+        }
+      }
+      status.omitted[largest.name] += removed.length;
+    } else {
+      status.omitted[largest.name] += removed.length;
+    }
   }
   return status;
 };
@@ -572,24 +651,33 @@ const readRows = async <A = Row>(
   }
 };
 
-const PULL_REQUEST_FIELDS = "number,title,state,isDraft,createdAt,mergedAt,headRefName";
+const OPEN_PULL_REQUEST_FIELDS =
+  "number,title,state,isDraft,createdAt,mergedAt,headRefName,comments,statusCheckRollup";
+const MERGED_PULL_REQUEST_FIELDS = "number,title,state,isDraft,createdAt,mergedAt,headRefName";
 
-const readPullRequests = async (
+export const readPullRequests = async (
   run: Run,
   { repo }: FactoryProject,
   now: number,
 ): Promise<Reading<ReadonlyArray<RawPullRequest>>> => {
   const since = new Date(now - MERGED_FOR_MS).toISOString().slice(0, 10);
-  const list = (args: ReadonlyArray<string>) =>
+  const list = (fields: string, args: ReadonlyArray<string>) =>
     readRows<RawPullRequest>(
       run,
       "gh",
-      ["pr", "list", "--repo", repo, "--json", PULL_REQUEST_FIELDS, ...args],
+      ["pr", "list", "--repo", repo, "--json", fields, ...args],
       (output) => output,
     );
   const [open, merged] = await Promise.all([
-    list(["--state", "open", "--limit", "200"]),
-    list(["--state", "merged", "--limit", "500", "--search", `merged:>=${since}`]),
+    list(OPEN_PULL_REQUEST_FIELDS, ["--state", "open", "--limit", "100"]),
+    list(MERGED_PULL_REQUEST_FIELDS, [
+      "--state",
+      "merged",
+      "--limit",
+      "500",
+      "--search",
+      `merged:>=${since}`,
+    ]),
   ]);
   if (!open.ok) return open;
   if (!merged.ok) return merged;

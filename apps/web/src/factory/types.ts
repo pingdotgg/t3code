@@ -120,17 +120,18 @@ const PullRequest = Schema.Struct({
   wave: Wave,
   createdAt: Instant,
   mergedAt: NullOr(Instant),
-  builderFamily: optionalKey(Text),
-  reviewerFamily: optionalKey(Text),
+  builderFamily: optionalKey(NullOr(Text)),
+  reviewerFamily: optionalKey(NullOr(Text)),
+  sameFamily: optionalKey(NullOr(Schema.Boolean)),
   touchesSpine: optionalKey(Schema.Boolean),
   ci: optionalKey(Literals(["passing", "failing", "pending", "none"])),
   localCheck: optionalKey(Literals(["pass", "fail", "pending"])),
   gates: optionalKey(
     Schema.Struct({
       verdict: Literals(["pass", "fail", "pending"]),
-      security: Literals(["pass", "block", "pending"]),
+      security: Literals(["pass", "block", "pending", "not-needed"]),
       design: Literals(["pass", "fail", "pending", "not-needed"]),
-      qa: Literals(["pass", "fail", "pending"]),
+      qa: Literals(["pass", "fail", "pending", "not-needed"]),
     }),
   ),
 });
@@ -163,6 +164,7 @@ const MergeQueue = Schema.Struct({
   state: Literals(["moving", "stopped"]),
   stoppedBecause: NullOr(Text),
   entries: Schema.Array(Schema.Struct({ project: Text, number: Count })),
+  omitted: optionalKey(Count),
 });
 
 const Migration = Schema.Struct({

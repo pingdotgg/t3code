@@ -11,6 +11,7 @@ import {
   collectStatus,
   MAX_STATUS_BYTES,
   parseFactoryConfig,
+  readPullRequests,
   type RawPullRequest,
   type RawWorker,
   scrub,
@@ -450,8 +451,30 @@ describe("buildStatus", () => {
       }),
     );
     expect(status.projects[0]?.pullRequests.map((row) => row.number)).toEqual([1, 2]);
-    expect(status.projects[0]?.mergesByDay.map((row) => row.count)).toEqual([1]);
+    expect(status.projects[0]?.mergesByDay).toHaveLength(14);
+    expect(status.projects[0]?.mergesByDay.reduce((sum, row) => sum + row.count, 0)).toBe(1);
+    expect(status.projects[0]?.mergesByDay.map((row) => row.count).at(-2)).toBe(1);
     expect(status.projects[0]?.pullRequests[0]?.wave).toBe(2);
+  });
+
+  it("fills exactly 14 local merge buckets and excludes the 15th day", () => {
+    const merged = (number: number, at: number) =>
+      pullRequest(number, { state: "MERGED", mergedAt: iso(at) });
+    const status = decoded(
+      buildStatus({
+        ...input,
+        pullRequests: new Map([
+          [
+            project.key,
+            reading([merged(2, NOW), merged(3, NOW - 13 * DAY), merged(4, NOW - 14 * DAY)]),
+          ],
+        ]),
+      }),
+    );
+    const buckets = status.projects[0]?.mergesByDay ?? [];
+    expect(buckets).toHaveLength(14);
+    expect(status.projects[0]?.pullRequests.map((row) => row.number)).toEqual([2, 3]);
+    expect(buckets.map((row) => row.count)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
   });
 
   it("stays within the size limit and says how much it left out", () => {
@@ -636,6 +659,25 @@ describe("parseFactoryConfig", () => {
 });
 
 describe("collectStatus", () => {
+  it("requests gate fields only for open pull requests", async () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    const reading = await readPullRequests(
+      (command, args) => {
+        calls.push(args);
+        return Promise.resolve({ ok: true as const, stdout: "[]" });
+      },
+      project,
+      NOW,
+    );
+    expect(reading.ok).toBe(true);
+    const openJson = calls.find((args) => args.includes("--state") && args.includes("open"));
+    const mergedJson = calls.find((args) => args.includes("--state") && args.includes("merged"));
+    expect(openJson?.[openJson.indexOf("--json") + 1]).toContain("comments");
+    expect(openJson?.[openJson.indexOf("--json") + 1]).toContain("statusCheckRollup");
+    expect(mergedJson?.[mergedJson.indexOf("--json") + 1]).not.toContain("comments");
+    expect(mergedJson?.[mergedJson.indexOf("--json") + 1]).not.toContain("statusCheckRollup");
+  });
+
   it("records each source that fails and still returns a document", async () => {
     const status = await collectStatus({
       home: temporaryHome(),
