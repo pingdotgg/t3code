@@ -1285,6 +1285,62 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports a rewound Claude session along its active branch", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const record = (
+          uuid: string,
+          parentUuid: string | null,
+          message?: { readonly role: string; readonly content: unknown },
+        ) =>
+          encodeTranscriptRecord({
+            type: message?.role ?? "system",
+            uuid,
+            parentUuid,
+            cwd: workspace,
+            sessionId: "claude-rewound",
+            timestamp: "2026-08-24T11:00:00.000Z",
+            ...(message ? { message } : {}),
+          });
+        const reply = (text: string) => ({
+          role: "assistant",
+          content: [{ type: "text", text }],
+        });
+        // Restoring the conversation to "pear" links the next prompt to pear's parent.
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-selected", "claude-rewound.jsonl"),
+          contents: [
+            record("u1", null, { role: "user", content: "Say apple" }),
+            record("a1", "u1", reply("apple")),
+            record("s1", "a1"),
+            record("u2", "s1", { role: "user", content: "Say pear" }),
+            record("a2", "u2", reply("pear")),
+            record("u3", "s1", { role: "user", content: "Say plum" }),
+            record("a3", "u3", reply("plum")),
+          ].join("\n"),
+          mtimeMs: nowMs - 60 * 1000,
+        });
+
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        expect(threads[0]?.messages.map((message) => message.text)).toEqual([
+          "Say apple",
+          "apple",
+          "Say plum",
+          "plum",
+        ]);
+      }),
+    );
+
     it.effect("keeps the provider instance that owns a custom session home", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

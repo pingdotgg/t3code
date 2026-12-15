@@ -129,6 +129,10 @@ const TranscriptRecord = Schema.Struct({
   // Pi entries form a tree through id/parentId; session_info entries carry its name.
   id: Schema.optional(Schema.String),
   parentId: Schema.optional(Schema.NullOr(Schema.String)),
+  // Claude entries form a tree through uuid/parentUuid, crossing compactions by logicalParentUuid.
+  uuid: Schema.optional(Schema.String),
+  parentUuid: Schema.optional(Schema.NullOr(Schema.String)),
+  logicalParentUuid: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.String),
   timestamp: Schema.optional(Schema.String),
   cwd: Schema.optional(Schema.String),
@@ -600,6 +604,21 @@ function activePiBranch(
     branch.push(entry);
   }
   return branch.toReversed();
+}
+
+// A rewind leaves the abandoned turns in the file; Claude Code resumes along the newest turn's chain.
+function activeClaudeBranch(
+  records: ReadonlyArray<DecodedTranscriptRecord>,
+  parents: ReadonlyMap<string, string | undefined>,
+  head: string | undefined,
+): ReadonlyArray<DecodedTranscriptRecord> {
+  const branch = new Set<string>();
+  for (let uuid = head; uuid !== undefined && !branch.has(uuid); uuid = parents.get(uuid)) {
+    // A chain that leaves the file cannot tell abandoned turns from kept ones.
+    if (!parents.has(uuid)) return records;
+    branch.add(uuid);
+  }
+  return records.filter((record) => record.uuid === undefined || branch.has(record.uuid));
 }
 
 function isPiConversationRecord(
@@ -1500,6 +1519,8 @@ export const make = Effect.gen(function* () {
             const claudeHistory = createClaudeHistoryWindow();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
+            const claudeParents = new Map<string, string | undefined>();
+            let claudeHead: string | undefined;
             let historyBytes = prefix?.historyBytes ?? 0;
             let recordBytes = 0;
             let bytesRead = 0;
@@ -1531,6 +1552,11 @@ export const make = Effect.gen(function* () {
                 }
                 if (source === "claudeAgent") {
                   claudeFields = foldClaudeFields(claudeFields, decoded.value);
+                  const { uuid, parentUuid, logicalParentUuid, isSidechain, type } = decoded.value;
+                  if (uuid !== undefined && isSidechain !== true) {
+                    claudeParents.set(uuid, parentUuid ?? logicalParentUuid ?? undefined);
+                    if (type === "user" || type === "assistant") claudeHead = uuid;
+                  }
                 }
                 if (shouldRetainDecodedRecord(source, decoded.value)) {
                   if (source === "claudeAgent") {
@@ -1602,7 +1628,10 @@ export const make = Effect.gen(function* () {
               return null;
             return sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))
               ? {
-                  records: source === "claudeAgent" ? claudeHistory.records() : records,
+                  records:
+                    source === "claudeAgent"
+                      ? activeClaudeBranch(claudeHistory.records(), claudeParents, claudeHead)
+                      : records,
                   droppedMessageCount: claudeHistory.droppedMessageCount(),
                   cwd,
                   claudeFields,
