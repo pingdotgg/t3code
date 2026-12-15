@@ -55,7 +55,7 @@ export interface SecretRequestInput {
 }
 
 export function secretRequestInputs(
-  item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
+  item: Pick<SecretRequestItem, "label" | "placeholder" | "fields" | "optional">,
   resolve: M = mSource,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
@@ -65,7 +65,7 @@ export function secretRequestInputs(
         label: item.label,
         placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
         secret: true,
-        optional: false,
+        optional: item.optional === true,
       },
     ];
   }
@@ -312,11 +312,13 @@ export type SecretRequestReply =
 
 /**
  * Null until every required input (and at least one) has a value, or while a reference is not
- * `source`'s syntax. Nothing entered on a single-value or all-optional card answers as a decline:
- * agents tell users to leave a value blank when they have none.
+ * `source`'s syntax. Nothing entered on a card whose inputs are all optional answers as a decline.
  */
 export function secretRequestAnswerInput(
-  item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
+  item: Pick<
+    SecretRequestItem,
+    "id" | "threadId" | "label" | "placeholder" | "fields" | "optional"
+  >,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
@@ -333,15 +335,9 @@ export function secretRequestAnswerInput(
   for (const input of inputs) {
     const value = secretRequestValue(answer.values, input.key).trim();
     if (value.length > 0) entries.push([input.key, value]);
+    else if (!input.optional) return null;
   }
-  if (entries.length === 0) {
-    return item.fields === undefined || inputs.every((input) => input.optional)
-      ? { ...base, answer: { type: "decline" } }
-      : null;
-  }
-  if (inputs.some((input) => !input.optional && !entries.some(([key]) => key === input.key))) {
-    return null;
-  }
+  if (entries.length === 0) return { ...base, answer: { type: "decline" } };
   if (item.fields === undefined) {
     return { ...base, answer: { type: "save", secret: entries[0]?.[1] ?? "" } };
   }

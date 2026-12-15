@@ -228,6 +228,7 @@ const make = Effect.gen(function* () {
         ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
         ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
         ...(item.fields === undefined ? {} : { fields: item.fields }),
+        ...(item.optional === true ? { optional: true } : {}),
         secretStatus,
       })
       .pipe(

@@ -48,10 +48,16 @@ describe("secretRequestAnswerInput", () => {
     ).toEqual({ ...ids, answer: { type: "save", secret: "t" } });
   });
 
-  it("answers an empty single-value or all-optional card as a decline", () => {
+  it("answers an empty card as a decline only when every input is optional", () => {
     const decline = { ...ids, answer: { type: "decline" } };
+    expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": " " } })).toBe(
+      null,
+    );
     expect(
-      secretRequestAnswerInput(single as never, { type: "save", values: { "": " " } }),
+      secretRequestAnswerInput({ ...single, optional: true } as never, {
+        type: "save",
+        values: { "": " " },
+      }),
     ).toEqual(decline);
     const otp = { ...single, fields: [{ name: "otp", label: "Code", optional: true }] } as const;
     expect(secretRequestAnswerInput(otp as never, { type: "save", values: {} })).toEqual(decline);

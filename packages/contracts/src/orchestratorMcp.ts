@@ -1057,6 +1057,9 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
     description: "secretRef (default) for a T3 tool; file for a command.",
   }),
+  optional: Schema.optional(Schema.Boolean).annotate({
+    description: "Without `fields`, true: the user may have none and can send the card empty.",
+  }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:
       'Values only the user has, in one card, e.g. email + password, with delivery "file". Returns `files` by name.',
