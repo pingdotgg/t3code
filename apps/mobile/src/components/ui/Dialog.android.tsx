@@ -39,8 +39,8 @@ type DialogRequest =
 type PresentedDialog = DialogRequest & { readonly id: number };
 
 // App services raise dialogs before the root mounts, so the request lives in
-// the module and the Host renders whatever is current. One dialog shows at a
-// time: a new request replaces the presented one.
+// the module and the Host renders whatever is current.
+const waiting: ConfirmDialogRequest[] = [];
 let presented: PresentedDialog | null = null;
 let nextPresentationId = 0;
 const listeners = new Set<() => void>();
@@ -54,7 +54,8 @@ function submitRequest(dialog: DialogRequest) {
   const replaced = presented;
   setPresented({ ...dialog, id: ++nextPresentationId });
   // A replaced dialog closed without an answer, which its owner hears as a dismissal.
-  if (replaced) closeUnanswered(replaced);
+  if (replaced?.kind === "confirm" && replaced.request.queue) waiting.unshift(replaced.request);
+  else if (replaced) closeUnanswered(replaced);
 }
 
 function closeUnanswered(dialog: DialogRequest) {
@@ -65,7 +66,8 @@ function closeUnanswered(dialog: DialogRequest) {
 /** Closes the dialog only if it is still the one the action came from. */
 function dismiss(id: number) {
   if (presented?.id !== id) return false;
-  setPresented(null);
+  const request = waiting.shift();
+  setPresented(request ? { kind: "confirm", request, id: ++nextPresentationId } : null);
   return true;
 }
 
@@ -98,7 +100,8 @@ export function choose(title: string, choices: readonly AlertButton[]): void {
 }
 
 export function confirm(request: ConfirmDialogRequest): void {
-  submitRequest({ kind: "confirm", request });
+  if (presented && request.queue) waiting.push(request);
+  else submitRequest({ kind: "confirm", request });
 }
 
 export function prompt(request: TextInputDialogRequest): void {

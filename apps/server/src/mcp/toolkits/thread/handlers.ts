@@ -541,8 +541,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
+      return yield* threads.dispatch(command).pipe(
+        Effect.map(({ sequence }) => ({ sequence })),
+        Effect.catchTags({
+          OrchestratorCascadePendingError: ({ sequence }) =>
+            Effect.succeed({ sequence, subagentUpdatesPending: true as const }),
+        }),
+        Effect.mapError(dispatchFailure),
+      );
     }),
   ),
   t3_thread_group: writesThread((input) =>
