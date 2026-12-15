@@ -9373,9 +9373,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: "unbounded" },
     );
     const checkoutWorkers = configuredCheckoutWorkers ?? "0";
-    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
-    const fastCheckout =
-      checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
+    // The cache clones or moves a full checkout, so a sparse worktree uses Git's own checkout.
+    const fastCheckout = options?.fastCheckout === true && sparsePatterns === null;
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
     // Each is set inside the uninterruptible step it records: a pending cancel surfaces as it ends,
     // so the cleanup below never deletes a branch this call did not create.
@@ -10635,7 +10634,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }),
     updateWorktreeSubmodules,
-    clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
+    clearWorktreeCheckoutCache: checkoutCache.clear,
+    warmWorktreeCheckoutCache: Effect.fnUntraced(function* (cwd: string) {
+      const generation = yield* checkoutCache.currentGeneration;
+      yield* checkoutCache.schedule(cwd, generation);
+    }),
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));
     }),

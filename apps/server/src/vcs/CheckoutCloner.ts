@@ -4,6 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Schema from "effect/Schema";
 
 export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()(
@@ -31,11 +32,31 @@ export const CheckoutCloner = Context.Reference<
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
 
-/** macOS `clonefile(2)`, which clones a folder hierarchy in the kernel; elsewhere nothing. */
+/** macOS `clonefile(2)` and Linux `cp --reflink=always`; elsewhere undefined (standby move is used). */
 export const layer = Layer.effect(
   CheckoutCloner,
   Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) !== "darwin") return undefined;
+    const platform = yield* HostProcess.Platform;
+    if (platform === "linux") {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return Effect.fn("CheckoutCloner.reflink")(function* (source: string, destination: string) {
+        const exitCode = yield* Effect.scoped(
+          spawner
+            .spawn(
+              ChildProcess.make("cp", ["-a", "--reflink=always", "--", source, destination], {
+                stdin: "ignore",
+                stdout: "ignore",
+                stderr: "ignore",
+              }),
+            )
+            .pipe(Effect.flatMap((child) => child.exitCode)),
+        ).pipe(Effect.mapError((cause) => new CheckoutCloneError({ source, destination, cause })));
+        if (exitCode !== 0) {
+          return yield* new CheckoutCloneError({ source, destination, errno: exitCode });
+        }
+      });
+    }
+    if (platform !== "darwin") return undefined;
     const loadClonefile = yield* Effect.cached(
       Effect.try({
         try: () => {
