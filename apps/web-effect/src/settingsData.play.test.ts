@@ -740,6 +740,20 @@ it.effect("project icon picker keeps a picked icon in view and won't save a past
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("emptying the custom emoji box keeps the picked emoji, as apps/web (#56193)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Choose a project icon" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Emoji" }));
+    yield* play.click(HtmlLocator.label("Rocket"));
+    yield* play.type(HtmlLocator.label("Custom emoji"), "🦊");
+    yield* play.type(HtmlLocator.label("Custom emoji"), "");
+    yield* play.expect(HtmlLocator.label("Rocket")).toHaveAttribute("aria-pressed", "true");
+    yield* play.expect(HtmlLocator.role("button", { name: "Save icon" })).toBeDisabled(false);
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("project icon, t3.json import, action shortcut and worktree layout approval", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);

@@ -82,11 +82,15 @@ export const DataProjectIconPicker = Html.component({
       $.evolve({ draft: (draft) => ({ ...draft, query: value }) }),
     PickedLucideIcon: ($, { name }) => $.evolve({ draft: (draft) => ({ ...draft, name }) }),
     PickedEmoji: ($, { emoji }) =>
-      $.evolve({ draft: (draft) => ({ ...draft, emoji, customEmoji: "" }) }),
+      $.evolve({ draft: (draft) => ({ ...draft, emoji, pickedEmoji: emoji, customEmoji: "" }) }),
     UpdatedCustomEmoji: ($, { value }) => {
       const emoji = firstEmoji(value);
       return $.evolve({
-        draft: (draft) => ({ ...draft, customEmoji: value, emoji: emoji ?? draft.emoji }),
+        draft: (draft) => ({
+          ...draft,
+          customEmoji: value,
+          emoji: value.trim() ? (emoji ?? draft.emoji) : draft.pickedEmoji,
+        }),
       });
     },
     UpdatedLetters: ($, { value }) =>

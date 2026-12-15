@@ -159,6 +159,8 @@ export const IconDraft = Schema.Struct({
   query: Schema.String,
   letters: Schema.String,
   emoji: Schema.String,
+  /** The grid's pick, which emptying the custom emoji box falls back to. */
+  pickedEmoji: Schema.String,
   customEmoji: Schema.String,
   color: ProjectIconColor,
 });
@@ -166,12 +168,14 @@ export type IconDraft = typeof IconDraft.Type;
 
 /** The picker's starting draft, as apps/web's ProjectIconPickerBody state. */
 export function iconDraftFor(title: string, current: ProjectIconOverride | null): IconDraft {
+  const emoji = current?.kind === "emoji" ? current.emoji : "💻";
   return {
     kind: current?.kind ?? "lucide",
     name: current?.kind === "lucide" ? current.name : DEFAULT_LUCIDE_PROJECT_ICON,
     query: "",
     letters: current?.kind === "monogram" ? current.text : projectMonogram(title),
-    emoji: current?.kind === "emoji" ? current.emoji : "💻",
+    emoji,
+    pickedEmoji: PROJECT_EMOJIS.some((option) => option.emoji === emoji) ? emoji : "",
     // A saved emoji outside the presets shows in the field it was pasted into.
     customEmoji:
       current?.kind === "emoji" && !PROJECT_EMOJIS.some((option) => option.emoji === current.emoji)
