@@ -1,9 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 
-import { useProjects } from "~/state/entities";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useProjects, useThreadWorkspace } from "~/state/entities";
 
-import { useHandleNewThread } from "./useHandleNewThread";
+import { useThreadRouteTarget } from "./useThreadRouteTarget";
 
 export interface ActiveProjectTarget {
   readonly environmentId: EnvironmentId;
@@ -13,7 +14,18 @@ export interface ActiveProjectTarget {
 }
 
 export function useActiveProjectTarget(): ActiveProjectTarget | null {
-  const { activeDraftThread, activeThread } = useHandleNewThread();
+  const target = useThreadRouteTarget();
+  const serverRef = target?.kind === "server" ? target.threadRef : null;
+  const workspace = useThreadWorkspace(serverRef);
+  const activeDraftThread = useComposerDraftStore((store) =>
+    workspace || !target
+      ? null
+      : target.kind === "server"
+        ? store.getDraftThreadByRef(target.threadRef)
+        : store.getDraftSession(target.draftId),
+  );
+  const activeThread =
+    workspace && serverRef ? { ...workspace, ...serverRef, id: serverRef.threadId } : null;
   const projects = useProjects();
   const thread = activeThread ?? activeDraftThread;
   const threadId = activeThread?.id ?? activeDraftThread?.threadId;
