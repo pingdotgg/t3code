@@ -23,8 +23,8 @@ export interface ComposerEditorHandle {
   focus: () => void;
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
-  /** Resolves once a native edit still in flight has reached `onChangeText`. */
-  flushPendingInput: () => Promise<void>;
+  /** False when a native paste still needs to deliver its payload before the draft can be read. */
+  flushPendingInput: () => Promise<boolean>;
 }
 
 export interface ComposerEditorProps {

@@ -310,9 +310,9 @@ export function ComposerEditor({
       settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
     flushPendingInput: async () => {
       const state = await nativeRef.current?.readState?.().catch(() => undefined);
-      if (state && state.pasteEventCount <= mostRecentEventCountRef.current) {
-        applyNativeChange(state);
-      }
+      if (state && state.pasteEventCount > mostRecentEventCountRef.current) return false;
+      if (state) applyNativeChange(state);
+      return true;
     },
   }));
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();

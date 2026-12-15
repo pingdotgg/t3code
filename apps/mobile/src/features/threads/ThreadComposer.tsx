@@ -64,7 +64,12 @@ import {
   useComposerDraft,
   useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
-import { keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  getQueuedRunEdit,
+  keptQueuedEditAttachments,
+  type QueuedRunEdit,
+} from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
@@ -322,6 +327,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  const ownsActiveDraft = () =>
+    props.isDraft || getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit?.edit.runId;
   const queuedEditAttachments =
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasContent =
@@ -493,7 +500,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
-              existingCount: queuedEditAttachments.length,
+              readExistingCount: () => {
+                if (!queuedEdit) return 0;
+                const edit = getQueuedRunEdit(composerOwnerKey);
+                if (edit?.runId !== queuedEdit.edit.runId) return null;
+                return keptQueuedEditAttachments(
+                  edit,
+                  getComposerDraftSnapshot(composerDraftKey).context,
+                ).length;
+              },
             })
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,
@@ -675,7 +690,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
-    await inputRef.current?.flushPendingInput();
+    const flushed = await inputRef.current?.flushPendingInput();
+    if (
+      !flushed ||
+      !ownsActiveDraft() ||
+      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+    ) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      return;
+    }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
@@ -929,8 +952,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       return;
                     }
                     const generation = readResetGeneration();
-                    await inputRef.current?.flushPendingInput();
-                    if (!inputRef.current || generation !== readResetGeneration()) return;
+                    const flushed = await inputRef.current?.flushPendingInput();
+                    if (
+                      !flushed ||
+                      !inputRef.current ||
+                      !ownsActiveDraft() ||
+                      generation !== readResetGeneration()
+                    )
+                      return;
                     composerMenu.onSelect(item, captureComposerDraftInsertion(composerDraftKey));
                   }}
                 />
@@ -1066,13 +1095,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   value={draftMessage}
                   // The save uses a draft snapshot; further typing would be discarded on success.
                   readOnly={isEditorLocked}
+                  acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
                   skills={composerMenu.skills}
                   selection={composerMenu.selection}
                   dictationEdit={voiceInput.dictationEdit}
                   onChangeText={(text) => {
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
-                    if (composerLocked) return;
+                    if (composerLocked || !ownsActiveDraft()) return;
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && text === " ") {
                       const end = offeredPromptSuggestion.length;
@@ -1100,7 +1130,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     setPendingNativeImageCount((count) => count + delta);
                   }}
                   onPasteText={(paste) => {
-                    if (composerLocked) return;
+                    if (composerLocked || !ownsActiveDraft()) return;
                     const insertPaste = () => {
                       const insertion = replaceTextSelection({
                         value: paste.value,

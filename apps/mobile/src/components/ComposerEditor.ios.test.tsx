@@ -273,6 +273,21 @@ it("sends the autocorrection the Send tap accepted, and its late event cannot re
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("");
 });
 
+it("holds submission when a native paste has not reached the draft", async () => {
+  await using screen = await renderFlushableComposer();
+  await act(async () => emit("draft"));
+  native.pasteEventCount = pend("draft").eventCount;
+  await act(async () => {
+    expect(await screen.editor.current!.flushPendingInput()).toBe(false);
+  });
+  await act(async () => emit("draft with context"));
+  await act(async () => {
+    expect(await screen.editor.current!.flushPendingInput()).toBe(true);
+  });
+  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("draft with context");
+  await act(async () => clearComposerDraftContent(DRAFT_KEY));
+});
+
 it("retains a sent draft's reset generation while its composer is off screen", async () => {
   let generation: number;
   {

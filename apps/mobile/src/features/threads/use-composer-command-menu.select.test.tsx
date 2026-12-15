@@ -46,10 +46,18 @@ it("/model clears only its trigger and opens the model picker", async () => {
   const root = createRoot(document.createElement("div"));
   await act(async () => root.render(<Probe />));
   const model = menu?.items.find((item) => item.id === "cmd:model");
-  if (!model) throw new Error("Expected /model in the slash menu");
-  await act(async () => menu?.onSelect(model));
+  if (!menu || !model) throw new Error("Expected /model in the slash menu");
+  const { onSelect } = menu;
+  await act(async () => onSelect(model));
 
   expect(onOpenModelPicker).toHaveBeenCalledOnce();
   expect(onChangeDraftMessage).toHaveBeenCalledWith("fix this ");
+  await act(async () => onSelect(model, { text: "fix this /mod /clear", start: 20, end: 20 }));
+  expect(onChangeDraftMessage).toHaveBeenLastCalledWith("fix this  /clear");
+  await act(async () => onSelect(model, { text: "please fix this /mod", start: 0, end: 0 }));
+  expect(onChangeDraftMessage).toHaveBeenLastCalledWith("please fix this ");
+  await act(async () => onSelect(model, { text: "fix this /clear", start: 15, end: 15 }));
+  expect(onOpenModelPicker).toHaveBeenCalledTimes(3);
+  expect(onChangeDraftMessage).toHaveBeenCalledTimes(3);
   act(() => root.unmount());
 });

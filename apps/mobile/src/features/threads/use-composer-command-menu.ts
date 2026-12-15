@@ -592,9 +592,24 @@ export function useComposerCommandMenu({
   const onSelect = (item: ComposerCommandItem, live?: ComposerDraftInsertion) => {
     if (!trigger) return;
     const text = live?.text ?? draftMessage;
-    const active =
-      live && text !== draftMessage ? detectComposerMenuTrigger(text, live.end) : trigger;
-    if (!active || active.kind !== trigger.kind) return;
+    let active = trigger;
+    if (live && text !== draftMessage) {
+      // A native flush can move the caret to another command. Follow the original token only.
+      const { rangeStart, rangeEnd } = trigger;
+      const offset = text.startsWith(draftMessage.slice(0, rangeEnd))
+        ? 0
+        : text.endsWith(draftMessage.slice(rangeStart))
+          ? text.length - draftMessage.length
+          : null;
+      if (offset === null) return;
+      const end = rangeEnd + offset;
+      const extended = /\S/u.test(text[end] ?? "") && text[end] !== draftMessage[rangeEnd];
+      if (extended && live.end <= end) return;
+      const mapped = detectComposerMenuTrigger(text, extended ? live.end : end);
+      if (!mapped || mapped.kind !== trigger.kind || mapped.rangeStart !== rangeStart + offset)
+        return;
+      active = mapped;
+    }
     if (item.type === "environment") {
       if (!ownerKey || active.kind !== "path") return;
       const record = environmentComposerContext(item.environmentId, item.label);

@@ -51,6 +51,7 @@ import {
 } from "../lib/composerContext";
 
 export type ComposerEditorProps = NativeComposerEditorProps & {
+  readonly acceptPendingContextPaste?: boolean;
   readonly draftKey?: string | null;
   readonly hidden?: boolean;
   readonly environmentId?: EnvironmentId;
@@ -61,6 +62,7 @@ export type ComposerEditorProps = NativeComposerEditorProps & {
 };
 
 export function ComposerEditor({
+  acceptPendingContextPaste,
   draftKey,
   hidden,
   environmentId,
@@ -105,7 +107,7 @@ export function ComposerEditor({
     if (
       !draftKey ||
       appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
-      props.readOnly ||
+      (props.readOnly && !acceptPendingContextPaste) ||
       props.editable === false
     )
       return;
