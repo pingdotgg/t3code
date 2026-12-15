@@ -2267,9 +2267,17 @@ export const layer: Layer.Layer<
             nativeForkTransfer.sourceThreadId,
             ["runs", "providerThreads", "attempts", "providerTurns"],
           );
-          const sourceRun = sourceProjection.runs.find(
-            (candidate) => candidate.id === nativeForkTransfer.sourcePoint.runId,
-          );
+          // A side chat opened during the parent's first turn forks the parent's live head.
+          const headFork = nativeForkTransfer.sourcePoint.runId === undefined;
+          const sourceRun = headFork
+            ? sourceProjection.runs.findLast(
+                (candidate) =>
+                  candidate.startedAt !== null &&
+                  candidate.providerThreadId === providerThread.forkedFrom?.providerThreadId,
+              )
+            : sourceProjection.runs.find(
+                (candidate) => candidate.id === nativeForkTransfer.sourcePoint.runId,
+              );
           const sourceProviderThread = sourceProjection.providerThreads.find(
             (candidate) => candidate.id === sourceRun?.providerThreadId,
           );
@@ -2293,12 +2301,14 @@ export const layer: Layer.Layer<
           );
           let nativeForkFailure: string | undefined;
           if (
-            (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
-            (!sourceBusy ||
-              canForkBusySourceNatively(
-                session.providerSession.capabilities,
-                sourceProviderTurn?.nativeTurnRef != null,
-              ))
+            headFork
+              ? session.providerSession.capabilities.threads.canForkRunningTurn === true
+              : (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+                (!sourceBusy ||
+                  canForkBusySourceNatively(
+                    session.providerSession.capabilities,
+                    sourceProviderTurn?.nativeTurnRef != null,
+                  ))
           ) {
             // Rolled-back turns are no longer in the source conversation, so they cannot bound a fork.
             const rolledBackAttemptIds = new Set(
@@ -2326,7 +2336,8 @@ export const layer: Layer.Layer<
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
-                ...(sourceProviderTurn === undefined
+                // A running turn cannot bound a fork.
+                ...(headFork || sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),

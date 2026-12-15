@@ -78,7 +78,10 @@ describe("Spec: Provider turn startup", () => {
   it.effect("carries side-chat context past a rejected prompt and delivers it once", () => {
     const parent = Thread.ref("parent");
     const side = Thread.ref("side");
-    return story(
+    return Story.make({
+      name: "side-chat-digest",
+      providers: { codex: { capabilities: { threads: { canForkRunningTurn: false } } } },
+    })(
       Story.runningTurn(parent, "Investigate the workspace"),
       Story.emit(Provider.assistantMessage(parent, "SIDE_CHAT_FINDING")),
       Story.when(Thread.fork(parent, side, { sideChat: true })),
@@ -110,6 +113,46 @@ describe("Spec: Provider turn startup", () => {
       Story.turnStarts(side, "Follow-up without copied context"),
     );
   });
+
+  it.effect.each([true, false])(
+    "[#55369] forks a side chat from the parent's running first turn (fork succeeds = %s)",
+    (forkSucceeds) => {
+      const parent = Thread.ref("first-turn-parent");
+      const side = Thread.ref("first-turn-side");
+      return story(
+        Story.runningTurn(parent, "Investigate the workspace"),
+        Story.emit(Provider.assistantMessage(parent, "EARLY_FINDING")),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "What did the parent find?")),
+        forkSucceeds
+          ? [
+              Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinal: undefined }),
+              Story.succeed(Provider.forkThread),
+              ...Story.turnStarts(
+                side,
+                /^(?![\s\S]*EARLY_FINDING)[\s\S]*What did the parent find\?$/,
+              ),
+            ]
+          : [
+              ...Array.from({ length: 4 }, () => [
+                Story.call(Provider.forkThread, { threadId: side }),
+                Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+                Story.advance("1 second"),
+              ]).flat(),
+              Story.call(Provider.forkThread, { threadId: side }),
+              Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+              ...Story.turnStarts(side, /EARLY_FINDING[\s\S]*What did the parent find\?$/),
+            ],
+        Story.runs(parent, ["running"]),
+        Story.projection(side, ({ contextTransfers }) => {
+          assert.equal(
+            contextTransfers[0]?.resolution?.strategy,
+            forkSucceeds ? "native_fork" : "portable_context",
+          );
+        }),
+      );
+    },
+  );
 
   it.effect.each([true, false])(
     "uses the last kept fork boundary while the parent is busy (native capability = %s)",
