@@ -1,11 +1,15 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
   suggestMcpServerName,
   type AgentMcpServer,
   type McpServerConfig,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import { isAgentMcpServerInT3, projectMcpServers } from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -32,5 +36,47 @@ describe("isAgentMcpServerInT3", () => {
         }),
       ).toBe(false);
     }
+  });
+});
+
+describe("projectMcpServers", () => {
+  const [one, two] = [ProjectId.make("one"), ProjectId.make("two")];
+  const local = { type: "http", url: "http://localhost:4000/mcp", headers: [] } as const;
+  const settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    mcpServers: { notes: { enabled: false, transport }, files: saved },
+    projectSettingsOverrides: {
+      [one]: { mcpServers: { notes: { enabled: true } } },
+      [two]: { mcpServers: { notes: { enabled: true, transport: local } } },
+    },
+  };
+  const target = (projectId: ProjectId) => ({
+    projectId,
+    settings: resolveProjectSettings(settings, projectId).settings,
+  });
+
+  it("shows the project's own state, not the environment's", () => {
+    const servers = projectMcpServers([target(one)]);
+    expect(servers.get("notes")).toMatchObject({
+      enabled: true,
+      source: "project",
+      projectTransport: false,
+      usesEnvironmentTransport: true,
+    });
+    expect(servers.get("files")).toMatchObject({ enabled: true, source: "environment" });
+  });
+
+  it("keeps the environment address in use while one checkout replaces it", () => {
+    expect(projectMcpServers([target(one), target(two)]).get("notes")).toMatchObject({
+      enabled: true,
+      source: "project",
+      projectTransport: true,
+      usesEnvironmentTransport: true,
+      summary: null,
+    });
+    expect(projectMcpServers([target(two)]).get("notes")).toMatchObject({
+      projectTransport: true,
+      usesEnvironmentTransport: false,
+    });
   });
 });
