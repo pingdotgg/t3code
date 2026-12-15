@@ -10,6 +10,7 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   type AtomCommand,
   type AtomCommandResult,
+  executeAtomQuery,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -18,11 +19,13 @@ import {
   MOORAGE_ARTIFACT_MAX_UPLOAD_BYTES,
   type MoorageArtifact,
   type MoorageArtifactAddNoteInput,
+  MoorageArtifactChangedError,
   type MoorageArtifactUpdateInput,
   type MoorageArtifactUpload,
 } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { toastManager } from "~/components/ui/toast";
 import { uploadBytes } from "~/lib/attachmentUploadQueue";
@@ -35,6 +38,8 @@ import { EMPTY_NOTE, NEW_NOTE, type Artifact } from "./kinds";
 
 /** Where something new belongs. Empty under All. */
 export type MadeFor = Pick<MoorageArtifactAddNoteInput, "projectId" | "repositoryKey">;
+
+const isChanged = Schema.is(MoorageArtifactChangedError);
 
 export const reasonOf = (error: unknown) =>
   (error instanceof Error ? (errorDisplayMessage(error) ?? error.message) : null) ||
@@ -190,7 +195,7 @@ export async function addNotePicture(environmentId: EnvironmentId, number: numbe
   return answered(await run(artifactsEnvironment.addNotePicture, { environmentId, input })).key;
 }
 
-/** Marks a Snap fixed, or opens it again with null. */
+/** Marks a Snap fixed, or opens it again with null. Says whether it is in that state now. */
 export async function setFixed(
   environmentId: EnvironmentId,
   { number, revision, title }: Artifact,
@@ -198,12 +203,24 @@ export async function setFixed(
 ) {
   const input = { number, expectedRevision: revision, fixed };
   const result = await run(artifactsEnvironment.update, { environmentId, input });
-  if (result._tag === "Failure")
-    toastManager.add({
-      type: "error",
-      title: fixed ? `“${title}” was not marked fixed` : `“${title}” was not reopened`,
-      description: reasonOf(squashAtomCommandFailure(result)),
-    });
+  if (result._tag === "Success") return true;
+  const error = squashAtomCommandFailure(result);
+  // Somebody else, or an agent, already did the same.
+  if (isChanged(error)) {
+    const now = await executeAtomQuery(
+      appAtomRegistry,
+      artifactsEnvironment.artifact({ environmentId, input: { number } }),
+      { reportFailure: false, reportDefect: false, refresh: true },
+    );
+    const isFixed = now._tag === "Success" ? (now.value.fixed ?? null) !== null : undefined;
+    if (isFixed === (fixed !== null)) return true;
+  }
+  toastManager.add({
+    type: "error",
+    title: fixed ? `“${title}” was not marked fixed` : `“${title}” was not reopened`,
+    description: reasonOf(error),
+  });
+  return false;
 }
 
 /** With `removedAt`, only what one Remove binned: versions binned before it stay in the bin. */

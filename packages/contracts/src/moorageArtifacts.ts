@@ -93,7 +93,8 @@ export const MoorageSnapFixed = Schema.Struct({
 });
 export type MoorageSnapFixed = typeof MoorageSnapFixed.Type;
 
-const SnapFixedWords = Schema.String.check(Schema.isMaxLength(2_000));
+export const MOORAGE_SNAP_FIXED_MAX_LENGTH = 2_000;
+const SnapFixedWords = Schema.String.check(Schema.isMaxLength(MOORAGE_SNAP_FIXED_MAX_LENGTH));
 
 export const MoorageArtifactThread = Schema.Struct({
   id: ThreadId,
@@ -160,10 +161,11 @@ export const MoorageNoteNode = Schema.Struct({
 });
 
 const ArtifactWords = Schema.String.check(Schema.isMaxLength(MOORAGE_ARTIFACT_WORDS_MAX_LENGTH));
-const ArtifactFacts = Schema.Array(
+export const MOORAGE_ARTIFACT_FACT_MAX_LENGTH = 1_000;
+export const MoorageArtifactFacts = Schema.Array(
   Schema.Tuple([
     Schema.String.check(Schema.isMaxLength(100)),
-    Schema.String.check(Schema.isMaxLength(1000)),
+    Schema.String.check(Schema.isMaxLength(MOORAGE_ARTIFACT_FACT_MAX_LENGTH)),
   ]),
 ).check(Schema.isMaxLength(30));
 
@@ -212,7 +214,7 @@ export const MoorageArtifact = Schema.Struct({
   ...MoorageArtifactSummaryFields,
   /** What its maker wrote beside it, such as what is wrong on a Snap. */
   words: Schema.String,
-  facts: ArtifactFacts,
+  facts: MoorageArtifactFacts,
   note: Schema.NullOr(MoorageNoteNode),
   /** Every version, oldest first; one alone when it was never made again. Older servers omit it. */
   versions: Schema.optionalKey(Schema.Array(MoorageArtifactVersion)),
@@ -290,7 +292,7 @@ export const MoorageArtifactAddFileInput = Schema.Struct({
   title: Schema.optionalKey(ArtifactTitle),
   ...madeForFields,
   /** Makes it a Snap: a picture with words and a few facts. */
-  snap: Schema.optionalKey(Schema.Struct({ words: ArtifactWords, facts: ArtifactFacts })),
+  snap: Schema.optionalKey(Schema.Struct({ words: ArtifactWords, facts: MoorageArtifactFacts })),
 });
 export type MoorageArtifactAddFileInput = typeof MoorageArtifactAddFileInput.Type;
 
@@ -319,7 +321,7 @@ export const MoorageArtifactUpdateInput = Schema.Struct({
   note: Schema.optionalKey(MoorageNoteNode),
   /** Snaps only, as are `facts` and `picture`. */
   words: Schema.optionalKey(ArtifactWords),
-  facts: Schema.optionalKey(ArtifactFacts),
+  facts: Schema.optionalKey(MoorageArtifactFacts),
   picture: Schema.optionalKey(MoorageArtifactUpload),
   /** Snaps only: marks it fixed, saying what fixed it, or reopens it with null. */
   fixed: Schema.optionalKey(Schema.NullOr(Schema.Struct({ what: SnapFixedWords }))),

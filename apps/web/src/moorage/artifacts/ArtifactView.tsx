@@ -3,11 +3,9 @@ import { repositoryKey } from "@t3tools/client-runtime/moorage-repositories";
 import type { EnvironmentId, MoorageArtifact } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  CheckIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
   PencilIcon,
-  RotateCcwIcon,
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
@@ -23,7 +21,7 @@ import { ArtifactAge } from "./ArtifactAge";
 import { ArtifactComments, CommentSpots, useCommentDraft } from "./ArtifactComments";
 import { ArtifactShare } from "./ArtifactShare";
 import { ArtifactVersions } from "./ArtifactVersions";
-import { bringBack, remove, setFixed } from "./change";
+import { bringBack, remove } from "./change";
 import { useMayChangeArtifacts } from "./data";
 import { readFile } from "./files";
 import {
@@ -36,6 +34,7 @@ import {
   type Kind,
 } from "./kinds";
 import { useNoteDraft } from "./noteDraft";
+import { SnapFixedButton } from "./SnapState";
 import { useMakerName } from "./useMakerName";
 
 // T3 Code's viewers, its drawing tools and its editor load only when something is opened.
@@ -240,16 +239,7 @@ export function ArtifactView({
             <div className="flex shrink-0 flex-wrap gap-2">
               <ArtifactShare environmentId={environmentId} artifact={artifact} />
               {!inBin && mayChange && fixed !== undefined ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void setFixed(environmentId, artifact, fixed === null ? { what: "" } : null)
-                  }
-                >
-                  {fixed === null ? <CheckIcon /> : <RotateCcwIcon />}
-                  {fixed === null ? "Mark fixed" : "Reopen"}
-                </Button>
+                <SnapFixedButton environmentId={environmentId} artifact={artifact} fixed={fixed} />
               ) : null}
               {!inBin ? (
                 isSendable(artifact) ? (

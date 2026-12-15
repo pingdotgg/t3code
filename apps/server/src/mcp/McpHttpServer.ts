@@ -1698,7 +1698,6 @@ export const layerTools = Layer.mergeAll(
   layerThreadToolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
-  servedToolkitRegistration(SnapTools.SnapToolkit, SnapTools.layer),
   layerProjectRegistration,
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
@@ -1710,9 +1709,10 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  // Moorage Next's Work tools; no T3_MCP_TOOLS copy, so their rows show as plain tool calls.
+  // Moorage Next's tools; no T3_MCP_TOOLS copy, so their rows show as plain tool calls.
   toolkitRegistration(MoorageWorkToolkit, MoorageWorkHandlers.layer),
   toolkitRegistration(ArtifactCommentTools.ArtifactCommentToolkit, ArtifactCommentTools.layer),
+  toolkitRegistration(SnapTools.SnapToolkit, SnapTools.layer),
 );
 
 const enabledWhenFallbackClient = {

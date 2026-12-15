@@ -1159,29 +1159,6 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-    case "snap": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Worked with Snaps ${{ count }} time`,
-                other: part`Worked with Snaps ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to work with Snaps ${{ count }} time`,
-                other: part`Tried to work with Snaps ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
       const count = selected.length;

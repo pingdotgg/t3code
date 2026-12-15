@@ -88,9 +88,9 @@ fork's file.
     files are deleted). A merge that drops one of these lines breaks no type. It fails in
     `ArtifactHooks.test.ts` or `McpHttpServer.test.ts`.
   - Wiring: `server.ts` (the layer, and the share links' route beside the guest routes),
-    `mcp/McpHttpServer.ts` (the artifact comment tools, one line in `layerTools`), `ws.ts` (the
-    handlers, and the new tag among the assets that need no workspace), `assets/AssetAccess.ts`
-    (signed addresses), `auth/RpcAuthorization.ts`,
+    `mcp/McpHttpServer.ts` (the artifact comment and Snap tools, a line each in `layerTools`),
+    `ws.ts` (the handlers, and the new tag among the assets that need no workspace),
+    `assets/AssetAccess.ts` (signed addresses), `auth/RpcAuthorization.ts`,
     `observability/RpcInstrumentation.ts`, `environment/ServerEnvironment.ts` (the capability) and
     `persistence/Sqlite.ts` (two functions exported).
   - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
@@ -98,8 +98,9 @@ fork's file.
   - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
   - `SECURITY.md` names the share link among the principals.
   - Tests and budgets: `auth/RpcAuthorization.test.ts` (the scopes of the new calls) and
-    `provider/agentContextBudget.json`, which counts the comment tools. A merge that brings other
-    tools changes that number; measure it again then.
+    `provider/agentContextBudget.json`, which counts the comment and Snap tools. A merge that brings
+    other tools changes that number; measure it again then.
+  - `package.json` in `apps/server`: `pngjs`, which shrinks a Snap's picture for a model.
 - Versions, comments and share links of artifacts. An agent's file made again in its thread under
   the same series (`artifacts.series`: its full path where known, else its name) is the next
   version, also when the earlier ones are in the bin. Versions go by when each file was made, not
@@ -119,6 +120,13 @@ fork's file.
   switch: the link uses the address the app reaches the server at, so it opens wherever that address
   can be reached without signing in (the tailnet, the network, a public address), and not through a
   relay that wants a sign-in.
+- Snaps for agents: `snap_list`, `snap_read`, `snap_take` and `snap_mark_fixed`
+  (`artifacts/SnapTools.ts`), registered with plain `toolkitRegistration` like the Work tools and
+  listed in `evals/mcp-tool-use/run.ts` (cases in `cases/snaps.ndjson`). Only agents in threads get
+  them, and any thread reads every Snap, since one a person takes has no thread; one in the bin is
+  not found. `snap_read` hands the model a copy no wider than `preview_snapshot`'s picture
+  (`modelPicture.ts`); people keep the full one. A Snap an agent takes is proof, kept already fixed.
+  Step 5 of `moorage.sqlite` (`5_SnapFixed`) keeps when a Snap was fixed and what fixed it.
 - Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
   server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
   a message travels as an ordinary T3 Code attachment, so it also reaches a thread on another server.

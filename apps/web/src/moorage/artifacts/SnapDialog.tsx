@@ -22,15 +22,20 @@ import { Label } from "~/components/ui/label";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { addSnap, changeSnap, reasonOf, type MadeFor } from "./change";
-import { canTakeFromScreen, takeFromScreen, type Taken } from "./takeFromScreen";
+import {
+  canTakeFromScreen,
+  SCREEN_DELAY_SECONDS,
+  takeFromScreen,
+  type Taken,
+} from "./takeFromScreen";
 
 const pictureIn = (data: DataTransfer | null) =>
   [...(data?.files ?? [])].find((file) => file.type.startsWith("image/"));
 
 /** Null when nothing was chosen; a failure is told in a message. */
-async function takeOrSay() {
+async function takeOrSay(onWaiting: () => void) {
   try {
-    return await takeFromScreen();
+    return await takeFromScreen(onWaiting);
   } catch (error) {
     toastManager.add({
       type: "error",
@@ -49,25 +54,27 @@ function ChoosePicture({
   readonly onTaken: (taken: Taken) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
-  const [taking, setTaking] = useState(false);
+  const [taking, setTaking] = useState<"no" | "choosing" | "waiting">("no");
   const take = () => {
-    setTaking(true);
-    void takeOrSay().then((taken) => {
-      setTaking(false);
+    setTaking("choosing");
+    void takeOrSay(() => setTaking("waiting")).then((taken) => {
+      setTaking("no");
       if (taken) onTaken(taken);
     });
   };
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-12 text-center">
       <ImageIcon aria-hidden className="size-6 text-muted-foreground" />
-      <p className="text-sm">
-        {canTakeFromScreen
-          ? "Take a picture of a screen, window or tab, or paste one, drop one here, or choose a file."
-          : "Paste a picture, drop one here, or choose a file."}
+      <p className="text-sm" aria-live="polite">
+        {taking === "waiting"
+          ? `The picture is taken in ${SCREEN_DELAY_SECONDS} seconds. Bring forward what it should show.`
+          : canTakeFromScreen
+            ? "Take a picture of a screen, window or tab, or paste one, drop one here, or choose a file."
+            : "Paste a picture, drop one here, or choose a file."}
       </p>
       <div className="flex flex-wrap justify-center gap-2">
         {canTakeFromScreen ? (
-          <Button size="sm" variant="outline" disabled={taking} onClick={take}>
+          <Button size="sm" variant="outline" disabled={taking !== "no"} onClick={take}>
             <MonitorIcon />
             Take a screen, window or tab
           </Button>
@@ -182,9 +189,9 @@ export function SnapDialog({
 }) {
   const given = use(from?.picture ?? NOTHING);
   const changing = from?.artifact.kind === "snap" ? from.artifact : undefined;
-  const [picture, setPicture] = useState<File | null>(given);
-  // Where a picture taken here came from; a pasted or chosen one says nothing.
-  const [taken, setTaken] = useState<Taken["facts"]>([]);
+  // A picture taken here says where it came from; a pasted or chosen one says nothing.
+  const [held, setHeld] = useState<Taken | null>(given && { file: given, facts: [] });
+  const picture = held?.file ?? null;
   const [words, setWords] = useState(changing?.words ?? "");
   const [drawing, setDrawing] = useState(true);
   const [status, setStatus] = useState(NOT_DRAWN);
@@ -192,9 +199,9 @@ export function SnapDialog({
   // The drawing tools answer with the callbacks they had when Save was pressed, so this can't be state.
   const finishing = useRef<"no" | "asked" | "drawing">("no");
 
-  const choose = (file: File | undefined) => {
-    if (!file || picture) return;
-    setPicture(file);
+  // The screen picker stays open meanwhile, so a picture pasted first is the one kept.
+  const choose = (file: File | undefined, facts: Taken["facts"] = []) => {
+    if (file) setHeld((current) => current ?? { file, facts });
   };
 
   const write = async (file: File) => {
@@ -216,7 +223,7 @@ export function SnapDialog({
         file,
         title: said ? titled(said) : (source?.title ?? NO_WORDS),
         words: said,
-        facts: source ? [["Made from", `Picture ${source.number}`]] : taken,
+        facts: source ? [["Made from", `Picture ${source.number}`]] : (held?.facts ?? []),
       },
       source
         ? {
@@ -293,7 +300,7 @@ export function SnapDialog({
               onDrawn={(drawn) => {
                 setStatus(NOT_DRAWN);
                 setDrawing(false);
-                setPicture(drawn);
+                setHeld((current) => current && { ...current, file: drawn });
                 if (finishing.current !== "no") void keep(drawn);
               }}
             />
@@ -302,13 +309,7 @@ export function SnapDialog({
               The picture could not be read. Close this and try again.
             </p>
           ) : (
-            <ChoosePicture
-              onChoose={choose}
-              onTaken={({ file, facts }) => {
-                setTaken(facts);
-                choose(file);
-              }}
-            />
+            <ChoosePicture onChoose={choose} onTaken={({ file, facts }) => choose(file, facts)} />
           )}
           <div className={cn("flex flex-col gap-1.5", !picture && "hidden")}>
             <Label htmlFor="snap-words">What should people see here?</Label>

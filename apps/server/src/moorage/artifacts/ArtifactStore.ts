@@ -63,6 +63,8 @@ export interface ArtifactDraft {
   readonly repositoryKey: string | null;
   readonly words?: string;
   readonly facts?: Facts;
+  /** Snaps only: kept already fixed, at `madeAt`. */
+  readonly fixed?: { readonly what: string };
   /**
    * What makes an agent's file the next version of an earlier one of its thread: its full path
    * where that is known. Its file name when left out; null joins it to nothing.
@@ -496,6 +498,9 @@ const make: Effect.Effect<
         project_id: draft.projectId,
         repository_key: draft.repositoryKey,
         series: seriesOf(draft, file?.name ?? null),
+        ...(draft.fixed === undefined
+          ? {}
+          : { fixed_at: draft.madeAt, fixed_what: draft.fixed.what }),
       })} RETURNING number
     `;
     return row!.number;

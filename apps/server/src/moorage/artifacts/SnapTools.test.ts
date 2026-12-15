@@ -3,6 +3,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
+import { PNG } from "pngjs";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
@@ -10,9 +11,17 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../mcp/PreviewAutomationBroker.ts";
 import * as ArtifactOrigin from "./ArtifactOrigin.ts";
+import * as ArtifactStore from "./ArtifactStore.ts";
 import { keepContent, layerStoreMemory } from "./artifacts.testkit.ts";
 import * as Snaps from "./Snaps.ts";
 import * as SnapTools from "./SnapTools.ts";
+
+/** A real PNG of one colour, so the copy for the model can be decoded and shrunk. */
+const pngOf = (width: number, height: number) => {
+  const png = new PNG({ width, height });
+  png.data.fill(200);
+  return new Uint8Array(PNG.sync.write(png));
+};
 
 const environmentId = EnvironmentId.make("snap-tools-environment");
 
@@ -50,11 +59,10 @@ const layerBrowser = Layer.succeed(PreviewAutomationBroker.PreviewAutomationBrok
       title: "Acme",
       screenshot: {
         mimeType: "image/png",
-        data: Buffer.from("small proof").toString("base64"),
-        width: 1,
-        height: 1,
+        data: Buffer.from(pngOf(2, 2)).toString("base64"),
+        width: 2,
+        height: 2,
       },
-      fullScreenshot: { data: Buffer.from("proof").toString("base64"), width: 2, height: 2 },
     } as A),
 });
 
@@ -102,41 +110,63 @@ const call = (
   );
 
 it.layer(layerServer)("SnapTools", (it) => {
-  // A picture in the JSON would reach some models as megabytes of text.
-  it.effect("hands the picture to the model as an image, and only its words as JSON", () =>
-    Effect.gen(function* () {
-      const number = yield* keepContent("snap", "picture bytes", {
-        draft: {
-          kind: "snap",
-          title: "button cut off",
+  // A picture in the JSON would reach some models as megabytes of text, and a large one is refused.
+  it.effect(
+    "hands the model a shrunk copy of the picture as an image, and only its words as JSON",
+    () =>
+      Effect.gen(function* () {
+        const number = yield* keepContent("snap", pngOf(2560, 400), {
+          draft: {
+            kind: "snap",
+            title: "button cut off",
+            words: "button cut off",
+            facts: [["Taken from", "A browser tab"]],
+          },
+        });
+        const result = yield* call("snap_read", { number }, threadAgent);
+        expect(result.isError).toBe(false);
+        const [text, image, ...rest] = result.content;
+        expect(rest).toEqual([]);
+        expect(image).toMatchObject({ type: "image", mimeType: "image/png" });
+        const shown = PNG.sync.read(Buffer.from((image as { data: Uint8Array }).data));
+        expect({ width: shown.width, height: shown.height }).toEqual({ width: 1280, height: 200 });
+        expect(JSON.parse((text as { text: string }).text)).toMatchObject({
+          number,
           words: "button cut off",
           facts: [["Taken from", "A browser tab"]],
-        },
-      });
-      const result = yield* call("snap_read", { number });
-      expect(result.isError).toBe(false);
-      const [text, image, ...rest] = result.content;
-      expect(rest).toEqual([]);
-      expect(image).toMatchObject({ type: "image", mimeType: "image/png" });
-      expect(new TextDecoder().decode((image as { data: Uint8Array }).data)).toBe("picture bytes");
-      expect(JSON.parse((text as { text: string }).text)).toMatchObject({
-        number,
-        words: "button cut off",
-        facts: [["Taken from", "A browser tab"]],
-        fixed: null,
-        picture: "The image below",
-      });
-      expect(JSON.stringify(result.structuredContent)).not.toContain(
-        Buffer.from("picture bytes").toString("base64"),
-      );
+          fixed: null,
+          picture: "The image below",
+        });
+
+        // Only agents in threads see Snaps.
+        const outside = yield* Effect.flip(call("snap_read", { number }));
+        expect(outside.message).toContain("not found");
+      }),
+  );
+
+  it.effect("finds no Snap in the bin", () =>
+    Effect.gen(function* () {
+      const store = yield* ArtifactStore.ArtifactStore;
+      const number = yield* keepContent("binned", pngOf(4, 4), { draft: { kind: "snap" } });
+      yield* store.remove([number]);
+
+      const read = yield* call("snap_read", { number }, threadAgent);
+      expect(read.isError).toBe(true);
+      expect(JSON.stringify(read.content)).toContain(`There is no artifact ${number}.`);
+      const fixed = yield* call("snap_mark_fixed", { number, what: "abc" }, threadAgent);
+      expect(fixed.isError).toBe(true);
+      const listed = yield* call("snap_list", {}, threadAgent);
+      expect(listed.structuredContent).toMatchObject({ snaps: expect.any(Array) });
+      const numbers = (listed.structuredContent as { snaps: Array<{ number: number }> }).snaps;
+      expect(numbers.map((snap) => snap.number)).not.toContain(number);
     }),
   );
 
   // The way a thread's agent proves a fix: its own browser panel, then the first Snap marked fixed.
-  it.effect("keeps a picture of the agent's browser panel, marks a Snap fixed and reopens it", () =>
+  it.effect("keeps the agent's browser panel as a fixed proof Snap, then marks a Snap fixed", () =>
     Effect.gen(function* () {
       const snaps = yield* Snaps.Snaps;
-      const reported = yield* keepContent("reported", "cut off", { draft: { kind: "snap" } });
+      const reported = yield* keepContent("reported", pngOf(4, 4), { draft: { kind: "snap" } });
 
       const took = yield* call("snap_take", { words: " The button fits now " }, threadAgent);
       const { number } = took.structuredContent as { number: number };
@@ -150,18 +180,23 @@ it.layer(layerServer)("SnapTools", (it) => {
           ["Taken from", "The agent's browser panel"],
           ["Page", "http://localhost:5173/"],
         ],
+        fixed: { what: "A proof Snap taken by an agent" },
       });
-      // The full-size picture, not the one capped for the agent's own look.
-      expect(new TextDecoder().decode(picture!.bytes)).toBe("proof");
+      expect(picture?.mimeType).toBe("image/png");
+      const open = (yield* call("snap_list", { fixed: false }, threadAgent)).structuredContent as {
+        snaps: Array<{ number: number }>;
+      };
+      const opened = open.snaps.map((snap) => snap.number);
+      expect(opened).toContain(reported);
+      expect(opened).not.toContain(number);
 
       const unsaid = yield* call("snap_mark_fixed", { number: reported }, threadAgent);
       expect(unsaid.isError).toBe(true);
+      const both = { number: reported, what: "abc", reopen: true };
+      expect((yield* call("snap_mark_fixed", both, threadAgent)).isError).toBe(true);
       const what = `Commit abc, proof in Snap ${number}`;
       const fixed = yield* call("snap_mark_fixed", { number: reported, what }, threadAgent);
       expect(fixed.structuredContent).toMatchObject({ fixed: { what } });
-      const open = yield* call("snap_list", { fixed: false });
-      const listed = (open.structuredContent as { snaps: Array<{ number: number }> }).snaps;
-      expect(listed.map((snap) => snap.number)).not.toContain(reported);
 
       yield* call("snap_mark_fixed", { number: reported, reopen: true }, threadAgent);
       expect((yield* snaps.read(reported)).snap.fixed).toBeNull();

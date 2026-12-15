@@ -5844,26 +5844,6 @@
       }
     ]
   ],
-  "ed8dc3a3d8379b54": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Worked with Snaps ", ["count"], " time"],
-        "other": ["Worked with Snaps ", ["count"], " times"]
-      }
-    ]
-  ],
-  "26f76f9d98107eb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to work with Snaps ", ["count"], " time"],
-        "other": ["Tried to work with Snaps ", ["count"], " times"]
-      }
-    ]
-  ],
   "8c1d2bab52241228": [
     [
       "count",

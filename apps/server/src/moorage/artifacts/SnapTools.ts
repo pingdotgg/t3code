@@ -1,5 +1,7 @@
 import {
+  MOORAGE_ARTIFACT_FACT_MAX_LENGTH,
   type MoorageArtifact,
+  MoorageArtifactRejectedError,
   type MoorageArtifactSummary,
   OrchestratorMcpFailure,
   type PreviewAutomationSnapshot,
@@ -80,7 +82,9 @@ const SnapListTool = Tool.make("snap_list", {
       Schema.Boolean.annotate({ description: "false: only open Snaps; true: only fixed ones." }),
     ),
     words: Schema.optional(Words("Words in the title or its thread's name, or `#12`.")),
-    before: Schema.optional(SnapNumber.annotate({ description: "`next` of the page before." })),
+    before: Schema.optional(
+      SnapNumber.annotate({ description: "Pass `next` from the last answer for older Snaps." }),
+    ),
   }),
   success: Schema.Struct({ snaps: Schema.Array(SnapLine), next: Schema.NullOr(Schema.Number) }),
   failure: OrchestratorMcpFailure,
@@ -91,7 +95,8 @@ const SnapListTool = Tool.make("snap_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const SnapReadTool = Tool.make("snap_read", {
   description:
@@ -105,7 +110,9 @@ const SnapReadTool = Tool.make("snap_read", {
     Prompt.textPart({
       text: JSON.stringify({
         ...snap,
-        picture: picture ? "The image below" : "Not available here; it is on the Artifacts page.",
+        picture: picture
+          ? "The image below"
+          : "Not available to you; rely on the Snap's words and facts.",
       }),
     }),
     ...(picture ? [Prompt.filePart({ mediaType: picture.mimeType, data: picture.bytes })] : []),
@@ -115,14 +122,19 @@ const SnapReadTool = Tool.make("snap_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const SnapTakeTool = Tool.make("snap_take", {
   description:
-    "Take a Snap of your browser panel's page and keep it, such as proof that a fix works. People see it on the Artifacts page.",
+    "Take a Snap of the page already open in your browser panel and keep it as proof that a fix works; it is kept as fixed. People see it on the Artifacts page.",
   parameters: Schema.Struct({
-    words: Words("What the Snap shows or proves."),
-    tabId: Schema.optional(PreviewTabId),
+    words: Words("What the Snap shows or proves; it becomes the Snap's title."),
+    tabId: Schema.optional(
+      PreviewTabId.annotate({
+        description: "The browser panel's tab; its active tab if left out.",
+      }),
+    ),
   }),
   success: Schema.Struct({ number: Schema.Number, title: Schema.String, url: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -142,7 +154,11 @@ const SnapMarkFixedTool = Tool.make("snap_mark_fixed", {
   parameters: Schema.Struct({
     number: SnapNumber,
     what: Schema.optional(Words("What fixed it, such as a commit, a change, or a proof Snap.")),
-    reopen: Schema.optional(Schema.Boolean),
+    reopen: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "true opens a fixed Snap again, when what it shows is back. Give no `what`.",
+      }),
+    ),
   }),
   success: SnapLine,
   failure: OrchestratorMcpFailure,
@@ -152,8 +168,9 @@ const SnapMarkFixedTool = Tool.make("snap_mark_fixed", {
   .annotate(Tool.Title, "Mark a Snap fixed")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const SnapToolkit = Toolkit.make(
   SnapListTool,
@@ -179,19 +196,24 @@ const failureOf = (error: { readonly _tag: string; readonly message: string }) =
         message: error.message,
       });
 
+const isRejected = Schema.is(MoorageArtifactRejectedError);
+
+/** The store's own words name what may change on a Snap, which says nothing to an agent here. */
+const snapOnly =
+  (number: number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.mapError(effect, (error) =>
+      isRejected(error) && error.reason === "not-a-snap"
+        ? refused(`Artifact ${number} is not a Snap; snap_list lists Snaps.`)
+        : error,
+    );
+
 const readOf = (snap: MoorageArtifact, picture: Snaps.SnapPicture | null) => ({
   ...lineOf(snap),
   words: snap.words,
   facts: snap.facts,
   picture,
 });
-
-const pngOf = (shot: PreviewAutomationSnapshot) => {
-  const data = shot.fullScreenshot?.data ?? shot.screenshot.data;
-  return shot.screenshot.mimeType === "image/png" && data
-    ? new Uint8Array(Buffer.from(data, "base64"))
-    : undefined;
-};
 
 const handlers = Effect.gen(function* () {
   const found = yield* Effect.serviceOption(Snaps.Snaps);
@@ -208,8 +230,9 @@ const handlers = Effect.gen(function* () {
       onSome: use,
     });
 
+  // Any thread may read every Snap: one a person takes belongs to no thread.
   return {
-    snap_list: McpToolAccess.reads(({ fixed, words, before }) =>
+    snap_list: McpToolAccess.readsAsCaller(({ fixed, words, before }) =>
       withSnaps((snaps) =>
         snaps.list({
           limit: 20,
@@ -222,9 +245,10 @@ const handlers = Effect.gen(function* () {
         Effect.mapError(failureOf),
       ),
     ),
-    snap_read: McpToolAccess.reads(({ number }) =>
+    snap_read: McpToolAccess.readsAsCaller(({ number }) =>
       withSnaps((snaps) => snaps.read(number)).pipe(
         Effect.map(({ snap, picture }) => readOf(snap, picture)),
+        snapOnly(number),
         Effect.mapError(failureOf),
       ),
     ),
@@ -233,20 +257,23 @@ const handlers = Effect.gen(function* () {
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
           const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+          // `screenshot` is capped at the width an agent's own look gets, which is plenty as proof.
           const shot = yield* broker.invoke<PreviewAutomationSnapshot>({
             scope,
             operation: "snapshot",
-            input: { fullScreenshot: true },
+            input: {},
             ...(tabId === undefined ? {} : { tabId }),
           });
-          const png = pngOf(shot);
-          if (png === undefined) return yield* refused("The browser gave no picture of the page.");
+          const { mimeType, data } = shot.screenshot;
+          if (mimeType !== "image/png" || !data) {
+            return yield* refused("The browser gave no picture of the page.");
+          }
           const snap = yield* service.keep({
-            png,
+            png: new Uint8Array(Buffer.from(data, "base64")),
             words,
             facts: [
               ["Taken from", "The agent's browser panel"],
-              ["Page", shot.url],
+              ["Page", shot.url.slice(0, MOORAGE_ARTIFACT_FACT_MAX_LENGTH)],
             ],
             threadId: scope.thread.threadId,
             providerInstanceId: scope.thread.providerInstanceId,
@@ -258,6 +285,9 @@ const handlers = Effect.gen(function* () {
     snap_mark_fixed: McpToolAccess.writes(
       ({ number, what, reopen }) =>
         Effect.gen(function* () {
+          if (reopen === true && what !== undefined) {
+            return yield* refused("Give `what` to mark it fixed or `reopen: true`, not both.");
+          }
           if (reopen !== true && !what?.trim()) {
             return yield* refused("Say what fixed it in `what`, or pass `reopen: true`.");
           }
@@ -265,7 +295,7 @@ const handlers = Effect.gen(function* () {
             snaps.markFixed(number, reopen === true ? null : { what: what ?? "" }),
           );
           return lineOf(snap);
-        }).pipe(Effect.mapError(failureOf)),
+        }).pipe(snapOnly(number), Effect.mapError(failureOf)),
       { linkedCallers: { refused: "change this environment's Snaps" } },
     ),
   } satisfies McpToolAccess.Handlers<typeof SnapToolkit.tools>;
