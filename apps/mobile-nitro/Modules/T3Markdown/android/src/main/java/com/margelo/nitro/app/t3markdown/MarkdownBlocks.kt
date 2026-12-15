@@ -523,10 +523,9 @@ private class TableGridView(context: Context) : View(context) {
         val previous = grid ?: return true
         val before = previous.accessibleRows.getOrNull(id) ?: return true
         val after = next?.accessibleRows?.getOrNull(id) ?: return true
-        if (before.label == after.label) return false
-        // A trailing pipe can finish a cell before the rest of its row arrives.
-        return id != previous.rowHeights.lastIndex || next.source.length <= previous.source.length ||
-          !next.source.startsWith(previous.source)
+        // A late reference can change a label without changing the table source.
+        // Appending another cell can also change the label of a surviving row.
+        return before.label != after.label && !next.source.startsWith(previous.source)
       }
 
       val focused = accessibilityFocusedVirtualViewId
