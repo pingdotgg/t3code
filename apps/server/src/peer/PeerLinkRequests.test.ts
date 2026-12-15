@@ -759,7 +759,7 @@ it.effect("a steer that restarts the turn leaves its open card answerable", () =
   ),
 );
 
-it.effect("a code the box refuses fails the answer with its reason, and links nothing", () =>
+it.effect("a refused pairing code leaves the card open, so a corrected code links from it", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
@@ -769,12 +769,7 @@ it.effect("a code the box refuses fails the answer with its reason, and links no
         a.requests.answer({
           threadId,
           turnItemId: card.id,
-          answer: {
-            type: "link",
-            urls: [b.url],
-            access: "auto",
-            pairingCode: "not-a-real-code",
-          },
+          answer: { type: "link", urls: [b.url], access: "auto", pairingCode: "not-a-real-code" },
         }),
       );
       expect(refused).toMatchObject({ reason: "code_refused" });
@@ -783,24 +778,7 @@ it.effect("a code the box refuses fails the answer with its reason, and links no
       expect((yield* outcomeMessages(a)).messages).toHaveLength(0);
       expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
       expect(yield* storedText(a)).not.toContain("not-a-real-code");
-    }),
-  ),
-);
 
-it.effect("a refused pairing code leaves the card open, so a corrected code links from it", () =>
-  withBoth((a, b) =>
-    Effect.gen(function* () {
-      yield* seedThread(a);
-      yield* a.call({ url: b.url });
-      const card = yield* pendingCard(a);
-      yield* Effect.exit(
-        a.requests.answer({
-          threadId,
-          turnItemId: card.id,
-          answer: { type: "link", urls: [b.url], access: "auto", pairingCode: "not-a-real-code" },
-        }),
-      );
-      expect(yield* cardOf(a)).toMatchObject({ linkStatus: "pending" });
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.requests.answer({
         threadId,
