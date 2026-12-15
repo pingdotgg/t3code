@@ -124,6 +124,7 @@ export function filePreviewKind(
   }
   if (
     mime.startsWith("text/") ||
+    (extension === ".code-workspace" && (generic || mime === "application/x-code-workspace")) ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
     // Windows labels .csv files as Excel sheets when Excel is installed; some
     // browsers and apps label them application/csv.
