@@ -11,6 +11,7 @@ import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import * as MoorageDatabases from "./moorage/companionDatabases.ts";
 
 import type {
   PendingServiceUpdate,
@@ -434,6 +435,8 @@ async function copyDatabaseFile(
   await NodeFSP.copyFile(source, destination);
 }
 
+const moorageDatabaseFiles = { copy: copyDatabaseFile, syncFile, syncDirectory };
+
 const GIB = 1024 ** 3;
 // Cloned backups still need headroom for trial writes and migrations to diverge.
 const CLONED_BACKUP_MIN_HEADROOM_BYTES = GIB;
@@ -736,6 +739,7 @@ async function discardDatabaseBackup(
     NodeFSP.rm(stagingDir, { recursive: true, force: true }),
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, updateId);
+  await MoorageDatabases.discardCompanionDatabases(backupDir);
   const stagingDir = `${backupDir}.staging`;
   // Recovery trusts the published directory as a complete snapshot while the update is pending.
   if (await pathExists(backupDir)) {
@@ -1387,6 +1391,12 @@ export class Launcher {
     if (await this.#deferForDiskSpace(() => this.#startTrial(pending))) return;
     try {
       await backupDatabaseOnce(this.#baseDir, pending, this.#stopSignal.signal);
+      await MoorageDatabases.backupCompanionDatabases(
+        pending.dbPath,
+        databaseBackupDir(this.#baseDir, pending.id),
+        moorageDatabaseFiles,
+        this.#stopSignal.signal,
+      );
     } catch {
       // A stop aborts the copy and leaves the update pending for the next start.
       if (this.#stopRequested) return;
@@ -1759,6 +1769,11 @@ export class Launcher {
     if (await this.#deferForDiskSpace(() => this.#returnToPrevious(pending, status, reason)))
       return;
     await restoreDatabaseBackup(this.#baseDir, pending);
+    await MoorageDatabases.restoreCompanionDatabases(
+      pending.dbPath,
+      databaseBackupDir(this.#baseDir, pending.id),
+      moorageDatabaseFiles,
+    );
     const outcome = terminalUpdate({ pending, status, reason });
     const next: ServiceState = {
       ...this.#state,

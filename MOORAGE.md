@@ -66,7 +66,8 @@ fork's file.
   source (`vp run dev`, `node src/bin.ts`) still has T3 Code's names.
 - Automatic updates: `apps/server/src/moorage/AutomaticUpdates.ts`, its switch in
   `apps/web/src/moorage/updates/`, and the `automaticServerUpdates` setting in
-  `packages/contracts/src/settings.ts`.
+  `packages/contracts/src/settings.ts`. The launcher (`serviceLauncher.ts`) also saves and puts back
+  our own databases with T3 Code's (`apps/server/src/moorage/companionDatabases.ts`).
 - Artifacts, the server's side. Ours alone: `apps/server/src/moorage/`,
   `packages/contracts/src/moorageArtifacts.ts` and
   `packages/client-runtime/src/state/moorageArtifacts.ts`. T3 Code's files hold a few lines each:
@@ -110,8 +111,9 @@ Moorage Next keeps its own data beside T3 Code's, in the same state folder (`use
   folders, so a record never points there. A file goes only when the bin is emptied and nothing else
   uses it.
 
-Back up both together, with the server stopped. The backup an update makes and the dev seed
-(`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
+Back up both together, with the server stopped. The backup an update makes holds every
+`moorage*.sqlite` beside `statev2.sqlite`, but not `moorage/artifacts`, which no update changes. The
+dev seed (`vp run migrate-dev-db`) copies only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
 `moorage/artifacts` stay but nothing names them.
 
 An older release that finds steps it does not know leaves the storage alone: the server runs, the
