@@ -58,11 +58,14 @@ const DASH_ERROR = String.raw`(?:Syntax error: .+|arithmetic expression: .+|Bad 
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
-// A bare `name.ext` needs `:line:col`, a TS or C# location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:`, a dash error, Terraform `on ... line N,` or GNU Make `:N: ***`.
-const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:|: \d+: ${DASH_ERROR})|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
-  "gu",
-);
+// A bare `name.ext` needs `:line:col`, a TS or C# location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:`, a dash error (never on a row the viewport cuts off), Terraform `on ... line N,` or GNU Make `:N: ***`.
+const filePathPattern = (dashLocation: string) =>
+  new RegExp(
+    String.raw`${MAKE_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:${dashLocation})|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
+    "gu",
+  );
+const FILE_PATH_PATTERN = filePathPattern(String.raw`|: \d+: ${DASH_ERROR}`);
+const WRAPPED_FILE_PATH_PATTERN = filePathPattern("");
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
 // Its first segment keeps ' or ’ between letters or digits, as a bare path does, and `,&!` as in
 // `'Smith, John.pdf'` or `'Q&A notes/file.md'`. A name or first folder may end in the `(1)` or
@@ -470,7 +473,7 @@ export function extractTerminalLinks(
   const bareMatches = collectMatches(
     line,
     "path",
-    separatedLine.matchAll(FILE_PATH_PATTERN),
+    separatedLine.matchAll(continues ? WRAPPED_FILE_PATH_PATTERN : FILE_PATH_PATTERN),
     [...promptMatches, ...urlMatches, ...folderMatches],
     continues,
   );

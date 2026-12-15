@@ -662,6 +662,9 @@ describe("terminalLinkAtPositionWithRange", () => {
     expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
     const scrolled = [...rows, row(" in cache", true)];
     expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
+    const bare = [row("a.log: 3: x: not found", false, true)];
+    expect(terminalLinkAtPositionWithRange(bare, 0, 2)).toBeNull();
+    expect(terminalLinkAtPositionWithRange([...bare, row(" in cache", true)], 0, 2)).toBeNull();
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
