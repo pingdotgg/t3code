@@ -75,6 +75,7 @@ function Field({
   id,
   label,
   value,
+  revision,
   placeholder,
   grows = false,
   problemOf,
@@ -84,18 +85,25 @@ function Field({
   readonly id?: string;
   readonly label: string;
   readonly value: string;
+  /** The revision of what `value` belongs to. */
+  readonly revision: number;
   readonly placeholder?: string;
   /** Takes the row's whole width and as many lines as its text needs. */
   readonly grows?: boolean;
   /** Why a value can't be saved. It shows under the field, and the text stays to be corrected. */
   readonly problemOf?: (value: string) => string | null;
-  /** Resolves with why it was not kept, or null once the list shows it. */
-  readonly onSave: (value: string) => Promise<string | null>;
+  /**
+   * Resolves with why it was not kept, or null once the list shows it. `revision` is the one the
+   * draft started from, so a change made meanwhile elsewhere is refused, not overwritten.
+   */
+  readonly onSave: (value: string, revision: number) => Promise<string | null>;
 }) {
   const errorId = useId();
   const found = useLocation({ select: (location) => id !== undefined && location.hash === id });
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Set when the draft starts; cleared after a refusal, so Enter then saves over the newer one.
+  const [base, setBase] = useState<number | null>(null);
   const saving = useRef(false);
   const commit = async () => {
     if (draft === null || saving.current) return;
@@ -105,12 +113,16 @@ function Field({
     if (nextProblem !== null) return;
     if (next !== value) {
       saving.current = true;
-      const refused = await onSave(next);
+      const refused = await onSave(next, base ?? revision);
       saving.current = false;
       setProblem(refused);
-      if (refused !== null) return;
+      if (refused !== null) {
+        setBase(null);
+        return;
+      }
     }
     setDraft(null);
+    setBase(null);
   };
   const props = {
     id,
@@ -123,6 +135,7 @@ function Field({
     placeholder,
     value: draft ?? value,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (draft === null && problem === null) setBase(revision);
       setDraft(event.target.value);
       setProblem(null);
     },
@@ -143,6 +156,7 @@ function Field({
         event.stopPropagation();
         setDraft(null);
         setProblem(null);
+        setBase(null);
       }
     },
   } as const;
@@ -275,7 +289,8 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
               label="Project name"
               value={project.name}
               problemOf={(name) => (name ? null : "Give the project a name.")}
-              onSave={(name) => updateProject(project.slug, { name })}
+              revision={project.revision}
+              onSave={(name, revision) => updateProject(project.slug, { name }, revision)}
             />
           }
         />
@@ -289,8 +304,9 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
               value={project.repository}
               placeholder="github.com/owner/repository"
               problemOf={(repository) => repositoryProblem(repository, project.slug)}
-              onSave={(repository) =>
-                updateProject(project.slug, { repository: repositoryLabel(repository) })
+              revision={project.revision}
+              onSave={(repository, revision) =>
+                updateProject(project.slug, { repository: repositoryLabel(repository) }, revision)
               }
             />
           }
@@ -307,7 +323,8 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
               value={project.branch}
               placeholder="main"
               problemOf={(branch) => (branch ? null : "Name a branch, such as main.")}
-              onSave={(branch) => updateProject(project.slug, { branch })}
+              revision={project.revision}
+              onSave={(branch, revision) => updateProject(project.slug, { branch }, revision)}
             />
           }
         />
@@ -320,7 +337,8 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
               label="Setup command"
               value={project.setup}
               placeholder="pnpm install"
-              onSave={(setup) => updateProject(project.slug, { setup })}
+              revision={project.revision}
+              onSave={(setup, revision) => updateProject(project.slug, { setup }, revision)}
             />
           }
         />
@@ -333,7 +351,8 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
               label="Checks"
               value={project.checks}
               placeholder="pnpm test"
-              onSave={(checks) => updateProject(project.slug, { checks })}
+              revision={project.revision}
+              onSave={(checks, revision) => updateProject(project.slug, { checks }, revision)}
             />
           }
         />
@@ -470,7 +489,8 @@ function ProductFields({
               label="Product name"
               value={product.name}
               problemOf={(name) => productNameProblem(name, product.slug)}
-              onSave={(name) => updateProduct(product.slug, { name })}
+              revision={product.revision}
+              onSave={(name, revision) => updateProduct(product.slug, { name }, revision)}
             />
           }
         />
@@ -485,13 +505,18 @@ function ProductFields({
               value={product.areas.join(", ")}
               placeholder="threads, work, delivery"
               grows
-              onSave={(areas) =>
-                updateProduct(product.slug, {
-                  areas: areas
-                    .split(/[,\n]/)
-                    .map((area) => area.trim())
-                    .filter(Boolean),
-                })
+              revision={product.revision}
+              onSave={(areas, revision) =>
+                updateProduct(
+                  product.slug,
+                  {
+                    areas: areas
+                      .split(/[,\n]/)
+                      .map((area) => area.trim())
+                      .filter(Boolean),
+                  },
+                  revision,
+                )
               }
             />
           </div>

@@ -279,12 +279,17 @@ type ProjectFields = Partial<
   Pick<ProjectEntry, "name" | "repository" | "branch" | "setup" | "checks">
 >;
 
-export async function updateProject(slug: string, patch: ProjectFields): Promise<Problem> {
+/** `expectedRevision` is the one the change was made from; by default the one shown now. */
+export async function updateProject(
+  slug: string,
+  patch: ProjectFields,
+  expectedRevision?: number,
+): Promise<Problem> {
   const project = projectNamed(slug);
   if (!project) return "This project was removed somewhere else.";
   const sent = await send(productsEnvironment.changeProject, {
     slug,
-    expectedRevision: project.revision,
+    expectedRevision: expectedRevision ?? project.revision,
     ...patch,
   });
   return saved(sent, (products) =>
@@ -297,12 +302,13 @@ export async function updateProject(slug: string, patch: ProjectFields): Promise
 export async function updateProduct(
   slug: string,
   patch: { name?: string; areas?: ReadonlyArray<string> },
+  expectedRevision?: number,
 ): Promise<Problem> {
   const product = readProducts().find((entry) => entry.slug === slug);
   if (!product) return "This product was removed somewhere else.";
   const sent = await send(productsEnvironment.changeProduct, {
     slug,
-    expectedRevision: product.revision,
+    expectedRevision: expectedRevision ?? product.revision,
     ...patch,
   });
   return saved(sent, (products) =>
