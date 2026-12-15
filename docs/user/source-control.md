@@ -297,6 +297,10 @@ remain visible for manual investigation.
 
 ## Maintaining a local branch stack
 
+Local Git actions use the checkout and cached tracking refs without fetching or waiting for MR
+lookups. MR links load separately from the stack controls. Publishing, pulling, and explicitly
+including the latest base contact the remote when needed.
+
 The Git sidebar shows a suggested stack before tracking is enabled. **Update stack** starts tracking
 it automatically; opening the view does not. Saving changes in **Edit layers** also starts tracking.
 **Untrack** appears only while the stack is tracked.
@@ -341,7 +345,7 @@ and disables automatic tracking for those branches. Choose **Update stack** or s
 
 Pushing a stack publishes branches through the selected layer and repairs existing MR targets.
 It does not create missing MRs; use **Push & create MR** for that.
-On GitLab, pushing, saving layers, and creating the stack's MRs also synchronize merge request
+On GitLab, pushing and creating the stack's MRs also synchronize merge request
 dependencies, including on a clean checkout. Each MR depends on its preceding layer's MR once both
 exist. Other manual blockers remain unless the new chain still enforces them; T3 preserves those
 requirements across later stack edits. Dependency synchronization requires GitLab Premium or Ultimate.

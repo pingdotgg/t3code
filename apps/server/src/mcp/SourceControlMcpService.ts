@@ -130,7 +130,7 @@ export const make = Effect.gen(function* () {
     return { thread, cwd: thread.worktreePath ?? project.value.workspaceRoot };
   });
   const refresh = Effect.fn("SourceControlMcpService.refresh")((cwd: string) =>
-    broadcaster.refreshStatus(cwd).pipe(Effect.ignore({ log: true })),
+    broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.ignore({ log: true })),
   );
   const syncBranch = Effect.fn("SourceControlMcpService.syncBranch")(
     function* (expected: OrchestrationV2ThreadShell, cwd: string) {
@@ -289,10 +289,6 @@ export const make = Effect.gen(function* () {
                 Effect.provideService(Orchestrator.OrchestratorV2, engine),
                 Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
               );
-            if (input.action !== "untrack" && input.action !== "abort" && input.action !== "update")
-              yield* pullRequests
-                .refreshAfterTurn(thread.projectId, { pushed: true })
-                .pipe(Effect.ignore({ log: true }), Effect.forkDetach);
             return stack;
           }),
         ),

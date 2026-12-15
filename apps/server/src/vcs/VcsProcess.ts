@@ -272,6 +272,27 @@ const canRetryFullFsync = (stderr: string) =>
   /fsync error on [^\r\n]+: operation not supported\r?$/im.test(stderr) ||
   /cannot update ref [^\r\n]+: couldn't write '[^\r\n]+\.lock'\r?$/im.test(stderr);
 
+const isRemoteGitCommand = (args: readonly string[]) => {
+  const valueOptions = new Set([
+    "-c",
+    "-C",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+  ]);
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (valueOptions.has(arg)) {
+      index++;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    return ["fetch", "pull", "push", "ls-remote", "clone", "submodule"].includes(arg);
+  }
+  return false;
+};
+
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
@@ -282,6 +303,9 @@ export const make = Effect.gen(function* () {
   );
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
+  const remoteGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
+  const backgroundRemoteGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY / 2);
+  // Polling must leave forge capacity for a user action even with a full refresh backlog.
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY / 2);
   // Providers also run git directly, outside the Git driver's two background slots.
   const backgroundGitProcesses = yield* Semaphore.make(2);
@@ -462,38 +486,40 @@ export const make = Effect.gen(function* () {
     if (input.command === "git" && (yield* CheckpointPreparation)) {
       return yield* runUnbounded(input);
     }
-    const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
-    if (
+    const remoteGit = input.command === "git" && isRemoteGitCommand(input.args);
+    const pool =
+      input.command !== "git" ? nonGitProcesses : remoteGit ? remoteGitProcesses : vcsProcesses;
+    const bounded = pool.withPermits(1)(runUnbounded(input));
+    const execution =
       input.command === "git" &&
       input.operation === CHECKPOINT_CAPTURE_OPERATION &&
       input.onStdoutChunk === undefined
-    ) {
-      return yield* bounded.pipe(
-        Effect.tapError((error) =>
-          Effect.logDebug("checkpoint Git command failed", {
-            operation: input.operation,
-            errorTag: error._tag,
-          }),
-        ),
-        Effect.retry({
-          times: 2,
-          while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
-          schedule: Schedule.spaced(Duration.millis(75)),
-        }),
-      );
-    }
-    const background = input.command !== "git" && ((yield* Background) || (yield* BackgroundWork)) && !(yield* SourceControlRateLimit.Interactive);
-    const shared =
-      input.command === "git"
-        ? bounded
-        : background
-          ? runUnbounded(input)
-          : nonGitProcesses.withPermits(1)(bounded);
-    const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
-    if (input.command === "git" && ((yield* BackgroundGitWork) || (yield* BackgroundWork)) && !(yield* SourceControlRateLimit.Interactive))
-      return yield* backgroundGitProcesses.withPermit(keyed);
-    // Taken first, so a background call still waiting holds no keyed permit another call needs.
-    return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
+        ? bounded.pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("checkpoint Git command failed", {
+                operation: input.operation,
+                errorTag: error._tag,
+              }),
+            ),
+            Effect.retry({
+              times: 2,
+              while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
+              schedule: Schedule.spaced(Duration.millis(75)),
+            }),
+          )
+        : bounded;
+    const keyed =
+      input.concurrency === undefined ? execution : keyedPermit(input.concurrency)(execution);
+    const background = input.command === "git" ? ((yield* BackgroundGitWork) || (yield* BackgroundWork)) : ((yield* Background) || (yield* BackgroundWork));
+    const foreground = (yield* SourceControlRateLimit.Interactive) || !background;
+    return yield* foreground
+      ? keyed
+      : (input.command !== "git"
+          ? backgroundProcesses
+          : remoteGit
+            ? backgroundRemoteGitProcesses
+            : backgroundGitProcesses
+        ).withPermits(1)(keyed);
   });
 
   return VcsProcess.of({ run });

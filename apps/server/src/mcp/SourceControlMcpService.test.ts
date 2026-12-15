@@ -259,7 +259,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Git MCP actions"
       expect(
         Option.getOrNull(yield* h.progress.subscribe("/repo/project").pipe(Stream.runHead)),
       ).toMatchObject({ state: "failed" });
-      expect(h.refresh).toHaveBeenCalledWith("/repo/project");
+      expect(h.refresh).toHaveBeenCalledWith("/repo/project", { localOnly: true });
     }).pipe(Effect.scoped),
   );
   it.effect("passes regeneration context to the same review workflow", () =>

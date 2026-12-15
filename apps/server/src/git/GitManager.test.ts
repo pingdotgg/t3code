@@ -1455,6 +1455,55 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect.each([
+    "adopt",
+    "edit",
+    "update",
+    "untrack",
+    "status",
+    "commit",
+    "create_branch",
+    "rewrite",
+  ] as const)("keeps local Git UI operations independent of remote lookups: %s", (mode) =>
+    Effect.gen(function* () {
+      const cwd = yield* createStackedBranches();
+      const commands: string[] = [];
+      const { manager, providerCalls } = yield* makeManager({
+        gitCommands: commands,
+        providerScenario: { failWith: "Remote is unavailable" },
+      });
+      const branches = ["stack/first", "stack/second", "stack/feature"];
+      if (mode !== "adopt")
+        yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
+      providerCalls.length = 0;
+      commands.length = 0;
+      if (mode === "status") {
+        expect((yield* manager.stackStatus({ cwd, localOnly: true })).layers).toHaveLength(3);
+      } else if (mode === "commit" || mode === "create_branch") {
+        NodeFS.writeFileSync(NodePath.join(cwd, "local-change.txt"), "local change\n");
+        yield* runStackedAction(manager, {
+          cwd,
+          action: mode,
+          commitMessage: "Local change",
+          splitCommits: false,
+        });
+      } else if (mode === "rewrite") {
+        const candidates = yield* manager.listRewriteableCommits({ cwd });
+        yield* manager.rewriteCommitMessages({
+          cwd,
+          expectedHeadSha: candidates.headSha,
+          commitShas: [candidates.commits[0]!.sha],
+        });
+      } else {
+        yield* manager.manageStack({ cwd, action: mode, base: "main", branches });
+      }
+      expect(providerCalls).toEqual([]);
+      expect(commands.filter((command) => /\b(fetch|ls-remote|pull|push)\b/.test(command))).toEqual(
+        [],
+      );
+    }),
+  );
+
   it.effect("runs hooks.afterPush after pushing and concurrently with PR creation", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -2446,7 +2495,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("local status refines an unknown remote through the provider registry", () =>
+  it.effect("local status uses remote provider refinement only after a remote read", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -2468,14 +2517,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         sourceControlResolveCalls: resolveCalls,
       });
 
+      const local = yield* manager.localStatus({ cwd: repoDir });
+      expect(local.sourceControlProvider?.kind).toBe("unknown");
+      expect(resolveCalls).toEqual([]);
+      yield* manager.remoteStatus({ cwd: repoDir }, { refreshUpstream: false });
+      yield* manager.invalidateLocalStatus(repoDir);
       const status = yield* manager.localStatus({ cwd: repoDir });
-
       expect(status.sourceControlProvider).toEqual({
         kind: SourceControlProviderKind.make("gitlab"),
         name: "Company GitLab",
         baseUrl: "https://code.example.com",
       });
-      expect(resolveCalls).toEqual([repoDir]);
+      expect(resolveCalls).toContain(repoDir);
     }),
   );
 
@@ -7717,7 +7770,7 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
   );
 
   it.effect.each(["adopt", "edit", "update", "push", "commit_push", "push-middle"] as const)(
-    "maintains GitLab MR dependencies for a clean %s",
+    "updates GitLab MR dependencies only when publishing: %s",
     (action) =>
       Effect.gen(function* () {
         const cwd = yield* createStackedBranches();
@@ -7767,6 +7820,9 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
         if (action !== "adopt")
           yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
         edges.clear();
+        fake.calls.length = 0;
+        const publishing =
+          action === "push" || action === "commit_push" || action === "push-middle";
         if (action === "push" || action === "commit_push" || action === "push-middle") {
           yield* runGit(cwd, [
             "checkout",
@@ -7780,15 +7836,14 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
           yield* manager.manageStack({ cwd, action, base: "main", branches });
         }
         expect(edges.get(reviews["stack/second"]![0]!.url)?.map((edge) => edge.url)).toEqual(
-          action === "update" ? undefined : [reviews["stack/first"]![0]!.url],
+          !publishing ? undefined : [reviews["stack/first"]![0]!.url],
         );
         expect(edges.get(reviews["stack/feature"]![0]!.url)?.map((edge) => edge.url)).toEqual(
-          action === "update" || action === "push-middle"
-            ? undefined
-            : [reviews["stack/second"]![0]!.url],
+          !publishing || action === "push-middle" ? undefined : [reviews["stack/second"]![0]!.url],
         );
         expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout.trim()).toBe("");
         expect(created(fake.calls)).toEqual([]);
+        if (!publishing) expect(fake.calls).toEqual([]);
       }),
   );
 

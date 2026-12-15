@@ -2379,35 +2379,42 @@ it.effect.each([
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("does not fetch for status when the automatic fetch interval is zero", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const fetches: Array<ReadonlyArray<string>> = [];
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (ChildProcess.isStandardCommand(command) && command.args.includes("fetch")) {
-          fetches.push(command.args.map(String));
-        }
-        return delegate.spawn(command);
-      });
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(VcsAutomaticFetchInterval, Effect.succeed(Duration.zero)),
-      );
-      const cwd = yield* makeTmpDir();
-      const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-      const { initialBranch } = yield* initRepoWithCommit(cwd);
-      yield* git(remote, ["init", "--bare"]);
-      yield* git(cwd, ["remote", "add", "origin", remote]);
-      yield* git(cwd, ["push", "--set-upstream", "origin", initialBranch]);
+it.effect.each([false, true])(
+  "local status does not fetch with automatic fetching enabled: %s",
+  (automatic) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetches: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("fetch")) {
+            fetches.push(command.args.map(String));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(
+            VcsAutomaticFetchInterval,
+            Effect.succeed(automatic ? Duration.seconds(60) : Duration.zero),
+          ),
+        );
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "--set-upstream", "origin", initialBranch]);
 
-      yield* driver.statusDetails(cwd);
-      const status = yield* driver.statusDetailsRemote(cwd);
+        yield* driver.statusDetails(cwd);
+        const status = automatic
+          ? yield* driver.statusDetailsLocal(cwd)
+          : yield* driver.statusDetailsRemote(cwd);
 
-      assert.equal(status.upstreamRef, `origin/${initialBranch}`);
-      assert.deepStrictEqual(fetches, []);
-    }),
-  ).pipe(Effect.provide(layerTest)),
+        assert.equal(status.upstreamRef, `origin/${initialBranch}`);
+        assert.deepStrictEqual(fetches, []);
+      }),
+    ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("lets a worktree checkout that is still working run past five minutes", () =>

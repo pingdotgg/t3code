@@ -2204,9 +2204,10 @@ export const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSea
 export const refreshGitStatus = (
   vcsStatusBroadcaster: Pick<VcsStatusBroadcaster.VcsStatusBroadcaster["Service"], "refreshStatus">,
   cwd: string,
+  localOnly = true,
 ) =>
   vcsStatusBroadcaster
-    .refreshStatus(cwd)
+    .refreshStatus(cwd, { localOnly })
     .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
 export const runGitStackedActionStream = (
@@ -2216,7 +2217,7 @@ export const runGitStackedActionStream = (
       GitWorkflowService.GitWorkflowService["Service"],
       "runStackedAction"
     >;
-    readonly refreshStatus: (cwd: string) => Effect.Effect<void>;
+    readonly refreshStatus: (cwd: string, localOnly?: boolean) => Effect.Effect<void>;
     readonly beforeCheckout: Effect.Effect<void, GitManagerServiceError>;
     readonly onPullRequest?: GitManager.GitRunStackedActionOptions["onPullRequest"];
     readonly onSuccess: (result: GitRunStackedActionResult) => Effect.Effect<void>;
@@ -2235,6 +2236,7 @@ export const runGitStackedActionStream = (
       })
       .pipe(
         Effect.tap(deps.onSuccess),
+        Effect.tap((result) => deps.refreshStatus(input.cwd, result.push.status !== "pushed")),
         // A branch or commit can land before a later step fails or the client stops the stream.
         Effect.ensuring(deps.refreshStatus(input.cwd)),
         Effect.andThen(Queue.end(queue)),
@@ -3597,7 +3599,7 @@ const layerWsRpc = (
           yield* providerRegistry.refreshInstance(input.instanceId);
           return { disabled: true } as const;
         });
-        const refreshStatusForCwd = (cwd: string) => refreshGitStatus(vcsStatusBroadcaster, cwd);
+        const refreshStatusForCwd = (cwd: string, localOnly = true) => refreshGitStatus(vcsStatusBroadcaster, cwd, localOnly);
 
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
           "ws.orchestrationV2.getArchivedShellSnapshot",
@@ -4887,7 +4889,7 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
-          [WS_METHODS.gitRegeneratePullRequestDescription]: (input) => gitWorkflow.regeneratePullRequestDescription(input),
+          [WS_METHODS.gitRegeneratePullRequestDescription]: (input) => gitWorkflow.regeneratePullRequestDescription(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd, false))),
           [WS_METHODS.gitStartCommitWorkflow]: (input) => commitWorkflow.start(input).pipe(Effect.ensuring(refreshStatusForCwd(input.cwd))),
           [WS_METHODS.gitCancelCommitWorkflow]: (input) => commitWorkflow.cancel(input),
           [WS_METHODS.gitSubscribeWorkflowProgress]: (input) => gitWorkflow.subscribeWorkflowProgress(input),
@@ -4909,9 +4911,6 @@ const layerWsRpc = (
                     Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
                   ),
             ),
-            Effect.tap(() => input.action !== "untrack" && input.action !== "abort" && input.action !== "update"
-              ? refreshPushedPullRequests({ cwd: input.cwd }, { push: { status: "pushed" } }).pipe(Effect.forkDetach, Effect.asVoid)
-              : Effect.void),
             Effect.ensuring(refreshStatusForCwd(input.cwd)),
           ),
           [WS_METHODS.gitListRewriteableCommits]: (input) =>
@@ -4919,7 +4918,7 @@ const layerWsRpc = (
         [WS_METHODS.gitRewriteCommitMessages]: (input) =>
           gitWorkflow
             .rewriteCommitMessages(input)
-            .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+            .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
         [WS_METHODS.gitPreparePullRequestThread]: (input) =>
             (input.mode === "local"
               ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)

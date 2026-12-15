@@ -1,7 +1,10 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const GitStackStatusInput = Schema.Struct({ cwd: TrimmedNonEmptyString });
+export const GitStackStatusInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  localOnly: Schema.optional(Schema.Boolean),
+});
 export type GitStackStatusInput = typeof GitStackStatusInput.Type;
 export const GitStackManageInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,

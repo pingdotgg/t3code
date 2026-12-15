@@ -372,6 +372,7 @@ export class GitManager extends Context.Service<
     }) => Stream.Stream<GitWorkflowProgress | null>;
     readonly stackStatus: (input: {
       readonly cwd: string;
+      readonly localOnly?: boolean;
     }) => Effect.Effect<GitStackStatusResult, GitManagerServiceError>;
     readonly manageStack: (
       input: GitStackManageInput,
@@ -1285,9 +1286,6 @@ export const make = Effect.gen(function* () {
       ...options,
       submodules,
     });
-    if (input.newRefName && input.baseRefName) {
-      yield* shareBranchBase(input.cwd, input.newRefName);
-    }
     return result;
   });
 
@@ -2193,6 +2191,7 @@ export const make = Effect.gen(function* () {
       return null;
     }
 
+    yield* resolveHostingProvider(cwd, details.branch, true);
     const { pr, headSha } =
       details.branch !== null && details.hasPrimaryRemote
         ? yield* lookupStatusPr(
@@ -2337,9 +2336,14 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const knownHostingProviders = new Map<
+    string,
+    NonNullable<ReturnType<typeof sourceControlDefinitions.recognizeRemote>>
+  >();
   const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
     cwd: string,
     branch: string | null,
+    remote = false,
   ) {
     const preferredRemoteName =
       branch === null
@@ -2351,13 +2355,20 @@ export const make = Effect.gen(function* () {
 
     const provider = remoteUrl ? sourceControlDefinitions.recognizeRemote(remoteUrl) : null;
     if (!remoteUrl || provider?.kind !== "unknown") return provider;
+    if (!remote) return knownHostingProviders.get(remoteUrl) ?? provider;
     const handle = yield* sourceControlProviders
       .resolveHandle({
         cwd,
         context: { provider, remoteName: preferredRemoteName, remoteUrl },
       })
       .pipe(Effect.orElseSucceed(() => null));
-    return handle?.context?.provider ?? provider;
+    const resolved = handle?.context?.provider ?? provider;
+    if (knownHostingProviders.size >= STATUS_RESULT_CACHE_CAPACITY) {
+      const oldest = knownHostingProviders.keys().next().value;
+      if (oldest !== undefined) knownHostingProviders.delete(oldest);
+    }
+    knownHostingProviders.set(remoteUrl, resolved);
+    return resolved;
   });
   const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
     Effect.suspend(() => {
@@ -2936,7 +2947,10 @@ export const make = Effect.gen(function* () {
     cwd: string,
     result: GitActionCompletionResult,
   ) {
-    const terms = yield* changeRequestTermsFor(cwd);
+    const terms =
+      result.action === "commit" || result.action === "create_branch"
+        ? UNKNOWN_SOURCE_CONTROL_CLIENT.changeRequest
+        : yield* changeRequestTermsFor(cwd);
     const summary = summarizeGitActionResult(result, terms);
     let latestOpenPr: PullRequestInfo | null = null;
     let currentBranchIsDefault = false;
@@ -6193,11 +6207,12 @@ export const make = Effect.gen(function* () {
   const stackStatus = Effect.fn("GitManager.stackStatus")(function* (
     input: {
       readonly cwd: string;
+      readonly localOnly?: boolean;
     },
     refresh = false,
   ) {
     const status = yield* branchStacks.inspect(input.cwd);
-    if (!status.managed) return status;
+    if (!status.managed || input.localOnly) return status;
     const layers = yield* Effect.forEach(
       status.layers,
       Effect.fnUntraced(function* (layer) {
@@ -6394,11 +6409,10 @@ export const make = Effect.gen(function* () {
       } else {
         yield* invalidateStatus(input.cwd);
       }
-      const result = input.action === "update" ? updated : yield* stackStatus(input);
+      const result = updated;
       if (
-        input.action !== "untrack" &&
-        input.action !== "abort" &&
-        input.action !== "update" &&
+        input.action === "continue" &&
+        status.operation?.publishThrough !== undefined &&
         (yield* sourceControlProvider(input.cwd)).changeRequestDependencies
       ) {
         const steps = stackSteps;
@@ -6431,7 +6445,7 @@ export const make = Effect.gen(function* () {
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
-        const initialStatus = yield* input.forceWithLease ? gitCore.statusDetailsLocal(input.cwd) : gitCore.statusDetails(input.cwd, { includeNumstat: false });
+        const initialStatus = yield* gitCore.statusDetailsLocal(input.cwd, { includeNumstat: false });
         if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch)
           return yield* new GitManagerError({
             operation: "runStackedAction",

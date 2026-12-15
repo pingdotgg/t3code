@@ -31,7 +31,12 @@ export function BranchStackControl({
   readonly currentPullRequest: VcsStatusResult["pr"];
   readonly onSwitchBranch: (branch: string) => void;
 }) {
-  const query = useEnvironmentQuery(gitEnvironment.stackStatus({ environmentId, input: { cwd } }));
+  const query = useEnvironmentQuery(
+    gitEnvironment.stackStatus({ environmentId, input: { cwd, localOnly: true } }),
+  );
+  const reviews = useEnvironmentQuery(
+    gitEnvironment.stackStatus({ environmentId, input: { cwd } }),
+  );
   const manage = useAtomCommand(gitEnvironment.manageStack, { reportFailure: true });
   const permitted = useAtomValue(gitEnvironment.manageStack.permissionAtom(environmentId));
   const [adopting, setAdopting] = useState(false);
@@ -99,7 +104,10 @@ export function BranchStackControl({
         <Text className="text-xs text-foreground-secondary">Base: {status.base}</Text>
       ) : null}
       {status.layers.map((layer) => {
-        const pullRequest = layer.pullRequest ?? (layer.current ? currentPullRequest : null);
+        const pullRequest =
+          reviews.data?.layers.find((review) => review.branch === layer.branch)?.pullRequest ??
+          layer.pullRequest ??
+          (layer.current ? currentPullRequest : null);
         const disabledReason = getStackBranchSwitchDisabledReason({
           layer,
           hasWorkingTreeChanges,

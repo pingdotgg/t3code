@@ -432,6 +432,64 @@ describe("VcsProcess.run", () => {
   );
 
   it.effect.each([
+    { command: "gh", args: ["api", "reviews"] },
+    { command: "git", args: ["fetch", "origin"] },
+    { command: "git", args: ["-c", "fetch.parallel=1", "fetch", "origin"] },
+    { command: "git", args: ["push", "origin"] },
+  ])("local Git does not queue behind remote processes: $command $args", (remote) =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const completed = yield* Deferred.make<void>();
+      const starts = yield* Queue.unbounded<void>();
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) =>
+              Effect.gen(function* () {
+                if (input.args[0] !== "status") {
+                  yield* Queue.offer(starts, undefined);
+                  yield* Deferred.await(gate);
+                }
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+      const remotes = yield* Effect.forEach(Array.from({ length: 4 }), () =>
+        service.run({ ...baseInput, ...remote }).pipe(Effect.forkChild({ startImmediately: true })),
+      );
+      for (let index = 0; index < 4; index++) yield* Queue.take(starts);
+      const background = yield* Effect.forEach(Array.from({ length: 4 }), () =>
+        service
+          .run({ ...baseInput, command: "git", args: ["diff"] })
+          .pipe(
+            Effect.provideService(VcsProcess.BackgroundWork, true),
+            Effect.forkChild({ startImmediately: true }),
+          ),
+      );
+      for (let index = 0; index < 4; index++) yield* Queue.take(starts);
+      const local = yield* service.run({ ...baseInput, command: "git", args: ["status"] }).pipe(
+        Effect.tap(() => Deferred.succeed(completed, undefined)),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const finished = yield* Deferred.isDone(completed);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.joinAll([...remotes, ...background, local]);
+      expect(finished).toBe(true);
+    }),
+  );
+
+  it.effect.each([
     { command: "glab", keyed: false, interactive: true },
     { command: "glab", keyed: true, interactive: true },
     { command: "git", keyed: false, interactive: true },

@@ -1016,7 +1016,7 @@ export const make = Effect.gen(function* () {
     // Owned by the broadcaster so a client disconnecting mid-switch still leaves status correct.
     yield* refreshLocalStatusCore(cwd).pipe(
       Effect.ensuring(Deferred.succeed(localDone, undefined)),
-      Effect.andThen(refreshRemoteAndLocalTotals(cwd, rawCwd, null)),
+      Effect.andThen(refreshRemoteStatus(cwd, { refreshUpstream: false })),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(broadcasterScope),
     );
