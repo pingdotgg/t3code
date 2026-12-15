@@ -1,3 +1,4 @@
+import { providerClientLabel } from "@t3tools/client-runtime/provider-clients";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -32,7 +33,6 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { providerClientLabel } from "@t3tools/client-runtime/provider-clients";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
