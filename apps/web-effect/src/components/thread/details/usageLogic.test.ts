@@ -1,7 +1,11 @@
 import { assert, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts";
+
+import { messagesFor } from "../../../i18n/messages.ts";
 
 import * as ServerConfigFixtures from "../../../services/ServerConfig.test-fixtures.ts";
 import { formatContextWindowTokens, resolveThreadDetailsLimits } from "./usageLogic.ts";
+import { poolRows } from "./UsageSection.ts";
 
 it("rounds exact half-step context token counts up in both units (#49207)", () => {
   assert.deepStrictEqual(
@@ -65,5 +69,56 @@ it("groups an Antigravity instance's own limit rows by model family, as apps/web
   assert.deepStrictEqual(
     limits?.kind === "instance" ? limits.limits.windows.map((row) => row.id) : null,
     ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"],
+  );
+});
+
+it("averages a weekly pool's reporting accounts and lists each account's balance, as apps/web (#55339)", () => {
+  const account = (key: string, email: string | undefined) => ({
+    key,
+    driver: ProviderDriverKind.make("codex"),
+    displayName: null,
+    email,
+    plan: undefined,
+    accentColor: undefined,
+    environments: [],
+    sourceLabel: "Hub",
+    redeem: null,
+    limits: { checkedAt: "2026-11-26T12:00:00.000Z", windows: [] },
+  });
+  const weekly = (usedPercent: number) => ({
+    id: "weekly",
+    kind: "weekly" as const,
+    label: "Weekly",
+    usedPercent,
+  });
+  const members = [
+    { account: account("a", "ada@example.com"), window: weekly(20), refillPercent: 0 },
+    { account: account("b", "bo@example.com"), window: weekly(60), refillPercent: 0 },
+  ];
+  const rows = poolRows(
+    messagesFor("en"),
+    {
+      id: "weekly",
+      kind: "weekly",
+      label: "Weekly",
+      members,
+      // The account that reports no window doesn't count toward the average.
+      columns: [...members, { account: account("c", undefined), window: null }],
+      remainingPercent: 10,
+      usedPercent: 90,
+      pace: null,
+      paceRemainingPercent: null,
+      resets: [],
+    },
+    Date.parse("2026-11-26T12:00:00.000Z"),
+    { timestampFormat: "locale", showUsed: false },
+  );
+  assert.deepStrictEqual(
+    rows.map(({ label, value }) => [label, value]),
+    [
+      ["Weekly", "60%"],
+      ["ada@example.com", "80%"],
+      ["bo@example.com", "40%"],
+    ],
   );
 });

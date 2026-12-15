@@ -259,7 +259,7 @@ export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
 }
 
 /** The client settings a limit row reads: its reset time's format, and used or left. */
-interface UsageDisplay {
+export interface UsageDisplay {
   readonly timestampFormat: TimestampFormat;
   readonly showUsed: boolean;
 }
@@ -308,10 +308,25 @@ function limitRow(
   };
 }
 
+/** apps/web limitReading's weekly accounts: a weekly pool's accounts that report a window. */
+function weeklyMembers(window: LimitPoolWindow) {
+  return window.kind === "weekly" && window.columns.length > 1
+    ? window.columns.flatMap((column) => (column.window === null ? [] : [column]))
+    : null;
+}
+
 function poolRow(m: M, window: LimitPoolWindow, now: number, display: UsageDisplay): Row {
   const format = display.timestampFormat;
   const showUsed = display.showUsed;
-  const left = window.remainingPercent;
+  const members = weeklyMembers(window);
+  // The Usage page weights some plans by capacity. Here each reporting account counts once.
+  const left =
+    members === null || members.length === 0
+      ? window.remainingPercent
+      : Math.round(
+          100 -
+            members.reduce((sum, member) => sum + member.window.usedPercent, 0) / members.length,
+        );
   const displayed = usageLimitDisplayPercent(left, showUsed);
   const accounts = window.members.length;
   const from = poolSources(window);
@@ -358,6 +373,33 @@ function poolRow(m: M, window: LimitPoolWindow, now: number, display: UsageDispl
       ...(sources.length > 0 ? [m(msg`From ${{ sources: sources.join(", ") }}`)] : []),
     ],
   };
+}
+
+/**
+ * A pool window's rows: its balance, then for a weekly pool of several accounts each account's own
+ * balance, as apps/web's expanded provider row lists them.
+ */
+export function poolRows(
+  m: M,
+  window: LimitPoolWindow,
+  now: number,
+  display: UsageDisplay,
+): ReadonlyArray<Row> {
+  return [
+    poolRow(m, window, now, display),
+    ...(weeklyMembers(window) ?? []).map((member) => {
+      const name = member.account.displayName ?? member.account.email ?? null;
+      const row = limitRow(
+        m,
+        member.window,
+        now,
+        display,
+        JSON.stringify([window.id, member.account.key]),
+        name ?? undefined,
+      );
+      return name === null ? row : { ...row, label: name };
+    }),
+  ];
 }
 
 /** The agent whose limits wait on usage access, as the dialog asks about it. */
@@ -606,7 +648,7 @@ export const UsageSection = Html.component({
           : null;
       const limitRows: ReadonlyArray<Row> =
         resolved?.kind === "pool"
-          ? resolved.windows.map((window) => poolRow(m, window, now, model.display))
+          ? resolved.windows.flatMap((window) => poolRows(m, window, now, model.display))
           : accessPrompt !== null
             ? []
             : resolved !== null && (quotas.length === 0 || limitsNotice(resolved.limits) === null)
