@@ -963,6 +963,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // Z.ai's Coding Plan gives the reset as Asia/Shanghai wall time without an offset.
+  it.effect("parses the Z.ai quota reset time as UTC+8", () =>
+    Effect.gen(function* () {
+      const message =
+        "Usage limit reached for 5 hour. Your limit will reset at 2026-12-15 04:10:25";
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        execFail({ type: "provider.quota", message, status: 429 }),
+      ]);
+      const failure = (yield* thread.turn("hi")).terminal.failure;
+      assert.equal(failure?.class, "usage_limit");
+      const resetAt = Date.parse(failure?.resetAt ?? "");
+      const shanghaiReset = Date.parse("2026-12-14T20:10:25Z");
+      assert.isAtLeast(resetAt, shanghaiReset);
+      assert.isBelow(resetAt, shanghaiReset + 5 * 60_000);
+    }),
+  );
+
   it.effect("stops running turns on an external server when the session closes", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([...promptSeq(), ...interruptSeq()], {
