@@ -160,6 +160,8 @@ describe("attachment preview classification", () => {
     [".prettierrc", "application/octet-stream", "text"],
     [".bash_profile", "application/octet-stream", "text"],
     [".zshenv", "", "text"],
+    [".bash_logout", "", "text"],
+    [".zlogout", "application/octet-stream", "text"],
     ["Containerfile", "", "text"],
     ["Jenkinsfile", "application/octet-stream", "text"],
     ["Procfile", "", "text"],

@@ -177,7 +177,6 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { nextOrderedMarkerText } from "~/composer-list-continuation";
 import { didComposerSelectionChangeVisibly } from "./composerSelection";
 import {
   captureComposerAttachmentInsertion,
@@ -1557,9 +1556,9 @@ function ComposerPromptEditorTiptapInner(
                 const list = tr.doc.type.schema.nodeFromJSON(pastedList);
                 tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
                 if (list.type.name === "orderedList") {
-                  const last = list.lastChild!;
-                  const lastIndex = $at.index(-2) + list.childCount - 1;
-                  renumberFollowingItems(tr, listPos, lastIndex, String(last.attrs.marker));
+                  // Number pasted items too: a wider marker (`10.`) moves their nested items.
+                  const marker = String($at.node(-1).attrs.marker);
+                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
                 }
                 return true;
               }
@@ -1685,7 +1684,7 @@ function ComposerPromptEditorTiptapInner(
             ) {
               return false;
             }
-            const selection = window.getSelection();
+            const selection = view.dom.ownerDocument.getSelection();
             if (
               selection?.anchorNode &&
               view.dom.contains(selection.anchorNode) &&
@@ -2637,14 +2636,11 @@ function listToPaste(
   }
   if (!pasted?.content || pasted.content.length < 2) return undefined;
   if (list.type.name !== "orderedList") return pasted;
-  // Number pasted items here so only the existing items after them need renumbering.
-  let marker = String(item.attrs.marker);
+  // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
+  const [head, ...rest] = pasted.content;
   return {
     ...pasted,
-    content: pasted.content.map((child, index) => {
-      if (index > 0) marker = nextOrderedMarkerText(marker);
-      return { ...child, attrs: { ...child.attrs, marker } };
-    }),
+    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
   };
 }
 
