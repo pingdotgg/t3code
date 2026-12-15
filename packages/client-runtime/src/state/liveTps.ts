@@ -6,24 +6,32 @@ import type {
   RunAttemptId,
   RunId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
-/** Rolling lookback window used to compute smooth live output throughput. */
-const LIVE_TPS_WINDOW_MS = 2_500;
-/** Minimum elapsed time from a generation burst's first token before emitting a live rate. */
+/** Rolling lookback window for keeping recent generation samples. */
+const LIVE_TPS_WINDOW_MS = 3_000;
+/** Minimum accumulated generation duration before emitting a live rate. */
 const LIVE_TPS_MIN_ELAPSED_MS = 250;
-/** Threshold after the last token delta during which streaming is treated as active. */
+/** Threshold after the last delta during which non-streaming/idle items still count as active. */
 const LIVE_TPS_ACTIVE_THRESHOLD_MS = 1_200;
+/** Grace window while a text item reports `streaming: true` (bridges server paragraph/code-fence buffering). */
+const LIVE_TPS_STREAMING_HOLD_MS = 2_500;
+/** Idle gap after which client-clock fallback always starts a fresh burst. */
+const LIVE_TPS_CLIENT_BURST_GAP_MS = 2_500;
 
 export type LiveTpsSource = "estimated" | "reported";
 
 export interface LiveTpsSample {
   readonly timestampMs: number;
   readonly tokens: number;
+  readonly durationMs: number;
+  readonly source: LiveTpsSource;
 }
 
 export interface LiveTpsItemCounter {
   readonly length: number;
   readonly tokens: number;
+  readonly updatedAtMs: number | null;
 }
 
 export interface LiveTpsSnapshot {
@@ -37,10 +45,12 @@ export interface LiveTpsTracker {
   readonly runId: RunId;
   readonly initialized: boolean;
   readonly startedAtMs: number;
-  readonly firstDeltaAtMs: number | null;
-  readonly burstStartAtMs: number | null;
   readonly lastDeltaAtMs: number | null;
-  readonly anchorTokens: number;
+  readonly lastClientDeltaAtMs: number | null;
+  readonly lastReportedAtMs: number | null;
+  readonly hasStreamingTextItem: boolean;
+  readonly toolActivitySignature: string;
+  readonly toolActivitySinceLastDelta: boolean;
   readonly itemCounters: ReadonlyMap<string, LiveTpsItemCounter>;
   readonly streamedTokens: number;
   readonly reportedOutputTokens: number;
@@ -106,10 +116,12 @@ export function createLiveTpsTracker(runId: RunId, nowMs: number): LiveTpsTracke
     runId,
     initialized: false,
     startedAtMs: nowMs,
-    firstDeltaAtMs: null,
-    burstStartAtMs: null,
     lastDeltaAtMs: null,
-    anchorTokens: 0,
+    lastClientDeltaAtMs: null,
+    lastReportedAtMs: null,
+    hasStreamingTextItem: false,
+    toolActivitySignature: "",
+    toolActivitySinceLastDelta: false,
     itemCounters: new Map(),
     streamedTokens: 0,
     reportedOutputTokens: 0,
@@ -131,51 +143,148 @@ function turnItemTokenText(item: OrchestrationV2TurnItem): string | null {
   }
 }
 
-function measureStreamedItemTokens(
+function isStreamingTextItem(item: OrchestrationV2TurnItem): boolean {
+  switch (item.type) {
+    case "assistant_message":
+    case "reasoning":
+    case "proposed_plan":
+      return item.streaming;
+    default:
+      return false;
+  }
+}
+
+function isToolTurnItem(item: OrchestrationV2TurnItem): boolean {
+  switch (item.type) {
+    case "command_execution":
+    case "file_change":
+    case "file_search":
+    case "web_search":
+    case "dynamic_tool":
+    case "subagent":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function dateTimeToMs(value: DateTime.Utc | null | undefined): number | null {
+  if (value == null) return null;
+  const ms = DateTime.toEpochMillis(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+interface MeasuredStreamedItems {
+  readonly itemCounters: Map<string, LiveTpsItemCounter>;
+  readonly baselineTokens: number;
+  readonly positiveTokenDelta: number;
+  readonly serverSamples: ReadonlyArray<{ readonly tokens: number; readonly durationMs: number }>;
+  readonly untimedGrowthTokens: number;
+  readonly hasUntimedAnchor: boolean;
+  readonly hasStreamingTextItem: boolean;
+  readonly toolActivitySignature: string;
+  readonly countersChanged: boolean;
+}
+
+function measureStreamedItems(
   runId: RunId,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
   previousCounters: ReadonlyMap<string, LiveTpsItemCounter>,
-): {
-  readonly itemCounters: Map<string, LiveTpsItemCounter>;
-  readonly streamedTokens: number;
-  readonly countersChanged: boolean;
-} {
+): MeasuredStreamedItems {
   const nextCounters = new Map<string, LiveTpsItemCounter>();
-  let streamedTokens = 0;
+  let baselineTokens = 0;
+  let positiveTokenDelta = 0;
+  let untimedGrowthTokens = 0;
+  let hasUntimedAnchor = false;
+  let hasStreamingTextItem = false;
   let countersChanged = false;
+  const serverSamples: Array<{ readonly tokens: number; readonly durationMs: number }> = [];
+  const toolParts: Array<string> = [];
 
   for (const item of turnItems) {
     if (item.runId !== runId) continue;
+
+    if (isToolTurnItem(item)) {
+      toolParts.push(`${item.id}:${item.status}`);
+      continue;
+    }
+
     const text = turnItemTokenText(item);
     if (text === null) continue;
 
+    if (isStreamingTextItem(item)) {
+      hasStreamingTextItem = true;
+    }
+
+    const startedAtMs = dateTimeToMs(item.startedAt);
+    const updatedAtMs = dateTimeToMs(item.updatedAt);
     const previous = previousCounters.get(item.id);
     let counter: LiveTpsItemCounter;
     if (previous !== undefined && text.length === previous.length) {
-      counter = previous;
+      counter = updatedAtMs === previous.updatedAtMs ? previous : { ...previous, updatedAtMs };
+      if (counter !== previous) countersChanged = true;
     } else if (previous !== undefined && text.length > previous.length) {
       countersChanged = true;
       counter = {
         length: text.length,
         tokens: previous.tokens + estimateTextTokens(text.slice(previous.length)),
+        updatedAtMs,
       };
     } else {
       countersChanged = true;
       counter = {
         length: text.length,
         tokens: estimateTextTokens(text),
+        updatedAtMs,
       };
     }
 
     nextCounters.set(item.id, counter);
-    streamedTokens += counter.tokens;
+    baselineTokens += counter.tokens;
+
+    const previousTokens = previous?.tokens ?? 0;
+    const itemDelta = counter.tokens - previousTokens;
+    if (itemDelta > 0) {
+      positiveTokenDelta += itemDelta;
+      if (previous === undefined) {
+        // Server paragraph/turn buffering delivers a whole block with exact [startedAt, updatedAt].
+        // Only trust initial span once it clears the warm-up floor; shorter first chunks anchor cleanly.
+        const initialSpanMs =
+          startedAtMs !== null && updatedAtMs !== null ? updatedAtMs - startedAtMs : 0;
+        if (initialSpanMs >= LIVE_TPS_MIN_ELAPSED_MS) {
+          serverSamples.push({ tokens: itemDelta, durationMs: initialSpanMs });
+        } else {
+          hasUntimedAnchor = true;
+        }
+      } else {
+        const deltaSpanMs =
+          previous.updatedAtMs !== null && updatedAtMs !== null
+            ? updatedAtMs - previous.updatedAtMs
+            : 0;
+        if (deltaSpanMs > 0) {
+          serverSamples.push({ tokens: itemDelta, durationMs: deltaSpanMs });
+        } else {
+          untimedGrowthTokens += itemDelta;
+        }
+      }
+    }
   }
 
   if (nextCounters.size !== previousCounters.size) {
     countersChanged = true;
   }
 
-  return { itemCounters: nextCounters, streamedTokens, countersChanged };
+  return {
+    itemCounters: nextCounters,
+    baselineTokens,
+    positiveTokenDelta,
+    serverSamples,
+    untimedGrowthTokens,
+    hasUntimedAnchor,
+    hasStreamingTextItem,
+    toolActivitySignature: toolParts.join("|"),
+    countersChanged,
+  };
 }
 
 function readReportedOutputTokens(runId: RunId, projection: LiveTpsProjectionSlice): number {
@@ -213,13 +322,27 @@ function readReportedOutputTokens(runId: RunId, projection: LiveTpsProjectionSli
 function pruneSamples(
   samples: ReadonlyArray<LiveTpsSample>,
   nowMs: number,
+  windowMs: number,
 ): ReadonlyArray<LiveTpsSample> {
-  const cutoff = nowMs - LIVE_TPS_WINDOW_MS;
+  const cutoff = nowMs - windowMs;
   let dropCount = 0;
   while (dropCount < samples.length && samples[dropCount]!.timestampMs <= cutoff) {
     dropCount += 1;
   }
-  return dropCount === 0 ? samples : samples.slice(dropCount);
+  const timePruned = dropCount === 0 ? samples : samples.slice(dropCount);
+
+  // Also cap cumulative measured duration so a long earlier buffered block ages out once newer chunks fill the window.
+  let durationSum = 0;
+  let keepFrom = timePruned.length;
+  for (let index = timePruned.length - 1; index >= 0; index -= 1) {
+    const sample = timePruned[index]!;
+    durationSum += sample.durationMs;
+    keepFrom = index;
+    if (durationSum >= LIVE_TPS_WINDOW_MS) {
+      break;
+    }
+  }
+  return keepFrom === 0 ? timePruned : timePruned.slice(keepFrom);
 }
 
 /**
@@ -233,74 +356,137 @@ export function observeLiveTpsProjection(
 ): LiveTpsTracker {
   if (projection === null) return tracker;
 
-  const { itemCounters, streamedTokens, countersChanged } = measureStreamedItemTokens(
-    tracker.runId,
-    projection.turnItems,
-    tracker.itemCounters,
-  );
-  const reportedOutputTokens = readReportedOutputTokens(tracker.runId, projection);
-  const nextTotal = Math.max(tracker.totalTokens, streamedTokens, reportedOutputTokens);
+  const measured = measureStreamedItems(tracker.runId, projection.turnItems, tracker.itemCounters);
+  const rawReportedOutputTokens = readReportedOutputTokens(tracker.runId, projection);
+  const nextReportedOutputTokens = Math.max(tracker.reportedOutputTokens, rawReportedOutputTokens);
 
   if (!tracker.initialized) {
+    const initialTotal = Math.max(measured.baselineTokens, nextReportedOutputTokens);
     return {
       ...tracker,
       initialized: true,
-      itemCounters,
-      streamedTokens,
-      reportedOutputTokens,
-      totalTokens: nextTotal,
+      hasStreamingTextItem: measured.hasStreamingTextItem,
+      toolActivitySignature: measured.toolActivitySignature,
+      toolActivitySinceLastDelta: false,
+      itemCounters: measured.itemCounters,
+      streamedTokens: measured.baselineTokens,
+      reportedOutputTokens: nextReportedOutputTokens,
+      totalTokens: initialTotal,
     };
   }
 
-  const delta = nextTotal - tracker.totalTokens;
-  if (delta <= 0) {
+  const toolChanged = measured.toolActivitySignature !== tracker.toolActivitySignature;
+  const toolActivitySinceLastDelta = tracker.toolActivitySinceLastDelta || toolChanged;
+  const nextStreamedTokens = tracker.streamedTokens + measured.positiveTokenDelta;
+  const reportedDelta = nextReportedOutputTokens - tracker.reportedOutputTokens;
+  const nextTotal = Math.max(tracker.totalTokens, nextStreamedTokens, nextReportedOutputTokens);
+
+  const hasTextDelta = measured.positiveTokenDelta > 0;
+  const hasReportedFallbackDelta = !hasTextDelta && nextStreamedTokens === 0 && reportedDelta > 0;
+
+  if (!hasTextDelta && !hasReportedFallbackDelta) {
     if (
-      !countersChanged &&
-      streamedTokens === tracker.streamedTokens &&
-      reportedOutputTokens === tracker.reportedOutputTokens
+      !measured.countersChanged &&
+      !toolChanged &&
+      measured.hasStreamingTextItem === tracker.hasStreamingTextItem &&
+      nextReportedOutputTokens === tracker.reportedOutputTokens &&
+      nextTotal === tracker.totalTokens
     ) {
       return tracker;
     }
     return {
       ...tracker,
-      itemCounters,
-      streamedTokens,
-      reportedOutputTokens,
+      hasStreamingTextItem: measured.hasStreamingTextItem,
+      toolActivitySignature: measured.toolActivitySignature,
+      toolActivitySinceLastDelta,
+      itemCounters: measured.itemCounters,
+      reportedOutputTokens: nextReportedOutputTokens,
+      totalTokens: nextTotal,
     };
   }
 
-  const pruned = pruneSamples(tracker.samples, nowMs);
-  const isResumedBurstAfterPause =
-    pruned.length === 0 &&
-    tracker.lastDeltaAtMs !== null &&
-    nowMs - tracker.lastDeltaAtMs >= LIVE_TPS_WINDOW_MS;
+  const holdWindowMs = measured.hasStreamingTextItem
+    ? Math.max(LIVE_TPS_WINDOW_MS, LIVE_TPS_STREAMING_HOLD_MS)
+    : LIVE_TPS_WINDOW_MS;
+  const deltaGapMs = tracker.lastDeltaAtMs === null ? null : nowMs - tracker.lastDeltaAtMs;
+  const isFreshBurstAfterPause =
+    deltaGapMs !== null &&
+    (deltaGapMs >= LIVE_TPS_CLIENT_BURST_GAP_MS ||
+      (toolActivitySinceLastDelta && deltaGapMs >= LIVE_TPS_ACTIVE_THRESHOLD_MS));
 
-  if (tracker.firstDeltaAtMs === null || isResumedBurstAfterPause) {
-    // Anchor generation start on the first observed token of a burst; excluding it from the sample
-    // window prevents 1-frame spikes before real inter-chunk intervals accumulate, and re-anchors
-    // cleanly after a >2.5s tool pause so resumed streaming recovers immediately.
-    return {
-      ...tracker,
-      firstDeltaAtMs: tracker.firstDeltaAtMs ?? nowMs,
-      burstStartAtMs: nowMs,
-      lastDeltaAtMs: nowMs,
-      anchorTokens: delta,
-      itemCounters,
-      streamedTokens,
-      reportedOutputTokens,
-      totalTokens: nextTotal,
-      samples: [],
-    };
+  let nextSamples = isFreshBurstAfterPause
+    ? []
+    : pruneSamples(tracker.samples, nowMs, holdWindowMs);
+  let nextLastClientDeltaAtMs = tracker.lastClientDeltaAtMs;
+  let nextLastReportedAtMs = tracker.lastReportedAtMs;
+
+  if (hasTextDelta) {
+    // Once real streamed text arrives, drop coarse step-report fallback samples so they never bias live text rate.
+    nextSamples = nextSamples.filter((sample) => sample.source === "estimated");
+
+    const appended: Array<LiveTpsSample> = [];
+    for (const sample of measured.serverSamples) {
+      appended.push({
+        timestampMs: nowMs,
+        tokens: sample.tokens,
+        durationMs: sample.durationMs,
+        source: "estimated",
+      });
+    }
+
+    if (measured.untimedGrowthTokens > 0) {
+      const gapMs =
+        tracker.lastClientDeltaAtMs === null ? null : nowMs - tracker.lastClientDeltaAtMs;
+      const shouldReanchorClientBurst =
+        gapMs === null ||
+        gapMs >= LIVE_TPS_CLIENT_BURST_GAP_MS ||
+        (toolActivitySinceLastDelta && gapMs >= LIVE_TPS_ACTIVE_THRESHOLD_MS);
+
+      if (!shouldReanchorClientBurst && gapMs > 0) {
+        appended.push({
+          timestampMs: nowMs,
+          tokens: measured.untimedGrowthTokens,
+          durationMs: gapMs,
+          source: "estimated",
+        });
+      }
+      nextLastClientDeltaAtMs = nowMs;
+    } else if (measured.hasUntimedAnchor || measured.serverSamples.length > 0) {
+      // Anchor new untimed items cleanly without attributing inter-item phase gaps to generation time.
+      nextLastClientDeltaAtMs = nowMs;
+    }
+
+    if (appended.length > 0) {
+      nextSamples = pruneSamples([...nextSamples, ...appended], nowMs, holdWindowMs);
+    }
+  } else if (hasReportedFallbackDelta) {
+    // Provider reported hidden output tokens without streaming text yet: freeze duration at arrival.
+    const anchorMs = tracker.lastReportedAtMs ?? tracker.startedAtMs;
+    const durationMs = Math.max(500, nowMs - anchorMs);
+    nextSamples = pruneSamples(
+      [
+        ...nextSamples,
+        { timestampMs: nowMs, tokens: reportedDelta, durationMs, source: "reported" },
+      ],
+      nowMs,
+      holdWindowMs,
+    );
+    nextLastReportedAtMs = nowMs;
   }
 
   return {
     ...tracker,
     lastDeltaAtMs: nowMs,
-    itemCounters,
-    streamedTokens,
-    reportedOutputTokens,
+    lastClientDeltaAtMs: nextLastClientDeltaAtMs,
+    lastReportedAtMs: nextLastReportedAtMs,
+    hasStreamingTextItem: measured.hasStreamingTextItem,
+    toolActivitySignature: measured.toolActivitySignature,
+    toolActivitySinceLastDelta: false,
+    itemCounters: measured.itemCounters,
+    streamedTokens: nextStreamedTokens,
+    reportedOutputTokens: nextReportedOutputTokens,
     totalTokens: nextTotal,
-    samples: [...pruned, { timestampMs: nowMs, tokens: delta }],
+    samples: nextSamples,
   };
 }
 
@@ -313,8 +499,11 @@ function buildSnapshot(
     tracker.reportedOutputTokens > 0 && tracker.reportedOutputTokens >= tracker.streamedTokens * 0.5
       ? "reported"
       : "estimated";
+  const activeThresholdMs = tracker.hasStreamingTextItem
+    ? LIVE_TPS_STREAMING_HOLD_MS
+    : LIVE_TPS_ACTIVE_THRESHOLD_MS;
   const isStreaming =
-    tracker.lastDeltaAtMs !== null && nowMs - tracker.lastDeltaAtMs <= LIVE_TPS_ACTIVE_THRESHOLD_MS;
+    tracker.lastDeltaAtMs !== null && nowMs - tracker.lastDeltaAtMs <= activeThresholdMs;
 
   return {
     tps,
@@ -325,38 +514,38 @@ function buildSnapshot(
 }
 
 /**
- * Sample smoothed real-time TPS over the rolling window for display on a UI tick.
+ * Sample smoothed real-time TPS over recent measured generation intervals for display on a UI tick.
  */
 export function sampleLiveTps(
   tracker: LiveTpsTracker,
   nowMs: number,
 ): { readonly tracker: LiveTpsTracker; readonly snapshot: LiveTpsSnapshot } {
-  const activeSamples = pruneSamples(tracker.samples, nowMs);
+  const activeThresholdMs = tracker.hasStreamingTextItem
+    ? LIVE_TPS_STREAMING_HOLD_MS
+    : LIVE_TPS_ACTIVE_THRESHOLD_MS;
+  const windowMs = Math.max(LIVE_TPS_WINDOW_MS, activeThresholdMs);
+  const activeSamples = pruneSamples(tracker.samples, nowMs, windowMs);
+  const idleMs = tracker.lastDeltaAtMs === null ? null : Math.max(0, nowMs - tracker.lastDeltaAtMs);
 
   let rawTps: number | null;
-  if (tracker.firstDeltaAtMs === null || tracker.burstStartAtMs === null) {
+  if (tracker.lastDeltaAtMs === null || idleMs === null) {
     rawTps = null;
-  } else {
-    const burstElapsedMs = Math.max(0, nowMs - tracker.burstStartAtMs);
-    if (burstElapsedMs < LIVE_TPS_MIN_ELAPSED_MS) {
-      rawTps = tracker.smoothedTps;
-    } else if (activeSamples.length > 0) {
-      const windowSec = Math.min(LIVE_TPS_WINDOW_MS, burstElapsedMs) / 1_000;
-      let windowTokens = 0;
-      for (const sample of activeSamples) {
-        windowTokens += sample.tokens;
-      }
-      rawTps = windowTokens / windowSec;
-    } else if (
-      tracker.lastDeltaAtMs === tracker.burstStartAtMs &&
-      tracker.anchorTokens >= 8 &&
-      burstElapsedMs <= LIVE_TPS_WINDOW_MS
-    ) {
-      // Non-streaming step report or single large block: divide by elapsed time since tracking began.
-      rawTps = tracker.anchorTokens / Math.max(0.5, (nowMs - tracker.startedAtMs) / 1_000);
-    } else {
-      rawTps = 0;
+  } else if (idleMs > activeThresholdMs) {
+    rawTps = 0;
+  } else if (activeSamples.length > 0) {
+    let totalTokens = 0;
+    let totalDurationMs = 0;
+    for (const sample of activeSamples) {
+      totalTokens += sample.tokens;
+      totalDurationMs += sample.durationMs;
     }
+    if (totalDurationMs < LIVE_TPS_MIN_ELAPSED_MS) {
+      rawTps = tracker.smoothedTps;
+    } else {
+      rawTps = totalTokens / (totalDurationMs / 1_000);
+    }
+  } else {
+    rawTps = tracker.smoothedTps;
   }
 
   let nextSmoothed: number | null;
@@ -365,7 +554,7 @@ export function sampleLiveTps(
   } else if (rawTps === 0) {
     nextSmoothed =
       tracker.smoothedTps !== null && tracker.smoothedTps >= 0.1 ? tracker.smoothedTps * 0.5 : 0;
-  } else if (tracker.smoothedTps === null) {
+  } else if (tracker.smoothedTps === null || tracker.smoothedTps < 0.1) {
     nextSmoothed = rawTps;
   } else {
     nextSmoothed = tracker.smoothedTps * 0.55 + rawTps * 0.45;

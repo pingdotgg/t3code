@@ -40,7 +40,20 @@ function makeRun(
   return { id, status, activeAttemptId };
 }
 
-function makeAssistantItem(id: string, runId: RunId, text: string): OrchestrationV2TurnItem {
+function makeAssistantItem(
+  id: string,
+  runId: RunId,
+  text: string,
+  options?: {
+    readonly startedAtMs?: number;
+    readonly updatedAtMs?: number;
+    readonly streaming?: boolean;
+  },
+): OrchestrationV2TurnItem {
+  const startedAt =
+    options?.startedAtMs === undefined ? v2Now : DateTime.makeUnsafe(options.startedAtMs);
+  const updatedAt =
+    options?.updatedAtMs === undefined ? v2Now : DateTime.makeUnsafe(options.updatedAtMs);
   return {
     id: TurnItemId.make(id),
     threadId: v2ThreadId,
@@ -51,19 +64,32 @@ function makeAssistantItem(id: string, runId: RunId, text: string): Orchestratio
     nativeItemRef: null,
     parentItemId: null,
     ordinal: 1,
-    status: "running",
+    status: options?.streaming === false ? "completed" : "running",
     title: null,
-    startedAt: v2Now,
-    completedAt: null,
-    updatedAt: v2Now,
+    startedAt,
+    completedAt: options?.streaming === false ? updatedAt : null,
+    updatedAt,
     type: "assistant_message",
     messageId: MessageId.make(`msg-${id}`),
     text,
-    streaming: true,
+    streaming: options?.streaming ?? true,
   };
 }
 
-function makeReasoningItem(id: string, runId: RunId, text: string): OrchestrationV2TurnItem {
+function makeReasoningItem(
+  id: string,
+  runId: RunId,
+  text: string,
+  options?: {
+    readonly startedAtMs?: number;
+    readonly updatedAtMs?: number;
+    readonly streaming?: boolean;
+  },
+): OrchestrationV2TurnItem {
+  const startedAt =
+    options?.startedAtMs === undefined ? v2Now : DateTime.makeUnsafe(options.startedAtMs);
+  const updatedAt =
+    options?.updatedAtMs === undefined ? v2Now : DateTime.makeUnsafe(options.updatedAtMs);
   return {
     id: TurnItemId.make(id),
     threadId: v2ThreadId,
@@ -74,14 +100,39 @@ function makeReasoningItem(id: string, runId: RunId, text: string): Orchestratio
     nativeItemRef: null,
     parentItemId: null,
     ordinal: 2,
-    status: "running",
+    status: options?.streaming === false ? "completed" : "running",
     title: null,
-    startedAt: v2Now,
-    completedAt: null,
-    updatedAt: v2Now,
+    startedAt,
+    completedAt: options?.streaming === false ? updatedAt : null,
+    updatedAt,
     type: "reasoning",
     text,
-    streaming: true,
+    streaming: options?.streaming ?? true,
+  };
+}
+
+function makeCommandItem(
+  id: string,
+  runId: RunId,
+  status: OrchestrationV2TurnItem["status"],
+): OrchestrationV2TurnItem {
+  return {
+    id: TurnItemId.make(id),
+    threadId: v2ThreadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 3,
+    status,
+    title: null,
+    startedAt: v2Now,
+    completedAt: status === "completed" ? v2Now : null,
+    updatedAt: v2Now,
+    type: "command_execution",
+    input: "ls",
   };
 }
 
@@ -302,7 +353,7 @@ describe("live TPS tracker", () => {
       makeSlice({ attempts: [makeAttempt()], providerTurns: [makeProviderTurn(0)] }),
       0,
     );
-    // Anchor on step report (40 hidden output tokens)
+    // Anchor on step report (40 hidden output tokens after 1s)
     tracker = observeLiveTpsProjection(
       tracker,
       makeSlice({ attempts: [makeAttempt()], providerTurns: [makeProviderTurn(40)] }),
@@ -310,8 +361,7 @@ describe("live TPS tracker", () => {
     );
     const singleReport = sampleLiveTps(tracker, 1_500);
     expect(singleReport.snapshot.source).toBe("reported");
-    expect(singleReport.snapshot.tps).toBeGreaterThan(20);
-    expect(singleReport.snapshot.tps).toBeLessThan(35);
+    expect(singleReport.snapshot.tps).toBeCloseTo(40, 1);
 
     // Streamed text of 40 tokens + matching turnTokenUsage 42 tokens should use max (42), not sum (82)
     const afterTextAndUsage = observeLiveTpsProjection(
@@ -326,6 +376,206 @@ describe("live TPS tracker", () => {
     const afterSample = sampleLiveTps(afterTextAndUsage, 2_000);
     expect(afterSample.snapshot.totalTokens).toBe(42);
     expect(afterSample.snapshot.source).toBe("reported");
+  });
+
+  it("measures server-buffered paragraph and code-fence flushes accurately via item timestamps", () => {
+    const baseMs = 1_700_000_000_000;
+    let tracker = createLiveTpsTracker(run1, baseMs);
+    tracker = observeLiveTpsProjection(tracker, makeSlice(), baseMs);
+
+    // 10s of TTFT + tool execution pass before assistant starts streaming at baseMs + 10_000.
+    // Paragraph 1 (80 tokens = 320 ASCII chars) flushes at +11_000 (1.0s generation -> 80 tok/s).
+    const para1 = "a".repeat(320);
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({
+        turnItems: [
+          makeAssistantItem("a1", run1, para1, {
+            startedAtMs: baseMs + 10_000,
+            updatedAtMs: baseMs + 11_000,
+            streaming: true,
+          }),
+        ],
+      }),
+      baseMs + 11_020,
+    );
+    let sampled = sampleLiveTps(tracker, baseMs + 11_250);
+    tracker = sampled.tracker;
+    expect(sampled.snapshot.isStreaming).toBe(true);
+    expect(sampled.snapshot.tps).toBeCloseTo(80, 1);
+
+    // While a 3.0s code fence (240 tokens = 960 ASCII chars) is buffered on the server,
+    // intermediate UI ticks within the hold window must NOT drag TPS down.
+    sampled = sampleLiveTps(tracker, baseMs + 12_500);
+    tracker = sampled.tracker;
+    expect(sampled.snapshot.isStreaming).toBe(true);
+    expect(sampled.snapshot.tps).toBeCloseTo(80, 1);
+
+    // Code fence flushes at +14_000 (3.0s after Paragraph 1 -> 240 / 3.0 = 80 tok/s).
+    const withFence = para1 + "b".repeat(960);
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({
+        turnItems: [
+          makeAssistantItem("a1", run1, withFence, {
+            startedAtMs: baseMs + 10_000,
+            updatedAtMs: baseMs + 14_000,
+            streaming: true,
+          }),
+        ],
+      }),
+      baseMs + 14_020,
+    );
+    sampled = sampleLiveTps(tracker, baseMs + 14_250);
+    expect(sampled.snapshot.isStreaming).toBe(true);
+    expect(sampled.snapshot.tps).toBeCloseTo(80, 1);
+  });
+
+  it("does not depress TPS on UI ticks between coarse streaming chunks", () => {
+    let tracker = createLiveTpsTracker(run1, 0);
+    tracker = observeLiveTpsProjection(tracker, makeSlice(), 0);
+
+    // Stream 60 tok/s delivered in 400ms chunks (24 tokens = 96 ASCII chars per chunk)
+    let text = "a".repeat(96);
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({ turnItems: [makeAssistantItem("i1", run1, text)] }),
+      100,
+    );
+
+    for (let t = 500; t <= 2_500; t += 400) {
+      text += "a".repeat(96);
+      tracker = observeLiveTpsProjection(
+        tracker,
+        makeSlice({ turnItems: [makeAssistantItem("i1", run1, text)] }),
+        t,
+      );
+      // Sample mid-gap (250ms after chunk arrival, before next chunk)
+      const midGap = sampleLiveTps(tracker, t + 250);
+      tracker = midGap.tracker;
+      expect(midGap.snapshot.isStreaming).toBe(true);
+      expect(midGap.snapshot.tps).toBeCloseTo(60, 1);
+    }
+  });
+
+  it("keeps measuring streamed text TPS when earlier reported outputTokens exceed visible text", () => {
+    let tracker = createLiveTpsTracker(run1, 0);
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({ attempts: [makeAttempt()], providerTurns: [makeProviderTurn(0)] }),
+      0,
+    );
+
+    // Step 1 reports 500 hidden reasoning/tool output tokens
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({ attempts: [makeAttempt()], providerTurns: [makeProviderTurn(500)] }),
+      2_000,
+    );
+
+    // Step 2 streams 80 tokens of visible reply at 80 tok/s (still far below 500 reported tokens)
+    let text = "a".repeat(32); // 8 tokens anchor
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({
+        attempts: [makeAttempt()],
+        providerTurns: [makeProviderTurn(500)],
+        turnItems: [makeAssistantItem("a1", run1, text)],
+      }),
+      3_000,
+    );
+    for (let t = 3_100; t <= 4_000; t += 100) {
+      text += "a".repeat(32); // 8 tokens per 100ms = 80 tok/s
+      tracker = observeLiveTpsProjection(
+        tracker,
+        makeSlice({
+          attempts: [makeAttempt()],
+          providerTurns: [makeProviderTurn(500)],
+          turnItems: [makeAssistantItem("a1", run1, text)],
+        }),
+        t,
+      );
+      if (t % 250 === 0 || t === 4_000) {
+        const res = sampleLiveTps(tracker, t);
+        tracker = res.tracker;
+      }
+    }
+
+    const res = sampleLiveTps(tracker, 4_000);
+    expect(res.snapshot.isStreaming).toBe(true);
+    expect(res.snapshot.tps!).toBeGreaterThan(70);
+    expect(res.snapshot.tps!).toBeLessThan(90);
+    expect(res.snapshot.totalTokens).toBe(500);
+  });
+
+  it("re-anchors after a short tool-call pause and ignores dropped earlier items", () => {
+    let tracker = createLiveTpsTracker(run1, 0);
+    tracker = observeLiveTpsProjection(tracker, makeSlice(), 0);
+
+    // Stream reasoning at 50 tok/s
+    let reasoning = "r".repeat(20);
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({ turnItems: [makeReasoningItem("r1", run1, reasoning)] }),
+      100,
+    );
+    for (let t = 200; t <= 1_000; t += 100) {
+      reasoning += "r".repeat(20);
+      tracker = observeLiveTpsProjection(
+        tracker,
+        makeSlice({ turnItems: [makeReasoningItem("r1", run1, reasoning)] }),
+        t,
+      );
+    }
+    let res = sampleLiveTps(tracker, 1_000);
+    tracker = res.tracker;
+    expect(res.snapshot.tps).toBeCloseTo(50, 1);
+
+    // Tool call runs for 1.5s (< 2.5s window), and reasoning item r1 is replaced/dropped
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({ turnItems: [makeCommandItem("cmd1", run1, "running")] }),
+      1_200,
+    );
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({ turnItems: [makeCommandItem("cmd1", run1, "completed")] }),
+      2_400,
+    );
+
+    // Assistant streams at 80 tok/s starting at t = 2_500 (1.5s after last text delta)
+    let reply = "a".repeat(32);
+    tracker = observeLiveTpsProjection(
+      tracker,
+      makeSlice({
+        turnItems: [
+          makeCommandItem("cmd1", run1, "completed"),
+          makeAssistantItem("a1", run1, reply),
+        ],
+      }),
+      2_500,
+    );
+    for (let t = 2_600; t <= 3_500; t += 100) {
+      reply += "a".repeat(32); // 80 tok/s
+      tracker = observeLiveTpsProjection(
+        tracker,
+        makeSlice({
+          turnItems: [
+            makeCommandItem("cmd1", run1, "completed"),
+            makeAssistantItem("a1", run1, reply),
+          ],
+        }),
+        t,
+      );
+      if (t % 250 === 0 || t === 3_500) {
+        res = sampleLiveTps(tracker, t);
+        tracker = res.tracker;
+      }
+    }
+    res = sampleLiveTps(tracker, 3_500);
+    expect(res.snapshot.isStreaming).toBe(true);
+    expect(res.snapshot.tps!).toBeGreaterThan(70);
+    expect(res.snapshot.tps!).toBeLessThan(90);
   });
 });
 

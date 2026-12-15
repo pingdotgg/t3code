@@ -24,6 +24,7 @@ import {
   shouldRecommendDatabaseCompaction,
   type UsageSummary,
   type WorkflowRunsSnapshot,
+  WorkspaceUsageStats,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -57,6 +58,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import { persistQuery } from "./queryPersistence.ts";
 import { workflowRunRefreshKey } from "../workflows.ts";
 import {
   currentSession,
@@ -1814,7 +1816,9 @@ export function createServerEnvironmentAtoms<R, E>(
     workspaceUsageStats: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workspace-usage-stats",
       tag: WS_METHODS.serverGetWorkspaceUsageStats,
-      staleTimeMs: 30_000,
+      persistence: persistQuery(WorkspaceUsageStats),
+      staleTimeMs: 2 * 60_000,
+      idleTtlMs: 30 * 60_000,
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
