@@ -64,10 +64,13 @@ export function useChangesPreview(input: {
         )
       : null,
   );
+  // A hover-only read keeps the complete status totals until the untracked half of the
+  // preview arrives, instead of showing the tracked-only subtotal in between.
+  const data = matchesDiffPanel || query.data?.incomplete !== true ? query.data : null;
   const resolvedTotals = breakdownRequested
     ? resolveChangesTotals(
         input.gitStatus,
-        query.data?.sources.find((source) => source.kind === "branch-range"),
+        data?.sources.find((source) => source.kind === "branch-range"),
       )
     : null;
   const hasPopup =
@@ -77,7 +80,7 @@ export function useChangesPreview(input: {
   const markIntent = () => setBreakdownState((state) => (state === "open" ? "open" : "intent"));
   const clearIntent = () => setBreakdownState((state) => (state === "intent" ? "idle" : state));
   return {
-    data: query.data,
+    data,
     tooltipProps: {
       onOpenChange: (open: boolean) => {
         if (open) {

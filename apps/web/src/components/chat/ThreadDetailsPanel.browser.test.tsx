@@ -523,13 +523,19 @@ it("fetches the branch diff preview only on hover or while the Diff panel is ope
     string,
     Atom.Atom<AsyncResult.AsyncResult<ReviewDiffPreviewResult, Error>>
   >();
+  const untrackedReady = Atom.make(false);
   state.diffPreview = ({ input }) => {
     const key = JSON.stringify([input.baseRef ?? null, input.ignoreWhitespace ?? false]);
     let atom = previewAtoms.get(key);
     if (!atom) {
-      atom = Atom.readable(() => {
-        requestedInputs.push(input);
+      let requested = false;
+      atom = Atom.readable((get) => {
+        // The tracked half of a preview arrives first, without the untracked test file.
+        const incomplete = !input.ignoreWhitespace && !get(untrackedReady);
+        if (!requested) requestedInputs.push(input);
+        requested = true;
         return AsyncResult.success<ReviewDiffPreviewResult>({
+          ...(incomplete ? { incomplete: true } : {}),
           cwd: input.cwd,
           generatedAt: DateTime.makeUnsafe("2026-12-10T00:00:00.000Z"),
           sources: [
@@ -545,7 +551,9 @@ it("fetches the branch diff preview only on hover or while the Diff panel is ope
               patchesDeferred: true,
               files: [
                 { path: "src/app.ts", previousPath: null, additions: 10, deletions: 3 },
-                { path: "src/app.test.ts", previousPath: null, additions: 2, deletions: 1 },
+                ...(incomplete
+                  ? []
+                  : [{ path: "src/app.test.ts", previousPath: null, additions: 2, deletions: 1 }]),
               ],
             },
           ],
@@ -582,6 +590,12 @@ it("fetches the branch diff preview only on hover or while the Diff panel is ope
   await userEvent.hover(changes.getByText("Changes", { exact: true }));
   await vi.waitFor(() => expect(requestedInputs).toHaveLength(1));
   expect(requestedInputs[0]?.ignoreWhitespace).toBe(false);
+  await expect.element(changes).toHaveAccessibleName(/12 additions, 4 deletions/);
+  await expect.element(page.getByText(/^Code\b/)).not.toBeInTheDocument();
+
+  await act(() => {
+    fixture.registry.set(untrackedReady, true);
+  });
   await expect.element(page.getByText(/^Code\b/)).toBeVisible();
   await expect.element(page.getByText(/^Tests\b/)).toBeVisible();
 
