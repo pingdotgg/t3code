@@ -57,6 +57,11 @@ describe("decideBotAccess", () => {
 
   it("keeps today's behaviour for everyone-mode team bots and personal bots", () => {
     const everyone = { kind: "team" as const };
+    // A list kept from an earlier `listed` setting gives nobody operator rights while unused.
+    assert.deepStrictEqual(
+      decideBotAccess({ kind: "team", access: { ...listed, mode: "everyone" } }, relay("bryant")),
+      { _tag: "allowed", asker: relay("bryant") },
+    );
     assert.deepStrictEqual(decideBotAccess(everyone, relay("stranger", { operator: true })), {
       _tag: "allowed",
       asker: relay("stranger"),

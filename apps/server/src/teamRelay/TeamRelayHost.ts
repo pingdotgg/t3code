@@ -28,6 +28,7 @@ import {
   type OrchestrationV2StoredEvent,
   type TeamRelayThreadShareAction,
   type TeamRelayThreadShareLevel,
+  type TeamRelayPeopleCandidates,
   type TeamRelayThreadSharing,
 } from "@t3tools/contracts";
 
@@ -51,6 +52,8 @@ export class TeamRelayHost extends Context.Service<
   TeamRelayHost,
   {
     readonly sharing: (threadId: ThreadId) => Effect.Effect<TeamRelayThreadSharing, TeamRelayError>;
+    /** The people this person can name, such as in a team bot's access list. */
+    readonly peopleCandidates: Effect.Effect<TeamRelayPeopleCandidates, TeamRelayError>;
     readonly shareAction: (
       action: TeamRelayThreadShareAction,
     ) => Effect.Effect<void, TeamRelayError>;
@@ -579,6 +582,15 @@ const make = Effect.gen(function* () {
     } satisfies TeamRelayThreadSharing;
   });
 
+  const peopleCandidates = relay.call("teamrelay.sharetargets", []).pipe(
+    Effect.flatMap(decodeShareTargets),
+    Effect.map((targets): TeamRelayPeopleCandidates => ({
+      people: targets.people.map((p) => ({ id: p.id, displayName: p.displayName })),
+    })),
+    Effect.mapError(asRelayError("people list")),
+    Effect.withSpan("TeamRelayHost.peopleCandidates"),
+  );
+
   const shareAction = Effect.fn("TeamRelayHost.shareAction")(function* (
     action: TeamRelayThreadShareAction,
   ) {
@@ -626,6 +638,7 @@ const make = Effect.gen(function* () {
 
   return TeamRelayHost.of({
     sharing,
+    peopleCandidates,
     shareAction,
     start,
     connect,

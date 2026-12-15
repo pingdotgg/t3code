@@ -278,6 +278,7 @@ import {
   TeamRelayThreadShareAction,
   TeamRelayThreadShareInput,
   TeamRelayThreadSharing,
+  TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
 import {
   PullRequestActionInput,
@@ -900,6 +901,7 @@ export const WS_METHODS = {
   teamRelayChatSubscribe: "teamRelay.chatSubscribe",
   teamRelayChatAction: "teamRelay.chatAction",
   teamRelayThreadSharing: "teamRelay.threadSharing",
+  teamRelayPeopleCandidates: "teamRelay.peopleCandidates",
   teamRelayThreadShareAction: "teamRelay.threadShareAction",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
@@ -1930,6 +1932,13 @@ const WsTeamRelayChatActionRpc = Rpc.make(WS_METHODS.teamRelayChatAction, {
 const WsTeamRelayThreadSharingRpc = Rpc.make(WS_METHODS.teamRelayThreadSharing, {
   payload: TeamRelayThreadShareInput,
   success: TeamRelayThreadSharing,
+  error: TeamRelayRpcError,
+});
+
+/** Who this person can name in a team bot's access list. */
+const WsTeamRelayPeopleCandidatesRpc = Rpc.make(WS_METHODS.teamRelayPeopleCandidates, {
+  payload: Schema.Struct({}),
+  success: TeamRelayPeopleCandidates,
   error: TeamRelayRpcError,
 });
 
@@ -3196,6 +3205,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayChatSubscribeRpc,
   WsTeamRelayChatActionRpc,
   WsTeamRelayThreadSharingRpc,
+  WsTeamRelayPeopleCandidatesRpc,
   WsTeamRelayThreadShareActionRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,

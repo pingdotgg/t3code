@@ -40,7 +40,10 @@ export const decideBotAccess = (
     // Team Relay sets it after matching the signed sender to this server's own person.
     if (asker.verifiedOwnerDm === true)
       return { _tag: "allowed", asker: { ...asker, operator: true } };
-    const listed = access.people.find((person) => person.personId === asker.id);
+    const listed =
+      access.mode === "listed"
+        ? access.people.find((person) => person.personId === asker.id)
+        : undefined;
     if (listed !== undefined) {
       return {
         _tag: "allowed",

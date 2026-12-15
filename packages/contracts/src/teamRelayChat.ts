@@ -531,6 +531,12 @@ export const TeamRelayThreadSharing = Schema.Struct({
 });
 export type TeamRelayThreadSharing = typeof TeamRelayThreadSharing.Type;
 
+/** The org's people this person can name, by relay person id (`teamrelay.sharetargets`). */
+export const TeamRelayPeopleCandidates = Schema.Struct({
+  people: Schema.Array(Schema.Struct({ id: Schema.String, displayName: Schema.String })),
+});
+export type TeamRelayPeopleCandidates = typeof TeamRelayPeopleCandidates.Type;
+
 export const TeamRelayThreadShareAction = Schema.Union([
   Schema.TaggedStruct("share", {
     threadId: ThreadId,

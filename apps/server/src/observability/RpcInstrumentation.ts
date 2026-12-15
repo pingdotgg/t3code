@@ -238,6 +238,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayChatSubscribe]: "server",
   [WS_METHODS.teamRelayChatAction]: "server",
   [WS_METHODS.teamRelayThreadSharing]: "server",
+  [WS_METHODS.teamRelayPeopleCandidates]: "server",
   [WS_METHODS.teamRelayThreadShareAction]: "server",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",

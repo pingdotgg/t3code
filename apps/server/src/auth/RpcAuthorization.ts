@@ -201,6 +201,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.teamRelayChatSubscribe]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadSharing]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPeopleCandidates]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
   [WS_METHODS.pullRequestsPreview]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsChecks]: AuthOrchestrationReadScope,

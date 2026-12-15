@@ -72,11 +72,28 @@ Compliance Officers see a **Compliance** tab in Comms, whether or not they're Ad
 
 With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
 
-- **Directory** lists the org's bots with their owner, kind (personal or team), state and host. Choose **Message** on a live team bot to start a DM with it.
+- **Directory** lists the org's bots with their owner, kind (personal or team), state and host. Choose **Message** on a live team bot to start a DM with it. A team bot limited to listed people still shows here for everyone, but answers only the people on its list.
 - **Bots** below it creates and edits this server's own bots.
 - **Import routines** brings routines over from another platform's export. See [Import routines](./routine-import.md).
 - **Approvals**, for Admins: a team bot waits for an Admin to **Approve** it. **Reject** disables a pending bot; **Enable** returns it to pending. Admins can also **Disable** and **Enable** any bot.
 - **Tool access** for each bot is set in TruSphere, under Admin Center → Integrations → MCP → Bots.
+
+### Who can use a team bot
+
+A team bot's editor has **Who can use it**:
+
+- **Everyone in the org** is the default. Anyone in the org can message the bot. Only you can use the shell.
+- **Only people I list** limits the bot to you and the people you add. Anyone else who messages it or mentions it gets one polite refusal, and every try is recorded in the bot's audit log. The bot answers listed people only in Team Relay. It refuses Slack messages, because Slack can't prove which Team Relay person sent them.
+
+Each listed person is a **User** or an **Operator**:
+
+- A **user** gets the same limits as anyone but you: no shell, read-only shared notes, and notes of their own.
+- An **operator** gets what you get, for their own turns: the shell and the bot's shared notes. You are always an operator, including when you message the bot in Team Relay.
+- Routines run as you. An operator can propose routine changes, and you approve them from the card in your chat with the bot.
+
+An operator can run any command the bot's host account can run, so list only people you'd trust with that. Every operator turn is recorded in the audit log with who asked.
+
+**Unattended writes** is off by default. While it's off, the bot asks the operator before every file write or command in their turns. Turn it on and operator turns run in the bot's own mode without asking. A mistake, or instructions hidden in something the bot reads, then takes effect before anyone sees it. Your routines don't need this switch. They always run in the bot's own mode.
 
 ### Bot safety
 
@@ -84,7 +101,8 @@ Bots act on their own, within a few limits that no setting lifts:
 
 - **No HR, payroll or payment tools.** A bot can't call tools from HR or payroll systems, or tools that pay, sign contracts, submit expenses or place orders. The refusal is recorded in the bot's audit log.
 - **Labeled messages.** Every message a bot posts in Team Relay ends with "posted by AI bot · on behalf of <the person who asked>".
-- **Memory per person.** When anyone but the bot's owner asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell or change the bot's routines.
+- **Memory per person.** When anyone but the bot's owner or an operator asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell. Only the owner can change the bot's routines directly. Anyone else, operators included, proposes changes for the owner to approve.
+- **Operators keep every limit on this list.** No setting lets an operator use the tools in the first item, start other agents or scheduled tasks, use the kill switch, or read your Messaging.
 - **Only fresh, signed messages wake a bot.** A bot answers messages sent in the last ten minutes, never `@channel` or `@here`. A bot connected to a TruSphere gateway sends the asker's own signed message with each request, so TruSphere can confirm who asked.
 - **No secrets in messages.** Messages are kept forever, so a bot never uses a secret pasted into one. It removes the secret before reading the message and asks the sender to rotate it. To give a bot a credential, let it ask: you get a secret card in TruCode, the value goes straight to the bot's secret store, bound to the one host named on the card.
 - **TruSphere tools through one gateway.** While this server is signed in to TruSphere, TruSphere gives it one gateway connection, within about 15 minutes and with no setup, and every bot uses it. The connection acts for you only, so a bot uses TruSphere tools when you ask it and works without them when anyone else asks. TruSphere checks every call, and a bot turned off in TruSphere loses those tools straight away, even mid-reply. A custom gateway in the bot's Advanced settings takes its place. Only Personal bots can also use your own MCP servers.

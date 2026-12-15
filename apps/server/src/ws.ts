@@ -2734,6 +2734,7 @@ export const layerWsRpc = (
           teamRelayChat.subscribe(input, { present: true }),
         [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
         [WS_METHODS.teamRelayThreadSharing]: (input) => teamRelayHost.sharing(input.threadId),
+        [WS_METHODS.teamRelayPeopleCandidates]: () => teamRelayHost.peopleCandidates,
         [WS_METHODS.teamRelayThreadShareAction]: (action) => teamRelayHost.shareAction(action),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
