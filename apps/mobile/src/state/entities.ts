@@ -211,13 +211,6 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
-/** Quiet visible thread shells, gated for mention pickers so streaming ticks stay quiet. */
-export function useQuietVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    enabled ? environmentThreadShells.quietThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
-  );
-}
-
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
 export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);

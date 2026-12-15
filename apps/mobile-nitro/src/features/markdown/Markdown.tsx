@@ -1,5 +1,5 @@
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useContext } from "react";
+import { memo, type ReactNode, useCallback, useContext, useLayoutEffect } from "react";
 import {
   registerView,
   RootLayoutContext,
@@ -13,6 +13,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
+  createMarkdownPrewarmCache,
   joinLinksJson,
   type MarkdownImage,
   markdownLinksJson,
@@ -72,18 +73,7 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 let prewarmHost: T3MarkdownView | null = null;
-const MAX_PREWARMED_MARKDOWN_KEYS = 256;
-const prewarmedMarkdownKeys = new Set<string>();
-
-function markMarkdownPrewarmed(key: string): boolean {
-  if (prewarmedMarkdownKeys.has(key)) return false;
-  if (prewarmedMarkdownKeys.size >= MAX_PREWARMED_MARKDOWN_KEYS) {
-    const oldest = prewarmedMarkdownKeys.values().next().value;
-    if (oldest !== undefined) prewarmedMarkdownKeys.delete(oldest);
-  }
-  prewarmedMarkdownKeys.add(key);
-  return true;
-}
+const prewarmCache = createMarkdownPrewarmCache();
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(
@@ -97,28 +87,24 @@ export function prewarmMarkdown(
   },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T3MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const windowsDrivePaths = options?.windowsDrivePaths;
   const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
-  const cacheKey = `${options?.splitImages ? "1" : "0"}\u0000${width}\u0000${styleJson}\u0000${fileColor}\u0000${text}`;
-  if (!markMarkdownPrewarmed(cacheKey)) return;
-  if (options?.splitImages) {
-    const parts = markdownParts(text);
-    for (const part of parts) {
-      if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(
-        markdownWithHtmlImages(part.text),
-        windowsDrivePaths,
-      );
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
-    }
-    return;
-  }
-  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarmCache.prewarm(
+    {
+      text,
+      styleJson,
+      fileColor,
+      splitImages: options?.splitImages === true,
+      windowsDrivePaths,
+    },
+    (prepared, preparedStyleJson, linksJson) => {
+      prewarmHost ??= new T3MarkdownView();
+      prewarmHost.prewarm(prepared, preparedStyleJson, linksJson, width);
+    },
+  );
 }
 
 export type { MarkdownImage };
@@ -238,6 +224,12 @@ const MarkdownText = memo(function MarkdownText(props: {
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),
   );
+  // Native takeWarmEntryForKey removes the warm entry on bind; mirror that in JS.
+  useLayoutEffect(() => {
+    if (!props.streaming && props.variant === undefined && !props.blockSlotsJson) {
+      prewarmCache.consume(styleJson, linksJson, preparedText);
+    }
+  }, [props.streaming, props.variant, props.blockSlotsJson, styleJson, linksJson, preparedText]);
   const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
     props;
   const imagePress = onImagePress ?? onLinkPress;

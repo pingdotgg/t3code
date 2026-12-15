@@ -403,16 +403,23 @@ const nullableFieldOr = <A>(
   schema: Schema.Schema<A>,
   value: unknown,
   fallback: A | null,
-): A | null => (value === null ? null : cachedSchemaIs(schema)(value) ? value : fallback);
+): A | null =>
+  value === null
+    ? null
+    : value === undefined
+      ? fallback
+      : cachedSchemaIs(schema)(value)
+        ? value
+        : fallback;
 
 const stringArrayOr = (value: unknown, fallback: ReadonlyArray<string>): ReadonlyArray<string> =>
   Array.isArray(value) && value.every((item) => typeof item === "string") ? value : fallback;
 
 const fieldOr = <A>(schema: Schema.Schema<A>, value: unknown, fallback: A): A =>
-  cachedSchemaIs(schema)(value) ? value : fallback;
+  value === undefined ? fallback : cachedSchemaIs(schema)(value) ? value : fallback;
 
 function decodeNavigationTabs(value: unknown): ReadonlyArray<NavigationTab> {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value) || value.length === 0) return [];
   return value.filter(cachedSchemaIs(NavigationTabSchema));
 }
 
@@ -509,12 +516,14 @@ export function decodePreferences(raw: string | undefined): Preferences {
       DEFAULT_PREFERENCES.pullRequestMergeMethod,
     ),
     // One unreadable view drops only itself, as apps/mobile's decoder does.
-    pullRequestSavedViews: Array.isArray(record.pullRequestSavedViews)
-      ? record.pullRequestSavedViews.filter(cachedSchemaIs(PullRequestSavedView))
-      : DEFAULT_PREFERENCES.pullRequestSavedViews,
-    issueSavedViews: Array.isArray(record.issueSavedViews)
-      ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
-      : DEFAULT_PREFERENCES.issueSavedViews,
+    pullRequestSavedViews:
+      Array.isArray(record.pullRequestSavedViews) && record.pullRequestSavedViews.length > 0
+        ? record.pullRequestSavedViews.filter(cachedSchemaIs(PullRequestSavedView))
+        : DEFAULT_PREFERENCES.pullRequestSavedViews,
+    issueSavedViews:
+      Array.isArray(record.issueSavedViews) && record.issueSavedViews.length > 0
+        ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
+        : DEFAULT_PREFERENCES.issueSavedViews,
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
@@ -576,9 +585,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.workflowQuestionKind === null || typeof record.workflowQuestionKind === "string"
         ? record.workflowQuestionKind
         : DEFAULT_PREFERENCES.workflowQuestionKind,
-    hostPressureDismissals: Array.isArray(record.hostPressureDismissals)
-      ? record.hostPressureDismissals.filter(cachedSchemaIs(HostPressureDismissal))
-      : DEFAULT_PREFERENCES.hostPressureDismissals,
+    hostPressureDismissals:
+      Array.isArray(record.hostPressureDismissals) && record.hostPressureDismissals.length > 0
+        ? record.hostPressureDismissals.filter(cachedSchemaIs(HostPressureDismissal))
+        : DEFAULT_PREFERENCES.hostPressureDismissals,
     connectDevicesSeenThrough:
       typeof record.connectDevicesSeenThrough === "object" &&
       record.connectDevicesSeenThrough !== null &&
@@ -586,9 +596,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Object.values(record.connectDevicesSeenThrough).every((v) => typeof v === "number")
         ? (record.connectDevicesSeenThrough as Record<string, number>)
         : DEFAULT_PREFERENCES.connectDevicesSeenThrough,
-    microphones: Array.isArray(record.microphones)
-      ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))
-      : DEFAULT_PREFERENCES.microphones,
+    microphones:
+      Array.isArray(record.microphones) && record.microphones.length > 0
+        ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))
+        : DEFAULT_PREFERENCES.microphones,
     dictationEnabled: boolOr(record.dictationEnabled, DEFAULT_PREFERENCES.dictationEnabled),
     rawAudioEnabled:
       record.rawAudioEnabled === null || typeof record.rawAudioEnabled === "boolean"
