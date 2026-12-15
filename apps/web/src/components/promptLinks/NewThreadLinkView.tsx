@@ -286,18 +286,15 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     await openDraft(project);
   };
 
-  const decisionThreads = ready && state.status === "opening" && !started ? readThreadShells() : [];
+  const deciding = ready && state.status === "opening" && !started;
+  const decisionThreads = deciding ? readThreadShells() : [];
   const localPullRequestThread =
-    link.kind === "pull-request" && decisionThreads.length > 0
+    deciding && link.kind === "pull-request"
       ? findPromptLinkPullRequestThread(decisionThreads, link.pullRequest)
       : undefined;
   // Mounted only while deciding, so "Open it again" asks the server again.
   const lookupProjects =
-    ready &&
-    state.status === "opening" &&
-    !started &&
-    link.kind === "pull-request" &&
-    localPullRequestThread === undefined
+    deciding && link.kind === "pull-request" && localPullRequestThread === undefined
       ? findPromptLinkProjects(recentProjects(decisionThreads), link.pullRequest.repository)
       : [];
   const serverPullRequestThread = useAtomValue(
@@ -312,7 +309,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       : NO_PULL_REQUEST_THREAD_LOOKUP,
   );
 
-  if (ready && serverPullRequestThread !== undefined && state.status === "opening" && !started) {
+  if (deciding && serverPullRequestThread !== undefined) {
     setStarted(true);
     const pullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
     const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
