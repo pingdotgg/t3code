@@ -1,4 +1,4 @@
-import { shareBase64File } from "../../ui/uikit.ts";
+import { shareFileWithResult } from "../../ui/uikit.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   wrappedFrame,
@@ -215,7 +215,7 @@ function ShareRecap({ portrait }: { portrait: string }) {
   async function share(png: string) {
     if (state !== "rendering" || !png.startsWith("iVBORw0KGgo")) return fail();
     setState("sharing");
-    const result = await shareBase64File(png, wrappedFileName);
+    const result = await shareFileWithResult(png, wrappedFileName);
     setState(result === "failed" ? "error" : "idle");
   }
 

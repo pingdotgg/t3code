@@ -185,7 +185,7 @@ async function sharePng(png: string) {
   const file = new File(Paths.cache, wrappedFileName);
   file.create({ overwrite: true });
   try {
-    file.write(png, { encoding: "base64" });
+    await file.write(png, { encoding: "base64" });
     await shareAsync(file.uri, { mimeType: "image/png", UTI: "public.png" });
   } finally {
     if (file.exists) file.delete();

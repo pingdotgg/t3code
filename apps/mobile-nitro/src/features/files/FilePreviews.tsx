@@ -24,7 +24,7 @@ import {
   impactHaptic,
   mediaLibraryKind,
   saveToMediaLibrary,
-  shareFile,
+  shareFileWithResult,
   shareUrl,
   showToast,
 } from "../../ui/uikit.ts";
@@ -281,9 +281,8 @@ export async function shareMediaUrl(
       await confirmShareLinkForLargeVideo(url, resolve);
       return;
     }
-    const shared = await shareFile(bytes, shareFileNameForPlatform(fileName));
-    // On iOS `false` also means the user dismissed the share sheet; on Android it only reports failure.
-    if (!shared && Platform.OS === "android") {
+    const result = await shareFileWithResult(bytes, shareFileNameForPlatform(fileName));
+    if (result === "failed") {
       throw new Error(resolve(msg("Try again.")));
     }
   } catch (error: unknown) {
