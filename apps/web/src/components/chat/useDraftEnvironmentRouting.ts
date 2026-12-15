@@ -144,6 +144,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const allProjects = useProjects();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
+  const requiresThreadGroups = draftThread?.group !== undefined;
+  const connectedEnvironmentForDraft = (environmentId: EnvironmentId) => {
+    const environment = environmentById.get(environmentId);
+    if (environment?.connection.phase !== "connected") return null;
+    if (requiresThreadGroups && environment.serverConfig?.settings.threadGroupsEnabled !== true)
+      return null;
+    return environment;
+  };
   const balancedId = draftThread?.loadBalancedEnvironmentId;
   const needsLoadBalancing = needsLoadBalancedPick({
     automatic: automaticEnvironment,
@@ -152,7 +160,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       balancedId &&
       !composerHasAttachments &&
       !draftThread?.promotedTo &&
-      environmentById.get(balancedId)?.connection.phase !== "connected"
+      connectedEnvironmentForDraft(balancedId) === null
         ? null
         : balancedId,
     candidates: logicalProjectEnvironments,
@@ -160,9 +168,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
-          const environment = environmentById.get(candidate.environmentId);
+          const environment = connectedEnvironmentForDraft(candidate.environmentId);
           return (
-            environment?.connection.phase === "connected" &&
+            environment !== null &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
             providersByEnvironment
               .get(candidate.environmentId)
@@ -466,10 +474,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     setBusyEnvironmentChange(null);
     loadBalancing.refresh(
       logicalProjectEnvironments
-        .filter(
-          ({ environmentId }) =>
-            environmentById.get(environmentId)?.connection.phase === "connected",
-        )
+        .filter(({ environmentId }) => connectedEnvironmentForDraft(environmentId) !== null)
         .map(({ environmentId }) => environmentId),
     );
     const draft = getDraftSession(draftId);

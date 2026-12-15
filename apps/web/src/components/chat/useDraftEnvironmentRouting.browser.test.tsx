@@ -13,7 +13,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   EnvironmentId,
   ProjectId,
@@ -249,7 +249,7 @@ function setup() {
     sendInFlightRef: { current: false },
   };
   resources.refreshSelection.mockImplementation(async (ids) => (ids.includes(b) ? b : null));
-  return { a, b, draftId, input, store };
+  return { a, b, draftId, projectId, input, store };
 }
 
 function withOfflineMachine(
@@ -274,6 +274,45 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
     loadBalancedEnvironmentId: b,
   });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+});
+
+it("keeps a group draft on a machine with Thread groups enabled as settings change", async () => {
+  const { a, b, draftId, projectId, input, store } = setup();
+  const group = { id: "group-1", name: "Launch" };
+  store.setLogicalProjectDraftThreadId("project", scopeProjectRef(a, projectId), draftId, {
+    group,
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  const withGroupsOn = (enabledId: EnvironmentId) => {
+    const environmentById = new Map(input.environmentById);
+    for (const [id, machine] of input.environmentById) {
+      const settings = { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: id === enabledId };
+      environmentById.set(id, {
+        ...machine,
+        serverConfig: { settings } as EnvironmentPresentation["serverConfig"],
+      });
+    }
+    return {
+      ...input,
+      draftThread: store.getDraftSession(draftId),
+      loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } },
+      environmentById,
+    };
+  };
+
+  await using screen = await render(<Harness input={withGroupsOn(b)} />);
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    loadBalancedEnvironmentId: b,
+    group,
+  });
+  await screen.rerender(<Harness input={withGroupsOn(a)} />);
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: a,
+    loadBalancedEnvironmentId: a,
+    group,
+  });
 });
 
 interface HarnessProps {
