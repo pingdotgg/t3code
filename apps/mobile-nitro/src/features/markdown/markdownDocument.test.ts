@@ -280,6 +280,7 @@ describe("markdownLinksJson", () => {
     const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
     expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
     expect(markdownWithMultilineFileLinks(markdown)).toContain("](<C:");
+    expect(markdownLinksJson("Open `C:/src/app.ts` and `C:\\src\\app.ts`", "#0096af")).toBe("");
   });
 
   it("links file paths split across lines inside inline code spans and blockquotes", () => {
