@@ -2076,7 +2076,7 @@ function staysOutOfAttemptFold(entry: Entry): boolean {
     case "ApprovalRequest":
       return true;
     case "Subagent":
-      return entry.row.members.some((member) => isOrchestrationV2WorkActive(member.status));
+      return showsLiveAgents(entry);
     default:
       return false;
   }
@@ -2440,6 +2440,21 @@ const foldsWork = (entry: Entry) =>
   (entry.kind === "work" || (entry.kind === "card" && entry.row._tag !== "Compaction"));
 
 const isSubagentCard = (entry: Entry) => "row" in entry && entry.row._tag === "Subagent";
+
+/**
+ * apps/web liveSubagentCardEntryIds: a small batch with an agent still running stays in view when
+ * its turn settles; a larger one waits behind the fold, which counts it.
+ */
+function showsLiveAgents(entry: Entry): boolean {
+  return (
+    entry.kind === "card" &&
+    entry.row._tag === "Subagent" &&
+    entry.row.members.length <= INLINE_AGENT_LIMIT &&
+    entry.row.members.some((member) => isOrchestrationV2WorkActive(member.status))
+  );
+}
+
+const INLINE_AGENT_LIMIT = 3;
 
 /** A turn's agents for its fold or working row: how many still run, when it launched any. */
 function agentsOf(entries: ReadonlyArray<Entry>): { agents?: number } {
@@ -3583,6 +3598,7 @@ export function projectThreadSnapshot(
       ...retained,
       ...foldRetainedReplies(body),
       ...body.filter((entry) => isRunFailure(entry.item)),
+      ...body.filter(showsLiveAgents),
       ...foreignNotices,
     ]);
     // Work after the answer that is still running or failed stands alone, outside any group.

@@ -982,6 +982,46 @@ it("draws subagents one provider turn launched together as one group row", () =>
   assert.strictEqual(groups[0]?._tag === "Subagent" ? groups[0].runId : undefined, "run-1");
 });
 
+it("keeps a settled turn's small batch of running agents in view, and folds a larger one, as apps/web (#54172)", () => {
+  const subagent = (ordinal: number, id: string) =>
+    item(ordinal, {
+      id,
+      type: "subagent",
+      subagentId: `node-${id}`,
+      driver: "codex",
+      providerInstanceId: "codex",
+      origin: "provider_native",
+      title: id,
+      prompt: id,
+      result: null,
+      childThreadId: null,
+      status: "running",
+      providerTurnId: "turn-1",
+    });
+  const settled = (count: number) =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, "completed", "msg-user-1")],
+      visibleTurnItems: [
+        userItem(0, "user-1", "Review it"),
+        ...Array.from({ length: count }, (_, index) => subagent(index + 1, `sub-${index}`)),
+        {
+          ...item(count + 1, {
+            id: "answer",
+            type: "assistant_message",
+            messageId: "msg-answer",
+            text: "Started them.",
+            streaming: false,
+          }),
+        },
+      ],
+    }).rows.find((row) => row._tag === "Subagent");
+  const small = settled(2);
+  assert.strictEqual(small?._tag === "Subagent" ? small.foldId : undefined, null);
+  const large = settled(4);
+  assert.notStrictEqual(large?._tag === "Subagent" ? large.foldId : null, null);
+});
+
 it("names a model divider's models from the catalog, by slug without one", () => {
   const models = {
     kind: "switch" as const,

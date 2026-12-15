@@ -247,6 +247,7 @@ function staysInView(row: ThreadRow) {
     case "Divider":
     case "Compaction":
     case "WorkGroup":
+    case "Subagent":
       return row.foldId === null;
     default:
       return false;
