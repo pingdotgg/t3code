@@ -25,7 +25,7 @@ const layer = ArtifactShares.layer.pipe(
 );
 
 describe("ArtifactShares", () => {
-  it.effect("opens its version until it ends, is switched off or goes to the bin", () =>
+  it.effect("opens its version until it ends, is switched off or goes to the bin for good", () =>
     Effect.gen(function* () {
       const shares = yield* ArtifactShares.ArtifactShares;
       const store = yield* ArtifactStore.ArtifactStore;
@@ -59,6 +59,9 @@ describe("ArtifactShares", () => {
 
       const binned = (yield* shares.share(drawing, 3 * DAY)).token;
       yield* store.remove([drawing]);
+      assert.isNull(yield* shares.open(binned));
+      // Bringing it back keeps the link off.
+      yield* store.bringBack([drawing]);
       assert.isNull(yield* shares.open(binned));
     }).pipe(Effect.provide(layer)),
   );

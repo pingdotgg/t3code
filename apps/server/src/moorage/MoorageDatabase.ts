@@ -42,8 +42,35 @@ export class MoorageDatabase extends Context.Service<
   { readonly sql: SqlClient.SqlClient }
 >()("t3/moorage/MoorageDatabase") {}
 
+/** A step recorded under a number that names another step here, such as one a branch numbered before it merged. */
+export class MoorageDatabaseStepsDifferError extends Schema.TaggedError<MoorageDatabaseStepsDifferError>()(
+  "MoorageDatabaseStepsDifferError",
+  { step: Schema.Number, recorded: Schema.String, expected: Schema.String },
+) {
+  override get message(): string {
+    return `moorage.sqlite records step ${this.step} as ${this.recorded}, but this release's step ${this.step} is ${this.expected}. Nothing in it was changed.`;
+  }
+}
+
 const migrate = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // The migrator skips steps by number alone, so a step recorded under another name would be skipped.
+  const [table] = yield* sql<{ readonly found: number }>`
+    SELECT COUNT(*) AS found FROM sqlite_master WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}
+  `;
+  if ((table?.found ?? 0) > 0) {
+    const recorded = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+      SELECT migration_id, name FROM ${sql(MIGRATIONS_TABLE)}
+    `;
+    for (const { migration_id: step, name } of recorded) {
+      const expected = Object.keys(MIGRATIONS)
+        .find((key) => key.startsWith(`${step}_`))
+        ?.slice(`${step}_`.length);
+      if (expected !== undefined && expected !== name) {
+        return yield* new MoorageDatabaseStepsDifferError({ step, recorded: name, expected });
+      }
+    }
+  }
   yield* Migrator.make({})({ loader: Migrator.fromRecord(MIGRATIONS), table: MIGRATIONS_TABLE });
   const [row] = yield* sql<{ readonly found: number }>`
     SELECT MAX(migration_id) AS found FROM ${sql(MIGRATIONS_TABLE)}

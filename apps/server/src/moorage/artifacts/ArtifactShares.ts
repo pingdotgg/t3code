@@ -98,12 +98,14 @@ const make = Effect.gen(function* () {
           const [artifact] = yield* sql<{
             readonly removed_at: number | null;
             readonly file_name: string | null;
-          }>`SELECT removed_at, file_name FROM artifacts WHERE number = ${number}`;
+            readonly kind: string;
+          }>`SELECT removed_at, file_name, kind FROM artifacts WHERE number = ${number}`;
           if (artifact === undefined) return yield* new MoorageArtifactNotFoundError({ number });
           if (artifact.removed_at !== null) {
             return yield* new MoorageArtifactRejectedError({ reason: "in-bin" });
           }
-          if (artifact.file_name === null) {
+          // A website's file name is its entry page; a link opens one file, never a whole site.
+          if (artifact.file_name === null || artifact.kind === "website") {
             return yield* new MoorageArtifactRejectedError({ reason: "nothing-to-share" });
           }
           const open = yield* liveRow(number);

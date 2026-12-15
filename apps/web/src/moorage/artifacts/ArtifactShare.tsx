@@ -66,7 +66,13 @@ export function ArtifactShare({
   const [chosen, setChosen] = useState<Date | null>(null);
   const now = useNowMinute();
   const { share } = artifact;
-  if (share === undefined || artifact.file === null || artifact.removedAt !== null || !allowed)
+  if (
+    share === undefined ||
+    artifact.file === null ||
+    artifact.kind === "website" ||
+    artifact.removedAt !== null ||
+    !allowed
+  )
     return null;
 
   const until = share === null ? null : new Date(share.until);

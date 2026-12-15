@@ -671,6 +671,14 @@ const make: Effect.Effect<
             yield* sql`UPDATE artifact_notes SET note_json = ${noteJson} WHERE number = ${number}`;
           }
           if (picture !== undefined && row.sha256 !== null) yield* markUnused(row.sha256);
+          // A link shows the picture it was made for; a new picture is not that one.
+          if (picture !== undefined) {
+            const at = yield* Clock.currentTimeMillis;
+            yield* sql`
+              UPDATE artifact_shares SET stopped_at = ${at}
+              WHERE number = ${number} AND stopped_at IS NULL
+            `;
+          }
           yield* sql`
             UPDATE artifacts SET ${sql.update({
               revision: row.revision + 1,
@@ -710,11 +718,21 @@ const make: Effect.Effect<
     function* (numbers) {
       const at = yield* Clock.currentTimeMillis;
       return yield* committing(
-        sql`
-          UPDATE artifacts SET removed_at = ${at}
-          WHERE number IN ${sql.in(numbers)} AND removed_at IS NULL
-          RETURNING number
-        `.pipe(Effect.map((rows) => [rows.length > 0, rows.length] as const)),
+        Effect.gen(function* () {
+          const rows = yield* sql<{ readonly number: number }>`
+            UPDATE artifacts SET removed_at = ${at}
+            WHERE number IN ${sql.in(numbers)} AND removed_at IS NULL
+            RETURNING number
+          `;
+          // The bin ends a link for good: bringing the artifact back never opens it again.
+          if (rows.length > 0) {
+            yield* sql`
+              UPDATE artifact_shares SET stopped_at = ${at}
+              WHERE number IN ${sql.in(rows.map((row) => row.number))} AND stopped_at IS NULL
+            `;
+          }
+          return [rows.length > 0, rows.length] as const;
+        }),
       );
     },
     Effect.mapError(unavailable("write")),
