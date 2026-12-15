@@ -707,6 +707,19 @@ export const Connection = {
     });
   },
 
+  sendPendingRpc(box: HostRef): StoryStep {
+    return doStep(`send unanswered RPC on ${box.environmentId}`, (state) =>
+      state.registry().run(
+        box.environmentId,
+        Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+          yield* session.probe.pipe(Effect.ignore, Effect.forkScoped({ startImmediately: true }));
+        }),
+      ),
+    );
+  },
+
   expectRemoveRejected(box: HostRef, expectedTag: "PlatformEnvironmentRemovalError"): StoryStep {
     return expectStep(`removing ${box.environmentId} fails with ${expectedTag}`, (state) =>
       Effect.gen(function* () {

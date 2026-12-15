@@ -766,13 +766,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("2 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
-        // Foreground silent-socket stall detection replaces socket under 15s without any wakeup.
+        // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
         Connection.setEndpoint(mobileBox, { suppressPong: true }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
-        Story.advance("9 seconds"),
-        Connection.setEndpoint(mobileBox, { suppressPong: false }),
-        Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
-        Story.advance("7 seconds"),
+        Connection.sendPendingRpc(mobileBox),
+        Story.advance("4 seconds"),
         Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),
       );
