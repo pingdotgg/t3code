@@ -254,21 +254,34 @@ interface TimelineItemSource {
   readonly sourceItemId: string;
 }
 
+interface DelegatingItem {
+  readonly type: string;
+  readonly childThreadId?: ThreadId | null;
+}
+
+/** The worktrees of the children a thread delegated to in `items`, the latest first. */
+export function delegatedWorktrees(
+  items: ReadonlyArray<{ readonly item: DelegatingItem }>,
+  childWorktreePath: (childThreadId: ThreadId) => string | null | undefined,
+): ReadonlyArray<string> {
+  const worktrees = new Set<string>();
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]?.item;
+    if (item?.type !== "subagent" || !item.childThreadId) continue;
+    const worktreePath = childWorktreePath(item.childThreadId);
+    if (worktreePath) worktrees.add(worktreePath);
+  }
+  return [...worktrees];
+}
+
 /**
- * The folders the commands above `reply` in a thread's timeline changed into, and the worktrees
- * of the children it delegated to there, the latest first. A reply cites paths relative to where
- * the work happened, which no project has to be rooted at.
+ * The folders the commands above `reply` changed into, the latest first, then the worktrees of
+ * children delegated to above it, last so they never take the folder search's few slots.
  * Rows below the reply, a fork's own commands under an inherited one included, came after it.
  */
 export function agentWorkingDirectories(
   items: ReadonlyArray<
-    TimelineItemSource & {
-      readonly item: {
-        readonly type: string;
-        readonly input?: unknown;
-        readonly childThreadId?: ThreadId | null;
-      };
-    }
+    TimelineItemSource & { readonly item: DelegatingItem & { readonly input?: unknown } }
   >,
   reply: TimelineItemSource,
   workspaceRoot: string,
@@ -280,17 +293,17 @@ export function agentWorkingDirectories(
   );
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
-    if (item?.type === "subagent" && item.childThreadId) {
-      const worktreePath = childWorktreePath?.(item.childThreadId);
-      if (worktreePath) directories.add(worktreePath);
-      if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
-      continue;
-    }
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
     for (const operand of cdOperands(item.input).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
+    }
+  }
+  if (childWorktreePath !== undefined && replyIndex > 0) {
+    for (const worktree of delegatedWorktrees(items.slice(0, replyIndex), childWorktreePath)) {
+      directories.add(worktree);
+      if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) break;
     }
   }
   return [...directories];

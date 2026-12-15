@@ -121,38 +121,36 @@ describe("agentWorkingDirectories", () => {
   });
 
   // regression: #56754 a file a worktree delegate wrote, cited by its repo-relative path
-  it("lists the worktrees of children delegated to above the reply", () => {
-    const worktrees: Record<string, string> = { child: "/worktrees/child" };
+  it("lists the worktrees of children delegated to above the reply after the agent's folders", () => {
+    const row = (id: string, item: { type: string; input?: string; childThreadId?: ThreadId }) => ({
+      sourceThreadId: "t",
+      sourceItemId: id,
+      item,
+    });
+    const child = (id: string) => row(id, { type: "subagent", childThreadId: ThreadId.make(id) });
     expect(
       agentWorkingDirectories(
         [
-          {
-            sourceThreadId: "t",
-            sourceItemId: "a",
-            item: { type: "command_execution", input: "cd /work/repo" },
-          },
-          {
-            sourceThreadId: "t",
-            sourceItemId: "b",
-            item: { type: "subagent", childThreadId: ThreadId.make("child") },
-          },
-          {
-            sourceThreadId: "t",
-            sourceItemId: "c",
-            item: { type: "subagent", childThreadId: ThreadId.make("same-folder") },
-          },
-          { sourceThreadId: "t", sourceItemId: "d", item: { type: "agent_message" } },
-          {
-            sourceThreadId: "t",
-            sourceItemId: "e",
-            item: { type: "subagent", childThreadId: ThreadId.make("later") },
-          },
+          row("a", { type: "command_execution", input: "cd /work/external" }),
+          child("c1"),
+          child("c2"),
+          child("no-worktree"),
+          child("c3"),
+          child("c4"),
+          row("reply", { type: "agent_message" }),
+          child("later"),
         ],
-        { sourceThreadId: "t", sourceItemId: "d" },
+        { sourceThreadId: "t", sourceItemId: "reply" },
         "/home/user/project",
-        (threadId) => worktrees[threadId] ?? null,
+        (threadId) => (threadId === "no-worktree" ? null : `/worktrees/${threadId}`),
       ),
-    ).toEqual(["/worktrees/child", "/work/repo"]);
+    ).toEqual([
+      "/work/external",
+      "/worktrees/c4",
+      "/worktrees/c3",
+      "/worktrees/c2",
+      "/worktrees/c1",
+    ]);
   });
 });
 

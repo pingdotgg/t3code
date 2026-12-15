@@ -10,6 +10,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { delegatedWorktrees } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
@@ -39,6 +40,7 @@ import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
@@ -137,6 +139,43 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
     appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
+  );
+}
+
+/** A relative file link missing from the thread's folder opens where a worktree delegate wrote it. */
+async function delegatedFilePath(
+  threadRef: ScopedThreadRef,
+  relativePath: string,
+  workspaceRoot: string,
+): Promise<string | null> {
+  const candidates = delegatedWorktrees(
+    appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
+      .visibleTurnItems ?? [],
+    (childThreadId) =>
+      appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom({
+          environmentId: threadRef.environmentId,
+          threadId: childThreadId,
+        }),
+      )?.worktreePath,
+  )
+    .filter((root) => root !== workspaceRoot)
+    .map((root) => resolveWorkspaceFilePath(relativePath, root));
+  if (candidates.length === 0) return null;
+  const metadataOf = (path: string) =>
+    executeAtomQuery(
+      appAtomRegistry,
+      projectEnvironment.fileMetadata({ environmentId: threadRef.environmentId, input: { path } }),
+      { reportFailure: false, reportDefect: false },
+    );
+  const [own, ...found] = await Promise.all(
+    [resolveWorkspaceFilePath(relativePath, workspaceRoot), ...candidates].map(metadataOf),
+  );
+  if (own?._tag !== "Success" || own.value !== null) return null;
+  return (
+    candidates[
+      found.findIndex((result) => result._tag === "Success" && result.value?.kind === "file")
+    ] ?? null
   );
 }
 
@@ -334,18 +373,26 @@ function openMessageLink(
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
       const path =
         directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
+      const workspaceRoot = threadWorkspaceRoot(threadRef);
       const paths = threadFilePaths(
         path,
-        threadWorkspaceRoot(threadRef),
+        workspaceRoot,
         environmentHomeDirectory(threadRef.environmentId),
       );
-      if (paths !== null) {
+      if (paths === null) return;
+      const openFile = (filePath: string) =>
         navigation.push("ThreadFile", {
           ...threadRef,
-          path: paths.open,
+          path: filePath,
           ...(target.line === undefined ? {} : { line: target.line }),
         });
+      if (workspaceRoot === null || isAbsolutePath(path) || HOME_PATH.test(path)) {
+        openFile(paths.open);
+        return;
       }
+      void delegatedFilePath(threadRef, paths.open, workspaceRoot)
+        .catch(() => null)
+        .then((found) => openFile(found ?? paths.open));
       return;
     }
     case "none":
