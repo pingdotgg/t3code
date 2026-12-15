@@ -379,6 +379,7 @@ describe("extractTerminalLinks", () => {
     ["./src/a.ts-12-const x = 1;", "./src/a.ts-12-const", "./src/a.ts:12"],
     ["/repo/src/a.ts-3-}", "/repo/src/a.ts-3-", "/repo/src/a.ts:3"],
     ["./src/a.ts-12-// comment", "./src/a.ts-12-//", "./src/a.ts:12"],
+    ["./src/a.ts-12-//comment", "./src/a.ts-12-//comment", "./src/a.ts:12"],
   ])("offers the location of the grep context line %s as the fallback", (line, text, fallback) => {
     expect(extractTerminalLinks(line)).toEqual([
       {
