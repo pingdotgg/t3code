@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   PreviewAnnotationContextRecord,
   ProjectId,
+  ThreadPullRequestLink,
   ProviderInstanceId,
   RuntimeRequestId,
   ScopedThreadRef,
@@ -215,6 +216,8 @@ export const ComposerProps = Schema.Struct({
   sideChatDisabledReason: Schema.optional(Schema.String),
   /** Narrows `#` pull request mentions to this project. */
   projectId: Schema.optional(ProjectId),
+  /** The thread's linked pull requests, which the `#` menu lists first. */
+  threadPullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   /** The new-thread strip names permissions, so the footer chip stays hidden. */
   permissionsInStrip: Schema.optional(Schema.Boolean),
   /**

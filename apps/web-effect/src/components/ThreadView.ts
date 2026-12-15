@@ -4639,6 +4639,7 @@ const ThreadViewBase = Html.component({
                                 }
                               : {}),
                             projectId: h.props.fallbackThread?.projectId,
+                            threadPullRequests: h.props.fallbackThread?.pullRequests,
                             hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
                             pendingQuestion: meta?.pendingQuestions[0] ?? null,
                             answeringQuestion:

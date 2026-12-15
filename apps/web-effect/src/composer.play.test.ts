@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
+  ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
@@ -266,6 +267,37 @@ const threadComposerProps = {
   sendsDirectly: true,
   projectId: ProjectId.make("proj-1"),
 };
+
+const linkedPullRequest = Schema.decodeSync(ThreadPullRequestLink)({
+  host: "github.com",
+  repository: "owner/other",
+  number: 900,
+  url: "https://github.com/owner/other/pull/900",
+  source: "agent",
+  linkedAt: "2026-01-01T00:00:00.000Z",
+  snapshot: {
+    state: "open",
+    title: "Fix parser",
+    headBranch: "fix-parser",
+    baseBranch: "release-2026",
+    isDraft: false,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    syncedAt: "2026-01-02T00:00:00.000Z",
+  },
+  stack: null,
+});
+
+it.effect("the # menu lists the thread's linked pull requests first, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      threadPullRequests: [linkedPullRequest],
+    });
+    yield* play.mounted(MountPromptEditor, edited("#9"));
+    yield* TestClock.adjust("200 millis");
+    yield* play.expect(Locator.text("Fix parser")).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
 
 it.effect("terminal Add to chat cites the selection at the caret and sends it as context", () => {
   const sent: Array<SendPromptInput> = [];

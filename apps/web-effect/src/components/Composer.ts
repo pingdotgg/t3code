@@ -65,6 +65,12 @@ import {
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { matchComposerEnvironmentItems } from "@t3tools/client-runtime/composerThreadItems";
+import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  composerPullRequestsFromLinks,
+  type ComposerPullRequestMatch,
+  withLinkedComposerPullRequestsFirst,
+} from "@t3tools/shared/composerPullRequestMatches";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
@@ -1895,22 +1901,31 @@ const environmentMatches = (
 
 const PULL_REQUEST_RESULT_LIMIT = 12;
 
-/** apps/web's `#` matches: digits filter the project's list, newest first and exact number on top. */
+/**
+ * apps/web's `#` matches: digits filter the project's list, exact number first, then the thread's
+ * linked pull requests, then newest; typed words put the linked ones that match ahead of the search.
+ */
 function pullRequestMatches(
   result: MentionablePullRequests,
   query: string,
+  props: ComposerProps,
 ): ReadonlyArray<PullRequestMention> {
   const entries = Option.getOrElse(AsyncResult.value(result), () => []);
   const typed = query.trim();
+  const linked =
+    props.projectId === undefined
+      ? []
+      : composerPullRequestsFromLinks(props.threadPullRequests ?? [], props.projectId);
+  const keyOf = threadPullRequestKeyOf;
   const matches = /^\d*$/.test(typed)
-    ? entries
-        .filter((entry) => String(entry.number).includes(typed))
-        .toSorted(
-          (left, right) =>
-            Number(String(right.number) === typed) - Number(String(left.number) === typed) ||
-            (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0),
-        )
-    : entries;
+    ? numberedPullRequestMatches(entries, linked, typed, keyOf)
+    : withLinkedComposerPullRequestsFirst({
+        matches: entries,
+        linked,
+        query: typed,
+        limit: PULL_REQUEST_RESULT_LIMIT,
+        keyOf,
+      });
   return matches.slice(0, PULL_REQUEST_RESULT_LIMIT).map((entry) => ({
     number: entry.number,
     title: entry.title,
@@ -1919,6 +1934,33 @@ function pullRequestMatches(
     state: entry.state,
     isDraft: entry.isDraft,
   }));
+}
+
+function numberedPullRequestMatches<
+  Entry extends ComposerPullRequestMatch,
+  Linked extends ComposerPullRequestMatch,
+>(
+  entries: ReadonlyArray<Entry>,
+  linked: ReadonlyArray<Linked>,
+  typed: string,
+  keyOf: (entry: Entry | Linked) => string,
+): ReadonlyArray<Entry | Linked> {
+  const matchesNumber = (entry: ComposerPullRequestMatch) => String(entry.number).includes(typed);
+  const linkedMatches = linked.filter(matchesNumber);
+  const linkedKeys = new Set(linkedMatches.map(keyOf));
+  const unique = new Map<string, Entry | Linked>();
+  for (const entry of [...entries.filter(matchesNumber), ...linkedMatches]) {
+    if (!unique.has(keyOf(entry))) unique.set(keyOf(entry), entry);
+  }
+  const rank = (entry: Entry | Linked) => [
+    Number(String(entry.number) === typed),
+    Number(linkedKeys.has(keyOf(entry))),
+    Date.parse(entry.updatedAt) || 0,
+  ];
+  return [...unique.values()].toSorted((left, right) => {
+    const [a, b] = [rank(left), rank(right)];
+    return (b[0] ?? 0) - (a[0] ?? 0) || (b[1] ?? 0) - (a[1] ?? 0) || (b[2] ?? 0) - (a[2] ?? 0);
+  });
 }
 
 const workspaceScanKey = (props: ComposerProps) => `${props.provider}\u0000${props.cwd}`;
@@ -1986,7 +2028,7 @@ function menuStateOf(
                 : [],
             pullRequestResults:
               trigger.kind === "pull-request"
-                ? pullRequestMatches(pullRequests, trigger.query)
+                ? pullRequestMatches(pullRequests, trigger.query, props)
                 : [],
             modelOptions: props.modelOptions,
             currentThreadId: props.threadId,
