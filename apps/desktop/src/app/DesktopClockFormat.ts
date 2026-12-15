@@ -17,7 +17,7 @@ export class DesktopClockFormat extends Context.Service<
 const clockFormatQuery = ChildProcess.make(
   "gsettings",
   ["get", "org.gnome.desktop.interface", "clock-format"],
-  { stdin: "ignore", stderr: "ignore" },
+  { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
 );
 
 export const readGnomeHourCycle = Effect.gen(function* () {
