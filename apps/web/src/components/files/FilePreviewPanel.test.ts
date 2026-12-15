@@ -190,11 +190,11 @@ describe("document preview contents", () => {
   it("shows the text of LibreOffice placeholder fields saved as MACROBUTTON", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}\par}`,
+        String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>Name: fill me [shown]<br></p>");
+    expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>Name: fill me [shown] once<br></p>");
   });
 
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {

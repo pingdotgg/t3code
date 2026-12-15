@@ -1146,10 +1146,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "fldinst") {
         state.skip = true;
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
-        const button = /^ *MACROBUTTON +\S+ +([^\\{}]*)\}\}/.exec(source.slice(i, i + 4096));
+        const button = /^ *MACROBUTTON +[^\s\\{}]+ +([^\\{}]*)\}\}/.exec(source.slice(i, i + 4096));
         const field = stack.at(-1);
-        if (button && field && !field.skip && !field.deleted && !field.hiddenText)
-          emit(button[1]!.replace(/[\r\n]/g, ""), false);
+        if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+          startParagraph();
+          decodeBytes();
+          for (const byte of button[1]!.replace(/[\r\n]/g, ""))
+            encoded[encodedLength++] = byte.charCodeAt(0);
+        }
       } else if (
         [
           "colortbl",
