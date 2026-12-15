@@ -101,7 +101,7 @@ export const layer = Layer.effect(
     };
     const service: typeof ResourceCleanupService.Service = {
       runtimeThreadIds: Effect.gen(function* () {
-        const servers = yield* ports.scan([], { refreshAgents: true });
+        const servers = yield* ports.scan([], { refreshAgents: "backoff" });
         const ids = servers.flatMap((server) => {
           const id = server.terminal?.threadId ?? server.agent?.threadId;
           return id === undefined ? [] : [id];
