@@ -46,12 +46,12 @@ export const HZ_CSS = `
 
 .hz-mono{font-family:${MONO};font-feature-settings:normal;font-weight:500;text-transform:uppercase;letter-spacing:.1em;font-size:clamp(10.5px,.9cqw,14px);line-height:1;color:rgba(245,246,248,.56);white-space:nowrap}
 .hz-mono b{font-weight:500;color:rgba(245,246,248,.92)}
-.hz-copy{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(58px,12.5cqh,150px)}
-.hz-hero{font-weight:600;letter-spacing:-.05em;line-height:1;font-size:clamp(84px,min(21cqw,33cqh),400px);white-space:nowrap}
-.hz-headline{font-weight:600;letter-spacing:-.045em;line-height:1;font-size:clamp(52px,min(12.2cqw,25cqh),300px);margin-left:-.045em;white-space:nowrap}
-.hz-statement{font-weight:500;letter-spacing:-.022em;line-height:1.14;font-size:clamp(19px,min(2.7cqw,4.6cqh),52px);color:rgba(245,246,248,.62);margin:0}
+.hz-copy{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(74px,12.5cqh,138px)}
+.hz-hero{font-weight:600;letter-spacing:-.05em;line-height:1;font-size:clamp(84px,min(21cqw,33cqh),400px);margin-left:-.03em;white-space:nowrap}
+.hz-headline{font-weight:600;letter-spacing:-.045em;line-height:1;font-size:clamp(52px,min(12.2cqw,25cqh),300px);margin-left:-.03em;white-space:nowrap}
+.hz-statement{font-weight:500;letter-spacing:-.022em;line-height:1.18;font-size:clamp(20px,min(2.7cqw,4.6cqh),50px);color:rgba(245,246,248,.62);margin:0}
 .hz-statement b{font-weight:500;color:#F5F6F8}
-.hz-gap{margin-top:clamp(6px,1.6cqh,18px)}
+.hz-gap{margin-top:clamp(12px,2cqh,22px)}
 @container hz (aspect-ratio < 1){
   .hz-copy{top:clamp(64px,12cqh,130px)}
   .hz-hero{font-size:clamp(76px,min(25cqw,15cqh),170px)}
@@ -229,22 +229,22 @@ export function horizonFor(beat: number, v: Omit<Vp, "hy">): number {
     case 0:
       return Math.round(p ? h * 0.6 : h * 0.665);
     case 1:
-      return Math.round(Math.min(h * 0.76, h - 170));
+      return Math.round(Math.min(h * 0.74, h - 168));
     case 2:
       return Math.round(
-        p ? h * 0.66 : Math.min(Math.max(h * 0.72, top + hero + statement * 2.4 + 120), h - 140),
+        p ? h * 0.66 : Math.min(Math.max(h * 0.72, top + hero + statement * 2.2 + 120), h - 148),
       );
     case 3:
-      return Math.round(h - (p ? 154 : 128));
+      return Math.round(h - (p ? 158 : 148));
     case 4:
-      return Math.round(Math.min(Math.max(h * 0.74, top + hero + statement * 1.4 + 150), h - 140));
+      return Math.round(Math.min(Math.max(h * 0.74, top + hero + statement * 1.4 + 140), h - 148));
     case 5:
-      return Math.round(h - 190);
+      return Math.round(Math.min(h * 0.72, h - 186));
     case 6:
-      return Math.round(p ? h * 0.64 : Math.min(h * 0.745, h - 170));
+      return Math.round(p ? h * 0.64 : Math.min(h * 0.74, h - 168));
     case 7:
       return Math.round(
-        p ? h * 0.72 : Math.min(Math.max(h * 0.74, top + hero + statement * 1.4 + 150), h - 140),
+        p ? h * 0.72 : Math.min(Math.max(h * 0.74, top + hero + statement * 1.4 + 140), h - 148),
       );
     default: {
       const f = finaleLayout(v);

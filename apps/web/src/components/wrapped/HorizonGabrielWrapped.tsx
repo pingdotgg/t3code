@@ -423,9 +423,8 @@ function OriginBeat({ model, vp }: BeatProps) {
           className="hz-statement hz-gap hz-fade"
           style={{
             fontSize: portrait
-              ? "clamp(20px, 5.6cqw, 30px)"
-              : "clamp(28px, min(3.4cqw, 5.2cqh), 52px)",
-            marginTop: "clamp(16px, 2.5cqh, 30px)",
+              ? "clamp(19px, 5.4cqw, 28px)"
+              : "clamp(24px, min(3cqw, 4.8cqh), 48px)",
             ...d(320),
           }}
         >
@@ -1519,7 +1518,7 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
 const TERRACOTTA = "#C85A36";
 
 function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
-  const { w, h, m, portrait, hy, top } = vp;
+  const { w, h, m, portrait, hy } = vp;
   const models = deriveModels(model);
   const topModel = models[0];
   const runnerUps = models.slice(1);
@@ -1558,10 +1557,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
 
   return (
     <>
-      <div
-        className="hz-abs"
-        style={{ left: m, right: m, top: portrait ? Math.round(top + 8) : Math.round(top + 4) }}
-      >
+      <div className="hz-copy">
         {topModel ? (
           <div
             style={{
@@ -1578,7 +1574,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                 fontWeight: 700,
                 letterSpacing: "-0.058em",
                 lineHeight: 0.94,
-                marginLeft: "-0.05em",
+                marginLeft: "-0.03em",
                 whiteSpace: "nowrap",
               }}
             >
@@ -1784,10 +1780,11 @@ function LeverageBeat({ model, vp }: BeatProps) {
 
   const totalLayerCount = rawLayers.reduce((acc, item) => acc + item.count, 0) || 1;
   const copyBottom = top + heroSize + statement * (portrait ? 2.5 : 1.5) + 20;
+  const flagHeadroom = 78;
   const blockSide = Math.round(
     portrait
-      ? clamp(140, Math.min(hy - copyBottom - 28, iw * 0.66), 300)
-      : clamp(180, Math.min(hy - top - 8, iw * 0.3), 420),
+      ? clamp(132, Math.min(hy - copyBottom - flagHeadroom, iw * 0.62), 280)
+      : clamp(160, Math.min(hy - top - flagHeadroom, iw * 0.28), 380),
   );
   const gapPx = 3;
   const totalGaps = Math.max(0, rawLayers.length - 1) * gapPx;

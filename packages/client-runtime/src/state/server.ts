@@ -27,8 +27,13 @@ import {
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
+  UsageDay,
   UsageSummary,
+  WRAPPED_CONTRACT_VERSION,
   type UsageSummaryInput,
+  type WrappedDailyUsage,
+  type WrappedModelUsage,
+  type WrappedProviderUsage,
   type WrappedSummary,
   type WrappedSummaryInput,
   type WorkflowRunsAboutInput,
@@ -230,6 +235,193 @@ export function mergeIncrementalDiagnosticsBuckets<
     }
   }
   return merged;
+}
+
+function wrappedSummaryFromUsageFallback(
+  summary: UsageSummary,
+  input: WrappedSummaryInput,
+): WrappedSummary {
+  const totals = {
+    uncachedInputTokens: 0,
+    cachedInputTokens: 0,
+    cacheCreationTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+  };
+  let costUsd = 0;
+  let cacheSavingsUsd = 0;
+  let speedPremiumUsd = 0;
+  let records = 0;
+  let unpricedRecords = 0;
+  const providerMap = new Map<
+    WrappedProviderUsage["provider"],
+    {
+      tokens: number;
+      reasoningTokens: number;
+      costUsd: number;
+      cacheSavingsUsd: number;
+      sessions: number;
+      records: number;
+    }
+  >();
+  const modelMap = new Map<
+    string,
+    {
+      provider: WrappedModelUsage["provider"];
+      model: string;
+      tokens: number;
+      costUsd: number;
+      records: number;
+    }
+  >();
+  const dailyMap = new Map<UsageDay, { tokens: number; costUsd: number; records: number }>();
+
+  for (const bucket of summary.buckets) {
+    const tokens =
+      bucket.totals.uncachedInputTokens +
+      bucket.totals.cachedInputTokens +
+      bucket.totals.cacheCreationTokens +
+      bucket.totals.outputTokens;
+    totals.uncachedInputTokens += bucket.totals.uncachedInputTokens;
+    totals.cachedInputTokens += bucket.totals.cachedInputTokens;
+    totals.cacheCreationTokens += bucket.totals.cacheCreationTokens;
+    totals.outputTokens += bucket.totals.outputTokens;
+    totals.reasoningTokens += bucket.totals.reasoningTokens;
+    costUsd += bucket.costUsd;
+    cacheSavingsUsd += bucket.cacheSavingsUsd;
+    speedPremiumUsd += bucket.speedPremiumUsd ?? 0;
+    records += bucket.records;
+    unpricedRecords += bucket.unpricedRecords;
+
+    const p = providerMap.get(bucket.provider) ?? {
+      tokens: 0,
+      reasoningTokens: 0,
+      costUsd: 0,
+      cacheSavingsUsd: 0,
+      sessions: 0,
+      records: 0,
+    };
+    p.tokens += tokens;
+    p.reasoningTokens += bucket.totals.reasoningTokens;
+    p.costUsd += bucket.costUsd;
+    p.cacheSavingsUsd += bucket.cacheSavingsUsd;
+    p.records += bucket.records;
+    providerMap.set(bucket.provider, p);
+
+    const mk = `${bucket.provider}\0${bucket.model}`;
+    const m = modelMap.get(mk) ?? {
+      provider: bucket.provider,
+      model: bucket.model,
+      tokens: 0,
+      costUsd: 0,
+      records: 0,
+    };
+    m.tokens += tokens;
+    m.costUsd += bucket.costUsd;
+    m.records += bucket.records;
+    modelMap.set(mk, m);
+
+    const dEntry = dailyMap.get(bucket.day) ?? { tokens: 0, costUsd: 0, records: 0 };
+    dEntry.tokens += tokens;
+    dEntry.costUsd += bucket.costUsd;
+    dEntry.records += bucket.records;
+    dailyMap.set(bucket.day, dEntry);
+  }
+
+  let distinctSessions = 0;
+  for (const source of summary.sources) {
+    distinctSessions += source.distinctSessions;
+    const p = providerMap.get(source.fingerprint.provider);
+    if (p) p.sessions += source.distinctSessions;
+  }
+
+  const providers: WrappedProviderUsage[] = Array.from(providerMap.entries())
+    .map(([provider, s]) => ({ provider, ...s }))
+    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd);
+  const models: WrappedModelUsage[] = Array.from(modelMap.values())
+    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd)
+    .slice(0, 12);
+  const dailyUsage: WrappedDailyUsage[] = Array.from(dailyMap.entries())
+    .map(([day, s]) => ({ day, ...s }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+
+  return {
+    contractVersion: WRAPPED_CONTRACT_VERSION,
+    year: input.year,
+    timeZone: input.timeZone,
+    generatedAt: summary.readAt,
+    orchestration: {
+      userThreads: 0,
+      subagentThreads: 0,
+      forkThreads: 0,
+      worktreeThreads: 0,
+      sharedThreads: 0,
+      totalRuns: 0,
+      completedRuns: 0,
+      interruptedRuns: 0,
+      userMessages: 0,
+      activeAgentSeconds: 0,
+      longestTurnSeconds: 0,
+      peakConcurrentAgents: 0,
+      peakConcurrentThreads: 0,
+      peakConcurrentSubagents: 0,
+      peakConcurrentAt: null,
+      medianPromptMinute: null,
+      firstThreadAt: null,
+      lastActivityAt: null,
+      deepestThread: null,
+      tools: {
+        commandExecutions: 0,
+        dynamicTools: 0,
+        fileChanges: 0,
+        webSearches: 0,
+        fileSearches: 0,
+        subagentsSpawned: 0,
+        compactions: 0,
+        providerHandoffs: 0,
+        plans: 0,
+        approvalsResolved: 0,
+        questionsAnswered: 0,
+        checkpoints: 0,
+        secretRequests: 0,
+      },
+      shipping: {
+        linkedPullRequests: 0,
+        threadsWithPullRequests: 0,
+        workflowRuns: 0,
+        scheduledTaskRuns: 0,
+      },
+      modes: {
+        fullAccessThreads: 0,
+        approvalRequiredThreads: 0,
+        autoThreads: 0,
+        planModeThreads: 0,
+      },
+      topProjects: [],
+      dailyActivity: [],
+      hourlyRuns: Array.from({ length: 24 }, () => 0),
+    },
+    usage: {
+      status:
+        summary.buckets.length === 0 && (summary.accessRequests?.length ?? 0) > 0
+          ? "needs_access"
+          : "ok",
+      totals,
+      costUsd,
+      cacheSavingsUsd,
+      speedPremiumUsd,
+      distinctSessions,
+      records,
+      unpricedRecords,
+      providers,
+      models,
+      dailyUsage,
+      sources: summary.sources,
+      accessRequests: summary.accessRequests ?? [],
+      pricingStatus: summary.pricing.status,
+    },
+    timingsMs: { sqliteMs: 0, usageMs: 0, totalMs: 0 },
+  };
 }
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
@@ -2345,12 +2537,26 @@ export function createServerEnvironmentAtoms<R, E>(
           });
         }
         // Single-pass provisional fetch: warm server caches return final data in one RPC (<1ms).
-        // Only issue a background refresh if usage is still computing.
+        // If a remote T3 Connect server is on an older build without server.getWrappedSummary,
+        // fall back to server.getUsageSummary so its tokens/cost/models still merge into Wrapped.
         const initial = yield* request(WS_METHODS.serverGetWrappedSummary, {
           ...input,
           provisional: true,
           maxStaleMs,
-        });
+        }).pipe(
+          Effect.catch((wrappedError) =>
+            request(WS_METHODS.serverGetUsageSummary, {
+              sinceDay: UsageDay.make(`${input.year}-01-01`),
+              untilDay: UsageDay.make(`${input.year}-12-31`),
+              timeZone: input.timeZone,
+              resolution: "day",
+              maxStaleMs,
+            }).pipe(
+              Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
+              Effect.catchTags({ UsageReadError: () => Effect.fail(wrappedError) }),
+            ),
+          ),
+        );
         if (initial.usage.status !== "provisional") {
           return initial;
         }
