@@ -10,7 +10,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type OrchestrationProjectShell,
@@ -28,7 +27,7 @@ import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -41,8 +40,6 @@ import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
-import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentScope } from "../../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -275,7 +272,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const openLinkedRead = useOpenLinkedThreadRead();
   const closeInspectorSheet = use(InspectorSheetContext);
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
   const gt = useGT();
   const messages = useMessages();
 
@@ -286,10 +282,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const parentShell = useQuietThreadShell(target)?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const allProjects = useProjects();
-  const canStopWorkflow = useAtomValue(
-    orchestrationEnvironment.stopWorkflow.permissionAtom(target.environmentId),
-  );
-  const canInterrupt = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
 
   const providerLookup = buildSubagentProviderLookup(serverConfig);
   const projectsById = new Map<ProjectId, OrchestrationProjectShell>();
@@ -382,9 +374,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     parentShell,
     shellsById,
     projectsById,
-    canStopWorkflow,
-    canInterrupt,
-    largeText: fontScale >= 1.5,
     onOpen: openChildThread,
   };
 
@@ -492,9 +481,6 @@ type AgentTreeContext = {
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
-  readonly canStopWorkflow: boolean;
-  readonly canInterrupt: boolean;
-  readonly largeText: boolean;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
 };
 
@@ -578,8 +564,6 @@ function StoppableAgentRow(props: {
     childShell: row.childShell,
     active: row.active,
     stopTarget: row.stopTarget,
-    canStopWorkflow: tree.canStopWorkflow,
-    canInterrupt: tree.canInterrupt,
   });
   return <AgentRowBody {...props} stop={stop} />;
 }
@@ -632,7 +616,6 @@ function AgentRowBody(props: {
       branch={props.branch}
       stem={props.stem}
       trunkLines={props.trunkLines}
-      largeText={tree.largeText}
       leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
       title={presentation.title}
       meta={
@@ -698,8 +681,8 @@ function AgentElapsed(props: {
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
-  if (props.tickSeconds && isOrchestrationV2WorkActive(props.row.status)) {
-    return <LiveAgentElapsed row={props.row} />;
+  if (isOrchestrationV2WorkActive(props.row.status)) {
+    return <LiveAgentElapsed row={props.row} tickSeconds={props.tickSeconds} />;
   }
   return <SettledAgentElapsed row={props.row} />;
 }
@@ -730,8 +713,9 @@ function SettledAgentElapsed(props: {
 
 function LiveAgentElapsed(props: {
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
+  readonly tickSeconds: boolean;
 }) {
-  const elapsed = useSubagentElapsed(props.row, true);
+  const elapsed = useSubagentElapsed(props.row, props.tickSeconds);
   return elapsed === null ? null : (
     <>
       <MetaSeparator />

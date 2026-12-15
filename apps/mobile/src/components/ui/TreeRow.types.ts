@@ -32,8 +32,6 @@ export interface TreeRowProps {
   readonly stop?: TreeRowStop | null;
   /** Precomputed ancestor vertical trunk lines for flattened virtualized rows. */
   readonly trunkLines?: ReadonlyArray<{ readonly level: number; readonly active: boolean }>;
-  /** Hoisted `fontScale >= 1.5` check so virtualized rows avoid per-row Dimensions listeners. */
-  readonly largeText?: boolean;
 }
 
 export interface TreeBranchProps {
