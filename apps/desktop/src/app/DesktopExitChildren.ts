@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs synchronously in the process "exit" event, where nothing async completes.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs synchronously in the process "exit" event, where nothing async completes.
 import * as NodeFS from "node:fs";
 
 // Matches the backend's quit budget: SIGTERM, 5 s grace, SIGKILL, 1 s wait.

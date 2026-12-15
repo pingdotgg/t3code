@@ -1,10 +1,8 @@
 import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useState } from "react";
-
-import { m } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -23,6 +21,7 @@ export function useReviewGuideWriter({
   reference: PullRequestRef;
   title: string | null;
 }) {
+  const m = useMessages();
   const query = useEnvironmentQuery(
     pullRequestEnvironment.reviewGuide({ environmentId, input: reference }),
   );
@@ -34,7 +33,8 @@ export function useReviewGuideWriter({
   });
   const [starting, setStarting] = useState(false);
   const data = query.data;
-  const running = starting || data?.run?._tag === "Running";
+  // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
+  const running = starting || (query.error === null && data?.run?._tag === "Running");
 
   // A run reported by the server is watched where its answer lands (state/pullRequests.ts).
   const write = async () => {

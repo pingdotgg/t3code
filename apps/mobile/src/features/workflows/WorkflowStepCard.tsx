@@ -1,26 +1,39 @@
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   workflowAgentSummary,
+  isOwnWorkflowAnswer,
   workflowAnswer,
+  workflowWithdrawal,
   type WorkflowBeat,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowStep } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+import {
+  EnvironmentId,
+  ThreadId,
+  type ScopedThreadRef,
+  type WorkflowRunDetail,
+} from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { useGT } from "gt-react-native";
+import { T, Var, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
+import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -63,18 +76,44 @@ export function Facts(props: {
   );
 }
 
-/** Whether this device can open a thread: only one in an environment it is paired with. */
-export function useCanOpenThread(environmentId: EnvironmentId) {
-  const { environments } = useEnvironments();
-  return (thread: NonNullable<WorkflowBeat["thread"]>) => {
-    const target = thread.environmentId ?? environmentId;
-    return environments.some((environment) => environment.environmentId === target);
+/**
+ * How this device opens a step's thread from a run on `environmentId`: directly where it is paired,
+ * else read-only through the run's environment when that links to it. Null where it can do neither.
+ */
+export function useWorkflowThreadOpener(
+  environmentId: EnvironmentId,
+  openDirect: (thread: ScopedThreadRef) => void,
+  options?: { readonly replace?: boolean },
+) {
+  const { presentationById } = useEnvironments();
+  const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const openLinkedRead = useOpenLinkedThreadRead();
+  return (thread: NonNullable<WorkflowBeat["thread"]>): (() => void) | null => {
+    const ref = scopeThreadRef(
+      thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
+      ThreadId.make(thread.threadId),
+    );
+    const own = presentationById.get(ref.environmentId);
+    const label = linkedEnvironments.get(ref.environmentId);
+    const open = resolveLinkedThreadOpen({
+      environmentId: ref.environmentId,
+      viaEnvironmentId: environmentId,
+      own: own && { connected: own.connection.phase === "connected" },
+      linked: label !== undefined,
+    });
+    if (open === "unavailable") return null;
+    if (open === "linked" && label !== undefined) {
+      return () => openLinkedRead(ref, { viaEnvironmentId: environmentId, label }, null, options);
+    }
+    return () => openDirect(ref);
   };
 }
 
 /** All of one step, as its sheet shows it: what it said, its facts, and where to read more. */
 export function BeatCard(props: {
   readonly beat: WorkflowBeat;
+  /** This device's session on the run's environment: an answer it gave reads as yours. */
+  readonly sessionId: string | null;
   /** Null where this device cannot open the step's thread. */
   readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
   readonly onOpenRun: (runId: string) => void;
@@ -85,6 +124,7 @@ export function BeatCard(props: {
   const child = beat.childRun;
   const summary = workflowAgentSummary(beat);
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
+  const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;
   const running = beat.status === "running";
   const gt = useGT();
   return (
@@ -99,17 +139,50 @@ export function BeatCard(props: {
           )}
         >
           {running
-            ? gt("Working", { $context: "workflow step status" })
+            ? gt({ context: "workflow step status" })`Working`
             : beat.status === "failed"
-              ? gt("Failed", { $context: "workflow step status" })
-              : gt("Done", { $context: "workflow step status" })}
+              ? gt({ context: "workflow step status" })`Failed`
+              : gt({ context: "workflow step status" })`Done`}
         </Text>
       </View>
       {answer === null ? null : (
         <Text className="text-sm text-foreground">
           {answer.reason === null
-            ? gt("Answered {choice}", { choice: answer.choice })
-            : gt("Answered {choice}: {reason}", { choice: answer.choice, reason: answer.reason })}
+            ? gt`Answered ${{ choice: answer.choice }}`
+            : gt`Answered ${{ choice: answer.choice }}: ${{ reason: answer.reason }}`}
+        </Text>
+      )}
+      {answer?.answeredAt == null ? null : (
+        <Text className="text-xs text-foreground-muted">
+          {isOwnWorkflowAnswer(answer, props.sessionId) ? (
+            <T>
+              by you,{" "}
+              <Var>
+                <RelativeTime timestamp={answer.answeredAt} />
+              </Var>
+            </T>
+          ) : answer.answeredBy === null ? (
+            <T>
+              answered{" "}
+              <Var>
+                <RelativeTime timestamp={answer.answeredAt} />
+              </Var>
+            </T>
+          ) : (
+            <T>
+              by <Var>{answer.answeredBy}</Var>,{" "}
+              <Var>
+                <RelativeTime timestamp={answer.answeredAt} />
+              </Var>
+            </T>
+          )}
+        </Text>
+      )}
+      {withdrawal === null ? null : (
+        <Text className="text-sm text-foreground">
+          {withdrawal.reason === null
+            ? gt`Withdrawn by ${{ by: withdrawal.by }}.`
+            : gt`Withdrawn by ${{ by: withdrawal.by }}: ${{ reason: withdrawal.reason }}`}
         </Text>
       )}
       {child === null ? null : (
@@ -131,8 +204,8 @@ export function BeatCard(props: {
               size="compact"
               label={
                 running
-                  ? gt("Watch live")
-                  : gt("Transcript", { $context: "button, opens the agent's conversation" })
+                  ? gt`Watch live`
+                  : gt({ context: "button, opens the agent's conversation" })`Transcript`
               }
               onPress={() => opener?.(thread)}
             />
@@ -140,7 +213,7 @@ export function BeatCard(props: {
           {child === null ? null : (
             <Button
               size="compact"
-              label={gt("Open run")}
+              label={gt`Open run`}
               onPress={() => props.onOpenRun(child.runId)}
             />
           )}
@@ -154,12 +227,15 @@ export function BeatCard(props: {
  * A run's steps in the order they are read. The clock is the run's own: a finished step's times
  * are fixed, and one under way ends at the run's last change, which is exact enough for an order.
  */
-export const workflowRunFeedOf = (node: WorkflowRunNode, steps: ReadonlyArray<WorkflowStep>) =>
+export const workflowRunFeedOf = (
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "steps" | "children">,
+) =>
   buildWorkflowFeed(
     buildWorkflowTimeline({
       run: node.run,
-      steps,
-      children: node.children.map((child) => child.run),
+      steps: detail.steps,
+      children: workflowRunChildren(node, detail),
       nowMs: Date.parse(node.run.updatedAt),
     }),
   );

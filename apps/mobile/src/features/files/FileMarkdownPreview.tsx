@@ -17,7 +17,6 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
-import { FONT_FAMILIES } from "../../lib/fontFamilies";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -41,15 +40,21 @@ import {
   type MarkdownImageRenderer,
   type NativeMarkdownTextStyle,
 } from "../../native/SelectableMarkdownText";
-import { fileRoutePathSegments, resolveWorkspaceFilePath } from "./filePath";
+import {
+  fileRoutePathSegments,
+  resolveMarkdownFileLinkPath,
+  resolveWorkspaceFilePath,
+} from "./filePath";
 import { SourceFileSurface } from "./SourceFileSurface";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 
 interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
 }
 
 export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
-  const { appearance } = useAppearancePreferences();
+  const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const theme = useUniwindTheme();
   const body = theme["--color-md-body"];
@@ -59,8 +64,8 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
   const codeBackground = theme["--color-md-code-bg"];
   const codeText = theme["--color-md-code-text"];
   const horizontalRule = theme["--color-md-hr"];
-  const regularFontFamily = FONT_FAMILIES.regular;
-  const boldFontFamily = FONT_FAMILIES.bold;
+  const regularFontFamily = fontFamilies.regular;
+  const boldFontFamily = fontFamilies.bold;
 
   return {
     nativeTextStyle: {
@@ -81,6 +86,7 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
       fontFamily: regularFontFamily,
       headingFontFamily: boldFontFamily,
       boldFontFamily,
+      monoFontFamily,
     },
   };
 }
@@ -130,11 +136,11 @@ export function FileMarkdownPreview(props: {
       (!props.captured && fileLink.kind === "file" && fileLink.line !== undefined)
     ) {
       const name =
-        preview?.source.name ?? (fileLink.kind === "file" ? fileLink.label : gt("Open file"));
+        preview?.source.name ?? (fileLink.kind === "file" ? fileLink.label : gt`Open file`);
       return (
         <Text
           accessibilityRole="link"
-          accessibilityLabel={gt("Open {name}", { name })}
+          accessibilityLabel={gt`Open ${{ name }}`}
           onPress={() => openMedia(image.href, true)}
           style={{ color: styles.nativeTextStyle.linkColor }}
         >
@@ -208,9 +214,16 @@ export function FileMarkdownPreview(props: {
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
       if (props.captured || fileLink.kind !== "file") return false;
+      const target = resolveMarkdownFileLinkPath(
+        props.cwd,
+        markdownDirectory,
+        fileLink.path,
+        appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory,
+      );
+      if (target === null) return false;
       const params = {
         environmentId: String(props.environmentId),
-        path: fileRoutePathSegments(resolveWorkspaceFilePath(markdownDirectory, fileLink.path)),
+        path: fileRoutePathSegments(target),
         ...(fileLink.line ? { line: String(fileLink.line) } : {}),
       };
       if (props.threadId) {

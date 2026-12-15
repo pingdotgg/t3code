@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem does not expose no-follow
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem does not expose no-follow
 // or non-blocking open flags, and the response must keep the validated descriptor.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -6,6 +6,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import {
+  IMAGE_DIMENSIONS_HEADER_BYTES,
+  readImageDimensions,
+  type ImageDimensions,
+} from "@t3tools/shared/imageDimensions";
 
 class MediaFileOpenError extends Schema.TaggedError<MediaFileOpenError>()("MediaFileOpenError", {
   path: Schema.String,
@@ -43,6 +48,10 @@ const realpathLikeFileSystem = (filePath: string) =>
   new Promise<string>((resolve, reject) => {
     NodeFS.realpath(filePath, (error, resolved) => (error ? reject(error) : resolve(resolved)));
   });
+
+/** Null when the path cannot be resolved. */
+export const realPathWithoutNativeResolver = (filePath: string) =>
+  Effect.promise(() => realpathLikeFileSystem(filePath).catch(() => null));
 
 export const openMediaFile = Effect.fn("openMediaFile")(function* (
   filePath: string,
@@ -103,7 +112,7 @@ export const readFileRevision = (filePath: string) =>
     NodeFSP.stat(filePath, { bigint: true }).then(mediaFileRevision, () => null),
   );
 
-export const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: number) =>
+const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: number) =>
   Effect.tryPromise({
     try: async () => {
       const buffer = new Uint8Array(byteCount);
@@ -112,6 +121,24 @@ export const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteC
     },
     catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
   });
+
+export const HEADER_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+
+export const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMediaFile) =>
+  readMediaFileHeader(filePath, file, IMAGE_DIMENSIONS_HEADER_BYTES).pipe(
+    Effect.map(readImageDimensions),
+    Effect.orElseSucceed((): ImageDimensions | null => null),
+  );
+
+// Non-blocking open prevents swapped-in FIFOs from hanging the request.
+export const readImageDimensionsFromHeader = (filePath: string) =>
+  openMediaFile(filePath).pipe(
+    Effect.flatMap((file) =>
+      file === null ? Effect.succeed(null) : readImageDimensionsFromOpenFile(filePath, file),
+    ),
+    Effect.scoped,
+    Effect.orElseSucceed((): ImageDimensions | null => null),
+  );
 
 export const statMediaFile = Effect.fn("statMediaFile")(function* (
   filePath: string,

@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -14,16 +14,17 @@ import {
 } from "@t3tools/contracts";
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
 import { useEffect, useRef } from "react";
-import { msg } from "gt-react";
+import { getMessages, useLocale, useMessages, msg } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRemoveClonedProject } from "../hooks/useRemoveClonedProject";
 import { useEnvironments } from "../state/environments";
 import {
   isProjectCloneToastSilenced,
   silenceProjectCloneToasts,
+  unsilenceProjectCloneToasts,
   useEnvironmentProjectClones,
+  useProjectCloneToastHolds,
 } from "../state/projectClones";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -59,11 +60,12 @@ async function runCloneAction(
 ) {
   const result = await action();
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    const m = await getMessages();
     const error = squashAtomCommandFailure(result);
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title,
+        title: m(title),
         description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
       }),
     );
@@ -71,7 +73,10 @@ async function runCloneAction(
 }
 
 function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const locale = useLocale();
   const clones = useEnvironmentProjectClones(environmentId);
+  const toastHolds = useProjectCloneToastHolds();
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const cancelClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
@@ -82,6 +87,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   });
   const removeClonedProject = useRemoveClonedProject();
   const toasts = useRef(new Map<ProjectId, TrackedToast>());
+  const liveClones = useRef<ReadonlySet<ProjectId>>(new Set());
 
   const isViewingProjectDraft = (projectId: ProjectId) => {
     if (!routeDraftId) return false;
@@ -96,9 +102,10 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes imperative toastManager toasts to match the current project clones
   useEffect(() => {
     const seen = new Set<ProjectId>();
+    liveClones.current = seen;
     for (const clone of clones) {
       seen.add(clone.projectId);
-      const key = renderKey(clone);
+      const key = `${locale}:${renderKey(clone)}`;
       const tracked = toasts.current.get(clone.projectId);
       const sameAttempt = tracked?.startedAt === clone.startedAt;
       const name = projectCloneDisplayName(clone);
@@ -114,14 +121,14 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
         closeToast();
         continue;
       }
-      if (sameAttempt && tracked.renderedKey === key) continue;
       if (
-        isProjectCloneToastSilenced(ref) &&
+        (isProjectCloneToastSilenced(ref) || toastHolds.has(scopedProjectKey(ref))) &&
         (clone.phase === "running" || clone.phase === "done")
       ) {
         closeToast();
         continue;
       }
+      if (sameAttempt && tracked.renderedKey === key) continue;
       if (
         sameAttempt &&
         tracked.closed &&
@@ -143,8 +150,11 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           // Updates to a closing toast are ignored, even before it has been removed.
           onClose: () => {
             const current = toasts.current.get(clone.projectId);
-            if (current?.toastId === toastId) {
+            if (current?.toastId !== toastId) return;
+            if (liveClones.current.has(clone.projectId)) {
               toasts.current.set(clone.projectId, { ...current, closed: true });
+            } else {
+              toasts.current.delete(clone.projectId);
             }
           },
         });
@@ -154,13 +164,13 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
       if (clone.phase === "running") {
         const options = stackedThreadToast({
           type: "loading",
-          title: m(msg("Cloning {name}", { name })),
+          title: m(msg`Cloning ${{ name }}`),
           description: projectCloneProgressSummary(clone, m),
           timeout: 0,
           actionProps: {
             children: m(msg("Cancel")),
             onClick: () => {
-              void runCloneAction(m(msg("Failed to cancel clone")), () =>
+              void runCloneAction(msg("Failed to cancel clone"), () =>
                 cancelClone({ environmentId, input: { projectId: clone.projectId } }),
               );
             },
@@ -174,12 +184,13 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
       if (clone.phase === "done") {
         const options = stackedThreadToast({
           type: "success",
-          title: m(msg("Cloned {name}", { name })),
+          title: m(msg`Cloned ${{ name }}`),
           description: clone.destinationPath,
           timeout: 8_000,
           actionProps: {
             children: m(msg("Open project")),
             onClick: () => {
+              silenceProjectCloneToasts(ref);
               closeToast();
               openProject(clone.projectId);
             },
@@ -194,8 +205,8 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
       const options = stackedThreadToast({
         type: cancelled ? "info" : "error",
         title: cancelled
-          ? m(msg("Cancelled cloning {name}", { name }))
-          : m(msg("Failed to clone {name}", { name })),
+          ? m(msg`Cancelled cloning ${{ name }}`)
+          : m(msg`Failed to clone ${{ name }}`),
         description: cancelled
           ? clone.destinationPath
           : (clone.error ?? m(msg("The clone failed."))),
@@ -203,7 +214,8 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
         actionProps: {
           children: m(msg("Retry")),
           onClick: () => {
-            void runCloneAction(m(msg("Failed to retry clone")), () =>
+            unsilenceProjectCloneToasts(ref);
+            void runCloneAction(msg("Failed to retry clone"), () =>
               retryClone({ environmentId, input: { projectId: clone.projectId } }),
             );
           },
@@ -223,10 +235,14 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
 
     for (const [projectId, tracked] of toasts.current) {
       if (seen.has(projectId)) continue;
+      // A finished clone's toast can outlive its snapshot; Open project and onClose still need its entry.
+      if (tracked.phase === "done" && !tracked.closed) continue;
       if (tracked.phase !== "done") toastManager.close(tracked.toastId);
       toasts.current.delete(projectId);
     }
   }, [
+    locale,
+    m,
     cancelClone,
     clones,
     environmentId,
@@ -234,6 +250,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
     openProject,
     removeClonedProject,
     retryClone,
+    toastHolds,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes every tracked clone toast in toastManager when the coordinator unmounts
