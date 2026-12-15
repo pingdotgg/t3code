@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -52,4 +52,26 @@ it.effect("a sent report is a button that opens and closes its preview (#52937)"
     yield* play.click(toggle);
     yield* play.expect(toggle).toHaveAttribute("aria-expanded", "false");
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
+it.effect(
+  "a pending report keeps its preview, consent and answers in one inner card, as apps/web (#53623)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(FeedbackRequestCard, {
+        _tag: "FeedbackRequest",
+        id: TurnItemId.make("feedback-2"),
+        threadId: ThreadId.make("thread-1"),
+        fields: [{ label: "Subject", value: "Sample subject" }],
+        traceSummary: "",
+        conversationHint: null,
+        outcome: "pending",
+        pending: true,
+        statusLabel: "",
+        canAnswer: true,
+      });
+      s.shared(I18n, { locale: "en" })
+        .expect(Locator.attr("data-feedback-consent", ""))
+        .toHaveText(/Sample subject.*SendDon't send$/s);
+    }),
 );

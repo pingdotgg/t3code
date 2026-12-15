@@ -816,25 +816,30 @@ export const FeedbackRequestCard = Html.component({
       const row = h.props;
       if (!row.pending) return answeredFeedback(h, m, row, model.open);
       const disabled = h.isRunning(AnswerFeedback) || !row.canAnswer;
-      // apps/web PendingFeedbackRequest.
+      // apps/web PendingFeedbackRequest: the title, then the preview and consent in one inner card.
       return Card.Root(h)
         .attr("aria-label", m(msg("Feedback for the T3 team")))
         .attr("data-v2-item-type", "feedback_request")
-        .class("min-w-0 gap-3 p-4")
+        .class("min-w-0 border-border/60 p-1")
         .children(
           h.div
-            .class("flex min-w-0 flex-col gap-1")
+            .class("flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1")
             .children(
+              h.span
+                .class("flex shrink-0 text-icon-muted")
+                .children(LucideIcon(h, MessageSquare, { size: 16 })),
               h.h3
-                .class("flex items-center gap-1.5 text-sm font-medium text-foreground")
-                .children(
-                  h.span
-                    .class("flex shrink-0 text-icon-muted")
-                    .children(LucideIcon(h, MessageSquare, { size: 14 })),
-                  m(msg("Send this report to the T3 team?")),
-                ),
+                .class("min-w-0 flex-1 text-sm font-medium text-foreground")
+                .children(m(msg("Send this report to the T3 team?"))),
+            ),
+          h.div
+            .attr("data-feedback-consent", "")
+            .class(
+              "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5",
+            )
+            .children(
               h.p
-                .class("text-xs text-muted-foreground")
+                .class("min-w-0 px-1 text-xs text-muted-foreground")
                 .children(
                   m(
                     msg(
@@ -842,70 +847,74 @@ export const FeedbackRequestCard = Html.component({
                     ),
                   ),
                 ),
-            ),
-          row.conversationHint !== null &&
-            h.label.class("flex min-w-0 items-center justify-between gap-3").children(
-              h.span
-                .class("flex min-w-0 flex-col")
-                .children(
+              row.conversationHint !== null &&
+                h.label.class("flex min-w-0 items-center justify-between gap-3 px-1").children(
                   h.span
-                    .class("text-sm text-foreground")
-                    .children(m(msg("Include the conversation"))),
-                  h.span.class("text-xs text-muted-foreground").children(m(row.conversationHint)),
-                ),
-              Switch(h, {
-                checked: model.includeConversation,
-                size: "sm",
-                disabled,
-                label: m(msg("Include the conversation")),
-                onCheckedChange: (checked) => FeedbackCardMessage.ToggledConversation({ checked }),
-              }),
-            ),
-          h.div
-            .class("flex min-w-0 flex-col gap-2")
-            .children(
-              h.dl
-                .class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm")
-                .children(
-                  row.fields.flatMap((field) => [
-                    h.dt
-                      .key(`${field.label}:t`)
-                      .class("text-muted-foreground")
-                      .children(m(field.label)),
-                    h.dd
-                      .key(`${field.label}:d`)
-                      .class("min-w-0 wrap-anywhere text-foreground")
-                      .children(m(field.value)),
-                  ]),
-                ),
-              row.traceSummary.length > 0 &&
-                h.p.class("text-xs text-muted-foreground").children(m(row.traceSummary)),
-            ),
-          model.error !== null
-            ? h.p.attr("role", "alert").class("text-xs text-destructive").children(m(model.error))
-            : !row.canAnswer &&
-                h.p
-                  .class("text-xs text-muted-foreground")
-                  .children(
-                    m(
-                      msg(
-                        "Only someone who can run agents on this machine can send or decline it.",
-                      ),
+                    .class("flex min-w-0 flex-col")
+                    .children(
+                      h.span
+                        .class("text-sm text-foreground")
+                        .children(m(msg("Include the conversation"))),
+                      h.span
+                        .class("text-xs text-muted-foreground")
+                        .children(m(row.conversationHint)),
                     ),
-                  ),
-          h.div.class("flex items-center justify-end gap-2").children(
-            Button(h, {
-              variant: "ghost-muted",
-              size: "sm",
-              disabled,
-              onPress: FeedbackCardMessage.PressedAnswer({ answer: "decline" }),
-            }).children(m(msg("Don't send"))),
-            Button(h, {
-              size: "sm",
-              disabled,
-              onPress: FeedbackCardMessage.PressedAnswer({ answer: "send" }),
-            }).children(m(msg("Send"))),
-          ),
+                  Switch(h, {
+                    checked: model.includeConversation,
+                    size: "sm",
+                    disabled,
+                    label: m(msg("Include the conversation")),
+                    onCheckedChange: (checked) =>
+                      FeedbackCardMessage.ToggledConversation({ checked }),
+                  }),
+                ),
+              h.div
+                .class("flex min-w-0 flex-col gap-2 px-1")
+                .children(
+                  h.dl
+                    .class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm")
+                    .children(
+                      row.fields.flatMap((field) => [
+                        h.dt
+                          .key(`${field.label}:t`)
+                          .class("text-muted-foreground")
+                          .children(m(field.label)),
+                        h.dd
+                          .key(`${field.label}:d`)
+                          .class("min-w-0 wrap-anywhere text-foreground")
+                          .children(m(field.value)),
+                      ]),
+                    ),
+                  row.traceSummary.length > 0 &&
+                    h.p.class("text-xs text-muted-foreground").children(m(row.traceSummary)),
+                ),
+              model.error !== null
+                ? h.p
+                    .attr("role", "alert")
+                    .class("px-1 text-xs text-destructive")
+                    .children(m(model.error))
+                : !row.canAnswer &&
+                    h.p
+                      .class("px-1 text-xs text-muted-foreground")
+                      .children(
+                        m(
+                          msg(
+                            "Only someone who can run agents on this machine can send or decline it.",
+                          ),
+                        ),
+                      ),
+              h.div.class("flex flex-wrap items-center justify-end gap-1").children(
+                Button(h, {
+                  disabled,
+                  onPress: FeedbackCardMessage.PressedAnswer({ answer: "send" }),
+                }).children(m(msg("Send"))),
+                Button(h, {
+                  variant: "ghost-muted",
+                  disabled,
+                  onPress: FeedbackCardMessage.PressedAnswer({ answer: "decline" }),
+                }).children(m(msg("Don't send"))),
+              ),
+            ),
         );
     },
   })
