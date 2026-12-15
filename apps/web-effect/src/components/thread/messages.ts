@@ -238,6 +238,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** An agent or another client revealed one of this thread's browser tabs. */
   RevealedPreviewTab: { tabId: Schema.String, force: Schema.Boolean, known: Schema.Boolean },
   ClosedFloatingPreview: {},
+  /** A browser tab revealed for a thread this one's panel hosts, as a side chat; it floats here. */
+  RevealedPanelThreadPreviewTab: {
+    threadId: ThreadId,
+    tabId: Schema.String,
+    force: Schema.Boolean,
+  },
   /** The device this thread floats over its chat, as apps/web's floating devices hold it. */
   ChangedFloatingDevice: { target: Schema.NullOr(DeviceTabTarget) },
   ClosedFloatingDevice: {},

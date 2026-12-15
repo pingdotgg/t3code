@@ -39,6 +39,8 @@ import {
 } from "./serverPictureInPicture.ts";
 
 export const PreviewMiniPlayerProps = Schema.Struct({
+  /** False for another thread's browser, which the host's panel cannot hold. */
+  expandable: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   tabId: Schema.String,
   title: Schema.String,
@@ -463,14 +465,15 @@ const PreviewMiniPlayerNoDeps = Html.component({
                             "size-2 rounded-full bg-destructive motion-safe:animate-status-pulse",
                           ),
                         ),
-                    IconButton(h, tips, {
-                      id: "expand",
-                      label: m(msg("Open preview in right panel")),
-                      tooltip: m(msg("Open in right panel")),
-                      onPress: PreviewMiniPlayerMessage.PressedExpand(),
-                      size: "icon-xs",
-                      children: LucideIcon(h, PanelRight, { size: 16 }),
-                    }),
+                    h.props.expandable !== false &&
+                      IconButton(h, tips, {
+                        id: "expand",
+                        label: m(msg("Open preview in right panel")),
+                        tooltip: m(msg("Open in right panel")),
+                        onPress: PreviewMiniPlayerMessage.PressedExpand(),
+                        size: "icon-xs",
+                        children: LucideIcon(h, PanelRight, { size: 16 }),
+                      }),
                     canPopOut &&
                       IconButton(h, tips, {
                         id: "picture-in-picture",

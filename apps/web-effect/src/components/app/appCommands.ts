@@ -569,10 +569,16 @@ const emptyRightPanelStore = () => emptyStore("rightPanel");
 const emptyTerminalStore = () => emptyStore("terminal");
 
 /** apps/web's right-panel store, which holds whether each thread's right panel is open. */
-export const RightPanelStore = UiAtom.share(
-  storedAtom(RIGHT_PANEL_STORE_KEY, StoredRecord, emptyRightPanelStore),
-  { name: "RightPanelStore", schema: StoredRecord },
+/** The right-panel store's atom, which a subscription can follow as the panel changes. */
+export const rightPanelStoreAtom = storedAtom(
+  RIGHT_PANEL_STORE_KEY,
+  StoredRecord,
+  emptyRightPanelStore,
 );
+export const RightPanelStore = UiAtom.share(rightPanelStoreAtom, {
+  name: "RightPanelStore",
+  schema: StoredRecord,
+});
 
 /** apps/web's terminal UI store, which holds whether each thread's terminal drawer is open. */
 export const TerminalStore = UiAtom.share(

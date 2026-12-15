@@ -161,7 +161,8 @@ import {
   pullRequestsOffer,
   withProactiveOffer,
 } from "./panel/proactivePanels.ts";
-import { panelStoresNow, RightPanelStore } from "./app/appCommands.ts";
+import { panelStoresNow, RightPanelStore, rightPanelStoreAtom } from "./app/appCommands.ts";
+import { panelTabsFromAppsWeb } from "./panel/appsWebPanels.ts";
 import {
   commitLinkAsk,
   LookupCommitLink,
@@ -530,6 +531,8 @@ export const ThreadViewModel = Schema.Struct({
   /** The last linked prompt given to the composer, for its "Replace draft" toast action. */
   linkedPrompt: Schema.NullOr(Schema.String),
   floatingPreviewTabId: Schema.NullOr(Schema.String),
+  /** The thread whose browser floats, when its panel hosts it (a side chat); null for its own. */
+  floatingPreviewThreadId: Schema.NullOr(ThreadId),
   /** A device the agent opened, floating over the chat in place of a browser. */
   floatingDevice: Schema.NullOr(DeviceTabTarget),
   /**
@@ -2292,6 +2295,7 @@ const ThreadViewBase = Html.component({
         composerRequest: null,
         linkedPrompt: null,
         floatingPreviewTabId: null,
+        floatingPreviewThreadId: null,
         floatingDevice: null,
         proactiveRun: null,
         faviconUrl: null,
@@ -3603,7 +3607,7 @@ const ThreadViewBase = Html.component({
           : askPanel($, PanelAsk.Focus(), false),
       // One player floats per thread, as apps/web's: a browser takes a device's place.
       RequestedFloatPreview: ($, { tabId }) =>
-        $.evolve({ floatingPreviewTabId: tabId })
+        $.evolve({ floatingPreviewTabId: tabId, floatingPreviewThreadId: null })
           .run(...closingFloatingDevice($.props, $.model))
           .emit(ThreadViewEvents.RequestedToggleDiffPanel({})),
       RevealedPreviewTab: ($, { tabId, force, known }) => {
@@ -3624,7 +3628,19 @@ const ThreadViewBase = Html.component({
           );
         }
         return action === "float"
-          ? $.evolve({ floatingPreviewTabId: tabId }).run(
+          ? $.evolve({ floatingPreviewTabId: tabId, floatingPreviewThreadId: null }).run(
+              ...closingFloatingDevice($.props, $.model),
+            )
+          : $;
+      },
+      // apps/web revealServerTabs for a thread this one's panel hosts: that panel cannot hold
+      // another thread's browser, so the tab floats over this chat.
+      RevealedPanelThreadPreviewTab: ($, { threadId, tabId, force }) => {
+        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
+        const autoShow =
+          settings?.browserAutoShowFloatingPreview ?? DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW;
+        return autoShow || force
+          ? $.evolve({ floatingPreviewTabId: tabId, floatingPreviewThreadId: threadId }).run(
               ...closingFloatingDevice($.props, $.model),
             )
           : $;
@@ -3646,13 +3662,15 @@ const ThreadViewBase = Html.component({
           ? step
           : step.emit(ThreadViewEvents.RequestedToggleDiffPanel({}));
       },
-      ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
+      ClosedFloatingPreview: ($) =>
+        $.evolve({ floatingPreviewTabId: null, floatingPreviewThreadId: null }),
       // A closed popup's opener, still open, floats in its place, as in apps/web, unless the
       // open panel already shows it.
       EndedFloatingPreview: ($, { openerTabId }) =>
         $.evolve({
           floatingPreviewTabId:
             openerTabId !== null &&
+            $.model.floatingPreviewThreadId === null &&
             $.props.diffPanelOpen &&
             savedPanelActiveId($.props.threadId) === `browser:${openerTabId}`
               ? null
@@ -3682,6 +3700,42 @@ const ThreadViewBase = Html.component({
           Subscription.make(`revealed-previews:${props.threadId}`, props.threadId, (threadId) =>
             agentRevealedPreviews(threadId).pipe(
               Stream.map((revealed) => ThreadViewMessage.RevealedPreviewTab(revealed)),
+            ),
+          ),
+        // Threads this one's panel hosts, as side chats: their revealed tabs float over this chat.
+        onScreen &&
+          Subscription.make("panel-thread-previews", threadKeyOf(props), (key) =>
+            Stream.unwrap(
+              Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+                AtomRegistry.toStream(registry, rightPanelStoreAtom),
+              ),
+            ).pipe(
+              Stream.map((store) =>
+                (panelTabsFromAppsWeb(store, key)?.surfaces ?? []).flatMap((surface) =>
+                  surface.kind === "thread" && surface.path !== props.threadId
+                    ? [ThreadId.make(surface.path)]
+                    : [],
+                ),
+              ),
+              Stream.changesWith(
+                (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
+              ),
+              Stream.switchMap((threadIds) =>
+                Stream.mergeAll(
+                  threadIds.map((threadId) =>
+                    agentRevealedPreviews(threadId).pipe(
+                      Stream.map((revealed) =>
+                        ThreadViewMessage.RevealedPanelThreadPreviewTab({
+                          threadId,
+                          tabId: revealed.tabId,
+                          force: revealed.force,
+                        }),
+                      ),
+                    ),
+                  ),
+                  { concurrency: "unbounded" },
+                ),
+              ),
             ),
           ),
         onScreen &&
@@ -4893,9 +4947,10 @@ const ThreadViewBase = Html.component({
                 model.floatingPreviewTabId !== null &&
                   !hidden &&
                   PreviewMiniPlayer(h, {
-                    key: model.floatingPreviewTabId,
+                    key: `${model.floatingPreviewThreadId ?? ""}:${model.floatingPreviewTabId}`,
                     props: {
-                      threadId: h.props.threadId,
+                      threadId: model.floatingPreviewThreadId ?? h.props.threadId,
+                      expandable: model.floatingPreviewThreadId === null,
                       tabId: model.floatingPreviewTabId,
                       title: m(msg("Preview")),
                     },

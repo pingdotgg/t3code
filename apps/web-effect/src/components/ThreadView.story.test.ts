@@ -1155,6 +1155,26 @@ describe("ThreadView floating browser", () => {
   );
 
   it.effect(
+    "a browser a side chat in the panel opens floats over the chat that hosts it, as apps/web (#55300)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* floating(false);
+        const sideChat = ThreadId.make("side-chat-1");
+        s.send(
+          ThreadViewMessage.RevealedPanelThreadPreviewTab({
+            threadId: sideChat,
+            tabId: "tab-9",
+            force: false,
+          }),
+        );
+        assert.strictEqual(s.model.floatingPreviewTabId, "tab-9");
+        assert.strictEqual(s.model.floatingPreviewThreadId, sideChat);
+        s.send(ThreadViewMessage.ClosedFloatingPreview());
+        assert.isNull(s.model.floatingPreviewThreadId);
+      }),
+  );
+
+  it.effect(
     "a forced reveal of a panel tab opens the panel on that tab, as apps/web (#53149)",
     () =>
       Effect.gen(function* () {
