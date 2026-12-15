@@ -511,7 +511,9 @@ const RevealSettingsTarget = Mount.makeStream(
               Effect.callback<string>((resume) => {
                 const reveal = () => {
                   const target = node.querySelector<HTMLElement>(`[id="${CSS.escape(targetId)}"]`);
-                  if (!target) return false;
+                  // apps/web replays a link's target once the Labs warning is accepted: settings
+                  // drawn inert behind it wait until they are live.
+                  if (!target || target.closest("[inert]") !== null) return false;
                   revealTarget(target);
                   return true;
                 };
@@ -521,7 +523,12 @@ const RevealSettingsTarget = Mount.makeStream(
                   observer.disconnect();
                   resume(Effect.succeed(targetId));
                 });
-                observer.observe(node, { childList: true, subtree: true });
+                observer.observe(node, {
+                  childList: true,
+                  subtree: true,
+                  attributes: true,
+                  attributeFilter: ["inert"],
+                });
                 return Effect.sync(() => observer.disconnect());
               }),
             ),
