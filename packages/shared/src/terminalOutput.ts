@@ -657,6 +657,12 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
+      case "Z":
+        // Backtab from an exact stop moves to the preceding stop.
+        return this.moveTo(
+          this.row,
+          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
+        );
       case "d":
         return this.moveTo(count - 1, this.col);
       case "H":
