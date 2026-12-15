@@ -715,9 +715,6 @@ export const make = Effect.gen(function* () {
       readonly picks?: boolean;
     },
   ) {
-    // One message per thread: the best word match, then what the user wrote,
-    // since that is what they remember asking, then the newest by when it was
-    // written. Row order is not age: imported histories arrive in one batch.
     type Hit = {
       readonly row: typeof SearchRow.Type;
       /** The message as it reads, links as their text. */
@@ -725,12 +722,11 @@ export const make = Effect.gen(function* () {
       readonly quality: number;
       readonly offset: number;
     };
-    const newer = (left: Hit, right: Hit) =>
-      (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
+    // Imported histories can arrive in one batch, so row order cannot tell us which hit is newest.
     const compareHits = (left: Hit, right: Hit) =>
       right.quality - left.quality ||
-      Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
-      newer(left, right);
+      (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "") ||
+      Number(left.row.source !== "user") - Number(right.row.source !== "user");
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
@@ -747,9 +743,7 @@ export const make = Effect.gen(function* () {
       }),
     );
     const best = new Map<ThreadId, Hit>();
-    // Matching messages per thread at its best quality: a thread that keeps
-    // using the word ranks above a passing mention, and weaker hits ("Trust"
-    // for "rust") never add to a whole word's count.
+    // Weaker hits ("Trust" for "rust") never add to a whole word's count.
     const hitCounts = new Map<ThreadId, number>();
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
     const matchMessage = messageMatcher(input.query);
@@ -768,9 +762,7 @@ export const make = Effect.gen(function* () {
       }
       if (current === undefined || compareHits(hit, current) < 0) best.set(row.threadId, hit);
     }
-    // Ranked as clients rank them, with picks and use, before the limit cuts:
-    // a thread picked for this query must come back even when it only
-    // matches in a few old messages.
+    // Rank as clients do before applying the limit so they receive their top matches.
     const opens = best.size === 0 ? [] : yield* read(threadOpens({ threadIds: [...best.keys()] }));
     const subjectById = new Map(
       opens.map((row): [ThreadId, ThreadSearchSubject] => {
