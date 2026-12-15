@@ -32,6 +32,7 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -100,10 +101,14 @@ function withIdleOnlyClientPings(
     reader: Effect.gen(function* () {
       const reader = yield* socket.reader;
       const writer = yield* socket.writer;
-      const timedOut = yield* Deferred.make<never, Socket.SocketError>();
+      const inbound = yield* Queue.unbounded<
+        Effect.Success<typeof reader.pull>,
+        Effect.Error<typeof reader.pull>
+      >();
       let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
       let firstPingSentNanos: bigint | undefined;
       let lastPingSentNanos: bigint | undefined;
+      let closed = false;
 
       // Only arm ping timeout once a Ping frame is actually sent, so suppressed
       // ticks or background-tab timer throttling never time out an unprobed socket.
@@ -116,14 +121,18 @@ function withIdleOnlyClientPings(
               firstPingSentNanos + probeReplyWindowNanos,
             );
             if (now >= timeoutAt) {
-              yield* Deferred.fail(
-                timedOut,
-                new Socket.SocketError({
-                  reason: new Socket.SocketReadError({
-                    cause: new Error("ping timeout"),
+              if (!closed) {
+                closed = true;
+                options.onPingTimeout();
+                yield* Queue.fail(
+                  inbound,
+                  new Socket.SocketError({
+                    reason: new Socket.SocketReadError({
+                      cause: new Error("ping timeout"),
+                    }),
                   }),
-                }),
-              );
+                );
+              }
               return;
             }
             const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
@@ -147,20 +156,28 @@ function withIdleOnlyClientPings(
         }
       });
 
+      const readerPump = Effect.gen(function* () {
+        for (;;) {
+          const exit = yield* Effect.exit(reader.pull);
+          if (Exit.isFailure(exit)) {
+            closed = true;
+            yield* Queue.failCause(inbound, exit.cause);
+            return;
+          }
+          lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+          firstPingSentNanos = undefined;
+          lastPingSentNanos = undefined;
+          yield* Queue.offer(inbound, exit.value);
+        }
+      });
+
+      yield* Effect.addFinalizer(() => Queue.shutdown(inbound));
       yield* Effect.forkScoped(pingLoop);
+      yield* Effect.forkScoped(readerPump);
 
       return {
         upgrade: reader.upgrade,
-        pull: Effect.raceFirst(
-          Effect.tap(reader.pull, () =>
-            Effect.sync(() => {
-              lastInboundNanos = clock.monotonicTimeNanosUnsafe();
-              firstPingSentNanos = undefined;
-              lastPingSentNanos = undefined;
-            }),
-          ),
-          Deferred.await(timedOut).pipe(Effect.tapError(() => Effect.sync(options.onPingTimeout))),
-        ),
+        pull: Queue.take(inbound),
       };
     }),
     writer: socket.writer,

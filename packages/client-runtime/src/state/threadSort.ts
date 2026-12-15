@@ -31,6 +31,31 @@ export type SettledThreadTimestampInput = Pick<
   "settledAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
 >;
 
+function resolveThreadActivityTimestampEntry(
+  thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestRun" | "updatedAt">,
+): { readonly iso: string; readonly ms: number } | null {
+  let latest: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  const check = (candidate: string | null | undefined) => {
+    if (candidate == null) return;
+    const parsed = toSortableTimestamp(candidate);
+    if (parsed !== null && parsed > latestMs) {
+      latest = candidate;
+      latestMs = parsed;
+    }
+  };
+  check(thread.latestUserMessageAt);
+  const run = thread.latestRun;
+  if (run != null) {
+    check(run.requestedAt);
+    check(run.startedAt);
+    check(run.completedAt);
+  }
+  if (latest !== null) return { iso: latest, ms: latestMs };
+  const updatedMs = toSortableTimestamp(thread.updatedAt);
+  return updatedMs === null ? null : { iso: thread.updatedAt, ms: updatedMs };
+}
+
 export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInput): string | null {
   if (thread.settledAt != null && toSortableTimestamp(thread.settledAt) !== null) {
     return thread.settledAt;
@@ -41,22 +66,7 @@ export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInpu
 export function resolveThreadActivityTimestamp(
   thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestRun" | "updatedAt">,
 ): string | null {
-  let latest: string | null = null;
-  let latestMs = Number.NEGATIVE_INFINITY;
-  for (const candidate of [
-    thread.latestUserMessageAt,
-    thread.latestRun?.requestedAt,
-    thread.latestRun?.startedAt,
-    thread.latestRun?.completedAt,
-  ]) {
-    const parsed = toSortableTimestamp(candidate ?? undefined);
-    if (candidate != null && parsed !== null && parsed > latestMs) {
-      latest = candidate;
-      latestMs = parsed;
-    }
-  }
-  if (latest !== null) return latest;
-  return toSortableTimestamp(thread.updatedAt) === null ? null : thread.updatedAt;
+  return resolveThreadActivityTimestampEntry(thread)?.iso ?? null;
 }
 
 export function sortSettledThreads<T extends SettledThreadTimestampInput & { readonly id: string }>(
@@ -64,8 +74,14 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
 ): T[] {
   return threads
     .map((thread) => {
-      const timestamp = resolveSettledThreadTimestamp(thread);
-      return { thread, timestampMs: timestamp === null ? 0 : Date.parse(timestamp) };
+      if (thread.settledAt != null) {
+        const settledMs = toSortableTimestamp(thread.settledAt);
+        if (settledMs !== null) return { thread, timestampMs: settledMs };
+      }
+      return {
+        thread,
+        timestampMs: resolveThreadActivityTimestampEntry(thread)?.ms ?? 0,
+      };
     })
     .sort(
       (left, right) =>
@@ -350,19 +366,23 @@ function groupMemberKeys<T extends GroupedOrderRow>(
     else groups.set(thread.group.id, [thread]);
   }
   const listed = new Set(threads);
-  const createdAt = (thread: T) => toSortableTimestamp(thread.createdAt) ?? 0;
   const later = (left: string | null, right: string | null) =>
     left === null || (right !== null && right > left) ? right : left;
   for (const members of groups.values()) {
     if (!members.some((thread) => listed.has(thread))) continue;
+    const createdAtMs = new Map<T, number>();
+    for (const member of members) {
+      createdAtMs.set(member, toSortableTimestamp(member.createdAt) ?? 0);
+    }
     members.sort(
       (left, right) =>
-        createdAt(left) - createdAt(right) ||
+        (createdAtMs.get(left) ?? 0) - (createdAtMs.get(right) ?? 0) ||
         left.id.localeCompare(right.id) ||
         (left.environmentId ?? "").localeCompare(right.environmentId ?? ""),
     );
     const first = members[0]!;
-    const formedAt = members.length > 1 ? createdAt(members[1]!) : Number.POSITIVE_INFINITY;
+    const formedAt =
+      members.length > 1 ? (createdAtMs.get(members[1]!) ?? 0) : Number.POSITIVE_INFINITY;
     const own = members.flatMap((thread) => {
       const key = thread === first ? ownKey(thread, formedAt) : ownKey(thread);
       return key === null ? [] : [{ thread, key, at: ownKeyAt(thread) }];
@@ -375,8 +395,9 @@ function groupMemberKeys<T extends GroupedOrderRow>(
       let key = thread === first ? firstPlace : ownKey(thread);
       // A first member with no place of its own lists like the rest: below the keyed members.
       if (key === null) {
+        const threadCreatedAt = createdAtMs.get(thread) ?? 0;
         const base = own
-          .filter((row) => row.at < createdAt(thread))
+          .filter((row) => row.at < threadCreatedAt)
           .reduce((max, row) => later(max, row.key), floor);
         // "n" sorts the key just after `base`, with room on both sides for a later drop.
         key = floor = base === null ? null : `${base}n`;

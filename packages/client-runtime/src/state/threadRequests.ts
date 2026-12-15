@@ -470,11 +470,16 @@ export function makeThreadRequestsResolvedAnnouncer(
   threadId: ThreadId,
 ) {
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
+  let lastRuntimeRequests: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
+  > | null = null;
   return (
     runtimeRequests: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
     >,
   ) => {
+    if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
+    lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
       request.status === "pending" ? [request.id] : [],
     );

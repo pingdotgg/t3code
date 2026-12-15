@@ -285,16 +285,7 @@ export function createInboxReturnTracker() {
         const actual = isThreadWorking(thread);
         const placement =
           actual || previous?.working
-            ? JSON.stringify([
-                thread.archivedAt,
-                thread.deletedAt,
-                thread.pinnedAt,
-                thread.settledOverride,
-                thread.settledAt,
-                thread.snoozedAt,
-                thread.snoozedUntil,
-                thread.activeOrderKey,
-              ])
+            ? `${thread.archivedAt ?? ""}\0${thread.deletedAt ?? ""}\0${thread.pinnedAt ?? ""}\0${thread.settledOverride ?? ""}\0${thread.settledAt ?? ""}\0${thread.snoozedAt ?? ""}\0${thread.snoozedUntil ?? ""}\0${thread.activeOrderKey ?? ""}`
             : null;
         const actionable =
           thread.hasPendingApprovals ||

@@ -80,8 +80,34 @@ interface Utf8Chunk {
   readonly byteLength: number;
 }
 
+function utf8ByteLengthFast(data: string): number {
+  let bytes = 0;
+  for (let i = 0; i < data.length; i += 1) {
+    const code = data.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < data.length) {
+      const next = data.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 function splitStringByUtf8Bytes(data: string, maxBytes: number): ReadonlyArray<Utf8Chunk> {
   if (data.length === 0) return [];
+  if (data.length * 3 <= maxBytes) {
+    return [{ data, byteLength: utf8ByteLengthFast(data) }];
+  }
 
   const encoded = textEncoder.encode(data);
   if (encoded.byteLength <= maxBytes) {
@@ -225,12 +251,16 @@ function appendRetainedOutput(
     Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes)),
   );
 
-  const chunks = [...current.chunks, ...appended.chunks];
+  const currentLen = current.chunks.length;
+  const totalLen = currentLen + appended.chunks.length;
+  const chunkAt = (index: number) =>
+    index < currentLen ? current.chunks[index]! : appended.chunks[index - currentLen]!;
   let retainedBytes = current.retainedBytes + appended.byteLength;
   let sequenceState = current.sequenceState;
   let firstRetainedIndex = 0;
-  while (retainedBytes > maxBufferBytes && firstRetainedIndex < chunks.length) {
-    const first = chunks[firstRetainedIndex]!;
+  let replacedFirst: TerminalOutputChunk | undefined;
+  while (retainedBytes > maxBufferBytes && firstRetainedIndex < totalLen) {
+    const first = chunkAt(firstRetainedIndex);
     const bytesToDrop = retainedBytes - maxBufferBytes;
     if (bytesToDrop < first.byteLength) {
       const trimmed = trimOutputChunkStart(first, bytesToDrop);
@@ -242,7 +272,7 @@ function appendRetainedOutput(
       );
       retainedBytes -= first.byteLength - trimmed.byteLength;
       if (trimmed.byteLength > 0) {
-        chunks[firstRetainedIndex] = trimmed;
+        replacedFirst = trimmed;
       } else {
         firstRetainedIndex += 1;
       }
@@ -253,7 +283,19 @@ function appendRetainedOutput(
     firstRetainedIndex += 1;
   }
 
-  let retainedChunks = firstRetainedIndex === 0 ? chunks : chunks.slice(firstRetainedIndex);
+  let retainedChunks: TerminalOutputChunk[];
+  if (firstRetainedIndex >= totalLen) {
+    retainedChunks = [];
+  } else if (firstRetainedIndex >= currentLen) {
+    retainedChunks = appended.chunks.slice(firstRetainedIndex - currentLen);
+    if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
+  } else {
+    retainedChunks = current.chunks.slice(firstRetainedIndex);
+    if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
+    for (let i = 0; i < appended.chunks.length; i += 1) {
+      retainedChunks.push(appended.chunks[i]!);
+    }
+  }
   if (retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
     retainedChunks = compactRetainedChunks(retainedChunks);
     const excessChunks = retainedChunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;

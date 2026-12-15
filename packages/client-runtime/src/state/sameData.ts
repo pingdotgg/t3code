@@ -35,3 +35,23 @@ export function sameData(left: unknown, right: unknown): boolean {
   }
   return true;
 }
+
+/** Structural equality for plain objects while ignoring a small set of top-level keys without cloning. */
+export function sameDataIgnoring(
+  left: object,
+  right: object,
+  ignoredKeys: ReadonlySet<string>,
+): boolean {
+  if (left === right) return true;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  for (const key in leftRecord) {
+    if (ignoredKeys.has(key)) continue;
+    if (!sameData(leftRecord[key], rightRecord[key])) return false;
+  }
+  for (const key in rightRecord) {
+    if (ignoredKeys.has(key)) continue;
+    if (rightRecord[key] !== undefined && !Object.hasOwn(leftRecord, key)) return false;
+  }
+  return true;
+}

@@ -52,6 +52,8 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
+  getProjectionArrayReplacementIndex,
+  recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
@@ -754,6 +756,45 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return [true, { ...current, data: Option.some(next), error: Option.none() }];
     };
 
+    const canCoalesceTextDeltas = (
+      prev: (typeof fresh)[number] | undefined,
+      item: (typeof fresh)[number],
+    ): prev is OrchestrationV2ThreadTextDelta => {
+      if (prev === undefined || prev.kind !== "text-delta" || item.kind !== "text-delta") {
+        return false;
+      }
+      if (prev.target !== item.target || prev.id !== item.id) return false;
+      if (prev.offset + prev.chunk.length !== item.offset) return false;
+      if (prev.target === "plan") {
+        return item.target === "plan" && prev.mirrorItemId === item.mirrorItemId;
+      }
+      if (prev.done === true) return false;
+      if (prev.target === "message") {
+        return item.target === "message" && prev.mirrorItemId === item.mirrorItemId;
+      }
+      return item.target === "turn-item";
+    };
+
+    const coalescedFresh = (() => {
+      if (fresh.length <= 1) return fresh;
+      let out: Array<(typeof fresh)[number]> | undefined;
+      for (let i = 0; i < fresh.length; i += 1) {
+        const item = fresh[i]!;
+        const prev = out !== undefined ? out[out.length - 1] : i > 0 ? fresh[i - 1] : undefined;
+        if (item.kind === "text-delta" && canCoalesceTextDeltas(prev, item)) {
+          out ??= fresh.slice(0, i);
+          out[out.length - 1] = {
+            ...item,
+            offset: prev.offset,
+            chunk: `${prev.chunk}${item.chunk}`,
+          };
+        } else if (out !== undefined) {
+          out.push(item);
+        }
+      }
+      return out ?? fresh;
+    })();
+
     const result = yield* SubscriptionRef.modify(
       state,
       (initial): readonly [BatchApplyResult, EnvironmentThreadState] => {
@@ -762,7 +803,46 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let applied = false;
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
-        for (const item of fresh) {
+        const initialProjection = Option.isSome(initial.data) ? initial.data.value : null;
+        let msgReplacement: number | null | undefined = undefined;
+        let itemReplacement: number | null | undefined = undefined;
+        let visibleReplacement: number | null | undefined = undefined;
+        const trackReplacements = (
+          prev: OrchestrationV2ThreadProjection | null,
+          next: OrchestrationV2ThreadProjection | null,
+        ) => {
+          if (initialProjection === null || prev === null || next === null) {
+            msgReplacement = null;
+            itemReplacement = null;
+            visibleReplacement = null;
+            return;
+          }
+          if (msgReplacement !== null && prev.messages !== next.messages) {
+            const idx = getProjectionArrayReplacementIndex(prev.messages, next.messages);
+            msgReplacement =
+              idx !== undefined && (msgReplacement === undefined || msgReplacement === idx)
+                ? idx
+                : null;
+          }
+          if (itemReplacement !== null && prev.turnItems !== next.turnItems) {
+            const idx = getProjectionArrayReplacementIndex(prev.turnItems, next.turnItems);
+            itemReplacement =
+              idx !== undefined && (itemReplacement === undefined || itemReplacement === idx)
+                ? idx
+                : null;
+          }
+          if (visibleReplacement !== null && prev.visibleTurnItems !== next.visibleTurnItems) {
+            const idx = getProjectionArrayReplacementIndex(
+              prev.visibleTurnItems,
+              next.visibleTurnItems,
+            );
+            visibleReplacement =
+              idx !== undefined && (visibleReplacement === undefined || visibleReplacement === idx)
+                ? idx
+                : null;
+          }
+        };
+        for (const item of coalescedFresh) {
           if (item.kind === "unknown-event") {
             committedSequence = item.sequence;
             continue;
@@ -772,17 +852,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               committedSequence = item.sequence;
               continue;
             }
+            const prevProj = Option.isSome(current.data) ? current.data.value : null;
             const [ok, next] = applyTextDelta(current, item);
             if (!ok) {
               mismatch = item;
               break;
             }
+            trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
             current = next;
             committedSequence = item.sequence;
             applied = true;
             continue;
           }
+          const prevProj = Option.isSome(current.data) ? current.data.value : null;
           const [step, next] = applyEvent(current, item);
+          trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
           current = next;
           committedSequence = item.sequence;
           if (step._tag === "delete") {
@@ -791,6 +875,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
           if (step._tag === "applied") {
             applied = true;
+          }
+        }
+        if (initialProjection !== null && Option.isSome(current.data)) {
+          const finalProjection = current.data.value;
+          if (typeof msgReplacement === "number") {
+            recordProjectionArrayReplacement(
+              initialProjection.messages,
+              finalProjection.messages,
+              msgReplacement,
+            );
+          }
+          if (typeof itemReplacement === "number") {
+            recordProjectionArrayReplacement(
+              initialProjection.turnItems,
+              finalProjection.turnItems,
+              itemReplacement,
+            );
+          }
+          if (typeof visibleReplacement === "number") {
+            recordProjectionArrayReplacement(
+              initialProjection.visibleTurnItems,
+              finalProjection.visibleTurnItems,
+              visibleReplacement,
+            );
           }
         }
         if (mismatch !== null) {
