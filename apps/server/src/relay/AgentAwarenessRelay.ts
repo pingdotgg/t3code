@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
+  backgroundUserWait,
   projectThreadAwarenessV2,
   subagentUserWait,
   turnItemCanChangeUserWait,
@@ -381,15 +382,24 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
+  const ownRequestId =
+    ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null;
+  const backgroundWait =
+    state?.phase === "waiting_for_input" && subagentWait === null && ownRequestId === null
+      ? backgroundUserWait(input.thread.value.pendingBackgroundTasks)
+      : null;
+  // When a newer task finishes, the older mark still has its original Android alert ID.
+  const activity =
+    state !== null && backgroundWait?.markedAt != null
+      ? { ...state, updatedAt: backgroundWait.markedAt }
+      : state;
   return {
     projectId: input.thread.value.projectId,
     state: snoozedCompletion(input.thread.value, state)
       ? null
-      : sanitizeRelayAgentActivityState(state),
+      : sanitizeRelayAgentActivityState(activity),
     subagentWait,
-    waitRequestId:
-      subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+    waitRequestId: subagentWait?.requestId ?? ownRequestId ?? backgroundWait?.id ?? null,
     reason: "snapshot",
   };
 }

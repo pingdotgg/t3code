@@ -300,7 +300,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
 });
 
 describe("AgentAwarenessRelay", () => {
-  it.effect.each(["command", "user_input"] as const)(
+  it.effect.each(["command", "user_input", "background"] as const)(
     "publishes a second top-level %s wait that replaces the first",
     (kind) =>
       Effect.gen(function* () {
@@ -311,7 +311,22 @@ describe("AgentAwarenessRelay", () => {
             currentShell,
             shell({
               updatedAt: time,
-              pendingRuntimeRequest: { id: RuntimeRequestId.make(id), kind, createdAt: time },
+              ...(kind === "background"
+                ? {
+                    status: "completed",
+                    pendingBackgroundTasks: [
+                      {
+                        taskId: id,
+                        kind: "command",
+                        awaited: true,
+                        needsUserAction: true,
+                        needsUserActionAt: at,
+                      },
+                    ],
+                  }
+                : {
+                    pendingRuntimeRequest: { id: RuntimeRequestId.make(id), kind, createdAt: time },
+                  }),
             }),
           );
         };
