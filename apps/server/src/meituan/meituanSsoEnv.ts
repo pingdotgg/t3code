@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, t3code/no-global-process-runtime -- Local SSO probes use Node filesystem, network, child processes and timers outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Local SSO probes use Node filesystem, network, child processes and timers outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -156,11 +156,10 @@ const defaultRunCommand: SsoCommandRunner = (input) =>
   new Promise((resolve) => {
     let child: NodeChildProcess.ChildProcess | undefined;
     let spawnError: string | undefined;
-    const detached = process.platform !== "win32";
     try {
       child = NodeChildProcess.spawn(input.command, [...input.args], {
         stdio: ["ignore", "pipe", "pipe"],
-        detached,
+        detached: true,
         ...(input.env === undefined ? {} : { env: input.env }),
       });
     } catch (error) {
@@ -170,7 +169,7 @@ const defaultRunCommand: SsoCommandRunner = (input) =>
       resolve({ exitCode: -1, stdout: "", stderr: "", timedOut: false, error: spawnError });
       return;
     }
-    if (detached && child.pid !== undefined) {
+    if (child.pid !== undefined) {
       activeDetachedPids.add(child.pid);
       installCleanupHooks();
     }
@@ -185,7 +184,7 @@ const defaultRunCommand: SsoCommandRunner = (input) =>
       settled = true;
       clearTimeout(timer);
       if (killTimer !== undefined) clearTimeout(killTimer);
-      if (detached && child?.pid !== undefined) {
+      if (child?.pid !== undefined) {
         activeDetachedPids.delete(child.pid);
         if (activeDetachedPids.size === 0) removeCleanupHooks();
       }
@@ -196,7 +195,7 @@ const defaultRunCommand: SsoCommandRunner = (input) =>
         timedOut = true;
         child?.stdout?.destroy();
         child?.stderr?.destroy();
-        if (detached && child?.pid !== undefined) {
+        if (child?.pid !== undefined) {
           try {
             // Kill the process group so grandchildren holding ports or pipes exit too.
             process.kill(-child.pid, "SIGKILL");
