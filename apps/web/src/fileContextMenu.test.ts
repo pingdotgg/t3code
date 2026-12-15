@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
   vaultRoots: ["/workspace/project"],
+  lookupPending: false,
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -34,10 +35,12 @@ vi.mock(import("./workspaceEditors"), async (original) => {
   return {
     ...actual,
     useWorkspaceEditorsLookup: () => async (editors, root) =>
-      actual.editorsForWorkspace(
-        editors,
-        root !== undefined && state.vaultRoots.includes(root) ? [{ kind: "directory" }] : [],
-      ),
+      state.lookupPending
+        ? new Promise(() => {})
+        : actual.editorsForWorkspace(
+            editors,
+            root !== undefined && state.vaultRoots.includes(root) ? [{ kind: "directory" }] : [],
+          ),
   };
 });
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
@@ -140,6 +143,19 @@ describe("useFileContextMenu", () => {
     state.vaultRoots = ["/workspace/project"];
     await menu.activate("editor:obsidian", subfolder);
     expect(state.openInEditor).not.toHaveBeenCalled();
+    state.config.availableEditors = ["cursor", "file-manager"];
+  });
+
+  it("opens non-workspace editors without waiting for vault markers", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.config.availableEditors = ["cursor", "obsidian", "file-manager"];
+    state.lookupPending = true;
+    state.openInEditor.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    await menu.activate("editor:cursor", BASE_TARGET);
+    expect(state.openInEditor).toHaveBeenCalledOnce();
+    state.lookupPending = false;
     state.config.availableEditors = ["cursor", "file-manager"];
   });
 });
