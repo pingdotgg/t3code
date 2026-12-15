@@ -31,6 +31,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -444,17 +445,27 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
     .map((thread) => thread.id);
 }
 
+export interface AgentAwarenessSource {
+  readonly threads: Pick<
+    ThreadManagement.ThreadManagementService["Service"],
+    "getAgentAwarenessSnapshot" | "streamDomainEvents"
+  >;
+  readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
+}
+
 /** @public */
-export const make = Effect.gen(function* () {
+export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
+  threads,
+  projects,
+}: AgentAwarenessSource) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const projects = yield* ProjectService.ProjectService;
+  const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
+  const catchUpIdle = yield* Latch.make(true);
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
@@ -1068,16 +1079,23 @@ export const make = Effect.gen(function* () {
   ) {
     let unlinkedRetryDelayMs = 5_000;
     while (true) {
-      const result = yield* publishActiveThreadsUnsafe.pipe(
+      const result = yield* catchUpIdle.close.pipe(
+        Effect.andThen(publishActiveThreadsUnsafe),
         Effect.orElseSucceed(() => "failed" as const),
+        Effect.tap((outcome) => {
+          if (outcome !== "published" || !logEnabledWhenReady) return Effect.void;
+          return readRelayConfig.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((relayConfig) =>
+              Effect.logInfo("agent activity publishing enabled after link reconciliation", {
+                relayUrl: relayConfig?.url,
+              }),
+            ),
+          );
+        }),
+        Effect.ensuring(catchUpIdle.open),
       );
       if (result === "published") {
-        if (logEnabledWhenReady) {
-          const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
-          yield* Effect.logInfo("agent activity publishing enabled after link reconciliation", {
-            relayUrl: relayConfig?.url,
-          });
-        }
         logEnabledWhenReady = false;
         unlinkedRetryDelayMs = 5_000;
         yield* Queue.take(catchUpRequests);
@@ -1178,12 +1196,19 @@ export const make = Effect.gen(function* () {
 
   return AgentAwarenessRelay.of({
     publishThread,
-    drain: worker.drain,
+    drain: catchUpIdle.await.pipe(Effect.andThen(worker.drain)),
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),
     start,
   });
+});
+
+/** @public */
+export const make = Effect.gen(function* () {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = yield* ProjectService.ProjectService;
+  return yield* makeWithSource({ threads, projects });
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);
