@@ -29,6 +29,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import RelayStack from "../alchemy.run.ts";
@@ -38,6 +39,15 @@ import * as Crypto from "../testkit/story/Crypto.ts";
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);
 const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.parse(text));
+
+class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
+  "RelayHealthNotReadyError",
+  { status: Schema.Number, body: Schema.String },
+) {
+  override get message(): string {
+    return `Relay /health not ready yet (HTTP ${this.status}): ${this.body}`;
+  }
+}
 
 const LIVE_URL = process.env.RELAY_LIVE_URL?.trim();
 const LIVE_DEPLOY = process.env.RELAY_LIVE_DEPLOY === "1";
@@ -90,7 +100,12 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
   }
   const clerk = createClerkClient({ secretKey: Redacted.value(secretKey.value).trim() });
   const existingUserId = yield* optionalTrimmed("RELAY_LIVE_CLERK_USER_ID");
-  const template = yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE");
+  const template = Option.orElse(yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE"), () =>
+    Option.none<string>(),
+  );
+  const resolvedTemplate = Option.isSome(template)
+    ? template
+    : yield* optionalTrimmed("CLERK_JWT_TEMPLATE");
 
   let userId = Option.getOrUndefined(existingUserId);
   let createdEphemeralUser = false;
@@ -108,8 +123,8 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
 
   const session = yield* Effect.promise(() => clerk.sessions.createSession({ userId: userId! }));
   const tokenResult = yield* Effect.promise(() =>
-    Option.isSome(template)
-      ? clerk.sessions.getToken(session.id, template.value)
+    Option.isSome(resolvedTemplate)
+      ? clerk.sessions.getToken(session.id, resolvedTemplate.value)
       : clerk.sessions.getToken(session.id),
   );
 
@@ -159,7 +174,18 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
   assertNonProdTarget(baseUrl);
 
   // 1. Health & OAuth discovery prove Worker + Hyperdrive + PlanetScale are live.
-  const health = yield* sendJson(`${baseUrl}/health`);
+  // Retry briefly so brand-new preview/staging custom domains finish DNS + TLS propagation.
+  const health = yield* sendJson(`${baseUrl}/health`).pipe(
+    Effect.filterOrFail(
+      (res) => res.status === 200,
+      (res) => new RelayHealthNotReadyError({ status: res.status, body: res.text }),
+    ),
+    Effect.retry({
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Waiting on external Cloudflare DNS + TLS propagation right after deploy.
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+  );
   expect(health.status).toBe(200);
   expect(health.body).toEqual({ ok: true, service: "relay" });
 
