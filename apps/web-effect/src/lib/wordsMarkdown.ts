@@ -740,6 +740,22 @@ interface CodeFrameInput {
   readonly isStale: () => boolean;
 }
 
+const FENCE_TITLE_ATTR_REGEX =
+  /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
+const FENCE_FILENAME_TOKEN_REGEX = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+
+/** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
+export function extractFenceTitle(meta: string | null | undefined): string | null {
+  const trimmed = meta?.trim();
+  if (!trimmed) return null;
+  const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(trimmed);
+  const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
+  if (attrTitle) return attrTitle;
+  return (
+    trimmed.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null
+  );
+}
+
 function applyHighlightedHtml(
   pre: HTMLPreElement,
   sanitizedHtml: string,
@@ -750,7 +766,8 @@ function applyHighlightedHtml(
   const highlightedPre = template.content.querySelector("pre");
   if (!highlightedPre) return;
   highlightedPre.classList.add("t3-highlights-pre");
-  pre.replaceWith(codeBlockFrame(highlightedPre, frame));
+  const title = extractFenceTitle(pre.querySelector("code")?.getAttribute("data-meta"));
+  pre.replaceWith(codeBlockFrame(highlightedPre, frame, title));
 }
 
 const SHELL_LANGUAGE = /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/;
@@ -816,7 +833,11 @@ function languageIconStyle(lang: string): string | null {
 }
 
 /** apps/web MarkdownCodeBlockFrame: a language header with icon actions above the code. */
-function codeBlockFrame(highlightedPre: HTMLPreElement, input: CodeFrameInput): HTMLDivElement {
+function codeBlockFrame(
+  highlightedPre: HTMLPreElement,
+  input: CodeFrameInput,
+  title: string | null = null,
+): HTMLDivElement {
   const { lang, resolve } = input;
   const frame = document.createElement("div");
   frame.className = "t3-chat-codeblock";
@@ -830,7 +851,19 @@ function codeBlockFrame(highlightedPre: HTMLPreElement, input: CodeFrameInput): 
   const language = document.createElement("span");
   language.className = "t3-chat-codeblock-language";
   const iconStyle = languageIconStyle(lang);
-  if (iconStyle === null) {
+  if (title !== null) {
+    const icon = document.createElement("span");
+    icon.className = "inline-block shrink-0";
+    icon.setAttribute("aria-hidden", "true");
+    icon.setAttribute(
+      "style",
+      fileTypeIconStyle(title) ?? fileTypeIconStyle("file.t3-no-such-language") ?? "",
+    );
+    const titleName = document.createElement("span");
+    titleName.className = "truncate";
+    titleName.textContent = title;
+    language.append(icon, titleName);
+  } else if (iconStyle === null) {
     const languageName = document.createElement("span");
     languageName.className = "truncate";
     languageName.textContent = lang;

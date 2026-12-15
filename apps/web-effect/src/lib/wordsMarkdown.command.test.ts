@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
-import { ResolveMarkdownImages, wordsRenderOptions } from "./wordsMarkdown.ts";
+import { extractFenceTitle, ResolveMarkdownImages, wordsRenderOptions } from "./wordsMarkdown.ts";
 
 const threadId = ThreadId.make("thread-1");
 // The memory clock starts at 0, so the shown URLs have this long left.
@@ -123,4 +123,16 @@ it("passes Words the options apps/web's wordsHast does", () => {
     singleTilde: false,
     leadingWhitespace: true,
   });
+});
+
+it.each([
+  ['title="src/a.ts"', "src/a.ts"],
+  ["app.py", "app.py"],
+  ["{1-3}", null],
+  ['title="   " app.ts', "app.ts"],
+  ["title=' ' file=src/main.ts", "src/main.ts"],
+  ['title="" app.ts', "app.ts"],
+  ['title="My file"', "My file"],
+])("a fence's info %j titles its code block %j, as apps/web (#56009)", (meta, title) => {
+  assert.strictEqual(extractFenceTitle(meta), title);
 });
